@@ -239,6 +239,7 @@ internal final class RUMFeature: DatadogRemoteFeature, SessionSampler {
             rumApplicationID: configuration.applicationID,
             samplingRate: sessionSampleRate,
             trackBackgroundEvents: trackBackgroundEvents,
+            trackViewsAutomaticStopOnBackground: configuration.trackViewsAutomaticStopOnBackground,
             trackFrustrations: configuration.trackFrustrations,
             hasAppHangsEnabled: configuration.appHangThreshold != nil,
             firstPartyHosts: distributedTracing?.0,

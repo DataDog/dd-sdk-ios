@@ -801,6 +801,11 @@ public class objc_RUMConfiguration: NSObject {
     }
     #endif
 
+    public var trackViewsAutomaticStopOnBackground: Bool {
+        set { swiftConfig.trackViewsAutomaticStopOnBackground = newValue }
+        get { swiftConfig.trackViewsAutomaticStopOnBackground }
+    }
+
     public var longTaskThreshold: TimeInterval {
         set { swiftConfig.longTaskThreshold = newValue }
         get { swiftConfig.longTaskThreshold ?? 0 }
@@ -979,6 +984,10 @@ public class objc_RUMMonitor: NSObject {
         attributes: [String: Any]
     ) {
         swiftRUMMonitor.stopView(key: key, attributes: attributes.dd.swiftAttributes)
+    }
+
+    public func stopView() {
+        swiftRUMMonitor.stopView()
     }
 
     @available(*, message: "This API is experimental and may change in future releases")

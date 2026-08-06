@@ -208,6 +208,15 @@ extension RUM {
         public var trackBackgroundEvents: Bool
         #endif
 
+        /// Determines whether a manually-tracked RUM view is automatically stopped when the app enters the background,
+        /// and restarted (with the same view identity) when the app returns to the foreground.
+        ///
+        /// This matches the behavior applied to automatically-tracked views. On macOS, views are stopped when the system
+        /// goes to sleep and restarted when it wakes up.
+        ///
+        /// Default: `true`.
+        public var trackViewsAutomaticStopOnBackground: Bool
+
         #if !os(macOS)
         /// Determines whether the SDK should track application termination by the watchdog.
         ///
@@ -668,6 +677,7 @@ extension RUM.Configuration {
     ///   - urlSessionTracking: The configuration for automatic RUM resources tracking. Default: `nil`.
     ///   - trackFrustrations: Determines whether automatic tracking of user frustrations should be enabled. Default: `true`.
     ///   - trackBackgroundEvents: Determines whether RUM events should be tracked when no view is active. Default: `false`.
+    ///   - trackViewsAutomaticStopOnBackground: Determines whether manually-tracked views are stopped on app background and restarted on foreground. Default: `true`.
     ///   - longTaskThreshold: The threshold for RUM long tasks tracking (in seconds). Default: `0.1`.
     ///   - appHangThreshold: The threshold for App Hangs monitoring (in seconds). Default: `nil`.
     ///   - trackWatchdogTerminations: Determines whether the SDK should track application termination by the watchdog. Default: `false`.
@@ -698,6 +708,7 @@ extension RUM.Configuration {
         urlSessionTracking: URLSessionTracking? = nil,
         trackFrustrations: Bool = true,
         trackBackgroundEvents: Bool = false,
+        trackViewsAutomaticStopOnBackground: Bool = true,
         longTaskThreshold: TimeInterval? = 0.1,
         appHangThreshold: TimeInterval? = nil,
         trackWatchdogTerminations: Bool = false,
@@ -722,6 +733,7 @@ extension RUM.Configuration {
         self.urlSessionTracking = urlSessionTracking
         self.trackFrustrations = trackFrustrations
         self.trackBackgroundEvents = trackBackgroundEvents
+        self.trackViewsAutomaticStopOnBackground = trackViewsAutomaticStopOnBackground
         self.longTaskThreshold = longTaskThreshold
         self.appHangThreshold = appHangThreshold
         self.vitalsUpdateFrequency = vitalsUpdateFrequency
@@ -752,6 +764,7 @@ extension RUM.Configuration {
     ///   - swiftUIViewsPredicate: The predicate for automatically tracking `SwiftUI` views as RUM views. Default: `nil`.
     ///   - urlSessionTracking: The configuration for automatic RUM resources tracking. Default: `nil`.
     ///   - trackFrustrations: Determines whether automatic tracking of user frustrations should be enabled. Default: `true`.
+    ///   - trackViewsAutomaticStopOnBackground: Determines whether manually-tracked views are stopped on app background and restarted on foreground. Default: `true`.
     ///   - longTaskThreshold: The threshold for RUM long tasks tracking (in seconds). Default: `0.1`.
     ///   - appHangThreshold: The threshold for App Hangs monitoring (in seconds). Default: `nil`.
     ///   - vitalsUpdateFrequency: The preferred frequency for collecting RUM vitals. Default: `.average`.
@@ -778,6 +791,7 @@ extension RUM.Configuration {
         swiftUIViewsPredicate: SwiftUIRUMViewsPredicate? = nil,
         urlSessionTracking: URLSessionTracking? = nil,
         trackFrustrations: Bool = true,
+        trackViewsAutomaticStopOnBackground: Bool = true,
         longTaskThreshold: TimeInterval? = 0.1,
         appHangThreshold: TimeInterval? = nil,
         vitalsUpdateFrequency: VitalsFrequency? = .average,
@@ -802,6 +816,7 @@ extension RUM.Configuration {
         self.swiftUIViewsPredicate = swiftUIViewsPredicate
         self.urlSessionTracking = urlSessionTracking
         self.trackFrustrations = trackFrustrations
+        self.trackViewsAutomaticStopOnBackground = trackViewsAutomaticStopOnBackground
         self.longTaskThreshold = longTaskThreshold
         self.appHangThreshold = appHangThreshold
         self.vitalsUpdateFrequency = vitalsUpdateFrequency
@@ -832,6 +847,7 @@ extension RUM.Configuration {
     ///   - urlSessionTracking: The configuration for automatic RUM resources tracking. Default: `nil`.
     ///   - trackFrustrations: Determines whether automatic tracking of user frustrations should be enabled. Default: `true`.
     ///   - trackBackgroundEvents: Determines whether RUM events should be tracked when no view is active. Default: `false`.
+    ///   - trackViewsAutomaticStopOnBackground: Determines whether manually-tracked views are stopped on app background and restarted on foreground. Default: `true`.
     ///   - longTaskThreshold: The threshold for RUM long tasks tracking (in seconds). Default: `0.1`.
     ///   - appHangThreshold: The threshold for App Hangs monitoring (in seconds). Default: `nil`.
     ///   - trackWatchdogTerminations: Determines whether the SDK should track application termination by the watchdog. Default: `false`.
@@ -863,6 +879,7 @@ extension RUM.Configuration {
         urlSessionTracking: URLSessionTracking? = nil,
         trackFrustrations: Bool = true,
         trackBackgroundEvents: Bool = false,
+        trackViewsAutomaticStopOnBackground: Bool = true,
         longTaskThreshold: TimeInterval? = 0.1,
         appHangThreshold: TimeInterval? = nil,
         trackWatchdogTerminations: Bool = false,
@@ -892,6 +909,7 @@ extension RUM.Configuration {
         self.urlSessionTracking = urlSessionTracking
         self.trackFrustrations = trackFrustrations
         self.trackBackgroundEvents = trackBackgroundEvents
+        self.trackViewsAutomaticStopOnBackground = trackViewsAutomaticStopOnBackground
         self.longTaskThreshold = longTaskThreshold
         self.appHangThreshold = appHangThreshold
         self.vitalsUpdateFrequency = vitalsUpdateFrequency
