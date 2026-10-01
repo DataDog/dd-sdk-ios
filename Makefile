@@ -238,7 +238,6 @@ smoke-test-ios:
 smoke-test-ios-all:
 	@$(MAKE) smoke-test-ios TEST_DIRECTORY="SmokeTests/spm"
 	@$(MAKE) smoke-test-ios TEST_DIRECTORY="SmokeTests/spm-6"
-	@$(MAKE) smoke-test-ios TEST_DIRECTORY="SmokeTests/cocoapods"
 	@$(MAKE) smoke-test-ios TEST_DIRECTORY="SmokeTests/xcframeworks"
 
 # Run smoke tests for specified TEST_DIRECTORY using tvOS Simulator
@@ -253,7 +252,6 @@ smoke-test-tvos:
 smoke-test-tvos-all:
 	@$(MAKE) smoke-test-tvos TEST_DIRECTORY="SmokeTests/spm"
 	@$(MAKE) smoke-test-tvos TEST_DIRECTORY="SmokeTests/spm-6"
-	@$(MAKE) smoke-test-tvos TEST_DIRECTORY="SmokeTests/cocoapods"
 	@$(MAKE) smoke-test-tvos TEST_DIRECTORY="SmokeTests/xcframeworks"
 
 # Run smoke tests for specified TEST_DIRECTORY using macOS (runs natively on the host)
@@ -528,7 +526,6 @@ set-ci-secret:
 bump:
 	@read -p "Enter version number: " version;  \
 	echo "// GENERATED FILE: Do not edit directly\n\ninternal let __sdkVersion = \"$$version\"" > DatadogCore/Sources/Versioning.swift; \
-	./tools/podspec_bump_version.sh $$version; \
 	git add . ; \
 	git commit -m "Bumped version to $$version"; \
 	echo Bumped version to $$version
