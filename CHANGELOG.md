@@ -1,5 +1,7 @@
 # Unreleased
 
+- [IMPROVEMENT] Remove CocoaPods support. See [#3254][]
+
 # 3.24.0 / 17-12-2026
 
 - [FEATURE] Add macOS support for native AppKit and SwiftUI apps on macOS 12.0 and later, through Swift Package Manager. RUM, Logs, Trace, Crash Reporting, WebView Tracking, and Feature Flags are available. Session Replay and Profiling are not available on macOS, and Mac Catalyst apps are not supported. See [#3440][]
@@ -1454,6 +1456,7 @@ Release `2.0` introduces breaking changes. Follow the [Migration Guide](MIGRATIO
 [#3599]: https://github.com/DataDog/dd-sdk-ios/pull/3599
 [#3601]: https://github.com/DataDog/dd-sdk-ios/pull/3601
 [#3513]: https://github.com/DataDog/dd-sdk-ios/pull/3513
+[#3254]: https://github.com/DataDog/dd-sdk-ios/pull/3254
 
 [@00fa9a]: https://github.com/00FA9A
 [@britton-earnin]: https://github.com/Britton-Earnin
