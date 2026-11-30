@@ -175,7 +175,8 @@ internal final class NetworkInstrumentationFeature: DatadogFeature {
             try swizzler.swizzle(
                 delegateClass: delegateClass,
                 interceptDidReceive: { [weak self] session, task, data in
-                    self?.task(task, didReceive: data)
+                    // Capture the time before entering the queue, so it reflects when the chunk arrived.
+                    self?.task(task, didReceive: data, receivedAt: Date())
                 }
             )
         }
@@ -537,10 +538,16 @@ extension NetworkInstrumentationFeature {
     /// - Parameters:
     ///   - task: The task that provided data.
     ///   - data: A data object containing the transferred data.
-    func task(_ task: URLSessionTask, didReceive data: Data) {
+    ///   - receivedAt: When the chunk was received, for data delivered in chunks to the registered delegate.
+    ///     `nil` when the whole body is delivered at once to a completion handler.
+    func task(_ task: URLSessionTask, didReceive data: Data, receivedAt: Date? = nil) {
         queue.async { [weak self] in
             guard let self = self, let interception = self.interceptions[task] else {
                 return
+            }
+            // Record the first chunk time before any buffering guard: it stays valid even if the body is not kept.
+            if let receivedAt, !data.isEmpty, interception.trackingMode == .registeredDelegate, !task.dd.hasCompletion {
+                interception.register(firstChunkDate: receivedAt)
             }
             // In registered-delegate mode, data arrives as incremental chunks — buffering a full
             // response duplicates it in memory (RUM-16927). In automatic mode, URLSession already

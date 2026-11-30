@@ -120,6 +120,8 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         XCTAssertEqual(interception.data?.count, 10, "Registered delegate mode should capture data")
         XCTAssertEqual(interception.responseSize, 10, "Should capture response size")
         XCTAssertNotNil(interception.completion, "Should capture completion")
+        let firstChunkDate = try XCTUnwrap(interception.firstChunkDate, "Should record when the first body chunk arrived")
+        XCTAssertGreaterThanOrEqual(firstChunkDate, try XCTUnwrap(interception.metrics?.fetch.start))
     }
 
     func testRegisteredDelegate_capturesMetricsForDataTaskWithURLRequest() throws {
@@ -558,6 +560,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         XCTAssertEqual(interception.data?.count, 10, "Registered delegate mode should capture data")
         XCTAssertEqual(interception.responseSize, 10, "Should capture response size")
         XCTAssertNotNil(interception.completion, "Should capture completion")
+        XCTAssertNil(interception.firstChunkDate, "Completion handlers get the whole body at once, so there is no first chunk time")
     }
 
     func testRegisteredDelegate_capturesMetricsForCompletionHandlerUploadTask() throws {

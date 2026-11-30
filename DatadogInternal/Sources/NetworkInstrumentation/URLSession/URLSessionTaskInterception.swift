@@ -52,6 +52,11 @@ public class URLSessionTaskInterception {
     ///
     /// Available even when data is not captured (e.g., for tasks without completion handlers in automatic mode).
     public private(set) var responseSize: Int64?
+    /// The time the first chunk of the response body was received.
+    ///
+    /// Only set in registered delegate mode for tasks without a completion handler, where the body
+    /// arrives in chunks (e.g. streamed responses). `nil` when the body is delivered at once to a completion handler.
+    public private(set) var firstChunkDate: Date?
     /// Task completion collected during this interception.
     public private(set) var completion: ResourceCompletion?
     /// Whether the task's swizzled completion handler has executed. Lets a later callback
@@ -117,6 +122,12 @@ public class URLSessionTaskInterception {
             self.data?.append(nextData)
         } else {
             self.data = nextData
+        }
+    }
+
+    func register(firstChunkDate: Date) {
+        if self.firstChunkDate == nil {
+            self.firstChunkDate = firstChunkDate
         }
     }
 
