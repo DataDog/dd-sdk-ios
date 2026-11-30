@@ -377,7 +377,7 @@ extension FlagsClient: FlagsClientProtocol {
             return details
         }
 
-        guard let value = flagAssignment.variation(as: T.self) else {
+        guard var details = FlagDetails<T>(key: key, assignment: flagAssignment) else {
             logEvaluation(
                 enabled: trackEvaluationTelemetry,
                 for: key,
@@ -389,14 +389,6 @@ extension FlagsClient: FlagsClientProtocol {
             details.observeFullEvaluationData = snapshot.observeFullEvaluationData
             return details
         }
-
-        var details = FlagDetails(
-            key: key,
-            value: value,
-            variant: flagAssignment.variationKey,
-            reason: flagAssignment.reason,
-            allocationKey: flagAssignment.allocationKey.isEmpty ? nil : flagAssignment.allocationKey
-        )
 
         details.observeFullEvaluationData = snapshot.observeFullEvaluationData
         trackEvaluation(key: key, assignment: flagAssignment, context: context, trackEvaluationTelemetry: trackEvaluationTelemetry)
