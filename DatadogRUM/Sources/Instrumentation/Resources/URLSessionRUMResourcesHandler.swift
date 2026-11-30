@@ -258,14 +258,23 @@ internal final class URLSessionRUMResourcesHandler: DatadogURLSessionHandlerSupp
             return [:]
         }
 
-        var attributes: [AttributeKey: AttributeValue] = [LLMAttributes.modelProvider: provider.rawValue]
-        let mimeType = interception.completion?.httpResponse?.mimeType?.lowercased()
+        var attributes: [AttributeKey: AttributeValue] = [
+            LLMAttributes.modelProvider: provider.rawValue,
+            LLMAttributes.clientSideKey: LLMProvider.hasClientSideKey(in: interception.request.unsafeOriginal)
+        ]
+        attributes[LLMAttributes.requestedModel] = provider.requestedModel(url: interception.request.url, body: interception.request.httpBody)
 
-        if let data = interception.data, let usage = LLMResponseParser.parse(data: data, mimeType: mimeType, provider: provider) {
+        let httpResponse = interception.completion?.httpResponse
+        let mimeType = httpResponse?.mimeType?.lowercased()
+        attributes[LLMAttributes.providerProcessingTime] = httpResponse.flatMap(LLMProvider.providerProcessingTime(in:))
+
+        let usage = interception.data.flatMap { LLMResponseParser.parse(data: $0, mimeType: mimeType, provider: provider) }
+        if let usage {
             attributes[LLMAttributes.modelName] = usage.modelName
             attributes[LLMAttributes.inputTokens] = usage.inputTokens
             attributes[LLMAttributes.outputTokens] = usage.outputTokens
             attributes[LLMAttributes.totalTokens] = usage.totalTokens
+            attributes[LLMAttributes.finishReason] = usage.finishReason
         }
 
         // Time to first token only makes sense for successful streamed responses. Some providers (Gemini) send
@@ -278,6 +287,17 @@ internal final class URLSessionRUMResourcesHandler: DatadogURLSessionHandlerSupp
             let timeToFirstToken = firstChunkDate.timeIntervalSince(requestStart)
             if timeToFirstToken >= 0 {
                 attributes[LLMAttributes.timeToFirstToken] = timeToFirstToken
+            }
+        }
+
+        // Streaming speed and stalls, also only for successful streamed responses.
+        if isSuccess, mimeType?.contains("text/event-stream") == true {
+            attributes[LLMAttributes.longestStall] = interception.longestChunkGap
+            if let first = interception.firstChunkDate,
+               let last = interception.lastChunkDate,
+               let outputTokens = usage?.outputTokens, outputTokens > 0,
+               last > first {
+                attributes[LLMAttributes.timePerOutputToken] = last.timeIntervalSince(first) / Double(outputTokens)
             }
         }
         return attributes

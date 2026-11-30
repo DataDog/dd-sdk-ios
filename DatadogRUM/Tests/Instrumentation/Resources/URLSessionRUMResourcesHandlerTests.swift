@@ -1290,20 +1290,32 @@ class URLSessionRUMResourcesHandlerTests: XCTestCase {
 
         // Given
         let stream = """
-        data: {"model":"gpt-4o-mini","choices":[{"delta":{"content":"Hi"}}],"usage":null}
+        data: {"model":"gpt-4o-mini-2024-07-18","choices":[{"delta":{"content":"Hi"},"finish_reason":null}],"usage":null}
 
-        data: {"model":"gpt-4o-mini","choices":[],"usage":{"prompt_tokens":12,"completion_tokens":3,"total_tokens":15}}
+        data: {"model":"gpt-4o-mini-2024-07-18","choices":[{"delta":{},"finish_reason":"stop"}],"usage":null}
+
+        data: {"model":"gpt-4o-mini-2024-07-18","choices":[],"usage":{"prompt_tokens":12,"completion_tokens":3,"total_tokens":15}}
 
         data: [DONE]
 
         """
         let requestStart: Date = .mockDecember15th2019At10AMUTC()
-        let request = ImmutableRequest(request: .mockWith(url: "https://api.openai.com/v1/chat/completions"))
+        var urlRequest: URLRequest = .mockWith(url: "https://api.openai.com/v1/chat/completions")
+        urlRequest.httpBody = Data(#"{"model":"gpt-4o-mini","stream":true}"#.utf8)
+        urlRequest.setValue("Bearer test-key", forHTTPHeaderField: "Authorization")
+        let request = ImmutableRequest(request: urlRequest)
         let taskInterception = URLSessionTaskInterception(request: request, isFirstParty: false, trackingMode: .registeredDelegate)
         taskInterception.register(startDate: requestStart)
-        taskInterception.register(firstChunkDate: requestStart.addingTimeInterval(0.5))
+        // Four chunks: the longest gap is 1 s, and 1.2 s pass between the first and the last one.
+        [0.5, 0.6, 1.6, 1.7].forEach { taskInterception.register(chunkDate: requestStart.addingTimeInterval($0)) }
         taskInterception.register(nextData: Data(stream.utf8))
-        taskInterception.register(response: HTTPURLResponse.mockWith(statusCode: 200, mimeType: "text/event-stream"), error: nil)
+        let response = try XCTUnwrap(HTTPURLResponse(
+            url: .mockAny(),
+            statusCode: 200,
+            httpVersion: nil,
+            headerFields: ["Content-Type": "text/event-stream", "openai-processing-ms": "420"]
+        ))
+        taskInterception.register(response: response, error: nil)
 
         // When
         handler.interceptionDidComplete(interception: taskInterception)
@@ -1313,11 +1325,17 @@ class URLSessionRUMResourcesHandlerTests: XCTestCase {
 
         let attributes = try XCTUnwrap(stopResourceCommand?.attributes)
         XCTAssertEqual(attributes["llm.model_provider"] as? String, "openai")
-        XCTAssertEqual(attributes["llm.model_name"] as? String, "gpt-4o-mini")
+        XCTAssertEqual(attributes["llm.requested_model"] as? String, "gpt-4o-mini")
+        XCTAssertEqual(attributes["llm.model_name"] as? String, "gpt-4o-mini-2024-07-18")
+        XCTAssertEqual(attributes["llm.finish_reason"] as? String, "stop")
+        XCTAssertEqual(attributes["llm.client_side_key"] as? Bool, true)
         XCTAssertEqual(attributes["llm.input_tokens"] as? Int, 12)
         XCTAssertEqual(attributes["llm.output_tokens"] as? Int, 3)
         XCTAssertEqual(attributes["llm.total_tokens"] as? Int, 15)
         XCTAssertEqual(try XCTUnwrap(attributes["llm.time_to_first_token"] as? Double), 0.5, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(attributes["llm.provider_processing_time"] as? Double), 0.42, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(attributes["llm.longest_stall"] as? Double), 1.0, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(attributes["llm.time_per_output_token"] as? Double), 0.4, accuracy: 0.001)
     }
 
     func testGivenStreamedLLMErrorResponse_whenInterceptionCompletes_itDoesNotAddTimeToFirstToken() throws {
@@ -1336,7 +1354,7 @@ class URLSessionRUMResourcesHandlerTests: XCTestCase {
         let request = ImmutableRequest(request: .mockWith(url: "https://generativelanguage.googleapis.com/v1beta/models/m:streamGenerateContent?alt=sse"))
         let taskInterception = URLSessionTaskInterception(request: request, isFirstParty: false, trackingMode: .registeredDelegate)
         taskInterception.register(startDate: requestStart)
-        taskInterception.register(firstChunkDate: requestStart.addingTimeInterval(0.9))
+        taskInterception.register(chunkDate: requestStart.addingTimeInterval(0.9))
         taskInterception.register(nextData: Data(errorBody.utf8))
         taskInterception.register(response: HTTPURLResponse.mockWith(statusCode: 503, mimeType: "text/event-stream"), error: nil)
 
@@ -1348,7 +1366,10 @@ class URLSessionRUMResourcesHandlerTests: XCTestCase {
 
         let attributes = try XCTUnwrap(stopResourceCommand?.attributes)
         XCTAssertEqual(attributes["llm.model_provider"] as? String, "google")
+        XCTAssertEqual(attributes["llm.requested_model"] as? String, "m", "Gemini puts the model in the URL path")
+        XCTAssertEqual(attributes["llm.client_side_key"] as? Bool, false)
         XCTAssertNil(attributes["llm.time_to_first_token"], "A failed request has no answer, so it has no time to first token")
+        XCTAssertNil(attributes["llm.time_per_output_token"])
     }
 
     // MARK: - Disallow List

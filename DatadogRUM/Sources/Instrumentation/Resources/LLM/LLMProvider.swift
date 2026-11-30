@@ -28,6 +28,54 @@ internal enum LLMProvider: String {
     }
 }
 
+extension LLMProvider {
+    /// The model the app asked for: `model` in the JSON body (OpenAI, Anthropic), or the URL path (Gemini).
+    func requestedModel(url: URL?, body: Data?) -> String? {
+        switch self {
+        case .openai, .anthropic:
+            guard let body, let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else {
+                return nil
+            }
+            return json["model"] as? String
+        case .google:
+            // e.g. `/v1beta/models/gemini-flash-lite-latest:streamGenerateContent`
+            let components = url?.path.split(separator: "/") ?? []
+            guard let index = components.firstIndex(of: "models"), index + 1 < components.count else {
+                return nil
+            }
+            return components[index + 1].split(separator: ":").first.map(String.init)
+        }
+    }
+
+    /// Whether the request carries a provider credential, meaning the app ships an API key or token.
+    /// Only checks that a credential is present. Its value is never read or recorded.
+    static func hasClientSideKey(in request: URLRequest) -> Bool {
+        let authorization = request.value(forHTTPHeaderField: "Authorization") ?? ""
+        if authorization.lowercased().hasPrefix("bearer "), authorization.count > "bearer ".count {
+            return true
+        }
+        for header in ["x-api-key", "x-goog-api-key"] where request.value(forHTTPHeaderField: header)?.isEmpty == false {
+            return true
+        }
+        let queryItems = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems } ?? []
+        return queryItems.contains { $0.name == "key" && $0.value?.isEmpty == false }
+    }
+
+    /// Time the provider reports spending on the request, in seconds: `openai-processing-ms`,
+    /// or the first `dur=` (milliseconds) of `server-timing` (Gemini, Anthropic).
+    static func providerProcessingTime(in response: HTTPURLResponse) -> TimeInterval? {
+        if let milliseconds = response.value(forHTTPHeaderField: "openai-processing-ms").flatMap(Double.init) {
+            return milliseconds / 1_000
+        }
+        guard let serverTiming = response.value(forHTTPHeaderField: "server-timing"),
+              let range = serverTiming.range(of: #"dur=[0-9]+(\.[0-9]+)?"#, options: .regularExpression),
+              let milliseconds = Double(serverTiming[range].dropFirst("dur=".count)) else {
+            return nil
+        }
+        return milliseconds / 1_000
+    }
+}
+
 /// POC switch for LLM request tracking. Not exposed in the public configuration.
 internal enum LLMTracking {
     static let isEnabled = true
@@ -37,6 +85,18 @@ internal enum LLMTracking {
 internal enum LLMAttributes {
     static let modelProvider = "llm.model_provider"
     static let modelName = "llm.model_name"
+    /// The model the app asked for, to compare with `modelName` (the model that answered).
+    static let requestedModel = "llm.requested_model"
+    /// Why the model stopped, as reported by the provider (lowercased), e.g. `stop`, `end_turn`, `max_tokens`, `tool_calls`.
+    static let finishReason = "llm.finish_reason"
+    /// Whether the request carries a provider credential, meaning the app ships an API key or token.
+    static let clientSideKey = "llm.client_side_key"
+    /// Seconds the provider reports spending on the request, to compare with the network timings.
+    static let providerProcessingTime = "llm.provider_processing_time"
+    /// Longest time in seconds between two chunks of a streamed response.
+    static let longestStall = "llm.longest_stall"
+    /// Seconds per output token while streaming: (last chunk - first chunk) / output tokens.
+    static let timePerOutputToken = "llm.time_per_output_token"
     static let inputTokens = "llm.input_tokens"
     static let outputTokens = "llm.output_tokens"
     static let totalTokens = "llm.total_tokens"

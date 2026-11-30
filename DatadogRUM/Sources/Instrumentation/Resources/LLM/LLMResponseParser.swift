@@ -12,6 +12,7 @@ internal struct LLMUsage: Equatable {
     var inputTokens: Int?
     var outputTokens: Int?
     var totalTokens: Int?
+    var finishReason: String?
 }
 
 /// Reads `LLMUsage` from LLM provider response bodies.
@@ -42,6 +43,7 @@ internal enum LLMResponseParser {
         if usage.totalTokens == nil, let inputTokens = usage.inputTokens, let outputTokens = usage.outputTokens {
             usage.totalTokens = inputTokens + outputTokens
         }
+        usage.finishReason = usage.finishReason?.lowercased()
         return usage == LLMUsage() ? nil : usage
     }
 
@@ -73,6 +75,7 @@ private extension LLMUsage {
         inputTokens = other.inputTokens ?? inputTokens
         outputTokens = other.outputTokens ?? outputTokens
         totalTokens = other.totalTokens ?? totalTokens
+        finishReason = other.finishReason ?? finishReason
     }
 }
 
@@ -83,6 +86,14 @@ private extension LLMUsage {
 private struct LLMResponsePayload: Decodable {
     /// OpenAI and Anthropic model name.
     let model: String?
+    /// OpenAI choices, read for `finish_reason`.
+    let choices: [Choice]?
+    /// Anthropic response stop reason.
+    let stopReason: String?
+    /// Anthropic streamed `message_delta` event, read for `stop_reason`.
+    let delta: Delta?
+    /// Gemini candidates, read for `finishReason`.
+    let candidates: [Candidate]?
     /// OpenAI usage, Anthropic usage (also in the streamed `message_delta` event).
     let usage: Usage?
     /// Anthropic streamed `message_start` event.
@@ -100,6 +111,18 @@ private struct LLMResponsePayload: Decodable {
         // Anthropic
         let inputTokens: Int?
         let outputTokens: Int?
+    }
+
+    struct Choice: Decodable {
+        let finishReason: String?
+    }
+
+    struct Delta: Decodable {
+        let stopReason: String?
+    }
+
+    struct Candidate: Decodable {
+        let finishReason: String?
     }
 
     struct Message: Decodable {
@@ -120,7 +143,8 @@ private struct LLMResponsePayload: Decodable {
                 modelName: model,
                 inputTokens: usage?.promptTokens,
                 outputTokens: usage?.completionTokens,
-                totalTokens: usage?.totalTokens
+                totalTokens: usage?.totalTokens,
+                finishReason: choices?.first?.finishReason
             )
         case .anthropic:
             var result = LLMUsage(
@@ -128,14 +152,20 @@ private struct LLMResponsePayload: Decodable {
                 inputTokens: message?.usage?.inputTokens,
                 outputTokens: message?.usage?.outputTokens
             )
-            result.merge(LLMUsage(modelName: model, inputTokens: usage?.inputTokens, outputTokens: usage?.outputTokens))
+            result.merge(LLMUsage(
+                modelName: model,
+                inputTokens: usage?.inputTokens,
+                outputTokens: usage?.outputTokens,
+                finishReason: stopReason ?? delta?.stopReason
+            ))
             return result
         case .google:
             return LLMUsage(
                 modelName: modelVersion,
                 inputTokens: usageMetadata?.promptTokenCount,
                 outputTokens: usageMetadata?.candidatesTokenCount,
-                totalTokens: usageMetadata?.totalTokenCount
+                totalTokens: usageMetadata?.totalTokenCount,
+                finishReason: candidates?.first?.finishReason
             )
         }
     }

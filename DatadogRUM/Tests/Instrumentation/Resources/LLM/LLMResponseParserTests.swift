@@ -31,21 +31,21 @@ class LLMResponseParserTests: XCTestCase {
         {
             "id": "chatcmpl-1",
             "model": "gpt-4o-mini-2024-07-18",
-            "choices": [{"message": {"role": "assistant", "content": "Hi"}}],
+            "choices": [{"message": {"role": "assistant", "content": "Hi"}, "finish_reason": "stop"}],
             "usage": {"prompt_tokens": 12, "completion_tokens": 3, "total_tokens": 15}
         }
         """
         let stream = """
         data: {"model":"gpt-4o-mini-2024-07-18","choices":[{"delta":{"content":"Hello"}}],"usage":null}
 
-        data: {"model":"gpt-4o-mini-2024-07-18","choices":[{"delta":{"content":" there"}}],"usage":null}
+        data: {"model":"gpt-4o-mini-2024-07-18","choices":[{"delta":{"content":" there"},"finish_reason":"stop"}],"usage":null}
 
         data: {"model":"gpt-4o-mini-2024-07-18","choices":[],"usage":{"prompt_tokens":12,"completion_tokens":3,"total_tokens":15}}
 
         data: [DONE]
 
         """
-        let expected = LLMUsage(modelName: "gpt-4o-mini-2024-07-18", inputTokens: 12, outputTokens: 3, totalTokens: 15)
+        let expected = LLMUsage(modelName: "gpt-4o-mini-2024-07-18", inputTokens: 12, outputTokens: 3, totalTokens: 15, finishReason: "stop")
 
         XCTAssertEqual(parse(json, mimeType: "application/json", provider: .openai), expected)
         XCTAssertEqual(parse(stream, mimeType: "text/event-stream", provider: .openai), expected)
@@ -60,6 +60,7 @@ class LLMResponseParserTests: XCTestCase {
             "type": "message",
             "model": "claude-haiku-4-5",
             "content": [{"type": "text", "text": "Hi"}],
+            "stop_reason": "end_turn",
             "usage": {"input_tokens": 20, "output_tokens": 7}
         }
         """
@@ -79,7 +80,7 @@ class LLMResponseParserTests: XCTestCase {
         \r
 
         """
-        let expected = LLMUsage(modelName: "claude-haiku-4-5", inputTokens: 20, outputTokens: 7, totalTokens: 27)
+        let expected = LLMUsage(modelName: "claude-haiku-4-5", inputTokens: 20, outputTokens: 7, totalTokens: 27, finishReason: "end_turn")
 
         XCTAssertEqual(parse(json, mimeType: "application/json", provider: .anthropic), expected)
         XCTAssertEqual(parse(stream, mimeType: "text/event-stream; charset=utf-8", provider: .anthropic), expected)
@@ -90,7 +91,7 @@ class LLMResponseParserTests: XCTestCase {
     func testItParsesGeminiResponses() {
         let json = """
         {
-            "candidates": [{"content": {"parts": [{"text": "Hi"}]}}],
+            "candidates": [{"content": {"parts": [{"text": "Hi"}]}, "finishReason": "STOP"}],
             "usageMetadata": {"promptTokenCount": 8, "candidatesTokenCount": 4, "totalTokenCount": 12},
             "modelVersion": "gemini-2.5-flash"
         }
@@ -98,10 +99,10 @@ class LLMResponseParserTests: XCTestCase {
         let stream = """
         data: {"candidates":[{"content":{"parts":[{"text":"H"}]}}],"usageMetadata":{"promptTokenCount":8,"totalTokenCount":8},"modelVersion":"gemini-2.5-flash"}
 
-        data: {"candidates":[{"content":{"parts":[{"text":"i"}]}}],"usageMetadata":{"promptTokenCount":8,"candidatesTokenCount":4,"totalTokenCount":12},"modelVersion":"gemini-2.5-flash"}
+        data: {"candidates":[{"content":{"parts":[{"text":"i"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":8,"candidatesTokenCount":4,"totalTokenCount":12},"modelVersion":"gemini-2.5-flash"}
 
         """
-        let expected = LLMUsage(modelName: "gemini-2.5-flash", inputTokens: 8, outputTokens: 4, totalTokens: 12)
+        let expected = LLMUsage(modelName: "gemini-2.5-flash", inputTokens: 8, outputTokens: 4, totalTokens: 12, finishReason: "stop")
 
         XCTAssertEqual(parse(json, mimeType: "application/json", provider: .google), expected)
         XCTAssertEqual(parse(stream, mimeType: "text/event-stream", provider: .google), expected)
