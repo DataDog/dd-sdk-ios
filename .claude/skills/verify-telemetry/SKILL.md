@@ -48,6 +48,7 @@ Telemetry is sampled in layers; any one of them can silently drop the event you 
 | `RUM.Configuration.telemetrySampleRate` (public) | 20 | The Example app already passes 100 |
 | **Configuration** telemetry only: `configurationTelemetrySampleRate` (internal) | 20 | `config._internal_mutation { $0.configurationTelemetrySampleRate = 100 }` |
 | Per-metric / usage `sampleRate` (set where the telemetry is emitted) | varies | Temporarily raise it at the call site, or accept it and read `@effective_sample_rate` on the event |
+| **Method-call** metrics only: a separate head sampler (`headSampleRate` of `Telemetry.startMethodCalled`, e.g. Session Replay's `methodCallTelemetrySamplingRate`, 0.1% by default) applied *before* the metric exists | varies | Raise the head rate at the call site; raising the metric's `sampleRate` cannot recover measurements the head sampler dropped |
 
 `DD_DEBUG` only forces the *session/replay/trace* samplers — it does **not** affect telemetry.
 
@@ -56,10 +57,15 @@ Telemetry is sampled in layers; any one of them can silently drop the event you 
 Never modify the user's working tree for this: if it holds uncommitted work under test, copy it into a throwaway worktree (see `dd-sdk-ios:setting-up-worktree`, which also copies the local xcconfigs), e.g.:
 
 ```bash
-git diff > "$SCRATCH/change.patch"             # changes under test
+export GIT_INDEX_FILE="$SCRATCH/verify.index"  # temporary index: the real one is not touched
+git read-tree HEAD && git add -A               # staged + unstaged + untracked (not ignored) files
+git diff --cached --binary HEAD > "$SCRATCH/change.patch"
+unset GIT_INDEX_FILE
 git worktree add --detach ../dd-sdk-ios-verify HEAD && cd ../dd-sdk-ios-verify
 git apply "$SCRATCH/change.patch"
 ```
+
+Check `git status` in the throwaway worktree: it must show your change, otherwise you would verify the old code.
 
 ### 1. Prepare the Example app (temporary, never committed)
 
