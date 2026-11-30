@@ -135,6 +135,22 @@ public struct FlagDetails<T>: Equatable where T: Equatable {
     }
 }
 
+extension FlagDetails where T: FlagValue {
+    /// The details of a served assignment, or `nil` when its variation does not convert to `T`.
+    internal init?(key: String, assignment: FlagAssignment) {
+        guard let value = assignment.variation(as: T.self) else {
+            return nil
+        }
+        self.init(
+            key: key,
+            value: value,
+            variant: assignment.variationKey,
+            reason: assignment.reason,
+            allocationKey: assignment.allocationKey.isEmpty ? nil : assignment.allocationKey
+        )
+    }
+}
+
 /// A side-effect-free snapshot of cached precomputed feature flag assignments.
 ///
 /// `FlagsSnapshot` is intended for diagnostics and export use cases. Reading a snapshot does not record
