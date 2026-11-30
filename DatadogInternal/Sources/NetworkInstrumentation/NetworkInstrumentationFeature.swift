@@ -547,7 +547,7 @@ extension NetworkInstrumentationFeature {
             }
             // Record the first chunk time before any buffering guard: it stays valid even if the body is not kept.
             if let receivedAt, !data.isEmpty, interception.trackingMode == .registeredDelegate, !task.dd.hasCompletion {
-                interception.register(firstChunkDate: receivedAt)
+                interception.register(chunkDate: receivedAt)
             }
             // In registered-delegate mode, data arrives as incremental chunks — buffering a full
             // response duplicates it in memory (RUM-16927). In automatic mode, URLSession already

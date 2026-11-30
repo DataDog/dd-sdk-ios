@@ -57,6 +57,10 @@ public class URLSessionTaskInterception {
     /// Only set in registered delegate mode for tasks without a completion handler, where the body
     /// arrives in chunks (e.g. streamed responses). `nil` when the body is delivered at once to a completion handler.
     public private(set) var firstChunkDate: Date?
+    /// The time the last chunk of the response body was received. Same conditions as `firstChunkDate`.
+    public private(set) var lastChunkDate: Date?
+    /// The longest time between two consecutive response body chunks. Same conditions as `firstChunkDate`.
+    public private(set) var longestChunkGap: TimeInterval?
     /// Task completion collected during this interception.
     public private(set) var completion: ResourceCompletion?
     /// Whether the task's swizzled completion handler has executed. Lets a later callback
@@ -125,10 +129,14 @@ public class URLSessionTaskInterception {
         }
     }
 
-    func register(firstChunkDate: Date) {
-        if self.firstChunkDate == nil {
-            self.firstChunkDate = firstChunkDate
+    func register(chunkDate: Date) {
+        if firstChunkDate == nil {
+            firstChunkDate = chunkDate
         }
+        if let lastChunkDate {
+            longestChunkGap = max(longestChunkGap ?? 0, chunkDate.timeIntervalSince(lastChunkDate))
+        }
+        lastChunkDate = chunkDate
     }
 
     func resetData() {

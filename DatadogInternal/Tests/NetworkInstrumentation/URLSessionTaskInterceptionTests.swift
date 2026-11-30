@@ -42,6 +42,19 @@ class URLSessionTaskInterceptionTests: XCTestCase {
         XCTAssertEqual(data3, chunk1 + chunk2 + chunk3)
     }
 
+    func testWhenChunksArrive_itRecordsFirstAndLastChunkAndLongestGap() {
+        let interception = URLSessionTaskInterception(request: .mockAny(), isFirstParty: .random(), trackingMode: .registeredDelegate)
+        let start = Date.mockDecember15th2019At10AMUTC()
+
+        // When
+        [0.5, 0.6, 1.6, 1.7].forEach { interception.register(chunkDate: start.addingTimeInterval($0)) }
+
+        // Then
+        XCTAssertEqual(interception.firstChunkDate, start.addingTimeInterval(0.5))
+        XCTAssertEqual(interception.lastChunkDate, start.addingTimeInterval(1.7))
+        XCTAssertEqual(try XCTUnwrap(interception.longestChunkGap), 1.0, accuracy: 0.001)
+    }
+
     func testInAutomaticMode_whenInterceptionReceivesCompletion_itIsConsideredDone() {
         let interception = URLSessionTaskInterception(request: .mockAny(), isFirstParty: .mockAny(), trackingMode: .automatic)
 
