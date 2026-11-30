@@ -1,0 +1,37 @@
+module DatadogMachProfiler {
+  header "dd_profiler.h"
+  header "dd_pprof.h"
+  header "swift_alloc_hook.h"
+  header "objc_alloc_hook.h"
+  header "memory_live_set.h"
+  header "memory_allocation_window.h"
+  header "memory_pprof.h"
+  header "memory_profiler.h"
+  export *
+
+  explicit module Cxx {
+      requires cplusplus
+      header "mach_sampling_profiler.h"
+      header "profile.h"
+      header "profile_pprof_packer.h"
+      header "poisson_allocation_sampler.h"
+      export *
+  }
+
+  explicit module Pprof {
+      header "profile.pb-c.h"
+      export *
+  }
+
+  explicit module Testing {
+      header "binary_image_resolver_testing.h"
+      header "dd_profiler_testing.h"
+      header "dd_pprof_testing.h"
+      header "safe_read_testing.h"
+      header "swift_alloc_hook_testing.h"
+      header "objc_alloc_hook_testing.h"
+      header "memory_live_set_testing.h"
+      header "memory_profiler_testing.h"
+      export *
+  }
+}

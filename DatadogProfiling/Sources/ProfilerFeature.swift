@@ -1,0 +1,102 @@
+/*
+ * Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+ * This product includes software developed at Datadog (https://www.datadoghq.com/).
+ * Copyright 2019-Present Datadog, Inc.
+ */
+
+import Foundation
+import DatadogInternal
+
+#if !os(watchOS) && !os(macOS)
+
+// Keep this implementation-only. Otherwise, Swift 6 records DatadogMachProfiler as a
+// transitive module dependency, but it is not distributed as an XCFramework.
+@_implementationOnly import DatadogMachProfiler
+
+internal final class ProfilerFeature: DatadogRemoteFeature {
+    enum Constants {
+        static let maxFileSize = 10.MB.asUInt32()
+        static let maxObjectSize = 10.MB.asUInt32()
+        static let maxObjectsInFile = 1
+    }
+    static let name = "profiler"
+
+    let profilingSamplerProvider: ProfilingSamplerProvider
+    let telemetryController: ProfilingTelemetryController
+    let memoryProfiler: MemoryProfiler
+    let profilingScheduler: ProfilingScheduler
+    let requestBuilder: FeatureRequestBuilder
+    let messageReceiver: FeatureMessageReceiver
+
+    /// Setting max-file-age to minimum will force creating a batch per profile.
+    /// It is necessary as the profiling intake only accepts one profile per request.
+    let performanceOverride: PerformancePresetOverride? = PerformancePresetOverride(
+        // Add 5 MB to accommodate base64 expansion when encoding the pprof attachment.
+        maxFileSize: Constants.maxFileSize + 5.MB.asUInt32(),
+        maxObjectSize: Constants.maxObjectSize + 5.MB.asUInt32(),
+        maxObjectsInFile: Constants.maxObjectsInFile
+    )
+
+    init(
+        core: DatadogCoreProtocol,
+        configuration: Profiling.Configuration,
+        requestBuilder: FeatureRequestBuilder,
+        telemetryController: ProfilingTelemetryController,
+        userDefaults: UserDefaults = UserDefaults(suiteName: DD_PROFILING_USER_DEFAULTS_SUITE_NAME) ?? .standard //swiftlint:disable:this required_reason_api_name
+    ) {
+        self.requestBuilder = requestBuilder
+        self.telemetryController = telemetryController
+
+        let cpuSampleRate = configuration.debugSDK ? .maxSampleRate : configuration.cpuSampleRate
+        let appLaunchSampleRate = configuration.debugSDK ? .maxSampleRate : configuration.applicationLaunchSampleRate
+        let memorySampleRate = configuration.debugSDK ? .maxSampleRate : configuration.memorySampleRate.normalizedSampleRate
+        self.profilingSamplerProvider = ProfilingSamplerProvider(
+            continuousSampleRate: cpuSampleRate,
+            appLaunchSampleRate: dd_profiler_was_started_at_launch() ? appLaunchSampleRate : 0,
+            memorySampleRate: memorySampleRate
+        )
+        let quotaChecker = ProfilingQuotaChecker(profilingSamplerProvider: profilingSamplerProvider)
+
+        let writer = ProfileWriter(featureScope: core.scope(for: Self.self), telemetryController: telemetryController)
+        let profilingScheduler = ProfilingScheduler(writer: writer)
+        self.profilingScheduler = profilingScheduler
+        let memoryProfiler = MemoryProfiler(
+            profilingSamplerProvider: profilingSamplerProvider,
+            writer: writer,
+            scheduler: profilingScheduler,
+            telemetryController: telemetryController
+        )
+        self.memoryProfiler = memoryProfiler
+
+        Self.setProfilingEnabled(in: userDefaults)
+        Self.setAppLaunch(sampleRate: appLaunchSampleRate, in: userDefaults)
+        userDefaults.setValue(memorySampleRate, forKey: DD_PROFILING_MEMORY_SAMPLE_RATE_KEY)
+
+        let datadogProfiler = DatadogProfiler(
+            core: core,
+            profilingSamplerProvider: profilingSamplerProvider,
+            quotaChecker: quotaChecker,
+            writer: writer,
+            scheduler: profilingScheduler,
+            telemetryController: telemetryController,
+            minProfileDuration: configuration.minProfileDuration
+        )
+        self.messageReceiver = CombinedFeatureMessageReceiver([
+            ProfilingContextMessageReceiver(profilingSamplerProvider: profilingSamplerProvider),
+            // Always return false so CPU profiling also receives TTID.
+            memoryProfiler,
+            quotaChecker,
+            datadogProfiler
+        ])
+    }
+
+    private static func setProfilingEnabled(in userDefaults: UserDefaults) { //swiftlint:disable:this required_reason_api_name
+        userDefaults.setValue(true, forKey: DD_PROFILING_IS_ENABLED_KEY)
+    }
+
+    private static func setAppLaunch(sampleRate: SampleRate, in userDefaults: UserDefaults) { //swiftlint:disable:this required_reason_api_name
+        userDefaults.setValue(sampleRate, forKey: DD_PROFILING_APP_LAUNCH_SAMPLE_RATE_KEY)
+    }
+}
+
+#endif

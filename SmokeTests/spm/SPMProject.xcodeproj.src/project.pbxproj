@@ -1,0 +1,1643 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 54;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		09075B2D2FF7C16A005F79DF /* StrictConcurrencyChecks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09FA792B2F6C4C33001BCA9C /* StrictConcurrencyChecks.swift */; };
+		09A2F3292FF7B92600E99710 /* MainMenu.xib in Resources */ = {isa = PBXBuildFile; fileRef = 09A2F3252FF7B92600E99710 /* MainMenu.xib */; };
+		09A2F32A2FF7B92600E99710 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09A2F3222FF7B92600E99710 /* AppDelegate.swift */; };
+		09A2F32B2FF7B92600E99710 /* ViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09A2F3262FF7B92600E99710 /* ViewController.swift */; };
+		09A2F32C2FF7B97800E99710 /* DatadogSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = A71398B12BD12B6D0050A54E /* DatadogSetup.swift */; };
+		09A2F32E2FF7B98E00E99710 /* DatadogCore in Frameworks */ = {isa = PBXBuildFile; productRef = 09A2F32D2FF7B98E00E99710 /* DatadogCore */; };
+		09A2F3302FF7B98E00E99710 /* DatadogCrashReporting in Frameworks */ = {isa = PBXBuildFile; productRef = 09A2F32F2FF7B98E00E99710 /* DatadogCrashReporting */; };
+		09A2F3322FF7B98E00E99710 /* DatadogFlags in Frameworks */ = {isa = PBXBuildFile; productRef = 09A2F3312FF7B98E00E99710 /* DatadogFlags */; };
+		09A2F3342FF7B98E00E99710 /* DatadogLogs in Frameworks */ = {isa = PBXBuildFile; productRef = 09A2F3332FF7B98E00E99710 /* DatadogLogs */; };
+		09A2F3362FF7B98E00E99710 /* DatadogTrace in Frameworks */ = {isa = PBXBuildFile; productRef = 09A2F3352FF7B98E00E99710 /* DatadogTrace */; };
+		09A2F3532FF7BBEE00E99710 /* AppTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61C363F024374D6100C4D4E6 /* AppTests.swift */; };
+		09A2F3592FF7BD7700E99710 /* AppUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61C363FB24374D6100C4D4E6 /* AppUITests.swift */; };
+		09FA792C2F6C4C33001BCA9C /* StrictConcurrencyChecks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09FA792B2F6C4C33001BCA9C /* StrictConcurrencyChecks.swift */; };
+		09FA792D2F6C4C33001BCA9C /* StrictConcurrencyChecks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09FA792B2F6C4C33001BCA9C /* StrictConcurrencyChecks.swift */; };
+		3CB7A04C29F6ABDA007A27ED /* DatadogWebViewTracking in Frameworks */ = {isa = PBXBuildFile; productRef = 3CB7A04B29F6ABDA007A27ED /* DatadogWebViewTracking */; };
+		6125A4042E79876700185E4F /* DatadogFlags in Frameworks */ = {isa = PBXBuildFile; productRef = 6125A4032E79876700185E4F /* DatadogFlags */; };
+		6125A4062E79877000185E4F /* DatadogFlags in Frameworks */ = {isa = PBXBuildFile; productRef = 6125A4052E79877000185E4F /* DatadogFlags */; };
+		61C363DA24374D5F00C4D4E6 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61C363D924374D5F00C4D4E6 /* AppDelegate.swift */; };
+		61C363DC24374D5F00C4D4E6 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61C363DB24374D5F00C4D4E6 /* SceneDelegate.swift */; };
+		61C363DE24374D5F00C4D4E6 /* ViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61C363DD24374D5F00C4D4E6 /* ViewController.swift */; };
+		61C363F124374D6100C4D4E6 /* AppTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61C363F024374D6100C4D4E6 /* AppTests.swift */; };
+		61C363FC24374D6100C4D4E6 /* AppUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61C363FB24374D6100C4D4E6 /* AppUITests.swift */; };
+		9E73374026B0123500917C24 /* DatadogCrashReporting in Frameworks */ = {isa = PBXBuildFile; productRef = 9E73373F26B0123500917C24 /* DatadogCrashReporting */; };
+		A71398B22BD12B6D0050A54E /* DatadogSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = A71398B12BD12B6D0050A54E /* DatadogSetup.swift */; };
+		A71398B32BD12B6D0050A54E /* DatadogSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = A71398B12BD12B6D0050A54E /* DatadogSetup.swift */; };
+		D22919312B76589B00C38A18 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = D22919302B76589B00C38A18 /* PrivacyInfo.xcprivacy */; };
+		D22919322B76589B00C38A18 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = D22919302B76589B00C38A18 /* PrivacyInfo.xcprivacy */; };
+		D229FF662E3BBB42009CCD62 /* DatadogProfiling in Frameworks */ = {isa = PBXBuildFile; productRef = D229FF652E3BBB42009CCD62 /* DatadogProfiling */; };
+		D229FF682E3BBB49009CCD62 /* DatadogProfiling in Frameworks */ = {isa = PBXBuildFile; productRef = D229FF672E3BBB49009CCD62 /* DatadogProfiling */; };
+		D2344E1F29ACDE61007F5BD2 /* DatadogLogs in Frameworks */ = {isa = PBXBuildFile; productRef = D2344E1E29ACDE61007F5BD2 /* DatadogLogs */; };
+		D2344E2129ACDE68007F5BD2 /* DatadogLogs in Frameworks */ = {isa = PBXBuildFile; productRef = D2344E2029ACDE68007F5BD2 /* DatadogLogs */; };
+		D23BF5F327CCCC3300BB4CCD /* ViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61C363DD24374D5F00C4D4E6 /* ViewController.swift */; };
+		D23BF5F427CCCC3300BB4CCD /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61C363D924374D5F00C4D4E6 /* AppDelegate.swift */; };
+		D23BF5F527CCCC3300BB4CCD /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61C363DB24374D5F00C4D4E6 /* SceneDelegate.swift */; };
+		D23BF5F727CCCC3300BB4CCD /* DatadogCrashReporting in Frameworks */ = {isa = PBXBuildFile; productRef = D23BF5F027CCCC3300BB4CCD /* DatadogCrashReporting */; };
+		D23BF60427CCCCF800BB4CCD /* AppUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61C363FB24374D6100C4D4E6 /* AppUITests.swift */; };
+		D23BF61027CCCD5700BB4CCD /* AppTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61C363F024374D6100C4D4E6 /* AppTests.swift */; };
+		D266C6892B766095008866F9 /* DatadogSessionReplay in Frameworks */ = {isa = PBXBuildFile; productRef = D266C6882B766095008866F9 /* DatadogSessionReplay */; };
+		D26A32D72A4C892A00903514 /* DatadogCore in Frameworks */ = {isa = PBXBuildFile; productRef = D26A32D62A4C892A00903514 /* DatadogCore */; };
+		D26A32D92A4C893300903514 /* DatadogCore in Frameworks */ = {isa = PBXBuildFile; productRef = D26A32D82A4C893300903514 /* DatadogCore */; };
+		D276FB592D109E0800771673 /* DatadogSessionReplay in Frameworks */ = {isa = PBXBuildFile; productRef = D276FB582D109E0800771673 /* DatadogSessionReplay */; };
+		D2966C2E29CA1F2D00FC6B3C /* DatadogTrace in Frameworks */ = {isa = PBXBuildFile; productRef = D2966C2D29CA1F2D00FC6B3C /* DatadogTrace */; };
+		D2966C3029CA1F3300FC6B3C /* DatadogTrace in Frameworks */ = {isa = PBXBuildFile; productRef = D2966C2F29CA1F3300FC6B3C /* DatadogTrace */; };
+		D2CE76BA29F6B9E300D79713 /* DatadogRUM in Frameworks */ = {isa = PBXBuildFile; productRef = D2CE76B929F6B9E300D79713 /* DatadogRUM */; };
+		D2CE76BC29F6B9EE00D79713 /* DatadogRUM in Frameworks */ = {isa = PBXBuildFile; productRef = D2CE76BB29F6B9EE00D79713 /* DatadogRUM */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		09A2F33F2FF7BB9900E99710 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 61C363CE24374D5F00C4D4E6 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 09A2F3132FF7B92200E99710;
+			remoteInfo = "App macOS";
+		};
+		09A2F34E2FF7BBA800E99710 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 61C363CE24374D5F00C4D4E6 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 09A2F3132FF7B92200E99710;
+			remoteInfo = "App macOS";
+		};
+		61C363ED24374D6100C4D4E6 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 61C363CE24374D5F00C4D4E6 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 61C363D524374D5F00C4D4E6;
+			remoteInfo = SPMProject;
+		};
+		61C363F824374D6100C4D4E6 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 61C363CE24374D5F00C4D4E6 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 61C363D524374D5F00C4D4E6;
+			remoteInfo = SPMProject;
+		};
+		D23BF61827CCCE2300BB4CCD /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 61C363CE24374D5F00C4D4E6 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = D23BF5EF27CCCC3300BB4CCD;
+			remoteInfo = "App tvOS";
+		};
+		D23BF61A27CCCE2700BB4CCD /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 61C363CE24374D5F00C4D4E6 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = D23BF5EF27CCCC3300BB4CCD;
+			remoteInfo = "App tvOS";
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		9E1F996B244DDABE00BD10FC /* Embed Frameworks */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 10;
+			files = (
+			);
+			name = "Embed Frameworks";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D23BF5FA27CCCC3300BB4CCD /* Embed Frameworks */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 10;
+			files = (
+			);
+			name = "Embed Frameworks";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		0914233F2FF7F28900213BF3 /* TestPlan-macos.xctestplan */ = {isa = PBXFileReference; lastKnownFileType = text; path = "TestPlan-macos.xctestplan"; sourceTree = "<group>"; };
+		091423412FF7FC1900213BF3 /* TestPlan-tvOS.xctestplan */ = {isa = PBXFileReference; lastKnownFileType = text; path = "TestPlan-tvOS.xctestplan"; sourceTree = "<group>"; };
+		09A2F3142FF7B92200E99710 /* App.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = App.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		09A2F3222FF7B92600E99710 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+		09A2F3242FF7B92600E99710 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = Base.lproj/MainMenu.xib; sourceTree = "<group>"; };
+		09A2F3262FF7B92600E99710 /* ViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewController.swift; sourceTree = "<group>"; };
+		09A2F33B2FF7BB9900E99710 /* App macOS Tests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "App macOS Tests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
+		09A2F3482FF7BBA800E99710 /* App macOS UITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "App macOS UITests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
+		09B43B4F2FF7C9D700B8C802 /* TestPlan.xctestplan */ = {isa = PBXFileReference; lastKnownFileType = text; path = TestPlan.xctestplan; sourceTree = "<group>"; };
+		09FA792B2F6C4C33001BCA9C /* StrictConcurrencyChecks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StrictConcurrencyChecks.swift; sourceTree = "<group>"; };
+		61C363D624374D5F00C4D4E6 /* App.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = App.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		61C363D924374D5F00C4D4E6 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+		61C363DB24374D5F00C4D4E6 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
+		61C363DD24374D5F00C4D4E6 /* ViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewController.swift; sourceTree = "<group>"; };
+		61C363E724374D6000C4D4E6 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		61C363EC24374D6100C4D4E6 /* App iOS Tests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "App iOS Tests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
+		61C363F024374D6100C4D4E6 /* AppTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppTests.swift; sourceTree = "<group>"; };
+		61C363F224374D6100C4D4E6 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		61C363F724374D6100C4D4E6 /* App iOS UITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "App iOS UITests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
+		61C363FB24374D6100C4D4E6 /* AppUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppUITests.swift; sourceTree = "<group>"; };
+		61C363FD24374D6100C4D4E6 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		61CE5FD52461D3C2005EA621 /* Datadog.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Datadog.xcconfig; sourceTree = "<group>"; };
+		61CE5FD62461D3C2005EA621 /* Datadog.local.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Datadog.local.xcconfig; sourceTree = "<group>"; };
+		A71398B12BD12B6D0050A54E /* DatadogSetup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatadogSetup.swift; sourceTree = "<group>"; };
+		D22919302B76589B00C38A18 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		D23BF5FE27CCCC3300BB4CCD /* App.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = App.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		D23BF60A27CCCCF800BB4CCD /* App tvOS UITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "App tvOS UITests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
+		D23BF61627CCCD5700BB4CCD /* App tvOS Tests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "App tvOS Tests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		09A2F3112FF7B92200E99710 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				09A2F3342FF7B98E00E99710 /* DatadogLogs in Frameworks */,
+				09A2F3362FF7B98E00E99710 /* DatadogTrace in Frameworks */,
+				09A2F3302FF7B98E00E99710 /* DatadogCrashReporting in Frameworks */,
+				09A2F32E2FF7B98E00E99710 /* DatadogCore in Frameworks */,
+				09A2F3322FF7B98E00E99710 /* DatadogFlags in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		09A2F3382FF7BB9900E99710 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		09A2F3452FF7BBA800E99710 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		61C363D324374D5F00C4D4E6 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D26A32D72A4C892A00903514 /* DatadogCore in Frameworks */,
+				D266C6892B766095008866F9 /* DatadogSessionReplay in Frameworks */,
+				D2966C2E29CA1F2D00FC6B3C /* DatadogTrace in Frameworks */,
+				D2344E1F29ACDE61007F5BD2 /* DatadogLogs in Frameworks */,
+				D2CE76BC29F6B9EE00D79713 /* DatadogRUM in Frameworks */,
+				6125A4042E79876700185E4F /* DatadogFlags in Frameworks */,
+				3CB7A04C29F6ABDA007A27ED /* DatadogWebViewTracking in Frameworks */,
+				D229FF662E3BBB42009CCD62 /* DatadogProfiling in Frameworks */,
+				9E73374026B0123500917C24 /* DatadogCrashReporting in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		61C363E924374D6100C4D4E6 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		61C363F424374D6100C4D4E6 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D23BF5F627CCCC3300BB4CCD /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D2966C3029CA1F3300FC6B3C /* DatadogTrace in Frameworks */,
+				D2344E2129ACDE68007F5BD2 /* DatadogLogs in Frameworks */,
+				6125A4062E79877000185E4F /* DatadogFlags in Frameworks */,
+				D276FB592D109E0800771673 /* DatadogSessionReplay in Frameworks */,
+				D2CE76BA29F6B9E300D79713 /* DatadogRUM in Frameworks */,
+				D26A32D92A4C893300903514 /* DatadogCore in Frameworks */,
+				D229FF682E3BBB49009CCD62 /* DatadogProfiling in Frameworks */,
+				D23BF5F727CCCC3300BB4CCD /* DatadogCrashReporting in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D23BF60527CCCCF800BB4CCD /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D23BF61127CCCD5700BB4CCD /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		09A2F3272FF7B92600E99710 /* App-macOS */ = {
+			isa = PBXGroup;
+			children = (
+				09A2F3222FF7B92600E99710 /* AppDelegate.swift */,
+				09A2F3252FF7B92600E99710 /* MainMenu.xib */,
+				09A2F3262FF7B92600E99710 /* ViewController.swift */,
+			);
+			path = "App-macOS";
+			sourceTree = "<group>";
+		};
+		61C363CD24374D5F00C4D4E6 = {
+			isa = PBXGroup;
+			children = (
+				09B43B4F2FF7C9D700B8C802 /* TestPlan.xctestplan */,
+				091423412FF7FC1900213BF3 /* TestPlan-tvOS.xctestplan */,
+				0914233F2FF7F28900213BF3 /* TestPlan-macos.xctestplan */,
+				61CE5FD42461D3C2005EA621 /* xcconfigs */,
+				A787CA7D2BD277190053CEBE /* Shared */,
+				61C363D824374D5F00C4D4E6 /* App */,
+				09A2F3272FF7B92600E99710 /* App-macOS */,
+				61C363EF24374D6100C4D4E6 /* AppTests */,
+				61C363FA24374D6100C4D4E6 /* AppUITests */,
+				61C363D724374D5F00C4D4E6 /* Products */,
+				9EC32C6024E596C20063BCCE /* Frameworks */,
+			);
+			sourceTree = "<group>";
+		};
+		61C363D724374D5F00C4D4E6 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				61C363D624374D5F00C4D4E6 /* App.app */,
+				61C363EC24374D6100C4D4E6 /* App iOS Tests.xctest */,
+				61C363F724374D6100C4D4E6 /* App iOS UITests.xctest */,
+				D23BF5FE27CCCC3300BB4CCD /* App.app */,
+				D23BF60A27CCCCF800BB4CCD /* App tvOS UITests.xctest */,
+				D23BF61627CCCD5700BB4CCD /* App tvOS Tests.xctest */,
+				09A2F3142FF7B92200E99710 /* App.app */,
+				09A2F33B2FF7BB9900E99710 /* App macOS Tests.xctest */,
+				09A2F3482FF7BBA800E99710 /* App macOS UITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		61C363D824374D5F00C4D4E6 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				09FA792B2F6C4C33001BCA9C /* StrictConcurrencyChecks.swift */,
+				61C363D924374D5F00C4D4E6 /* AppDelegate.swift */,
+				61C363DB24374D5F00C4D4E6 /* SceneDelegate.swift */,
+				61C363DD24374D5F00C4D4E6 /* ViewController.swift */,
+				61C363E724374D6000C4D4E6 /* Info.plist */,
+				D22919302B76589B00C38A18 /* PrivacyInfo.xcprivacy */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		61C363EF24374D6100C4D4E6 /* AppTests */ = {
+			isa = PBXGroup;
+			children = (
+				61C363F024374D6100C4D4E6 /* AppTests.swift */,
+				61C363F224374D6100C4D4E6 /* Info.plist */,
+			);
+			path = AppTests;
+			sourceTree = "<group>";
+		};
+		61C363FA24374D6100C4D4E6 /* AppUITests */ = {
+			isa = PBXGroup;
+			children = (
+				61C363FB24374D6100C4D4E6 /* AppUITests.swift */,
+				61C363FD24374D6100C4D4E6 /* Info.plist */,
+			);
+			path = AppUITests;
+			sourceTree = "<group>";
+		};
+		61CE5FD42461D3C2005EA621 /* xcconfigs */ = {
+			isa = PBXGroup;
+			children = (
+				61CE5FD52461D3C2005EA621 /* Datadog.xcconfig */,
+				61CE5FD62461D3C2005EA621 /* Datadog.local.xcconfig */,
+			);
+			name = xcconfigs;
+			path = ../../xcconfigs;
+			sourceTree = "<group>";
+		};
+		9EC32C6024E596C20063BCCE /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		A787CA7D2BD277190053CEBE /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				A71398B12BD12B6D0050A54E /* DatadogSetup.swift */,
+			);
+			path = Shared;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		09A2F3132FF7B92200E99710 /* App macOS */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 09A2F31F2FF7B92300E99710 /* Build configuration list for PBXNativeTarget "App macOS" */;
+			buildPhases = (
+				09A2F3102FF7B92200E99710 /* Sources */,
+				09A2F3112FF7B92200E99710 /* Frameworks */,
+				09A2F3122FF7B92200E99710 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "App macOS";
+			packageProductDependencies = (
+				09A2F32D2FF7B98E00E99710 /* DatadogCore */,
+				09A2F32F2FF7B98E00E99710 /* DatadogCrashReporting */,
+				09A2F3312FF7B98E00E99710 /* DatadogFlags */,
+				09A2F3332FF7B98E00E99710 /* DatadogLogs */,
+				09A2F3352FF7B98E00E99710 /* DatadogTrace */,
+			);
+			productName = "App macOS";
+			productReference = 09A2F3142FF7B92200E99710 /* App.app */;
+			productType = "com.apple.product-type.application";
+		};
+		09A2F33A2FF7BB9900E99710 /* App macOS Tests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 09A2F3432FF7BB9900E99710 /* Build configuration list for PBXNativeTarget "App macOS Tests" */;
+			buildPhases = (
+				09A2F3372FF7BB9900E99710 /* Sources */,
+				09A2F3382FF7BB9900E99710 /* Frameworks */,
+				09A2F3392FF7BB9900E99710 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				09A2F3402FF7BB9900E99710 /* PBXTargetDependency */,
+			);
+			name = "App macOS Tests";
+			packageProductDependencies = (
+			);
+			productName = "App macOS Tests";
+			productReference = 09A2F33B2FF7BB9900E99710 /* App macOS Tests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		09A2F3472FF7BBA800E99710 /* App macOS UITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 09A2F3502FF7BBA800E99710 /* Build configuration list for PBXNativeTarget "App macOS UITests" */;
+			buildPhases = (
+				09A2F3442FF7BBA800E99710 /* Sources */,
+				09A2F3452FF7BBA800E99710 /* Frameworks */,
+				09A2F3462FF7BBA800E99710 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				09A2F34F2FF7BBA800E99710 /* PBXTargetDependency */,
+			);
+			name = "App macOS UITests";
+			packageProductDependencies = (
+			);
+			productName = "App macOS UITests";
+			productReference = 09A2F3482FF7BBA800E99710 /* App macOS UITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		61C363D524374D5F00C4D4E6 /* App iOS */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 61C3640024374D6100C4D4E6 /* Build configuration list for PBXNativeTarget "App iOS" */;
+			buildPhases = (
+				61C363D224374D5F00C4D4E6 /* Sources */,
+				61C363D324374D5F00C4D4E6 /* Frameworks */,
+				61C363D424374D5F00C4D4E6 /* Resources */,
+				61C3645F24376B3400C4D4E6 /* ⚙️ Run linter */,
+				9E1F996B244DDABE00BD10FC /* Embed Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "App iOS";
+			packageProductDependencies = (
+				9E73373F26B0123500917C24 /* DatadogCrashReporting */,
+				D2344E1E29ACDE61007F5BD2 /* DatadogLogs */,
+				D2966C2D29CA1F2D00FC6B3C /* DatadogTrace */,
+				D2CE76BB29F6B9EE00D79713 /* DatadogRUM */,
+				3CB7A04B29F6ABDA007A27ED /* DatadogWebViewTracking */,
+				D26A32D62A4C892A00903514 /* DatadogCore */,
+				D266C6882B766095008866F9 /* DatadogSessionReplay */,
+				6125A4032E79876700185E4F /* DatadogFlags */,
+				D229FF652E3BBB42009CCD62 /* DatadogProfiling */,
+			);
+			productName = SPMProject;
+			productReference = 61C363D624374D5F00C4D4E6 /* App.app */;
+			productType = "com.apple.product-type.application";
+		};
+		61C363EB24374D6100C4D4E6 /* App iOS Tests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 61C3640324374D6100C4D4E6 /* Build configuration list for PBXNativeTarget "App iOS Tests" */;
+			buildPhases = (
+				61C363E824374D6100C4D4E6 /* Sources */,
+				61C363E924374D6100C4D4E6 /* Frameworks */,
+				61C363EA24374D6100C4D4E6 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				61C363EE24374D6100C4D4E6 /* PBXTargetDependency */,
+			);
+			name = "App iOS Tests";
+			productName = SPMProjectTests;
+			productReference = 61C363EC24374D6100C4D4E6 /* App iOS Tests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		61C363F624374D6100C4D4E6 /* App iOS UITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 61C3640624374D6100C4D4E6 /* Build configuration list for PBXNativeTarget "App iOS UITests" */;
+			buildPhases = (
+				61C363F324374D6100C4D4E6 /* Sources */,
+				61C363F424374D6100C4D4E6 /* Frameworks */,
+				61C363F524374D6100C4D4E6 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				61C363F924374D6100C4D4E6 /* PBXTargetDependency */,
+			);
+			name = "App iOS UITests";
+			productName = SPMProjectUITests;
+			productReference = 61C363F724374D6100C4D4E6 /* App iOS UITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		D23BF5EF27CCCC3300BB4CCD /* App tvOS */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D23BF5FB27CCCC3300BB4CCD /* Build configuration list for PBXNativeTarget "App tvOS" */;
+			buildPhases = (
+				D23BF5F227CCCC3300BB4CCD /* Sources */,
+				D23BF5F627CCCC3300BB4CCD /* Frameworks */,
+				D23BF5F827CCCC3300BB4CCD /* Resources */,
+				D23BF5F927CCCC3300BB4CCD /* ⚙️ Run linter */,
+				D23BF5FA27CCCC3300BB4CCD /* Embed Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "App tvOS";
+			packageProductDependencies = (
+				D23BF5F027CCCC3300BB4CCD /* DatadogCrashReporting */,
+				D2344E2029ACDE68007F5BD2 /* DatadogLogs */,
+				D2966C2F29CA1F3300FC6B3C /* DatadogTrace */,
+				D2CE76B929F6B9E300D79713 /* DatadogRUM */,
+				D26A32D82A4C893300903514 /* DatadogCore */,
+				D276FB582D109E0800771673 /* DatadogSessionReplay */,
+				6125A4052E79877000185E4F /* DatadogFlags */,
+				D229FF672E3BBB49009CCD62 /* DatadogProfiling */,
+			);
+			productName = SPMProject;
+			productReference = D23BF5FE27CCCC3300BB4CCD /* App.app */;
+			productType = "com.apple.product-type.application";
+		};
+		D23BF60027CCCCF800BB4CCD /* App tvOS UITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D23BF60727CCCCF800BB4CCD /* Build configuration list for PBXNativeTarget "App tvOS UITests" */;
+			buildPhases = (
+				D23BF60327CCCCF800BB4CCD /* Sources */,
+				D23BF60527CCCCF800BB4CCD /* Frameworks */,
+				D23BF60627CCCCF800BB4CCD /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				D23BF61B27CCCE2700BB4CCD /* PBXTargetDependency */,
+			);
+			name = "App tvOS UITests";
+			productName = SPMProjectUITests;
+			productReference = D23BF60A27CCCCF800BB4CCD /* App tvOS UITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		D23BF60C27CCCD5700BB4CCD /* App tvOS Tests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D23BF61327CCCD5700BB4CCD /* Build configuration list for PBXNativeTarget "App tvOS Tests" */;
+			buildPhases = (
+				D23BF60F27CCCD5700BB4CCD /* Sources */,
+				D23BF61127CCCD5700BB4CCD /* Frameworks */,
+				D23BF61227CCCD5700BB4CCD /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				D23BF61927CCCE2300BB4CCD /* PBXTargetDependency */,
+			);
+			name = "App tvOS Tests";
+			productName = SPMProjectTests;
+			productReference = D23BF61627CCCD5700BB4CCD /* App tvOS Tests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		61C363CE24374D5F00C4D4E6 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastSwiftUpdateCheck = 2650;
+				LastUpgradeCheck = 1310;
+				ORGANIZATIONNAME = Datadog;
+				TargetAttributes = {
+					09A2F3132FF7B92200E99710 = {
+						CreatedOnToolsVersion = 26.5;
+					};
+					09A2F33A2FF7BB9900E99710 = {
+						CreatedOnToolsVersion = 26.5;
+						TestTargetID = 09A2F3132FF7B92200E99710;
+					};
+					09A2F3472FF7BBA800E99710 = {
+						CreatedOnToolsVersion = 26.5;
+						TestTargetID = 09A2F3132FF7B92200E99710;
+					};
+					61C363D524374D5F00C4D4E6 = {
+						CreatedOnToolsVersion = 11.4;
+					};
+					61C363EB24374D6100C4D4E6 = {
+						CreatedOnToolsVersion = 11.4;
+						TestTargetID = 61C363D524374D5F00C4D4E6;
+					};
+					61C363F624374D6100C4D4E6 = {
+						CreatedOnToolsVersion = 11.4;
+						TestTargetID = 61C363D524374D5F00C4D4E6;
+					};
+					D23BF60027CCCCF800BB4CCD = {
+						TestTargetID = D23BF5EF27CCCC3300BB4CCD;
+					};
+					D23BF60C27CCCD5700BB4CCD = {
+						TestTargetID = D23BF5EF27CCCC3300BB4CCD;
+					};
+				};
+			};
+			buildConfigurationList = 61C363D124374D5F00C4D4E6 /* Build configuration list for PBXProject "SPMProject" */;
+			compatibilityVersion = "Xcode 9.3";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 61C363CD24374D5F00C4D4E6;
+			packageReferences = (
+				9E73373E26B0123500917C24 /* XCRemoteSwiftPackageReference "dd-sdk-ios" */,
+			);
+			productRefGroup = 61C363D724374D5F00C4D4E6 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				61C363D524374D5F00C4D4E6 /* App iOS */,
+				61C363EB24374D6100C4D4E6 /* App iOS Tests */,
+				61C363F624374D6100C4D4E6 /* App iOS UITests */,
+				D23BF5EF27CCCC3300BB4CCD /* App tvOS */,
+				D23BF60C27CCCD5700BB4CCD /* App tvOS Tests */,
+				D23BF60027CCCCF800BB4CCD /* App tvOS UITests */,
+				09A2F3132FF7B92200E99710 /* App macOS */,
+				09A2F33A2FF7BB9900E99710 /* App macOS Tests */,
+				09A2F3472FF7BBA800E99710 /* App macOS UITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		09A2F3122FF7B92200E99710 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				09A2F3292FF7B92600E99710 /* MainMenu.xib in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		09A2F3392FF7BB9900E99710 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		09A2F3462FF7BBA800E99710 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		61C363D424374D5F00C4D4E6 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D22919312B76589B00C38A18 /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		61C363EA24374D6100C4D4E6 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		61C363F524374D6100C4D4E6 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D23BF5F827CCCC3300BB4CCD /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D22919322B76589B00C38A18 /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D23BF60627CCCCF800BB4CCD /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D23BF61227CCCD5700BB4CCD /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		61C3645F24376B3400C4D4E6 /* ⚙️ Run linter */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "⚙️ Run linter";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "if which swiftlint >/dev/null; then\n  cd ${SOURCE_ROOT}/../../\n  ./tools/lint/run-linter.sh\nfi\n";
+			showEnvVarsInLog = 0;
+		};
+		D23BF5F927CCCC3300BB4CCD /* ⚙️ Run linter */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "⚙️ Run linter";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "if which swiftlint >/dev/null; then\n  cd ${SOURCE_ROOT}/../../\n  ./tools/lint/run-linter.sh\nfi\n";
+			showEnvVarsInLog = 0;
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		09A2F3102FF7B92200E99710 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				09A2F32A2FF7B92600E99710 /* AppDelegate.swift in Sources */,
+				09075B2D2FF7C16A005F79DF /* StrictConcurrencyChecks.swift in Sources */,
+				09A2F32B2FF7B92600E99710 /* ViewController.swift in Sources */,
+				09A2F32C2FF7B97800E99710 /* DatadogSetup.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		09A2F3372FF7BB9900E99710 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				09A2F3532FF7BBEE00E99710 /* AppTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		09A2F3442FF7BBA800E99710 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				09A2F3592FF7BD7700E99710 /* AppUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		61C363D224374D5F00C4D4E6 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				61C363DE24374D5F00C4D4E6 /* ViewController.swift in Sources */,
+				61C363DA24374D5F00C4D4E6 /* AppDelegate.swift in Sources */,
+				A71398B22BD12B6D0050A54E /* DatadogSetup.swift in Sources */,
+				09FA792D2F6C4C33001BCA9C /* StrictConcurrencyChecks.swift in Sources */,
+				61C363DC24374D5F00C4D4E6 /* SceneDelegate.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		61C363E824374D6100C4D4E6 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				61C363F124374D6100C4D4E6 /* AppTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		61C363F324374D6100C4D4E6 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				61C363FC24374D6100C4D4E6 /* AppUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D23BF5F227CCCC3300BB4CCD /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D23BF5F327CCCC3300BB4CCD /* ViewController.swift in Sources */,
+				D23BF5F427CCCC3300BB4CCD /* AppDelegate.swift in Sources */,
+				A71398B32BD12B6D0050A54E /* DatadogSetup.swift in Sources */,
+				09FA792C2F6C4C33001BCA9C /* StrictConcurrencyChecks.swift in Sources */,
+				D23BF5F527CCCC3300BB4CCD /* SceneDelegate.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D23BF60327CCCCF800BB4CCD /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D23BF60427CCCCF800BB4CCD /* AppUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D23BF60F27CCCD5700BB4CCD /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D23BF61027CCCD5700BB4CCD /* AppTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		09A2F3402FF7BB9900E99710 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 09A2F3132FF7B92200E99710 /* App macOS */;
+			targetProxy = 09A2F33F2FF7BB9900E99710 /* PBXContainerItemProxy */;
+		};
+		09A2F34F2FF7BBA800E99710 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 09A2F3132FF7B92200E99710 /* App macOS */;
+			targetProxy = 09A2F34E2FF7BBA800E99710 /* PBXContainerItemProxy */;
+		};
+		61C363EE24374D6100C4D4E6 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 61C363D524374D5F00C4D4E6 /* App iOS */;
+			targetProxy = 61C363ED24374D6100C4D4E6 /* PBXContainerItemProxy */;
+		};
+		61C363F924374D6100C4D4E6 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 61C363D524374D5F00C4D4E6 /* App iOS */;
+			targetProxy = 61C363F824374D6100C4D4E6 /* PBXContainerItemProxy */;
+		};
+		D23BF61927CCCE2300BB4CCD /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = D23BF5EF27CCCC3300BB4CCD /* App tvOS */;
+			targetProxy = D23BF61827CCCE2300BB4CCD /* PBXContainerItemProxy */;
+		};
+		D23BF61B27CCCE2700BB4CCD /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = D23BF5EF27CCCC3300BB4CCD /* App tvOS */;
+			targetProxy = D23BF61A27CCCE2700BB4CCD /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin PBXVariantGroup section */
+		09A2F3252FF7B92600E99710 /* MainMenu.xib */ = {
+			isa = PBXVariantGroup;
+			children = (
+				09A2F3242FF7B92600E99710 /* Base */,
+			);
+			name = MainMenu.xib;
+			sourceTree = "<group>";
+		};
+/* End PBXVariantGroup section */
+
+/* Begin XCBuildConfiguration section */
+		09A2F31D2FF7B92300E99710 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				ENABLE_USER_SELECTED_FILES = readonly;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 Datadog. All rights reserved.";
+				INFOPLIST_KEY_NSMainNibFile = MainMenu;
+				INFOPLIST_KEY_NSPrincipalClass = NSApplication;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MACOSX_DEPLOYMENT_TARGET = 12.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.datadogqh.SPMProject;
+				PRODUCT_MODULE_NAME = "$(PRODUCT_NAME:c99extidentifier)";
+				PRODUCT_NAME = App;
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				REGISTER_APP_GROUPS = YES;
+				SDKROOT = macosx;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		09A2F31E2FF7B92300E99710 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				ENABLE_USER_SELECTED_FILES = readonly;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 Datadog. All rights reserved.";
+				INFOPLIST_KEY_NSMainNibFile = MainMenu;
+				INFOPLIST_KEY_NSPrincipalClass = NSApplication;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MACOSX_DEPLOYMENT_TARGET = 12.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.datadogqh.SPMProject;
+				PRODUCT_MODULE_NAME = "$(PRODUCT_NAME:c99extidentifier)";
+				PRODUCT_NAME = App;
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				REGISTER_APP_GROUPS = YES;
+				SDKROOT = macosx;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		09A2F3412FF7BB9900E99710 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GENERATE_INFOPLIST_FILE = YES;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MACOSX_DEPLOYMENT_TARGET = 12.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.datadogqh.SPMProject.App-macOS-Tests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/App.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/App";
+			};
+			name = Debug;
+		};
+		09A2F3422FF7BB9900E99710 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GENERATE_INFOPLIST_FILE = YES;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MACOSX_DEPLOYMENT_TARGET = 12.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.datadogqh.SPMProject.App-macOS-Tests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/App.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/App";
+			};
+			name = Release;
+		};
+		09A2F3512FF7BBA800E99710 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GENERATE_INFOPLIST_FILE = YES;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MACOSX_DEPLOYMENT_TARGET = 12.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.datadogqh.SPMProject.App-macOS-UITests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TEST_TARGET_NAME = "App macOS";
+			};
+			name = Debug;
+		};
+		09A2F3522FF7BBA800E99710 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GENERATE_INFOPLIST_FILE = YES;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MACOSX_DEPLOYMENT_TARGET = 12.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.datadogqh.SPMProject.App-macOS-UITests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TEST_TARGET_NAME = "App macOS";
+			};
+			name = Release;
+		};
+		61C363FE24374D6100C4D4E6 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 61CE5FD52461D3C2005EA621 /* Datadog.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				TVOS_DEPLOYMENT_TARGET = 15.0;
+			};
+			name = Debug;
+		};
+		61C363FF24374D6100C4D4E6 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 61CE5FD52461D3C2005EA621 /* Datadog.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				TVOS_DEPLOYMENT_TARGET = 15.0;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		61C3640124374D6100C4D4E6 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
+				CODE_SIGN_STYLE = Manual;
+				DEVELOPMENT_TEAM = "";
+				INFOPLIST_FILE = App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.datadogqh.SPMProject;
+				PRODUCT_NAME = App;
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*]" = "";
+				SUPPORTS_MACCATALYST = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		61C3640224374D6100C4D4E6 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
+				CODE_SIGN_STYLE = Manual;
+				DEVELOPMENT_TEAM = "";
+				INFOPLIST_FILE = App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.datadogqh.SPMProject;
+				PRODUCT_NAME = App;
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*]" = "";
+				SUPPORTS_MACCATALYST = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		61C3640424374D6100C4D4E6 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_IDENTITY = "Apple Development";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
+				CODE_SIGN_STYLE = Manual;
+				DEVELOPMENT_TEAM = "";
+				INFOPLIST_FILE = AppTests/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.datadogqh.SPMProjectTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*]" = "";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/App.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/App";
+			};
+			name = Debug;
+		};
+		61C3640524374D6100C4D4E6 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_IDENTITY = "Apple Development";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
+				CODE_SIGN_STYLE = Manual;
+				DEVELOPMENT_TEAM = "";
+				INFOPLIST_FILE = AppTests/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.datadogqh.SPMProjectTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*]" = "";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/App.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/App";
+			};
+			name = Release;
+		};
+		61C3640724374D6100C4D4E6 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
+				CODE_SIGN_STYLE = Manual;
+				DEVELOPMENT_TEAM = "";
+				INFOPLIST_FILE = AppUITests/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.datadogqh.SPMProjectUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*]" = "";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = "App iOS";
+			};
+			name = Debug;
+		};
+		61C3640824374D6100C4D4E6 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
+				CODE_SIGN_STYLE = Manual;
+				DEVELOPMENT_TEAM = "";
+				INFOPLIST_FILE = AppUITests/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.datadogqh.SPMProjectUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*]" = "";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = "App iOS";
+			};
+			name = Release;
+		};
+		D23BF5FC27CCCC3300BB4CCD /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
+				CODE_SIGN_STYLE = Manual;
+				DEVELOPMENT_TEAM = "";
+				INFOPLIST_FILE = App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.datadogqh.SPMProject;
+				PRODUCT_NAME = App;
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*]" = "";
+				SDKROOT = appletvos;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		D23BF5FD27CCCC3300BB4CCD /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
+				CODE_SIGN_STYLE = Manual;
+				DEVELOPMENT_TEAM = "";
+				INFOPLIST_FILE = App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.datadogqh.SPMProject;
+				PRODUCT_NAME = App;
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*]" = "";
+				SDKROOT = appletvos;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		D23BF60827CCCCF800BB4CCD /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
+				CODE_SIGN_STYLE = Manual;
+				DEVELOPMENT_TEAM = "";
+				INFOPLIST_FILE = AppUITests/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.datadogqh.SPMProjectUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*]" = "";
+				SDKROOT = appletvos;
+				SWIFT_VERSION = 5.0;
+				TEST_TARGET_NAME = "App tvOS";
+			};
+			name = Debug;
+		};
+		D23BF60927CCCCF800BB4CCD /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
+				CODE_SIGN_STYLE = Manual;
+				DEVELOPMENT_TEAM = "";
+				INFOPLIST_FILE = AppUITests/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.datadogqh.SPMProjectUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*]" = "";
+				SDKROOT = appletvos;
+				SWIFT_VERSION = 5.0;
+				TEST_TARGET_NAME = "App tvOS";
+			};
+			name = Release;
+		};
+		D23BF61427CCCD5700BB4CCD /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_IDENTITY = "Apple Development";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
+				CODE_SIGN_STYLE = Manual;
+				DEVELOPMENT_TEAM = "";
+				INFOPLIST_FILE = AppTests/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.datadogqh.SPMProjectTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*]" = "";
+				SDKROOT = appletvos;
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/App.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/App";
+			};
+			name = Debug;
+		};
+		D23BF61527CCCD5700BB4CCD /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_IDENTITY = "Apple Development";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
+				CODE_SIGN_STYLE = Manual;
+				DEVELOPMENT_TEAM = "";
+				INFOPLIST_FILE = AppTests/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.datadogqh.SPMProjectTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*]" = "";
+				SDKROOT = appletvos;
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/App.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/App";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		09A2F31F2FF7B92300E99710 /* Build configuration list for PBXNativeTarget "App macOS" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				09A2F31D2FF7B92300E99710 /* Debug */,
+				09A2F31E2FF7B92300E99710 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		09A2F3432FF7BB9900E99710 /* Build configuration list for PBXNativeTarget "App macOS Tests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				09A2F3412FF7BB9900E99710 /* Debug */,
+				09A2F3422FF7BB9900E99710 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		09A2F3502FF7BBA800E99710 /* Build configuration list for PBXNativeTarget "App macOS UITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				09A2F3512FF7BBA800E99710 /* Debug */,
+				09A2F3522FF7BBA800E99710 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		61C363D124374D5F00C4D4E6 /* Build configuration list for PBXProject "SPMProject" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				61C363FE24374D6100C4D4E6 /* Debug */,
+				61C363FF24374D6100C4D4E6 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		61C3640024374D6100C4D4E6 /* Build configuration list for PBXNativeTarget "App iOS" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				61C3640124374D6100C4D4E6 /* Debug */,
+				61C3640224374D6100C4D4E6 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		61C3640324374D6100C4D4E6 /* Build configuration list for PBXNativeTarget "App iOS Tests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				61C3640424374D6100C4D4E6 /* Debug */,
+				61C3640524374D6100C4D4E6 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		61C3640624374D6100C4D4E6 /* Build configuration list for PBXNativeTarget "App iOS UITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				61C3640724374D6100C4D4E6 /* Debug */,
+				61C3640824374D6100C4D4E6 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		D23BF5FB27CCCC3300BB4CCD /* Build configuration list for PBXNativeTarget "App tvOS" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D23BF5FC27CCCC3300BB4CCD /* Debug */,
+				D23BF5FD27CCCC3300BB4CCD /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		D23BF60727CCCCF800BB4CCD /* Build configuration list for PBXNativeTarget "App tvOS UITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D23BF60827CCCCF800BB4CCD /* Debug */,
+				D23BF60927CCCCF800BB4CCD /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		D23BF61327CCCD5700BB4CCD /* Build configuration list for PBXNativeTarget "App tvOS Tests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D23BF61427CCCD5700BB4CCD /* Debug */,
+				D23BF61527CCCD5700BB4CCD /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		9E73373E26B0123500917C24 /* XCRemoteSwiftPackageReference "dd-sdk-ios" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/DataDog/dd-sdk-ios";
+			requirement = {
+				branch = "GIT_REFERENCE";
+				kind = branch;
+			};
+		};
+		D23BF5F127CCCC3300BB4CCD /* XCRemoteSwiftPackageReference "dd-sdk-ios" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/DataDog/dd-sdk-ios";
+			requirement = {
+				branch = "GIT_REFERENCE";
+				kind = branch;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		09A2F32D2FF7B98E00E99710 /* DatadogCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 9E73373E26B0123500917C24 /* XCRemoteSwiftPackageReference "dd-sdk-ios" */;
+			productName = DatadogCore;
+		};
+		09A2F32F2FF7B98E00E99710 /* DatadogCrashReporting */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 9E73373E26B0123500917C24 /* XCRemoteSwiftPackageReference "dd-sdk-ios" */;
+			productName = DatadogCrashReporting;
+		};
+		09A2F3312FF7B98E00E99710 /* DatadogFlags */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 9E73373E26B0123500917C24 /* XCRemoteSwiftPackageReference "dd-sdk-ios" */;
+			productName = DatadogFlags;
+		};
+		09A2F3332FF7B98E00E99710 /* DatadogLogs */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 9E73373E26B0123500917C24 /* XCRemoteSwiftPackageReference "dd-sdk-ios" */;
+			productName = DatadogLogs;
+		};
+		09A2F3352FF7B98E00E99710 /* DatadogTrace */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 9E73373E26B0123500917C24 /* XCRemoteSwiftPackageReference "dd-sdk-ios" */;
+			productName = DatadogTrace;
+		};
+		3CB7A04B29F6ABDA007A27ED /* DatadogWebViewTracking */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 9E73373E26B0123500917C24 /* XCRemoteSwiftPackageReference "dd-sdk-ios" */;
+			productName = DatadogWebViewTracking;
+		};
+		6125A4032E79876700185E4F /* DatadogFlags */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 9E73373E26B0123500917C24 /* XCRemoteSwiftPackageReference "dd-sdk-ios" */;
+			productName = DatadogFlags;
+		};
+		6125A4052E79877000185E4F /* DatadogFlags */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 9E73373E26B0123500917C24 /* XCRemoteSwiftPackageReference "dd-sdk-ios" */;
+			productName = DatadogFlags;
+		};
+		9E73373F26B0123500917C24 /* DatadogCrashReporting */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 9E73373E26B0123500917C24 /* XCRemoteSwiftPackageReference "dd-sdk-ios" */;
+			productName = DatadogCrashReporting;
+		};
+		D229FF652E3BBB42009CCD62 /* DatadogProfiling */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 9E73373E26B0123500917C24 /* XCRemoteSwiftPackageReference "dd-sdk-ios" */;
+			productName = DatadogProfiling;
+		};
+		D229FF672E3BBB49009CCD62 /* DatadogProfiling */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 9E73373E26B0123500917C24 /* XCRemoteSwiftPackageReference "dd-sdk-ios" */;
+			productName = DatadogProfiling;
+		};
+		D2344E1E29ACDE61007F5BD2 /* DatadogLogs */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 9E73373E26B0123500917C24 /* XCRemoteSwiftPackageReference "dd-sdk-ios" */;
+			productName = DatadogLogs;
+		};
+		D2344E2029ACDE68007F5BD2 /* DatadogLogs */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 9E73373E26B0123500917C24 /* XCRemoteSwiftPackageReference "dd-sdk-ios" */;
+			productName = DatadogLogs;
+		};
+		D23BF5F027CCCC3300BB4CCD /* DatadogCrashReporting */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = D23BF5F127CCCC3300BB4CCD /* XCRemoteSwiftPackageReference "dd-sdk-ios" */;
+			productName = DatadogCrashReporting;
+		};
+		D266C6882B766095008866F9 /* DatadogSessionReplay */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 9E73373E26B0123500917C24 /* XCRemoteSwiftPackageReference "dd-sdk-ios" */;
+			productName = DatadogSessionReplay;
+		};
+		D26A32D62A4C892A00903514 /* DatadogCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 9E73373E26B0123500917C24 /* XCRemoteSwiftPackageReference "dd-sdk-ios" */;
+			productName = DatadogCore;
+		};
+		D26A32D82A4C893300903514 /* DatadogCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 9E73373E26B0123500917C24 /* XCRemoteSwiftPackageReference "dd-sdk-ios" */;
+			productName = DatadogCore;
+		};
+		D276FB582D109E0800771673 /* DatadogSessionReplay */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 9E73373E26B0123500917C24 /* XCRemoteSwiftPackageReference "dd-sdk-ios" */;
+			productName = DatadogSessionReplay;
+		};
+		D2966C2D29CA1F2D00FC6B3C /* DatadogTrace */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 9E73373E26B0123500917C24 /* XCRemoteSwiftPackageReference "dd-sdk-ios" */;
+			productName = DatadogTrace;
+		};
+		D2966C2F29CA1F3300FC6B3C /* DatadogTrace */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 9E73373E26B0123500917C24 /* XCRemoteSwiftPackageReference "dd-sdk-ios" */;
+			productName = DatadogTrace;
+		};
+		D2CE76B929F6B9E300D79713 /* DatadogRUM */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 9E73373E26B0123500917C24 /* XCRemoteSwiftPackageReference "dd-sdk-ios" */;
+			productName = DatadogRUM;
+		};
+		D2CE76BB29F6B9EE00D79713 /* DatadogRUM */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 9E73373E26B0123500917C24 /* XCRemoteSwiftPackageReference "dd-sdk-ios" */;
+			productName = DatadogRUM;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 61C363CE24374D5F00C4D4E6 /* Project object */;
+}

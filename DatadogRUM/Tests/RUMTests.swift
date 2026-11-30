@@ -1,0 +1,808 @@
+/*
+ * Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+ * This product includes software developed at Datadog (https://www.datadoghq.com/).
+ * Copyright 2019-Present Datadog, Inc.
+ */
+
+import XCTest
+#if os(macOS)
+import AppKit
+#endif
+import TestUtilities
+@testable import DatadogInternal
+@_spi(Experimental)
+@testable import DatadogRUM
+
+class RUMTests: XCTestCase {
+    private var core: FeatureRegistrationCoreMock! // swiftlint:disable:this implicitly_unwrapped_optional
+    private var config: RUM.Configuration! // swiftlint:disable:this implicitly_unwrapped_optional
+
+    override func setUpWithError() throws {
+        core = FeatureRegistrationCoreMock()
+        config = RUM.Configuration(applicationID: .mockAny())
+    }
+
+    override func tearDown() {
+        core = nil
+        config = nil
+        XCTAssertEqual(FeatureRegistrationCoreMock.referenceCount, 0)
+        XCTAssertEqual(PassthroughCoreMock.referenceCount, 0)
+    }
+
+    func testWhenNotEnabled_thenRUMMonitorIsNotAvailable() {
+        // When
+        XCTAssertNil(core.get(feature: RUMFeature.self))
+
+        // Then
+        XCTAssertTrue(RUMMonitor.shared(in: core) is NOPMonitor)
+    }
+
+    func testWhenNotEnabled_thenRumIsEnabledIsFalse() {
+        // When
+        XCTAssertNil(core.get(feature: RUMFeature.self))
+
+        // Then
+        XCTAssertFalse(RUM._internal.isEnabled(in: core))
+    }
+
+    func testWhenEnabledInNOPCore_itPrintsError() {
+        let printFunction = PrintFunctionSpy()
+        consolePrint = printFunction.print
+        defer { consolePrint = { message, _ in print(message) } }
+
+        // When
+        RUM.enable(with: config, in: NOPDatadogCore())
+
+        // Then
+        XCTAssertEqual(
+            printFunction.printedMessage,
+            "🔥 Datadog SDK usage error: Datadog SDK must be initialized before calling `RUM.enable(with:)`."
+        )
+    }
+
+    func testWhenEnabled_thenRUMMonitorIsAvailable() {
+        // When
+        RUM.enable(with: config, in: core)
+        XCTAssertNotNil(core.get(feature: RUMFeature.self))
+
+        // Then
+        XCTAssertTrue(RUMMonitor.shared(in: core) is Monitor)
+    }
+
+    func testWhenEnabled_thenRumIsEnabledIsTrue() {
+        // When
+        RUM.enable(with: config, in: core)
+        XCTAssertNotNil(core.get(feature: RUMFeature.self))
+
+        // Then
+        XCTAssertTrue(RUM._internal.isEnabled(in: core))
+    }
+
+    // MARK: - Configuration Tests
+
+    func testWhenEnabled_thenSessionSamplerIsAvailableBeforeEnableReturns() throws {
+        // Given
+        // This session ID is not sampled at 50%, but it is sampled at 60%:
+        let sessionUUID = UUID(uuidString: "c5b3c4ab-fa4a-4de9-8199-a522131ec48a")!
+        config.sessionSampleRate = 60
+        config.uuidGenerator = RUMUUIDGeneratorMock(uuid: RUMUUID(rawValue: sessionUUID))
+
+        // When
+        RUM.enable(with: config, in: core)
+
+        // Then - deliberately no `flush()` and no waiting: the sampling decision must already be resolved
+        // by the time `RUM.enable()` returns, otherwise Features instrumenting a request right here (e.g.
+        // WebViewTracking) get no decision at all. See RUM-17921.
+        let rum = try XCTUnwrap(core.get(feature: RUMFeature.self))
+        let snapshot = try XCTUnwrap(
+            rum.decision(for: .combinedWithSessionRate, rate: .maxSampleRate),
+            "The session sampling decision must be available synchronously, without waiting for the initial session"
+        )
+        XCTAssertEqual(snapshot.sessionID, RUMUUID(rawValue: sessionUUID).toRUMDataFormat)
+        XCTAssertEqual(snapshot.isSampled, DeterministicSampler(uuid: sessionUUID, samplingRate: 60).isSampled)
+        XCTAssertTrue(snapshot.isSampled)
+    }
+
+    func testWhenEnabledWithDebugSDK_thenSessionSamplerUsesTheOverriddenRate() throws {
+        // Given
+        let sessionUUID = UUID(uuidString: "c5b3c4ab-fa4a-4de9-8199-a522131ec48a")!
+        config.sessionSampleRate = 0
+        config.debugSDK = true
+        config.uuidGenerator = RUMUUIDGeneratorMock(uuid: RUMUUID(rawValue: sessionUUID))
+
+        // When
+        RUM.enable(with: config, in: core)
+
+        // Then - `debugSDK` forces 100%, and the synchronous store must honour it like the session does
+        let rum = try XCTUnwrap(core.get(feature: RUMFeature.self))
+        let snapshot = try XCTUnwrap(rum.decision(for: .combinedWithSessionRate, rate: .maxSampleRate))
+        XCTAssertEqual(snapshot.sessionID, RUMUUID(rawValue: sessionUUID).toRUMDataFormat)
+        XCTAssertTrue(snapshot.isSampled, "A 0% configured rate must still be forced to 100% by `debugSDK`")
+    }
+
+    #if !os(watchOS)
+    func testWhenAccessibilityCollectionIsEnabled_itReadsAccessibilitySettings() throws {
+        // Given
+        config.collectAccessibility = true
+
+        // When
+        RUM.enable(with: config, in: core)
+
+        // Then
+        let monitor = try XCTUnwrap(RUMMonitor.shared(in: core) as? Monitor)
+        XCTAssertTrue(monitor.applicationScope.dependencies.accessibilityReader is AccessibilityReader)
+    }
+
+    #if os(macOS)
+    func testWhenAccessibilityCollectionIsEnabled_itObservesDisplayOptionsOnTheWorkspaceNotificationCenter() throws {
+        // Given
+        let applicationCenter = MockNotificationCenter()
+        let workspaceCenter = MockNotificationCenter()
+        config.notificationCenterProvider = NotificationCenterProvider(applicationCenter: applicationCenter, workspaceCenter: workspaceCenter)
+        config.collectAccessibility = true
+
+        // When
+        RUM.enable(with: config, in: core)
+
+        // Then
+        XCTAssertTrue(workspaceCenter.getObserverNames().contains(NSWorkspace.accessibilityDisplayOptionsDidChangeNotification))
+        XCTAssertFalse(applicationCenter.getObserverNames().contains(NSWorkspace.accessibilityDisplayOptionsDidChangeNotification))
+    }
+    #endif
+
+    func testWhenAccessibilityCollectionIsDisabled_itDoesNotReadAccessibilitySettings() throws {
+        // Given
+        config.collectAccessibility = false
+
+        // When
+        RUM.enable(with: config, in: core)
+
+        // Then
+        let monitor = try XCTUnwrap(RUMMonitor.shared(in: core) as? Monitor)
+        XCTAssertNil(monitor.applicationScope.dependencies.accessibilityReader)
+    }
+    #endif
+
+    func testWhenSlowFramesTrackingIsEnabled_itCollectsHitchesOnlyWithRenderLoopObserver() throws {
+        // Given
+        #if !os(macOS)
+        config.trackSlowFrames = true
+        #endif
+
+        // When
+        RUM.enable(with: config, in: core)
+
+        // Then
+        let monitor = try XCTUnwrap(RUMMonitor.shared(in: core) as? Monitor)
+        let dependencies = monitor.applicationScope.dependencies
+        #if os(macOS) || os(watchOS)
+        XCTAssertNil(dependencies.renderLoopObserver)
+        XCTAssertNil(dependencies.viewHitchesReaderFactory(), "Without a render loop, slow frames must not be reported")
+        #else
+        XCTAssertNotNil(dependencies.renderLoopObserver)
+        XCTAssertNotNil(dependencies.viewHitchesReaderFactory())
+        #endif
+    }
+
+    #if !os(macOS)
+    func testWhenWatchdogTerminationsTrackingIsEnabled_itRegistersTheMonitor() throws {
+        // Given
+        config.trackWatchdogTerminations = true
+
+        // When
+        RUM.enable(with: config, in: core)
+
+        // Then
+        let rum = try XCTUnwrap(core.get(feature: RUMFeature.self))
+        let receivers = (rum.messageReceiver as! CombinedFeatureMessageReceiver).receivers
+        XCTAssertNotNil(receivers.firstElement(of: WatchdogTerminationMonitor.self))
+    }
+    #endif
+
+    func testWhenEnabledWithDefaultConfiguration() throws {
+        // Given
+        let applicationID: String = .mockRandom()
+        config = RUM.Configuration(applicationID: applicationID)
+
+        // When
+        RUM.enable(with: config, in: core)
+
+        // Then
+        let rum = try XCTUnwrap(core.get(feature: RUMFeature.self))
+        let monitor = try XCTUnwrap(RUMMonitor.shared(in: core) as? Monitor)
+        let telemetryReceiver = (rum.messageReceiver as! CombinedFeatureMessageReceiver).receivers.firstElement(of: TelemetryReceiver.self)
+        let crashReportReceiver = (rum.messageReceiver as! CombinedFeatureMessageReceiver).receivers.firstElement(of: CrashReportReceiver.self)
+        XCTAssertEqual(rum.performanceOverride?.maxFileAgeForRead, 24.hours)
+        XCTAssertEqual(monitor.applicationScope.dependencies.rumApplicationID, applicationID)
+        XCTAssertEqual(monitor.applicationScope.dependencies.samplingRate, 100)
+        XCTAssertEqual(monitor.applicationScope.dependencies.sessionEndedMetric.sampleRate, 15)
+        XCTAssertEqual(telemetryReceiver?.configurationExtraSampler.samplingRate, 20)
+        XCTAssertEqual(crashReportReceiver?.sessionSampler.samplingRate, 100)
+    }
+
+    #if !os(watchOS)
+    func testWhenEnabledWithAllInstrumentations() throws {
+        // Given
+        #if os(macOS)
+        config.appKitViewsPredicate = UIKitRUMViewsPredicateMock()
+        config.macOSActionsPredicate = MacOSRUMActionsPredicateMock()
+        #else
+        config.uiKitViewsPredicate = UIKitRUMViewsPredicateMock()
+        config.uiKitActionsPredicate = UIKitRUMActionsPredicateMock()
+        #endif
+        config.swiftUIViewsPredicate = SwiftUIRUMViewsPredicateMock()
+        #if !os(macOS)
+        config.swiftUIActionsPredicate = SwiftUIRUMActionsPredicateMock()
+        #endif
+        config.longTaskThreshold = 0.5
+        config.appHangThreshold = 2
+
+        // When
+        RUM.enable(with: config, in: core)
+
+        // Then
+        let rum = try XCTUnwrap(core.get(feature: RUMFeature.self))
+        let monitor = try XCTUnwrap(RUMMonitor.shared(in: core) as? Monitor)
+        XCTAssertIdentical(monitor, rum.instrumentation.viewsHandler.subscriber)
+        XCTAssertIdentical(monitor, (rum.instrumentation.actionsHandler as? RUMActionsHandler)?.subscriber)
+        XCTAssertIdentical(monitor, rum.instrumentation.longTasks?.subscriber)
+        XCTAssertIdentical(monitor, rum.instrumentation.appHangs?.nonFatalHangsHandler.subscriber)
+        #if os(macOS)
+        XCTAssertIdentical(monitor, rum.instrumentation.firstWindowReader?.subscriber)
+        XCTAssertNil(monitor.applicationScope.dependencies.firstFrameReader, "macOS reads the first window instead of the first frame")
+        #else
+        XCTAssertIdentical(monitor, (rum.instrumentation.memoryWarningMonitor?.reporter as? MemoryWarningReporter)?.subscriber)
+        XCTAssertIdentical(monitor, (monitor.applicationScope.dependencies.firstFrameReader as? FirstFrameReader)?.subscriber)
+        #endif
+    }
+
+    #if !os(tvOS) && !os(macOS)
+    func testWhenEnabledWithEmptyFeatureFlags_scrollAndSwipeTrackingRemainsEnabled() throws {
+        // Given
+        config.uiKitActionsPredicate = UIKitRUMActionsPredicateMock()
+        config.featureFlags = [:]
+
+        // When
+        RUM.enable(with: config, in: core)
+
+        // Then
+        let rum = try XCTUnwrap(core.get(feature: RUMFeature.self))
+        DDAssertActiveSwizzlings(["sendEvent:", "setDelegate:", "delegate"])
+        XCTAssertNotNil(rum.instrumentation.scrollViewSwizzler)
+        XCTAssertNotNil(rum.instrumentation.scrollHandler)
+    }
+    #endif
+
+    func testWhenEnabledWithNoInstrumentations() throws {
+        // Given
+        #if os(macOS)
+        config.appKitViewsPredicate = nil
+        config.macOSActionsPredicate = nil
+        #else
+        config.uiKitViewsPredicate = nil
+        config.uiKitActionsPredicate = nil
+        #endif
+        config.swiftUIViewsPredicate = nil
+        #if !os(macOS)
+        config.swiftUIActionsPredicate = nil
+        #endif
+        config.longTaskThreshold = nil
+        config.appHangThreshold = nil
+        #if !os(macOS)
+        config.trackMemoryWarnings = false
+        #endif
+
+        // When
+        RUM.enable(with: config, in: core)
+
+        // Then
+        let rum = try XCTUnwrap(core.get(feature: RUMFeature.self))
+        let monitor = try XCTUnwrap(RUMMonitor.shared(in: core) as? Monitor)
+        XCTAssertIdentical(
+            monitor,
+            rum.instrumentation.viewsHandler.subscriber,
+            "It must always subscribe RUM monitor to `RUMViewsHandler` as it is required for SwiftUI instrumentation"
+        )
+        XCTAssertIdentical(
+            monitor,
+            (rum.instrumentation.actionsHandler as? RUMActionsHandler)?.subscriber,
+            "It must always subscribe RUM monitor to `RUMActionsHandler` as it is required for SwiftUI instrumentation"
+        )
+        XCTAssertNil(rum.instrumentation.longTasks)
+        XCTAssertNil(rum.instrumentation.appHangs)
+        XCTAssertNil(rum.instrumentation.memoryWarningMonitor)
+    }
+    #endif
+
+    func testWhenEnabledWithInvalidLongTasksThreshold() throws {
+        let dd = DD.mockWith(logger: CoreLoggerMock())
+        defer { dd.reset() }
+
+        // Given
+        config.longTaskThreshold = -5
+
+        // When
+        RUM.enable(with: config, in: core)
+
+        // Then
+        XCTAssertEqual(dd.logger.errorLog?.message, "`RUM.Configuration.longTaskThreshold` cannot be less than 0s. Long Tasks monitoring will be disabled.")
+    }
+
+    func testWhenEnabledWithInvalidAppHangThreshold() throws {
+        let dd = DD.mockWith(logger: CoreLoggerMock())
+        defer { dd.reset() }
+
+        // Given
+        config.appHangThreshold = .mockRandom(min: -10, max: 0.0999)
+
+        // When
+        RUM.enable(with: config, in: core)
+
+        // Then
+        XCTAssertEqual(dd.logger.warnLog?.message, "`RUM.Configuration.appHangThreshold` cannot be less than 0.1s. A value of 0.1s will be used.")
+    }
+
+    func testWhenEnabledWithURLSessionTracking() throws {
+        // Given
+        config.urlSessionTracking = .init()
+
+        // When
+        RUM.enable(with: config, in: core)
+
+        // Then
+        let monitor = try XCTUnwrap(RUMMonitor.shared(in: core) as? Monitor)
+        let networkInstrumentation = try XCTUnwrap(
+            core.get(feature: NetworkInstrumentationFeature.self),
+            "It should enable `NetworkInstrumentationFeature`"
+        )
+        let rumResourcesHandler = try XCTUnwrap(
+            networkInstrumentation.handlers.firstElement(of: URLSessionRUMResourcesHandler.self),
+            "It should register `URLSessionRUMResourcesHandler` to `NetworkInstrumentationFeature`"
+        )
+        XCTAssertIdentical(
+            monitor,
+            rumResourcesHandler.subscriber,
+            "It must subscribe `RUMMonitor` to `URLSessionRUMResourcesHandler`"
+        )
+    }
+
+    func testWhenEnabledWithNoURLSessionTracking() {
+        // Given
+        config.urlSessionTracking = nil
+
+        // When
+        RUM.enable(with: config, in: core)
+
+        // Then
+        XCTAssertTrue(RUMMonitor.shared(in: core) is Monitor)
+        XCTAssertNil(
+            core.get(feature: NetworkInstrumentationFeature.self),
+            "It should not enable `NetworkInstrumentationFeature`"
+        )
+    }
+
+    func testWhenEnabledWithVitalsUpdateFrequency() throws {
+        // Given
+        config.vitalsUpdateFrequency = [.frequent, .average, .rare].randomElement()!
+
+        // When
+        RUM.enable(with: config, in: core)
+
+        // Then
+        let monitor = try XCTUnwrap(RUMMonitor.shared(in: core) as? Monitor)
+        XCTAssertNotNil(monitor.applicationScope.dependencies.vitalsReaders)
+    }
+
+    func testWhenEnabledWithNoVitalsUpdateFrequency() throws {
+        // Given
+        config.vitalsUpdateFrequency = nil
+
+        // When
+        RUM.enable(with: config, in: core)
+
+        // Then
+        let monitor = try XCTUnwrap(RUMMonitor.shared(in: core) as? Monitor)
+        XCTAssertNil(monitor.applicationScope.dependencies.vitalsReaders)
+    }
+
+    func testWhenEnabledWithEventMappers() throws {
+        // Given
+        config.viewEventMapper = { $0 }
+        config.resourceEventMapper = { $0 }
+        config.actionEventMapper = { $0 }
+        config.errorEventMapper = { $0 }
+        config.longTaskEventMapper = { $0 }
+
+        // When
+        RUM.enable(with: config, in: core)
+
+        // Then
+        let monitor = try XCTUnwrap(RUMMonitor.shared(in: core) as? Monitor)
+        let eventsMapper = monitor.applicationScope.dependencies.eventBuilder.eventsMapper
+        XCTAssertNotNil(eventsMapper.viewEventMapper)
+        XCTAssertNotNil(eventsMapper.resourceEventMapper)
+        XCTAssertNotNil(eventsMapper.actionEventMapper)
+        XCTAssertNotNil(eventsMapper.errorEventMapper)
+        XCTAssertNotNil(eventsMapper.longTaskEventMapper)
+    }
+
+    func testWhenEnabledWithNoEventMappers() throws {
+        // Given
+        config.viewEventMapper = nil
+        config.resourceEventMapper = nil
+        config.actionEventMapper = nil
+        config.errorEventMapper = nil
+        config.longTaskEventMapper = nil
+
+        // When
+        RUM.enable(with: config, in: core)
+
+        // Then
+        let monitor = try XCTUnwrap(RUMMonitor.shared(in: core) as? Monitor)
+        let eventsMapper = monitor.applicationScope.dependencies.eventBuilder.eventsMapper
+        XCTAssertNil(eventsMapper.viewEventMapper)
+        XCTAssertNil(eventsMapper.resourceEventMapper)
+        XCTAssertNil(eventsMapper.actionEventMapper)
+        XCTAssertNil(eventsMapper.errorEventMapper)
+        XCTAssertNil(eventsMapper.longTaskEventMapper)
+    }
+
+    func testWhenEnabledWithCustomEndpoint() throws {
+        // Given
+        let randomURL: URL = .mockRandom()
+        config.customEndpoint = randomURL
+
+        // When
+        RUM.enable(with: config, in: core)
+
+        // Then
+        let rum = try XCTUnwrap(core.get(feature: RUMFeature.self))
+        XCTAssertEqual((rum.requestBuilder as? RequestBuilder)?.customIntakeURL, randomURL)
+    }
+
+    func testWhenEnabledWithNoCustomEndpoint() throws {
+        // Given
+        config.customEndpoint = nil
+
+        // When
+        RUM.enable(with: config, in: core)
+
+        // Then
+        let rum = try XCTUnwrap(core.get(feature: RUMFeature.self))
+        XCTAssertNil((rum.requestBuilder as? RequestBuilder)?.customIntakeURL)
+    }
+
+    func testWhenEnabledWithDebugSDKArgument() throws {
+        // Given
+        config.sessionSampleRate = .mockRandom(min: 0, max: 100)
+        config.debugSDK = true
+
+        // When
+        RUM.enable(with: config, in: core)
+
+        // Then
+        let rum = try XCTUnwrap(core.get(feature: RUMFeature.self))
+        let monitor = try XCTUnwrap(RUMMonitor.shared(in: core) as? Monitor)
+        let crashReceiver = (rum.messageReceiver as! CombinedFeatureMessageReceiver).receivers.firstElement(of: CrashReportReceiver.self)
+        XCTAssertEqual(monitor.applicationScope.dependencies.samplingRate, 100)
+        XCTAssertEqual(crashReceiver?.sessionSampler.samplingRate, 100)
+    }
+
+    func testWhenEnabledWithNoDebugSDKArgument() throws {
+        // Given
+        let random: Float = .mockRandom(min: 0, max: 100)
+        config.sessionSampleRate = random
+        config.debugSDK = false
+
+        // When
+        RUM.enable(with: config, in: core)
+
+        // Then
+        let rum = try XCTUnwrap(core.get(feature: RUMFeature.self))
+        let monitor = try XCTUnwrap(RUMMonitor.shared(in: core) as? Monitor)
+        let crashReceiver = (rum.messageReceiver as! CombinedFeatureMessageReceiver).receivers.firstElement(of: CrashReportReceiver.self)
+        XCTAssertEqual(monitor.applicationScope.dependencies.samplingRate, random)
+        XCTAssertEqual(crashReceiver?.sessionSampler.samplingRate, random)
+    }
+
+    func testWhenEnabledWithDebugViewsArgument() {
+        // Given
+        config.debugViews = true
+
+        // When
+        RUM.enable(with: config, in: core)
+
+        // Then
+        XCTAssertTrue(RUMMonitor.shared(in: core).debug)
+    }
+
+    func testWhenEnabledWithNoDebugViewsArgument() {
+        // Given
+        config.debugViews = false
+
+        // When
+        RUM.enable(with: config, in: core)
+
+        // Then
+        XCTAssertFalse(RUMMonitor.shared(in: core).debug)
+    }
+
+    func testWhenEnabledWithOverwritingConfigurationTelemetrySampleRate() throws {
+        // Given
+        config._internal_mutation { $0.configurationTelemetrySampleRate = 42 }
+
+        // When
+        RUM.enable(with: config, in: core)
+
+        // Then
+        let rum = try XCTUnwrap(core.get(feature: RUMFeature.self))
+        let telemetryReceiver = (rum.messageReceiver as! CombinedFeatureMessageReceiver).receivers.firstElement(of: TelemetryReceiver.self)
+        XCTAssertEqual(telemetryReceiver?.configurationExtraSampler.samplingRate, 42)
+    }
+
+    #if !os(macOS)
+    func testWhenEnabledWithManualAppDisplayInitializedReporting_itDoesNotReadTheFirstFrame() throws {
+        // Given
+        config._internal_mutation { $0.reportsAppDisplayInitializedManually = true }
+
+        // When
+        RUM.enable(with: config, in: core)
+
+        // Then
+        let monitor = try XCTUnwrap(RUMMonitor.shared(in: core) as? Monitor)
+        XCTAssertNil(monitor.applicationScope.dependencies.firstFrameReader)
+    }
+    #else
+    func testWhenEnabledWithManualAppDisplayInitializedReporting_itDoesNotReadTheFirstWindow() throws {
+        // Given
+        config._internal_mutation { $0.reportsAppDisplayInitializedManually = true }
+
+        // When
+        RUM.enable(with: config, in: core)
+
+        // Then
+        let rum = try XCTUnwrap(core.get(feature: RUMFeature.self))
+        XCTAssertNil(rum.instrumentation.firstWindowReader)
+    }
+    #endif
+
+    func testWhenEnabledWithNoOverwritingConfigurationTelemetrySampleRate() throws {
+        // When
+        RUM.enable(with: config, in: core)
+
+        // Then
+        let rum = try XCTUnwrap(core.get(feature: RUMFeature.self))
+        let telemetryReceiver = (rum.messageReceiver as! CombinedFeatureMessageReceiver).receivers.firstElement(of: TelemetryReceiver.self)
+        XCTAssertEqual(telemetryReceiver?.configurationExtraSampler.samplingRate, 20)
+    }
+
+    // MARK: - Remote Configuration
+
+    func testWhenEnabled_itAppliesRemoteConfigurationOnTopOfInCodeConfiguration() throws {
+        // Given
+        config = RUM.Configuration(applicationID: .mockRandom())
+        config.trackFrustrations = false
+        core.remoteConfiguration = RemoteConfiguration(
+            rum: .init(applicationId: .mockRandom(), trackFrustrations: true)
+        )
+
+        // When
+        RUM.enable(with: config, in: core)
+
+        // Then
+        let monitor = try XCTUnwrap(RUMMonitor.shared(in: core) as? Monitor)
+        XCTAssertTrue(monitor.applicationScope.dependencies.trackFrustrations)
+    }
+
+    func testWhenEnabledWithNoRemoteConfiguration_itUsesInCodeConfiguration() throws {
+        // Given
+        config = RUM.Configuration(applicationID: .mockRandom())
+        config.trackFrustrations = false
+        core.remoteConfiguration = nil
+
+        // When
+        RUM.enable(with: config, in: core)
+
+        // Then
+        let monitor = try XCTUnwrap(RUMMonitor.shared(in: core) as? Monitor)
+        XCTAssertFalse(monitor.applicationScope.dependencies.trackFrustrations)
+    }
+
+    func testWhenRemoteConfigurationEnablesBackgroundEvents_itTracksThemExceptOnMacOS() throws {
+        // Given
+        config = RUM.Configuration(applicationID: .mockRandom())
+        #if !os(macOS)
+        config.trackBackgroundEvents = false
+        #endif
+        core.remoteConfiguration = RemoteConfiguration(
+            rum: .init(applicationId: .mockRandom(), trackBackgroundEvents: true)
+        )
+
+        // When
+        RUM.enable(with: config, in: core)
+
+        // Then
+        let monitor = try XCTUnwrap(RUMMonitor.shared(in: core) as? Monitor)
+        #if os(macOS)
+        XCTAssertFalse(
+            monitor.applicationScope.dependencies.trackBackgroundEvents,
+            "Remote configuration must not turn background events on for macOS"
+        )
+        #else
+        XCTAssertTrue(monitor.applicationScope.dependencies.trackBackgroundEvents)
+        #endif
+    }
+
+    func testWhenRemoteConfigurationEnablesWatchdogTerminations_itRegistersTheMonitorExceptOnMacOS() throws {
+        // Given
+        #if !os(macOS)
+        config.trackWatchdogTerminations = false
+        #endif
+        core.remoteConfiguration = RemoteConfiguration(
+            rum: .init(applicationId: .mockRandom(), trackWatchdogTerminations: true)
+        )
+
+        // When
+        RUM.enable(with: config, in: core)
+
+        // Then
+        let rum = try XCTUnwrap(core.get(feature: RUMFeature.self))
+        let receivers = (rum.messageReceiver as! CombinedFeatureMessageReceiver).receivers
+        let monitor = receivers.firstElement(of: WatchdogTerminationMonitor.self)
+        #if os(macOS)
+        XCTAssertNil(monitor, "Remote configuration must not turn watchdog terminations on for macOS")
+        #else
+        XCTAssertNotNil(monitor)
+        #endif
+    }
+
+    func testWhenEnabledWithRemoteTrackResources_itEnablesNetworkInstrumentation() throws {
+        // Given
+        config = RUM.Configuration(applicationID: .mockRandom())
+        config.urlSessionTracking = nil
+        core.remoteConfiguration = RemoteConfiguration(
+            rum: .init(applicationId: .mockRandom(), trackResources: true)
+        )
+
+        // When
+        RUM.enable(with: config, in: core)
+
+        // Then
+        XCTAssertNotNil(
+            core.get(feature: NetworkInstrumentationFeature.self),
+            "Remote `trackResources` must enable `NetworkInstrumentationFeature` at enable time"
+        )
+    }
+
+    func testWhenEnabledWithRemoteTrace_itEnablesNetworkInstrumentation() throws {
+        // Given
+        config = RUM.Configuration(applicationID: .mockRandom())
+        config.urlSessionTracking = nil
+        core.remoteConfiguration = RemoteConfiguration(
+            trace: .init(tracedHosts: [.init(host: "example.com", propagatorTypes: [])])
+        )
+
+        // When
+        RUM.enable(with: config, in: core)
+
+        // Then
+        let networkInstrumentation = try XCTUnwrap(
+            core.get(feature: NetworkInstrumentationFeature.self),
+            "Remote `trace` must enable `NetworkInstrumentationFeature` at enable time"
+        )
+        let urlSessionHandler = try XCTUnwrap(
+            networkInstrumentation.handlers.firstElement(of: URLSessionRUMResourcesHandler.self)
+        )
+        XCTAssertEqual(urlSessionHandler.distributedTracing?.firstPartyHosts.hosts, ["example.com"])
+    }
+
+    // MARK: - Behaviour Tests
+
+    func testWhenEnabledWithTimeseries_itSendsUsageTelemetryOnlyAfterFeatureIsRegistered() throws {
+        // Given
+        weak var core: SingleFeatureCoreMock<RUMFeature>?
+        var featureWasRegisteredWhenTelemetryReceived: Bool?
+        let receiver = FeatureMessageReceiverMock { message in
+            guard case .telemetry(.usage(let usage)) = message, case .timeseries = usage.event else {
+                return
+            }
+            featureWasRegisteredWhenTelemetryReceived = core?.get(feature: RUMFeature.self) != nil
+        }
+        let strongCore = SingleFeatureCoreMock<RUMFeature>(messageReceiver: receiver)
+        // `TimeseriesSessionCollector` keeps a long-lived reference to its feature scope, which would otherwise
+        // create a core -> feature -> collector -> scope -> core retain cycle with the default `self`-as-scope.
+        strongCore.featureScopeOverride = NOPFeatureScope()
+        core = strongCore
+        config.timeseries = .init(collectTypes: [.memory])
+
+        // When
+        RUM.enable(with: config, in: strongCore)
+
+        // Then
+        XCTAssertEqual(featureWasRegisteredWhenTelemetryReceived, true)
+    }
+
+    func testWhenEnabled_itSetsRUMContextInCore() throws {
+        let core = PassthroughCoreMock()
+        let applicationID: String = .mockRandom()
+        let sessionID: RUMUUID = .mockRandom()
+
+        // When
+        config = RUM.Configuration(applicationID: applicationID)
+        config.uuidGenerator = RUMUUIDGeneratorMock(uuid: sessionID)
+        config.sessionSampleRate = .maxSampleRate
+        RUM.enable(with: config, in: core)
+
+        // Then
+        let context = core.context.additionalContext(ofType: RUMCoreContext.self)
+
+        XCTAssertNotNil(context)
+        XCTAssertEqual(context?.applicationID, applicationID)
+        XCTAssertEqual(context?.sessionID, sessionID.toRUMDataFormat)
+        XCTAssertNotNil(context?.viewID)
+        XCTAssertNil(context?.userActionID)
+    }
+
+    func testWhenEnabled_itNotifiesInitialSessionID() {
+        let core = PassthroughCoreMock()
+
+        // Given
+        let expectation = self.expectation(description: "notify initial session")
+        config.onSessionStart = { sessionID, isDiscarded in
+            // Then
+            XCTAssertTrue(sessionID.matches(regex: .uuidRegex))
+            XCTAssertEqual(sessionID, sessionID.lowercased())
+            expectation.fulfill()
+        }
+
+        // When
+        RUM.enable(with: config, in: core)
+
+        waitForExpectations(timeout: 2.5)
+    }
+
+    // MARK: - RUM+Internal tests
+
+    func testWhenPassedNOPCore_lateEnableUrlSessionTrackingThrows() {
+        // Given
+        let core = NOPDatadogCore()
+        let config = RUM.Configuration.URLSessionTracking()
+
+        // When + Then
+        XCTAssertThrowsError(try RUM._internal.enableURLSessionTracking(with: config, in: core))
+    }
+
+    func testWhenRumNotEnabled_lateEnableUrlSessionTrackingThrows() {
+        // Given
+        let core = PassthroughCoreMock()
+        let config = RUM.Configuration.URLSessionTracking()
+
+        // When + Then
+        XCTAssertThrowsError(try RUM._internal.enableURLSessionTracking(with: config, in: core))
+    }
+
+    func testLateEnableUrlSessionTracking() throws {
+        // Given
+        let core = FeatureRegistrationCoreMock()
+        let debugSDK: Bool = .mockRandom()
+        var rumConfig = RUM.Configuration(applicationID: .mockAny())
+        rumConfig.debugSDK = debugSDK
+        RUM.enable(with: rumConfig, in: core)
+        let hosts: Set<String> = ["datadoghq.com", "example.com", "localhost"]
+        let sampleRate: Float = .mockRandom(min: 0.0, max: 1.0)
+        let hostsTracing: RUM.Configuration.URLSessionTracking.FirstPartyHostsTracing = .trace(hosts: hosts, sampleRate: sampleRate)
+
+        let config = RUM.Configuration.URLSessionTracking(
+            firstPartyHostsTracing: hostsTracing
+        )
+
+        // When
+        try RUM._internal.enableURLSessionTracking(with: config, in: core)
+
+        // Then
+        let feature = try XCTUnwrap(core.get(feature: NetworkInstrumentationFeature.self))
+        let urlSessionHandler = try XCTUnwrap(feature.handlers.first as? URLSessionRUMResourcesHandler)
+        XCTAssertEqual(urlSessionHandler.distributedTracing?.firstPartyHosts.hosts, hosts)
+        XCTAssertEqual(urlSessionHandler.distributedTracing?.samplingRate, debugSDK ? 100.0 : sampleRate)
+    }
+}

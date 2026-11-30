@@ -1,0 +1,137 @@
+/*
+ * Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+ * This product includes software developed at Datadog (https://www.datadoghq.com/).
+ * Copyright 2019-Present Datadog, Inc.
+ */
+
+import Foundation
+import DatadogInternal
+
+internal struct DDSpanContext: OTSpanContext {
+    /// This span's trace ID.
+    let traceID: TraceID
+    /// This span ID.
+    let spanID: SpanID
+    /// The ID of the parent span or `nil` if this span is the root span.
+    let parentSpanID: SpanID?
+    /// The baggage items of this span.
+    let baggageItems: BaggageItems
+    /// The sample rate used for sampling this span.
+    ///
+    /// It is a value between `0.0` (drop) and `100.0` (keep), determined by the local or distributed trace sampler.
+    let sampleRate: Float
+    /// The sampling decision for the span.
+    let samplingDecision: SamplingDecision
+    /// Set only by propagation readers, not inferred from missing local metadata.
+    var isRemote: Bool = false
+    /// Lightweight service metadata shared with local children when stats are enabled.
+    var serviceForStats: SpanService? = nil
+    var parentForStats: StatsParent = .unknown
+
+    enum StatsParent {
+        case unknown
+        case remote
+        case local(SpanService)
+
+        /// The stats parent of a span created as a child of `parent`.
+        init(forChildOf parent: DDSpanContext?) {
+            if let parent, parent.isRemote {
+                self = .remote
+            } else if let service = parent?.serviceForStats {
+                self = .local(service)
+            } else {
+                self = .unknown
+            }
+        }
+    }
+
+    /// Delegate method called by ``DDSpan.setTag(key:value:)`` that filters and runs custom actions for specific tags.
+    ///
+    /// Currently, two special tags are supported: ``SpanTags.manualKeep`` and ``SpanTags.manualDrop``. Iff the value
+    /// os those tags is set to true, the span is marked with a manual override to be sampled, or not, respectively.
+    ///
+    /// - parameters:
+    ///    - span: The span where a tag is being set.
+    ///    - key: The tag key.
+    ///    - value: The tag value.
+    /// - returns: `true` if the tag should be kept by the span as it would normally be, `false` if the tag should be ignored
+    /// and not kept by the span.
+    func span(_ span: DDSpan, willSetTagWithKey key: String, value: Encodable) -> Bool {
+        if key == SpanTags.manualDrop && value as? Bool == true {
+            samplingDecision.addManualDropOverride()
+            return false
+        } else if key == SpanTags.manualKeep && value as? Bool == true {
+            samplingDecision.addManualKeepOverride()
+            return false
+        }
+        return true
+    }
+
+    // MARK: - Open Tracing interface
+
+    func forEachBaggageItem(callback: (String, String) -> Bool) {
+        for (itemKey, itemValue) in baggageItems.all {
+            if callback(itemKey, itemValue) {
+                break
+            }
+        }
+    }
+}
+
+/// Retains a span's pre-mapper service without retaining the span or its ancestors.
+internal final class SpanService: @unchecked Sendable {
+    /// Captured once from the span's start-time context, before its finish callback executes.
+    @ReadWriteLock
+    var defaultService: String?
+    @ReadWriteLock
+    var serviceOverride: String?
+
+    init(defaultService: String?, serviceOverride: String?) {
+        self.defaultService = defaultService
+        self.serviceOverride = serviceOverride
+    }
+
+    /// Freezes the override at finish while allowing the queued start-time context to resolve.
+    func snapshot() -> Snapshot {
+        Snapshot(serviceOverride: serviceOverride, source: self)
+    }
+
+    struct Snapshot {
+        let serviceOverride: String?
+        let source: SpanService
+
+        var service: String? { serviceOverride ?? source.defaultService }
+    }
+}
+
+/// Baggage items are used to propagate span information from parent to child. This propagation is
+/// unidirectional and recursive, so the grandchild of a span `A` will contain the `A's` baggage items,
+/// but `A` won't contain items of its descendants.
+internal class BaggageItems: @unchecked Sendable {
+    /// Baggage items of the parent `DDSpan` or`nil` for items of the root span.
+    private let parent: BaggageItems?
+
+    /// Baggage items dictionary. This property uses a read-write lock.
+    @ReadWriteLock
+    private var items: [String: String] = [:]
+
+    init(parent: BaggageItems? = nil) {
+        self.parent = parent
+    }
+
+    func set(key: String, value: String) {
+        _items.mutate { $0[key] = value }
+    }
+
+    func get(key: String) -> String? {
+        all[key]
+    }
+
+    /// Returns all baggage items for the span, including its parent items.
+    var all: [String: String] {
+        guard let parent = parent?.all else {
+            return items
+        }
+        return parent.merging(items) { $1 }
+    }
+}
