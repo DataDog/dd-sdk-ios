@@ -17,6 +17,8 @@ public struct ConfigurationTelemetry: Equatable {
     public let batchSize: Int64?
     public let batchUploadFrequency: Int64?
     public let dartVersion: String?
+    /// Experimental feature flags of the SDK configuration, as `<module>.<flag>:<value>` strings.
+    public let experimentalFeatures: [String]?
     public let forwardErrorsToLogs: Bool?
     public let defaultPrivacyLevel: String?
     public let textAndInputPrivacyLevel: String?
@@ -442,6 +444,7 @@ extension Telemetry {
         batchSize: Int64? = nil,
         batchUploadFrequency: Int64? = nil,
         dartVersion: String? = nil,
+        experimentalFeatures: [String]? = nil,
         forwardErrorsToLogs: Bool? = nil,
         defaultPrivacyLevel: String? = nil,
         textAndInputPrivacyLevel: String? = nil,
@@ -506,6 +509,7 @@ extension Telemetry {
             batchSize: batchSize,
             batchUploadFrequency: batchUploadFrequency,
             dartVersion: dartVersion,
+            experimentalFeatures: experimentalFeatures,
             forwardErrorsToLogs: forwardErrorsToLogs,
             defaultPrivacyLevel: defaultPrivacyLevel,
             textAndInputPrivacyLevel: textAndInputPrivacyLevel,
@@ -655,6 +659,10 @@ extension ConfigurationTelemetry {
             batchSize: other.batchSize ?? batchSize,
             batchUploadFrequency: other.batchUploadFrequency ?? batchUploadFrequency,
             dartVersion: other.dartVersion ?? dartVersion,
+            // Features contribute their own flags: accumulate instead of overriding.
+            experimentalFeatures: (experimentalFeatures == nil && other.experimentalFeatures == nil)
+                ? nil
+                : Array(Set(experimentalFeatures ?? []).union(other.experimentalFeatures ?? [])).sorted(),
             forwardErrorsToLogs: other.forwardErrorsToLogs ?? forwardErrorsToLogs,
             defaultPrivacyLevel: other.defaultPrivacyLevel ?? defaultPrivacyLevel,
             textAndInputPrivacyLevel: other.textAndInputPrivacyLevel ?? textAndInputPrivacyLevel,
