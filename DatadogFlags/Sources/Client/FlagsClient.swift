@@ -118,7 +118,7 @@ public final class FlagsClient {
     private let evaluationLogger: any EvaluationLogging
     private let rumFlagEvaluationReporter: any RUMFlagEvaluationReporting
     private let configuration: Configuration
-    private let trackingConsent: () -> TrackingConsent?
+    private let isFeatureActive: () -> Bool
 
     private static let telemetryOptOutAttribute = "dd_evaluation_telemetry_opt_out"
     private static let defaultAssignment = FlagAssignment(
@@ -135,14 +135,14 @@ public final class FlagsClient {
         evaluationLogger: any EvaluationLogging,
         rumFlagEvaluationReporter: any RUMFlagEvaluationReporting,
         configuration: Configuration = .init(),
-        trackingConsent: @escaping () -> TrackingConsent? = { nil }
+        isFeatureActive: @escaping () -> Bool = { true }
     ) {
         self.repository = repository
         self.exposureLogger = exposureLogger
         self.evaluationLogger = evaluationLogger
         self.rumFlagEvaluationReporter = rumFlagEvaluationReporter
         self.configuration = configuration
-        self.trackingConsent = trackingConsent
+        self.isFeatureActive = isFeatureActive
     }
 
     /// Creates a new `FlagsClient` instance.
@@ -308,7 +308,12 @@ public final class FlagsClient {
             evaluationLogger: feature.makeEvaluationLogger(featureScope),
             rumFlagEvaluationReporter: feature.makeRUMFlagEvaluationReporter(featureScope),
             configuration: configuration,
-            trackingConsent: { [observer = feature.trackingConsentObserver] in observer.trackingConsent }
+            isFeatureActive: { [weak core, weak registry = feature.clientRegistry] in
+                guard let registry else {
+                    return false
+                }
+                return core?.get(feature: FlagsFeature.self)?.clientRegistry === registry
+            }
         )
 
         feature.clientRegistry.register(client, named: name)
@@ -525,27 +530,27 @@ extension FlagsClient: FlagsClientInternal {
     }
 
     @_spi(Internal)
+    @discardableResult
     public func admitSnapshotExposure(
         key: String,
         assignment: FlagAssignment,
         context: FlagsEvaluationContext?,
-        sendToDatadog: Bool
-    ) -> FlagSnapshotExposureDecision {
+        sendToDatadog: Bool,
+        completion: @escaping (FlagSnapshotExposureDecision) -> Void
+    ) -> () -> Void {
         guard let context, context.hasTargetingKey, assignment.doLog, assignment.hasExposureKeys else {
-            return .ineligible
+            FlagSnapshotExposureDecision.ineligible.deliver(to: completion)
+            return {}
         }
         let subject = context.extractingAssignmentAuthorization().context
-        // The caller evaluated this assignment, so only granted consent and the native context policy permit a record.
-        guard trackingConsent() == .granted, repository.acceptsCapturedExposure(for: subject) else {
-            return .unavailable
-        }
-        let decision = exposureLogger.logExposure(
+        return exposureLogger.admitSnapshotExposure(
             for: key,
             assignment: assignment,
             evaluationContext: subject,
-            sendsToDatadog: sendToDatadog
+            sendsToDatadog: sendToDatadog,
+            allowsExposure: { [isFeatureActive, repository] in isFeatureActive() && repository.acceptsCapturedExposure(for: subject) },
+            completion: completion
         )
-        return decision.isCacheHit ? .duplicate : .admitted
     }
 
     @_spi(Internal)

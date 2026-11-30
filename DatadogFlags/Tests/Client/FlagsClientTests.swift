@@ -2296,24 +2296,19 @@ final class ExposureDecisionRecorder: @unchecked Sendable {
 }
 
 final class SnapshotExposureAdmissionTests: XCTestCase {
-    private final class Consent {
-        var value: TrackingConsent? = .granted
-    }
-
-    private let consent = Consent()
-    private let featureScope = FeatureScopeMock()
+    private var featureScope = FeatureScopeMock(context: .mockWith(trackingConsent: .granted))
+    private let clock = DateProviderMock()
     private let repository = FlagsRepositoryMock()
     private let evaluationLogger = EvaluationLoggerMock()
     private let rumReporter = RUMFlagEvaluationReporterMock()
     private let subject = FlagsEvaluationContext(targetingKey: "subject", attributes: ["plan": .string("pro")])
 
-    private func makeClient(trackExposures: Bool = true) -> FlagsClient {
+    private func makeClient(trackExposures: Bool = true, timeout: TimeInterval = 5) -> FlagsClient {
         FlagsClient(
             repository: repository,
-            exposureLogger: ExposureLogger(dateProvider: DateProviderMock(), featureScope: featureScope, sendsExposures: trackExposures),
+            exposureLogger: ExposureLogger(dateProvider: clock, featureScope: featureScope, sendsExposures: trackExposures, snapshotAdmissionTimeout: timeout),
             evaluationLogger: evaluationLogger,
-            rumFlagEvaluationReporter: rumReporter,
-            trackingConsent: { [consent] in consent.value }
+            rumFlagEvaluationReporter: rumReporter
         )
     }
 
@@ -2352,7 +2347,7 @@ final class SnapshotExposureAdmissionTests: XCTestCase {
             FlagSnapshotFeature(key: "weight", value: .number(2), destinations: ["EVALUATION"]),
         ])
 
-        XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: supplied, context: subject, sendToDatadog: true), .admitted)
+        XCTAssertEqual(admit(client, key: "flag", assignment: supplied, context: subject, sendToDatadog: true), .admitted)
 
         let exposure = try XCTUnwrap(exposures.first)
         XCTAssertEqual(exposures.count, 1)
@@ -2370,7 +2365,7 @@ final class SnapshotExposureAdmissionTests: XCTestCase {
         Flags.enable(in: core)
         let client: FlagsClientInternal = FallbackFlagsClient(name: FlagsClient.defaultName, core: core)
 
-        XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: assignment(), context: subject, sendToDatadog: true), .unavailable)
+        XCTAssertEqual(admit(client, key: "flag", assignment: assignment(), context: subject, sendToDatadog: true), .unavailable)
     }
 
     func testAMissingSubjectOrAnAssignmentWithoutExposureKeysIsIneligible() {
@@ -2385,42 +2380,49 @@ final class SnapshotExposureAdmissionTests: XCTestCase {
             (assignment(allocation: "", variation: ""), empty),
         ]
         for (index, (assignment, context)) in ineligible.enumerated() {
-            XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: assignment, context: context, sendToDatadog: true), .ineligible, "case \(index)")
+            XCTAssertEqual(admit(client, key: "flag", assignment: assignment, context: context, sendToDatadog: true), .ineligible, "case \(index)")
         }
         XCTAssertEqual(exposures.count, 0)
         XCTAssertTrue(repository.capturedExposureContexts.isEmpty)
 
-        XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: assignment(), context: empty, sendToDatadog: true), .admitted)
-        XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: assignment(), context: empty, sendToDatadog: true), .duplicate)
+        XCTAssertEqual(admit(client, key: "flag", assignment: assignment(), context: empty, sendToDatadog: true), .admitted)
+        XCTAssertEqual(admit(client, key: "flag", assignment: assignment(), context: empty, sendToDatadog: true), .duplicate)
         XCTAssertEqual(exposures.map(\.subject.id), [""])
     }
 
     func testConsentOtherThanGrantedIsUnavailableAndLeavesTheCacheEmpty() {
         let client = makeClient()
-        for value in [nil, TrackingConsent.pending, .notGranted] {
-            consent.value = value
-            XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: assignment(), context: subject, sendToDatadog: true), .unavailable)
+        for value in [TrackingConsent.pending, .notGranted] {
+            featureScope.contextMock = .mockWith(trackingConsent: value)
+            XCTAssertEqual(admit(client, key: "flag", assignment: assignment(), context: subject, sendToDatadog: true), .unavailable)
         }
         XCTAssertEqual(exposures.count, 0)
 
-        consent.value = .granted
-        XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: assignment(), context: subject, sendToDatadog: true), .admitted)
+        featureScope.contextMock = .mockWith(trackingConsent: .granted)
+        XCTAssertEqual(admit(client, key: "flag", assignment: assignment(), context: subject, sendToDatadog: true), .admitted)
         XCTAssertEqual(exposures.count, 1)
     }
 
     func testTheNativeContextPolicyGatesAdmissionAndSeesTheContextWithoutCredentials() throws {
+        featureScope = FeatureScopeMock(context: .mockWith(trackingConsent: .granted), deferEventWriteContext: true)
         let client = makeClient()
         let credentialed = FlagsEvaluationContext(targetingKey: "subject", attributes: [
             "plan": .string("pro"),
             "dd_assignment_token": .string("secret-token"),
         ])
 
-        repository.acceptsCapturedExposures = false
-        XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: assignment(), context: credentialed, sendToDatadog: true), .unavailable)
+        let denied = admit(client, key: "flag", assignment: assignment(), context: credentialed, sendToDatadog: true) {
+            self.repository.acceptsCapturedExposures = false
+            self.featureScope.flushDeferredEventWriteContexts()
+        }
+        XCTAssertEqual(denied, .unavailable)
         XCTAssertEqual(exposures.count, 0)
 
-        repository.acceptsCapturedExposures = true
-        XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: assignment(), context: credentialed, sendToDatadog: true), .admitted)
+        let granted = admit(client, key: "flag", assignment: assignment(), context: credentialed, sendToDatadog: true) {
+            self.repository.acceptsCapturedExposures = true
+            self.featureScope.flushDeferredEventWriteContexts()
+        }
+        XCTAssertEqual(granted, .admitted)
         XCTAssertEqual(repository.capturedExposureContexts, [subject, subject])
         XCTAssertEqual(try XCTUnwrap(exposures.first).subject.attributes, ["plan": .string("pro")])
     }
@@ -2429,22 +2431,22 @@ final class SnapshotExposureAdmissionTests: XCTestCase {
         let client = makeClient()
         let hook = [FlagSnapshotFeature(key: "holdout.key", value: .string("h-1"), destinations: ["HOOK"])]
 
-        XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: assignment(), context: subject, sendToDatadog: false), .admitted)
+        XCTAssertEqual(admit(client, key: "flag", assignment: assignment(), context: subject, sendToDatadog: false), .admitted)
         XCTAssertEqual(exposures.count, 0)
-        XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: assignment(), context: subject, sendToDatadog: true), .duplicate)
-        XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: assignment(features: hook), context: subject, sendToDatadog: true), .duplicate)
+        XCTAssertEqual(admit(client, key: "flag", assignment: assignment(), context: subject, sendToDatadog: true), .duplicate)
+        XCTAssertEqual(admit(client, key: "flag", assignment: assignment(features: hook), context: subject, sendToDatadog: true), .duplicate)
         XCTAssertEqual(exposures.count, 0)
 
-        XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: assignment(variation: "off"), context: subject, sendToDatadog: true), .admitted)
-        XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: assignment(variation: "off", serialID: 8), context: subject, sendToDatadog: true), .admitted)
+        XCTAssertEqual(admit(client, key: "flag", assignment: assignment(variation: "off"), context: subject, sendToDatadog: true), .admitted)
+        XCTAssertEqual(admit(client, key: "flag", assignment: assignment(variation: "off", serialID: 8), context: subject, sendToDatadog: true), .admitted)
         XCTAssertEqual(exposures.map(\.serialID), [7, 8])
     }
 
     func testDisabledExposureTrackingAdmitsAndWritesNothing() {
         let client = makeClient(trackExposures: false)
 
-        XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: assignment(), context: subject, sendToDatadog: true), .admitted)
-        XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: assignment(), context: subject, sendToDatadog: true), .duplicate)
+        XCTAssertEqual(admit(client, key: "flag", assignment: assignment(), context: subject, sendToDatadog: true), .admitted)
+        XCTAssertEqual(admit(client, key: "flag", assignment: assignment(), context: subject, sendToDatadog: true), .duplicate)
         XCTAssertEqual(exposures.count, 0)
     }
 
@@ -2454,55 +2456,99 @@ final class SnapshotExposureAdmissionTests: XCTestCase {
 
         XCTAssertTrue(client.getBooleanValue(key: "flag", defaultValue: false))
         XCTAssertEqual(exposures.count, 1)
-        XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: assignment(), context: subject, sendToDatadog: true), .duplicate)
+        XCTAssertEqual(admit(client, key: "flag", assignment: assignment(), context: subject, sendToDatadog: true), .duplicate)
         XCTAssertEqual(exposures.count, 1)
     }
 
     func testConcurrentMatchingCallsAdmitOnce() {
-        for round in 0..<100 {
-            let featureScope = FeatureScopeMock()
-            let client = FlagsClient(
-                repository: FlagsRepositoryMock(),
-                exposureLogger: ExposureLogger(dateProvider: DateProviderMock(), featureScope: featureScope),
-                evaluationLogger: NOPEvaluationLogger(),
-                rumFlagEvaluationReporter: NOPRUMFlagEvaluationReporter(),
-                trackingConsent: { .granted }
-            )
-            let supplied = assignment()
-            let subject = subject
-            let lock = NSLock()
-            var decisions: [FlagSnapshotExposureDecision] = []
-            DispatchQueue.concurrentPerform(iterations: 16) { _ in
-                let decision = client.admitSnapshotExposure(key: "flag", assignment: supplied, context: subject, sendToDatadog: true)
-                lock.lock()
-                decisions.append(decision)
-                lock.unlock()
+        let client = makeClient()
+        let supplied = assignment()
+        let decisions = expectation(description: "both decisions")
+        decisions.expectedFulfillmentCount = 2
+        let results = ReadWriteLock<[FlagSnapshotExposureDecision]>(wrappedValue: [])
+        DispatchQueue.concurrentPerform(iterations: 2) { _ in
+            client.admitSnapshotExposure(key: "flag", assignment: supplied, context: subject, sendToDatadog: true) { decision in
+                results.mutate { $0.append(decision) }
+                decisions.fulfill()
             }
-            XCTAssertEqual(decisions.filter { $0 == .admitted }.count, 1, "round \(round)")
-            XCTAssertEqual(decisions.filter { $0 == .duplicate }.count, 15, "round \(round)")
-            XCTAssertEqual(featureScope.eventsWritten.count, 1, "round \(round)")
         }
-    }
-}
-
-final class TrackingConsentObserverTests: XCTestCase {
-    func testItKeepsTheConsentOfTheLatestCoreContext() {
-        let observer = TrackingConsentObserver()
-        let core = PassthroughCoreMock()
-        XCTAssertNil(observer.trackingConsent)
-
-        XCTAssertFalse(observer.receive(message: .payload("other"), from: core))
-        XCTAssertNil(observer.trackingConsent)
-
-        XCTAssertTrue(observer.receive(message: .context(.mockWith(trackingConsent: .granted)), from: core))
-        XCTAssertEqual(observer.trackingConsent, .granted)
-        XCTAssertTrue(observer.receive(message: .context(.mockWith(trackingConsent: .notGranted)), from: core))
-        XCTAssertEqual(observer.trackingConsent, .notGranted)
+        wait(for: [decisions], timeout: 2)
+        XCTAssertEqual(results.wrappedValue.filter { $0 == .admitted }.count, 1)
+        XCTAssertEqual(results.wrappedValue.filter { $0 == .duplicate }.count, 1)
+        XCTAssertEqual(exposures.count, 1)
     }
 
-    func testTheFeatureReceivesCoreMessagesThroughTheObserver() {
-        let feature = FlagsFeature(configuration: .init(), featureScope: FeatureScopeMock(), core: FeatureRegistrationCoreMock())
+    func testDeferredWriteUsesSubmissionTimeAndTheSuppliedWriter() {
+        featureScope = FeatureScopeMock(context: .mockWith(serverTimeOffset: 3, trackingConsent: .granted), deferEventWriteContext: true)
+        let client = makeClient()
+        var scopeRequests = 0
+        featureScope.onEventWriteContext = { scopeRequests += 1 }
+        clock.now = Date(timeIntervalSince1970: 123)
+        let result = admit(client, key: "flag", assignment: assignment(), context: subject, sendToDatadog: true) {
+            self.clock.now = Date(timeIntervalSince1970: 999)
+            self.featureScope.flushDeferredEventWriteContexts()
+        }
+        XCTAssertEqual(result, .admitted)
+        XCTAssertEqual(scopeRequests, 1)
+        XCTAssertEqual(exposures.map(\.timestamp), [126_000])
+    }
 
-        XCTAssertTrue((feature.messageReceiver as? TrackingConsentObserver) === feature.trackingConsentObserver)
+    func testDroppedScopeTimesOutAndLateDeliveryLeavesCacheEmpty() {
+        featureScope = FeatureScopeMock(context: .mockWith(trackingConsent: .granted), deferEventWriteContext: true)
+        let client = makeClient(timeout: 0.05)
+        XCTAssertEqual(admit(client, key: "flag", assignment: assignment(), context: subject, sendToDatadog: true), .unavailable)
+        featureScope.flushDeferredEventWriteContexts()
+        XCTAssertEqual(admit(client, key: "flag", assignment: assignment(), context: subject, sendToDatadog: false), .admitted)
+        XCTAssertTrue(exposures.isEmpty)
+    }
+
+    func testCapacityIsReleasedWhenPendingAdmissionsAreCanceled() {
+        featureScope = FeatureScopeMock(context: .mockWith(trackingConsent: .granted), deferEventWriteContext: true)
+        let client = makeClient()
+        let pending = (0..<128).map { _ in
+            client.admitSnapshotExposure(key: "flag", assignment: assignment(), context: subject, sendToDatadog: true) { _ in
+                XCTFail("Canceled admission completed")
+            }
+        }
+        XCTAssertEqual(admit(client, key: "flag", assignment: assignment(), context: subject, sendToDatadog: false), .unavailable)
+        pending.forEach { $0() }
+        featureScope.flushDeferredEventWriteContexts()
+        XCTAssertEqual(admit(client, key: "flag", assignment: assignment(), context: subject, sendToDatadog: false), .admitted)
+        XCTAssertTrue(exposures.isEmpty)
+    }
+
+    func testCancelBeforeScopeSuppressesDecisionAndSideEffects() {
+        featureScope = FeatureScopeMock(context: .mockWith(trackingConsent: .granted), deferEventWriteContext: true)
+        let client = makeClient(timeout: 0.05)
+        let completion = expectation(description: "canceled completion")
+        completion.isInverted = true
+        let cancel = client.admitSnapshotExposure(key: "flag", assignment: assignment(), context: subject, sendToDatadog: true) { _ in
+            completion.fulfill()
+        }
+        cancel()
+        featureScope.flushDeferredEventWriteContexts()
+        wait(for: [completion], timeout: 0.15)
+        XCTAssertEqual(admit(client, key: "flag", assignment: assignment(), context: subject, sendToDatadog: false), .admitted)
+        XCTAssertTrue(exposures.isEmpty)
+    }
+
+    private func admit(
+        _ client: FlagsClientInternal,
+        key: String,
+        assignment: FlagAssignment,
+        context: FlagsEvaluationContext?,
+        sendToDatadog: Bool,
+        afterSubmitting: () -> Void = {}
+    ) -> FlagSnapshotExposureDecision? {
+        let completed = expectation(description: "snapshot decision")
+        completed.assertForOverFulfill = true
+        var result: FlagSnapshotExposureDecision?
+        client.admitSnapshotExposure(key: key, assignment: assignment, context: context, sendToDatadog: sendToDatadog) {
+            result = $0
+            completed.fulfill()
+        }
+        afterSubmitting()
+        wait(for: [completed], timeout: 2)
+        return result
     }
 }

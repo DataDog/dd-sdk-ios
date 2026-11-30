@@ -1613,7 +1613,7 @@ public final class FlagsClient
     public func getFlagAssignments() -> [String: FlagAssignment]?
     public func sendFlagEvaluation(key: String, assignment: FlagAssignment, context: FlagsEvaluationContext)
     public func sendFlagExposure(key: String, assignment: FlagAssignment, context: FlagsEvaluationContext)
-    public func admitSnapshotExposure(key: String,assignment: FlagAssignment,context: FlagsEvaluationContext?,sendToDatadog: Bool) -> FlagSnapshotExposureDecision
+    public func admitSnapshotExposure(key: String,assignment: FlagAssignment,context: FlagsEvaluationContext?,sendToDatadog: Bool,completion: @escaping (FlagSnapshotExposureDecision) -> Void) -> () -> Void
     public func sendFlagEvaluationEvent(key: String, assignment: FlagAssignment?, context: FlagsEvaluationContext, errorCode: String?)
     public func sendFlagEvaluationEvent(key: String,assignment: FlagAssignment?,context: FlagsEvaluationContext,telemetryTargetingKey: String?,observeFullEvaluationData: Bool,errorCode: String?)
     public func sendFlagRUMEvaluation(key: String, variant: String, context: FlagsEvaluationContext)
@@ -1628,7 +1628,7 @@ public protocol FlagsClientInternal: AnyObject
     func sendFlagEvaluationEvent(key: String, assignment: FlagAssignment?, context: FlagsEvaluationContext, errorCode: String?)
     func sendFlagEvaluationEvent(key: String,assignment: FlagAssignment?,context: FlagsEvaluationContext,telemetryTargetingKey: String?,observeFullEvaluationData: Bool,errorCode: String?)
     func sendFlagRUMEvaluation(key: String, variant: String, context: FlagsEvaluationContext)
-    func admitSnapshotExposure(key: String,assignment: FlagAssignment,context: FlagsEvaluationContext?,sendToDatadog: Bool) -> FlagSnapshotExposureDecision
+    func admitSnapshotExposure(key: String,assignment: FlagAssignment,context: FlagsEvaluationContext?,sendToDatadog: Bool,completion: @escaping (FlagSnapshotExposureDecision) -> Void) -> () -> Void
 [?] extension FlagsClientInternal
     public func getDetailsWithExposure<T>(key: String, defaultValue: T) -> FlagDetailsWithExposure<T>? where T: Equatable, T: FlagValue
     public func getFlagAssignments() -> [String: FlagAssignment]?
@@ -1636,7 +1636,7 @@ public protocol FlagsClientInternal: AnyObject
     public func sendFlagExposure(key: String, assignment: FlagAssignment, context: FlagsEvaluationContext)
     public func sendFlagEvaluationEvent(key: String, assignment: FlagAssignment?, context: FlagsEvaluationContext, errorCode: String?)
     public func sendFlagRUMEvaluation(key: String, variant: String, context: FlagsEvaluationContext)
-    public func admitSnapshotExposure(key: String,assignment: FlagAssignment,context: FlagsEvaluationContext?,sendToDatadog: Bool) -> FlagSnapshotExposureDecision
+    public func admitSnapshotExposure(key: String,assignment: FlagAssignment,context: FlagsEvaluationContext?,sendToDatadog: Bool,completion: @escaping (FlagSnapshotExposureDecision) -> Void) -> () -> Void
 [?] extension FlagsClientInternal
     public func getFlagAssignmentsWithConsent() -> (assignments: [String: FlagAssignment], observeFullEvaluationData: Bool)?
     public func sendFlagEvaluationEvent(key: String,assignment: FlagAssignment?,context: FlagsEvaluationContext,telemetryTargetingKey: String?,observeFullEvaluationData: Bool,errorCode: String?)

@@ -65,6 +65,18 @@ final class ExposureLoggerMock: ExposureLogging {
 
     var decision: ExposureDecision?
 
+    func admitSnapshotExposure(
+        for flagKey: String,
+        assignment: FlagAssignment,
+        evaluationContext: FlagsEvaluationContext,
+        sendsToDatadog: Bool,
+        allowsExposure: @escaping () -> Bool,
+        completion: @escaping (FlagSnapshotExposureDecision) -> Void
+    ) -> () -> Void {
+        completion(.unavailable)
+        return {}
+    }
+
     func logExposure(
         for flagKey: String,
         assignment: FlagAssignment,

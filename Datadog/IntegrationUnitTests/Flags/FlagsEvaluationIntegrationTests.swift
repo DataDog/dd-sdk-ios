@@ -968,18 +968,80 @@ final class SnapshotExposureIntegrationTests: XCTestCase {
         let core = DatadogCoreProxy(context: .mockWith(trackingConsent: consent))
         Flags.enable(with: .init(trackExposures: trackExposures, trackEvaluations: false), in: core)
         let client = try XCTUnwrap(FlagsClient.create(in: core) as? FlagsClientInternal)
-        let observer = try XCTUnwrap(core.feature(named: FlagsFeature.name, type: FlagsFeature.self)?.trackingConsentObserver)
-        let delivered = expectation(for: NSPredicate { _, _ in observer.trackingConsent == consent }, evaluatedWith: nil)
-        wait(for: [delivered], timeout: 5)
         return (core, client)
+    }
+
+    private func expectDecision(
+        _ decision: FlagSnapshotExposureDecision,
+        from client: FlagsClientInternal,
+        key: String = "flag",
+        sendToDatadog: Bool = true
+    ) -> XCTestExpectation {
+        let received = expectation(description: "\(key): \(decision)")
+        received.assertForOverFulfill = true
+        client.admitSnapshotExposure(key: key, assignment: assignment, context: context, sendToDatadog: sendToDatadog) {
+            XCTAssertEqual($0, decision)
+            received.fulfill()
+        }
+        return received
+    }
+
+    func testConsentUpdatesAndAdmissionsFromAFeatureCallbackRunInQueueOrder() throws {
+        let (core, client) = try makeClient(consent: .granted)
+        defer { try? core.flushAndTearDown() }
+        let submitted = expectation(description: "returned to the context queue")
+        let received = expectation(description: "all queued decisions")
+        received.expectedFulfillmentCount = 4
+        received.assertForOverFulfill = true
+        let scope = core.scope(for: FlagsFeature.self)
+        scope.context { _ in
+            func submit(_ key: String, send: Bool, expecting decision: FlagSnapshotExposureDecision) {
+                client.admitSnapshotExposure(key: key, assignment: self.assignment, context: self.context, sendToDatadog: send) {
+                    XCTAssertEqual($0, decision, key)
+                    received.fulfill()
+                }
+            }
+            core.context.trackingConsent = .notGranted
+            submit("send", send: true, expecting: .unavailable)
+            core.context.trackingConsent = .granted
+            submit("send", send: true, expecting: .admitted)
+            submit("record", send: false, expecting: .admitted)
+            core.context.trackingConsent = .notGranted
+            submit("after", send: false, expecting: .unavailable)
+            submitted.fulfill()
+        }
+        wait(for: [submitted, received], timeout: 3)
+        let events = core.waitAndReturnEvents(ofFeature: FlagsFeature.name, ofType: ExposureEvent.self)
+        XCTAssertEqual(events.map(\.flag.key), ["send"])
+    }
+
+    func testCompletionLetsTheContextQueueAdvance() throws {
+        let (core, client) = try makeClient(consent: .granted)
+        defer { try? core.flushAndTearDown() }
+        let scope = core.scope(for: FlagsFeature.self)
+        let completed = expectation(description: "reentrant context request")
+        client.admitSnapshotExposure(key: "flag", assignment: assignment, context: context, sendToDatadog: false) {
+            XCTAssertEqual($0, .admitted)
+            let advanced = DispatchSemaphore(value: 0)
+            scope.context { _ in advanced.signal() }
+            XCTAssertEqual(advanced.wait(timeout: .now() + 1), .success)
+            completed.fulfill()
+        }
+        wait(for: [completed], timeout: 3)
+    }
+
+    func testStoppedFeatureRejectsRecordOnlyOnRetainedClient() throws {
+        let (core, client) = try makeClient(consent: .granted)
+        try core.flushAndTearDown()
+        wait(for: [expectDecision(.unavailable, from: client, sendToDatadog: false)], timeout: 2)
     }
 
     func testGrantedConsentAdmitsAndSendsTheSuppliedAssignmentOnce() throws {
         let (core, client) = try makeClient(consent: .granted)
         defer { try? core.flushAndTearDown() }
 
-        XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: assignment, context: context, sendToDatadog: true), .admitted)
-        XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: assignment, context: context, sendToDatadog: true), .duplicate)
+        wait(for: [expectDecision(.admitted, from: client)], timeout: 2)
+        wait(for: [expectDecision(.duplicate, from: client)], timeout: 2)
 
         let exposures = core.waitAndReturnEvents(ofFeature: FlagsFeature.name, ofType: ExposureEvent.self)
         XCTAssertEqual(exposures.count, 1)
@@ -991,14 +1053,14 @@ final class SnapshotExposureIntegrationTests: XCTestCase {
         let (core, client) = try makeClient(consent: .pending)
         defer { try? core.flushAndTearDown() }
 
-        XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: assignment, context: context, sendToDatadog: true), .unavailable)
+        wait(for: [expectDecision(.unavailable, from: client)], timeout: 2)
     }
 
     func testDisabledExposureTrackingAdmitsWithoutSending() throws {
         let (core, client) = try makeClient(consent: .granted, trackExposures: false)
         defer { try? core.flushAndTearDown() }
 
-        XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: assignment, context: context, sendToDatadog: true), .admitted)
+        wait(for: [expectDecision(.admitted, from: client)], timeout: 2)
         XCTAssertEqual(core.waitAndReturnEvents(ofFeature: FlagsFeature.name, ofType: ExposureEvent.self).count, 0)
     }
 }

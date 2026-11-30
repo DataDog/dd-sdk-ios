@@ -30,6 +30,15 @@ internal protocol ExposureLogging {
         evaluationContext: FlagsEvaluationContext,
         sendsToDatadog: Bool
     ) -> ExposureDecision
+
+    func admitSnapshotExposure(
+        for flagKey: String,
+        assignment: FlagAssignment,
+        evaluationContext: FlagsEvaluationContext,
+        sendsToDatadog: Bool,
+        allowsExposure: @escaping () -> Bool,
+        completion: @escaping (FlagSnapshotExposureDecision) -> Void
+    ) -> () -> Void
 }
 
 extension ExposureLogging {
@@ -48,12 +57,19 @@ internal final class ExposureLogger: ExposureLogging {
     private let featureScope: any FeatureScope
     private let sendsExposures: Bool
     private let loggedExposures = ExposureTracker()
+    private let snapshotAdmissionTimeout: TimeInterval
+    private let pendingSnapshots = DispatchSemaphore(value: 128)
 
-    /// - Parameter sendsExposures: `true` writes new exposures to Datadog. The cache records in both modes, which keeps verdicts correct.
-    init(dateProvider: any DateProvider, featureScope: any FeatureScope, sendsExposures: Bool = true) {
+    init(
+        dateProvider: any DateProvider,
+        featureScope: any FeatureScope,
+        sendsExposures: Bool = true,
+        snapshotAdmissionTimeout: TimeInterval = 5
+    ) {
         self.dateProvider = dateProvider
         self.featureScope = featureScope
         self.sendsExposures = sendsExposures
+        self.snapshotAdmissionTimeout = snapshotAdmissionTimeout
     }
 
     @discardableResult
@@ -63,45 +79,111 @@ internal final class ExposureLogger: ExposureLogging {
         evaluationContext: FlagsEvaluationContext,
         sendsToDatadog: Bool
     ) -> ExposureDecision {
+        let decision = record(flagKey, assignment, evaluationContext)
+        if decision.shouldSend, sendsExposures, sendsToDatadog {
+            featureScope.eventWriteContext { [dateProvider] context, writer in
+                Self.write(flagKey, assignment, evaluationContext, date: dateProvider.now.addingTimeInterval(context.serverTimeOffset), to: writer)
+            }
+        }
+        return decision
+    }
+
+    func admitSnapshotExposure(
+        for flagKey: String,
+        assignment: FlagAssignment,
+        evaluationContext: FlagsEvaluationContext,
+        sendsToDatadog: Bool,
+        allowsExposure: @escaping () -> Bool,
+        completion: @escaping (FlagSnapshotExposureDecision) -> Void
+    ) -> () -> Void {
+        guard !(featureScope is NOPFeatureScope), pendingSnapshots.wait(timeout: .now()) == .success else {
+            FlagSnapshotExposureDecision.unavailable.deliver(to: completion)
+            return {}
+        }
+        let date = dateProvider.now
+        let admission = PendingSnapshotAdmission(timeout: snapshotAdmissionTimeout, capacity: pendingSnapshots) { context, writer in
+            guard let context, context.trackingConsent == .granted, allowsExposure() else {
+                FlagSnapshotExposureDecision.unavailable.deliver(to: completion)
+                return
+            }
+            let decision = self.record(flagKey, assignment, evaluationContext)
+            if decision.shouldSend, let writer {
+                Self.write(flagKey, assignment, evaluationContext, date: date.addingTimeInterval(context.serverTimeOffset), to: writer)
+            }
+            let verdict: FlagSnapshotExposureDecision = decision.isCacheHit ? .duplicate : .admitted
+            verdict.deliver(to: completion)
+        }
+        if sendsToDatadog && sendsExposures {
+            featureScope.eventWriteContext { admission.resolve($0, writer: $1) }
+        } else {
+            featureScope.context { admission.resolve($0, writer: nil) }
+        }
+        return admission.cancel
+    }
+
+    private func record(_ flagKey: String, _ assignment: FlagAssignment, _ context: FlagsEvaluationContext) -> ExposureDecision {
         guard assignment.doLog else {
             return .notAnExposure
         }
-
         let exposure = ExposureTracker.Exposure(
-            targetingKey: evaluationContext.targetingKey,
+            targetingKey: context.targetingKey,
             flagKey: flagKey,
             allocationKey: assignment.allocationKey,
             variationKey: assignment.variationKey,
             serialID: assignment.serialID
         )
+        return ExposureDecision(isExposure: true, isCacheHit: !loggedExposures.track(exposure))
+    }
 
-        guard loggedExposures.track(exposure) else {
-            return ExposureDecision(isExposure: true, isCacheHit: true)
-        }
-
-        let decision = ExposureDecision(isExposure: true, isCacheHit: false)
-        guard sendsExposures, sendsToDatadog else {
-            return decision
-        }
-
+    private static func write(_ flagKey: String, _ assignment: FlagAssignment, _ context: FlagsEvaluationContext, date: Date, to writer: Writer) {
         let features = assignment.features.values(for: .exposure)
-        featureScope.eventWriteContext { [dateProvider] context, writer in
-            let date = dateProvider.now.addingTimeInterval(context.serverTimeOffset)
-            let exposureEvent = ExposureEvent(
-                timestamp: date.timeIntervalSince1970.dd.toInt64Milliseconds,
-                allocation: .init(key: assignment.allocationKey),
-                flag: .init(key: flagKey),
-                variant: .init(key: assignment.variationKey),
-                serialID: assignment.serialID,
-                subject: .init(
-                    id: evaluationContext.targetingKey,
-                    attributes: evaluationContext.attributes
-                ),
-                features: features.isEmpty ? nil : features
-            )
+        let event = ExposureEvent(
+            timestamp: date.timeIntervalSince1970.dd.toInt64Milliseconds,
+            allocation: .init(key: assignment.allocationKey),
+            flag: .init(key: flagKey),
+            variant: .init(key: assignment.variationKey),
+            serialID: assignment.serialID,
+            subject: .init(id: context.targetingKey, attributes: context.attributes),
+            features: features.isEmpty ? nil : features
+        )
+        writer.write(value: event)
+    }
+}
 
-            writer.write(value: exposureEvent)
+private final class PendingSnapshotAdmission {
+    typealias Action = (DatadogContext?, Writer?) -> Void
+
+    private let lock = NSLock()
+    private let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+    private let capacity: DispatchSemaphore
+    private var action: Action?
+
+    init(timeout: TimeInterval, capacity: DispatchSemaphore, action: @escaping Action) {
+        self.capacity = capacity
+        self.action = action
+        // A stopped core can discard the scope block. Keep the deadline independent of its context queue.
+        timer.setEventHandler { self.resolve(nil, writer: nil) }
+        timer.schedule(deadline: .now() + timeout)
+        timer.resume()
+    }
+
+    func resolve(_ context: DatadogContext?, writer: Writer?) {
+        takeAction()?(context, writer)
+    }
+
+    func cancel() {
+        _ = takeAction()
+    }
+
+    private func takeAction() -> Action? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let action else {
+            return nil
         }
-        return decision
+        self.action = nil
+        timer.cancel()
+        capacity.signal()
+        return action
     }
 }

@@ -1,7 +1,7 @@
 ---
-last_updated: 2026-11-20
-sdk_version: 3.22.0
-verified_against_commit: 015b4aa9b
+last_updated: 2026-11-30
+sdk_version: 3.23.0
+verified_against_commit: 03d8a38ef
 tracked_files:
   - DatadogFlags/Sources/Flags.swift
   - DatadogFlags/Sources/Client/FlagsClient.swift
@@ -313,7 +313,7 @@ See [the README](README.md#subject-authorization-for-assignment-downloads) for t
 
 - **RUM**: optional. With `rumIntegrationEnabled`, each successful evaluation adds `feature_flags.<key> = <variant key>` to the active view. RUM must be enabled for this; without it, messages are ignored. When RUM is enabled before the fetch, the request also carries the RUM application ID.
 - **Tracking consent**: exposures and evaluation events are stored and uploaded like other events, following the SDK's tracking consent. Assignment fetching does not depend on consent.
-- **Cross-platform SDKs**: React Native and other bridges use `@_spi(Internal)` methods (`getFlagAssignments`, `getFlagAssignmentsWithConsent`, `sendFlagEvaluation`, `sendFlagExposure`, `sendFlagEvaluationEvent`, `sendFlagRUMEvaluation`, `admitSnapshotExposure`). Bridges that replay evaluations use the consent-aware snapshot and evaluation overload so each event keeps the privacy policy captured with its assignments. `FlagAssignment.snapshotFeatures` and the matching initializer carry split features across the bridge with the same normalization as a decoded response. `admitSnapshotExposure` records the exposure of an assignment that the bridge evaluated, in the cache that native evaluations use, and returns `admitted`, `duplicate`, `ineligible` or `unavailable`. It requires a subject, `doLog`, non-blank allocation and variant keys, granted tracking consent, and a context that the native opt-out and subject-authorization policy accepts. A call with `sendToDatadog: false` records in the cache and writes no event. Obfuscated flag keys are supported only when the SDK source is `ios`. `getFlagAssignments` and `getFlagAssignmentsWithConsent` omit numeric assignments with no valid `Int` or `Double` value.
+- **Cross-platform SDKs**: React Native and other bridges use `@_spi(Internal)` methods (`getFlagAssignments`, `getFlagAssignmentsWithConsent`, `sendFlagEvaluation`, `sendFlagExposure`, `sendFlagEvaluationEvent`, `sendFlagRUMEvaluation`, `admitSnapshotExposure`). Bridges that replay evaluations use the consent-aware snapshot and evaluation overload so each event keeps the privacy policy captured with its assignments. `FlagAssignment.snapshotFeatures` and the matching initializer carry split features across the bridge with the same normalization as a decoded response. `admitSnapshotExposure` checks the bridge's assignment on the SDK context queue. It requires a subject, `doLog`, non-blank allocation and variant keys, granted consent in that context, and a subject allowed by the native policy. It records new assignments in the native exposure cache and uses the same scope to write when both `sendToDatadog` and `trackExposures` are enabled. The completion receives `admitted`, `duplicate`, `ineligible`, or `unavailable`; a dropped scope request times out as `unavailable`. Calling the returned closure before admission claims the request cancels both recording and completion. Obfuscated flag keys are supported only when the SDK source is `ios`. `getFlagAssignments` and `getFlagAssignmentsWithConsent` omit numeric assignments with no valid `Int` or `Double` value.
 - **OpenFeature**: `dd-openfeature-provider-swift` wraps `FlagsClient` and reads `state` to map provider status. Exposures are recorded when the native client resolves the flag, so an OpenFeature `MultiProvider` records exposures for every evaluation of the Datadog provider. The provider's `ExposureHook` reads the decision through `getDetailsWithExposure(key:defaultValue:)`.
 
 ## Additional Context

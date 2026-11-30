@@ -71,16 +71,18 @@ public protocol FlagsClientInternal: AnyObject {
 
     /// Records the exposure of an assignment that the caller evaluated, in the cache that native evaluations use.
     /// `context` is the context the caller captured with the assignment; `nil` means the evaluation has no subject.
-    /// With `sendToDatadog` set to `false`, the call records in the cache and writes no event.
-    /// Does not read the client's assignments, record an evaluation event, or report to RUM.
+    /// The SDK checks consent on its context queue. Completion reports the cache decision, independent of persistence.
+    /// Call the returned closure to cancel pending admission and suppress its completion.
     /// > Warning: This is an internal method and can break in the future.
     @_spi(Internal)
+    @discardableResult
     func admitSnapshotExposure(
         key: String,
         assignment: FlagAssignment,
         context: FlagsEvaluationContext?,
-        sendToDatadog: Bool
-    ) -> FlagSnapshotExposureDecision
+        sendToDatadog: Bool,
+        completion: @escaping (FlagSnapshotExposureDecision) -> Void
+    ) -> () -> Void
 }
 
 extension FlagsClientInternal {
@@ -116,13 +118,16 @@ extension FlagsClientInternal {
     }
 
     @_spi(Internal)
+    @discardableResult
     public func admitSnapshotExposure(
         key: String,
         assignment: FlagAssignment,
         context: FlagsEvaluationContext?,
-        sendToDatadog: Bool
-    ) -> FlagSnapshotExposureDecision {
-        .unavailable
+        sendToDatadog: Bool,
+        completion: @escaping (FlagSnapshotExposureDecision) -> Void
+    ) -> () -> Void {
+        FlagSnapshotExposureDecision.unavailable.deliver(to: completion)
+        return {}
     }
 }
 
@@ -145,7 +150,7 @@ extension FlagsClientInternal {
     }
 }
 
-/// The result of `admitSnapshotExposure(key:assignment:context:sendToDatadog:)`.
+/// The result of `admitSnapshotExposure(key:assignment:context:sendToDatadog:completion:)`.
 @_spi(Internal)
 public enum FlagSnapshotExposureDecision: Equatable {
     /// The cache recorded a new or changed assignment for the subject and flag. A record-only call is admitted too.
@@ -157,6 +162,10 @@ public enum FlagSnapshotExposureDecision: Equatable {
     /// The client cannot decide: it lacks support, the tracking consent is other than granted,
     /// or the native context policy rejects the captured context.
     case unavailable
+
+    internal func deliver(to completion: @escaping (Self) -> Void) {
+        DispatchQueue.global(qos: .utility).async { completion(self) }
+    }
 }
 
 /// The exposure decision of one evaluation, for the Datadog OpenFeature provider.
