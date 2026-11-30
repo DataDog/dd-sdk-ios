@@ -72,9 +72,10 @@ public final class FlagsClient {
 
         /// Enables exposure logging for this client.
         ///
-        /// When `false`, evaluations through this client send nothing to the exposures intake and do not mark
-        /// the exposure as already logged, so a later evaluation of the same flag and subject through another
-        /// client still logs its exposure. Flag values and assignments are unchanged.
+        /// When `false`, evaluations through this client send nothing to the exposures intake. The client still
+        /// deduplicates exposures in its own cache, so the exposure decisions it gives the OpenFeature provider
+        /// stay correct, and a later evaluation of the same flag and subject through another client still logs
+        /// its exposure. Flag values and assignments are unchanged.
         ///
         /// This can only narrow ``Flags/Configuration/trackExposures``: when exposure logging is disabled
         /// for the SDK, this client logs no exposures either.
