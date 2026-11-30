@@ -107,7 +107,11 @@ public final class FlagsClient {
         static let typeMismatch = "TYPE_MISMATCH"
         static let invalidContext = "INVALID_CONTEXT"
         static let general = "GENERAL"
+        static let parseError = "PARSE_ERROR"
     }
+
+    /// The OpenFeature reason of an evaluation that returns the default value because of an error.
+    static let errorReason = "ERROR"
 
     private let repository: any FlagsRepositoryProtocol
     private let exposureLogger: any ExposureLogging
@@ -348,7 +352,7 @@ extension FlagsClient: FlagsClientProtocol {
                 evaluationContext: snapshot.requestedContext ?? .empty,
                 flagError: EvaluationError.general
             )
-            return withExposure(FlagDetails(key: key, value: defaultValue, error: .general), context: snapshot.requestedContext ?? .empty)
+            return withExposure(FlagDetails(key: key, value: defaultValue, reason: Self.errorReason, error: .general), context: snapshot.requestedContext ?? .empty)
         }
 
         if snapshot.error == .invalidContext {
@@ -360,7 +364,7 @@ extension FlagsClient: FlagsClientProtocol {
                 evaluationContext: evaluationContext,
                 flagError: EvaluationError.invalidContext
             )
-            return withExposure(FlagDetails(key: key, value: defaultValue, error: .invalidContext), context: evaluationContext)
+            return withExposure(FlagDetails(key: key, value: defaultValue, reason: Self.errorReason, error: .invalidContext), context: evaluationContext)
         }
         guard let context else {
             let evaluationContext = snapshot.requestedContext ?? .empty
@@ -371,7 +375,20 @@ extension FlagsClient: FlagsClientProtocol {
                 evaluationContext: evaluationContext,
                 flagError: EvaluationError.providerNotReady
             )
-            return withExposure(FlagDetails(key: key, value: defaultValue, error: .providerNotReady), context: evaluationContext)
+            return withExposure(FlagDetails(key: key, value: defaultValue, reason: Self.errorReason, error: .providerNotReady), context: evaluationContext)
+        }
+
+        if snapshot.error == .parseError {
+            logEvaluation(
+                enabled: trackEvaluationTelemetry,
+                for: key,
+                assignment: defaultAssignment,
+                evaluationContext: context,
+                flagError: EvaluationError.parseError
+            )
+            var details = FlagDetails(key: key, value: defaultValue, reason: Self.errorReason, error: .parseError)
+            details.observeFullEvaluationData = snapshot.observeFullEvaluationData
+            return withExposure(details, context: context)
         }
 
         guard let flagAssignment = snapshot.assignment else {
@@ -382,7 +399,7 @@ extension FlagsClient: FlagsClientProtocol {
                 evaluationContext: context,
                 flagError: EvaluationError.flagNotFound
             )
-            var details = FlagDetails(key: key, value: defaultValue, error: .flagNotFound)
+            var details = FlagDetails(key: key, value: defaultValue, reason: Self.errorReason, error: .flagNotFound)
             details.observeFullEvaluationData = snapshot.observeFullEvaluationData
             return withExposure(details, context: context)
         }
@@ -395,7 +412,7 @@ extension FlagsClient: FlagsClientProtocol {
                 evaluationContext: context,
                 flagError: EvaluationError.typeMismatch
             )
-            var details = FlagDetails(key: key, value: defaultValue, error: .typeMismatch)
+            var details = FlagDetails(key: key, value: defaultValue, reason: Self.errorReason, error: .typeMismatch)
             details.observeFullEvaluationData = snapshot.observeFullEvaluationData
             return withExposure(details, context: context)
         }
@@ -487,7 +504,7 @@ extension FlagsClient: FlagsClientInternal {
 
     @_spi(Internal)
     public func getFlagAssignments() -> [String: FlagAssignment]? {
-        return repository.flagAssignments()
+        return repository.flagAssignments()?.filter { $0.value.hasRepresentableValue }
     }
 
     @_spi(Internal)
@@ -592,7 +609,7 @@ extension FlagsClient {
         guard let snapshot = repository.assignmentsSnapshot() else {
             return nil
         }
-        return (snapshot.flags, snapshot.observeFullEvaluationData)
+        return (snapshot.flags.filter { $0.value.hasRepresentableValue }, snapshot.observeFullEvaluationData)
     }
 }
 

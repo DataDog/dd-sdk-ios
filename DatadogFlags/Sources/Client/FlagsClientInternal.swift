@@ -15,6 +15,7 @@ public protocol FlagsClientInternal: AnyObject {
     @_spi(Internal)
     func getDetailsWithExposure<T>(key: String, defaultValue: T) -> FlagDetailsWithExposure<T>? where T: Equatable, T: FlagValue
 
+    /// Omits numeric assignments without a representable Integer or Double value.
     /// > Warning: This is an internal method and can break in the future.
     @_spi(Internal)
     func getFlagAssignments() -> [String: FlagAssignment]?
@@ -22,6 +23,7 @@ public protocol FlagsClientInternal: AnyObject {
     /// Returns the readable assignments and the `observeFullEvaluationData` consent of the configuration they came from.
     /// Returns nil in the error state and when the readable configuration is missing or obfuscated.
     /// Cache both together, and use that consent for missing-flag evaluations.
+    /// Omits numeric assignments without a representable Integer or Double value.
     /// > Warning: This is an internal method and can break in the future.
     @_spi(Internal)
     func getFlagAssignmentsWithConsent() -> (assignments: [String: FlagAssignment], observeFullEvaluationData: Bool)?
