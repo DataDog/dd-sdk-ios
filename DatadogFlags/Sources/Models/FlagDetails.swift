@@ -24,6 +24,9 @@ public enum FlagEvaluationError: Error {
 
     /// The provider cannot evaluate the flag because the current subject has no authorized assignments.
     case general
+
+    /// The flag's configuration could not be parsed.
+    case parseError
 }
 
 /// Detailed information about a feature flag evaluation.
