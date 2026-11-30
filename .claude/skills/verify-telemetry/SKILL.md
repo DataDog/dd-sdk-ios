@@ -54,18 +54,21 @@ Telemetry is sampled in layers; any one of them can silently drop the event you 
 
 ## Procedure
 
-Never modify the user's working tree for this: if it holds uncommitted work under test, copy it into a throwaway worktree (see `dd-sdk-ios:setting-up-worktree`, which also copies the local xcconfigs), e.g.:
+Never modify the user's working tree for this: if it holds uncommitted work under test, copy it into a throwaway worktree (see `dd-sdk-ios:setting-up-worktree` for the build prerequisites), e.g.:
 
 ```bash
+SCRATCH="$(mktemp -d)"
+ORIG="$PWD"
 export GIT_INDEX_FILE="$SCRATCH/verify.index"  # temporary index: the real one is not touched
 git read-tree HEAD && git add -A               # staged + unstaged + untracked (not ignored) files
 git diff --cached --binary HEAD > "$SCRATCH/change.patch"
 unset GIT_INDEX_FILE
 git worktree add --detach ../dd-sdk-ios-verify HEAD && cd ../dd-sdk-ios-verify
 git apply "$SCRATCH/change.patch"
+cp "$ORIG/xcconfigs/Datadog.local.xcconfig" xcconfigs/   # gitignored: not copied by the worktree or the patch
 ```
 
-Check `git status` in the throwaway worktree: it must show your change, otherwise you would verify the old code.
+Check in the throwaway worktree that `git status` shows your change (otherwise you would verify the old code) and that `xcconfigs/Datadog.local.xcconfig` is present (otherwise the Example app crashes on launch reading the client token).
 
 ### 1. Prepare the Example app (temporary, never committed)
 
