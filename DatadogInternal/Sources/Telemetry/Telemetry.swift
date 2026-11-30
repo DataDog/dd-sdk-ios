@@ -660,9 +660,14 @@ extension ConfigurationTelemetry {
             batchUploadFrequency: other.batchUploadFrequency ?? batchUploadFrequency,
             dartVersion: other.dartVersion ?? dartVersion,
             // Features contribute their own flags: accumulate instead of overriding.
+            // Preserve other modules' flags, but let newer values replace the same flag.
             experimentalFeatures: (experimentalFeatures == nil && other.experimentalFeatures == nil)
                 ? nil
-                : Array(Set(experimentalFeatures ?? []).union(other.experimentalFeatures ?? [])).sorted(),
+                : Dictionary(
+                    ((experimentalFeatures ?? []) + (other.experimentalFeatures ?? []))
+                        .map { ($0.prefix { $0 != ":" }, $0) },
+                    uniquingKeysWith: { _, latest in latest }
+                ).values.sorted(),
             forwardErrorsToLogs: other.forwardErrorsToLogs ?? forwardErrorsToLogs,
             defaultPrivacyLevel: other.defaultPrivacyLevel ?? defaultPrivacyLevel,
             textAndInputPrivacyLevel: other.textAndInputPrivacyLevel ?? textAndInputPrivacyLevel,
