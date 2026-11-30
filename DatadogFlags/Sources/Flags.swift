@@ -311,5 +311,7 @@ public enum Flags {
 
 extension Flags {
     /// Set by the Datadog OpenFeature provider. Flag requests then send `diagnostics.sdk.api` as `openfeature`.
-    @_spi(Internal) @ReadWriteLock public static var usesOpenFeatureProvider: Bool = false
+    @_spi(Internal)
+    @ReadWriteLock
+    public static var usesOpenFeatureProvider: Bool = false
 }
