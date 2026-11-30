@@ -11,6 +11,8 @@ internal struct PortableFlagsConfiguration {
     enum Failure: Error {
         case invalidEnvelope
         case invalidPrecomputed
+        /// The configuration has only a rules entry, which this reader does not decode yet.
+        case unsupportedRules
     }
 
     struct Precomputed: Codable {
@@ -188,6 +190,7 @@ internal struct PortableFlagsConfiguration {
     let failure: Failure?
 
     /// Mirrors the browser's precomputed-only reader; rules entries are not decoded or retained.
+    /// A configuration with only a rules entry fails with `unsupportedRules`.
     static func fromString(_ wire: String) -> PortableFlagsConfiguration {
         guard let envelope = try? JSONDecoder().decode(Envelope.self, from: Data(wire.utf8)) else {
             return .init(precomputed: nil, failure: .invalidEnvelope)
@@ -204,7 +207,7 @@ internal struct PortableFlagsConfiguration {
         let precomputed: Precomputed?
         let failure: Failure?
 
-        private enum CodingKeys: String, CodingKey { case version, precomputed }
+        private enum CodingKeys: String, CodingKey { case version, precomputed, rules }
 
         init(precomputed: Precomputed?, failure: Failure?) {
             self.precomputed = precomputed
@@ -220,7 +223,8 @@ internal struct PortableFlagsConfiguration {
                 failure = precomputed == nil ? .invalidPrecomputed : nil
             } else {
                 precomputed = nil
-                failure = nil
+                // Like the browser, fail when the configuration has entries but none of them can be used.
+                failure = container.contains(.rules) ? .unsupportedRules : nil
             }
         }
 
