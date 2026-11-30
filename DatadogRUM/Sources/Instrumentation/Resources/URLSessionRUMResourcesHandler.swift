@@ -184,6 +184,11 @@ internal final class URLSessionRUMResourcesHandler: DatadogURLSessionHandlerSupp
             combinedAttributes[CrossPlatformAttributes.graphqlErrors] = errorsString
         }
 
+        // Extract LLM attributes if the request was sent to an LLM provider. User attributes win on conflicts.
+        for (key, value) in extractLLMAttributesIfPresent(from: interception) where userAttributes[key] == nil {
+            combinedAttributes[key] = value
+        }
+
         // Capture HTTP headers if configured
         if let headerProcessor {
             // RUM-14563: Accessing allHTTPHeaderFields is safe here because the interception
@@ -244,6 +249,35 @@ internal final class URLSessionRUMResourcesHandler: DatadogURLSessionHandlerSupp
 
     private func isDisallowed(url: URL?) -> Bool {
         disallowList?.isDisallowed(url: url) == true
+    }
+
+    /// Extracts the LLM provider, model, token usage and time to first token for requests sent to an LLM provider.
+    /// Prompt and completion text are never read.
+    private func extractLLMAttributesIfPresent(from interception: URLSessionTaskInterception) -> [AttributeKey: AttributeValue] {
+        guard LLMTracking.isEnabled, let provider = LLMProvider(url: interception.request.url) else {
+            return [:]
+        }
+
+        var attributes: [AttributeKey: AttributeValue] = [LLMAttributes.modelProvider: provider.rawValue]
+        let mimeType = interception.completion?.httpResponse?.mimeType?.lowercased()
+
+        if let data = interception.data, let usage = LLMResponseParser.parse(data: data, mimeType: mimeType, provider: provider) {
+            attributes[LLMAttributes.modelName] = usage.modelName
+            attributes[LLMAttributes.inputTokens] = usage.inputTokens
+            attributes[LLMAttributes.outputTokens] = usage.outputTokens
+            attributes[LLMAttributes.totalTokens] = usage.totalTokens
+        }
+
+        // Time to first token only makes sense for streamed responses.
+        if mimeType?.contains("text/event-stream") == true,
+           let firstChunkDate = interception.firstChunkDate,
+           let requestStart = interception.fetchStartDate {
+            let timeToFirstToken = firstChunkDate.timeIntervalSince(requestStart)
+            if timeToFirstToken >= 0 {
+                attributes[LLMAttributes.timeToFirstToken] = timeToFirstToken
+            }
+        }
+        return attributes
     }
 
     /// Extracts GraphQL errors from JSON response if present and returns them as a JSON string.

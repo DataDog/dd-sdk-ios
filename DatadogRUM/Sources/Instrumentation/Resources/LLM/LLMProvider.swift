@@ -27,3 +27,19 @@ internal enum LLMProvider: String {
         }
     }
 }
+
+/// POC switch for LLM request tracking. Not exposed in the public configuration.
+internal enum LLMTracking {
+    static let isEnabled = true
+}
+
+/// RUM resource attributes added to LLM requests. The names match LLM Observability span fields.
+internal enum LLMAttributes {
+    static let modelProvider = "llm.model_provider"
+    static let modelName = "llm.model_name"
+    static let inputTokens = "llm.input_tokens"
+    static let outputTokens = "llm.output_tokens"
+    static let totalTokens = "llm.total_tokens"
+    /// Seconds between the request start and the first chunk of a streamed response body.
+    static let timeToFirstToken = "llm.time_to_first_token"
+}

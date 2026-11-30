@@ -1276,6 +1276,50 @@ class URLSessionRUMResourcesHandlerTests: XCTestCase {
         XCTAssertNil(stopResourceCommand?.attributes[CrossPlatformAttributes.graphqlErrors])
     }
 
+    // MARK: - LLM Requests
+
+    func testGivenStreamedLLMResponse_whenInterceptionCompletes_itAddsLLMAttributes() throws {
+        let receiveCommand = expectation(description: "Receive RUMStopResourceCommand")
+        var stopResourceCommand: RUMStopResourceCommand?
+        commandSubscriber.onCommandReceived = { command in
+            if let command = command as? RUMStopResourceCommand {
+                stopResourceCommand = command
+                receiveCommand.fulfill()
+            }
+        }
+
+        // Given
+        let stream = """
+        data: {"model":"gpt-4o-mini","choices":[{"delta":{"content":"Hi"}}],"usage":null}
+
+        data: {"model":"gpt-4o-mini","choices":[],"usage":{"prompt_tokens":12,"completion_tokens":3,"total_tokens":15}}
+
+        data: [DONE]
+
+        """
+        let requestStart: Date = .mockDecember15th2019At10AMUTC()
+        let request = ImmutableRequest(request: .mockWith(url: "https://api.openai.com/v1/chat/completions"))
+        let taskInterception = URLSessionTaskInterception(request: request, isFirstParty: false, trackingMode: .registeredDelegate)
+        taskInterception.register(startDate: requestStart)
+        taskInterception.register(firstChunkDate: requestStart.addingTimeInterval(0.5))
+        taskInterception.register(nextData: Data(stream.utf8))
+        taskInterception.register(response: HTTPURLResponse.mockWith(statusCode: 200, mimeType: "text/event-stream"), error: nil)
+
+        // When
+        handler.interceptionDidComplete(interception: taskInterception)
+
+        // Then
+        waitForExpectations(timeout: 0.5, handler: nil)
+
+        let attributes = try XCTUnwrap(stopResourceCommand?.attributes)
+        XCTAssertEqual(attributes["llm.model_provider"] as? String, "openai")
+        XCTAssertEqual(attributes["llm.model_name"] as? String, "gpt-4o-mini")
+        XCTAssertEqual(attributes["llm.input_tokens"] as? Int, 12)
+        XCTAssertEqual(attributes["llm.output_tokens"] as? Int, 3)
+        XCTAssertEqual(attributes["llm.total_tokens"] as? Int, 15)
+        XCTAssertEqual(try XCTUnwrap(attributes["llm.time_to_first_token"] as? Double), 0.5, accuracy: 0.001)
+    }
+
     // MARK: - Disallow List
 
     func testGivenDisallowedURL_whenInterceptionStartsAndCompletes_itDoesNotSendAnyRUMCommand() throws {
