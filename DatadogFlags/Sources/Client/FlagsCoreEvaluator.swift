@@ -1,0 +1,131 @@
+/*
+ * Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+ * This product includes software developed at Datadog (https://www.datadoghq.com/).
+ * Copyright 2019-Present Datadog, Inc.
+ */
+
+import Foundation
+import DatadogInternal
+
+/// Evaluates a portable precomputed configuration that the app supplies. This is the evaluation core of the
+/// browser's `DatadogCoreProvider`. It does no I/O, and it sends no exposures, evaluation events, or telemetry.
+internal final class FlagsCoreEvaluator {
+    enum Event: Equatable {
+        case ready
+        case configurationChanged
+        case error(FlagEvaluationError)
+    }
+
+    private struct State {
+        var configuration: PortableFlagsConfiguration?
+        var context: FlagsEvaluationContext?
+    }
+
+    private let onEvent: (Event) -> Void
+
+    @ReadWriteLock
+    private var state = State()
+
+    /// - Parameter onEvent: Receives events on the thread that installs the configuration, after the lock is released.
+    init(onEvent: @escaping (Event) -> Void) {
+        self.onEvent = onEvent
+    }
+
+    /// Installs a portable configuration, like the browser's `setConfiguration`.
+    /// - Throws: The codec failure. The previous configuration stays installed, and no event is sent.
+    func setConfiguration(_ wire: String) throws {
+        let configuration = PortableFlagsConfiguration.fromString(wire)
+        if let failure = configuration.failure {
+            throw failure
+        }
+
+        var events: [Event] = []
+        _state.mutate { state in
+            let couldEvaluate = state.context.map { Self.configurationError(state.configuration, for: $0) == nil } ?? false
+            state.configuration = configuration
+            guard let context = state.context else {
+                return
+            }
+            if let error = Self.configurationError(configuration, for: context) {
+                events = [.error(error)]
+            } else {
+                events = couldEvaluate ? [.configurationChanged] : [.ready, .configurationChanged]
+            }
+        }
+        events.forEach(onEvent)
+    }
+
+    /// Sets the evaluation context, like the browser's `initialize` and `onContextChange`. Sends no events.
+    /// - Throws: The ``FlagEvaluationError`` that evaluations return for this context, if any.
+    func setContext(_ context: FlagsEvaluationContext) throws {
+        var error: FlagEvaluationError?
+        _state.mutate { state in
+            state.context = context
+            error = Self.configurationError(state.configuration, for: context)
+        }
+        if let error {
+            throw error
+        }
+    }
+
+    /// Evaluates a flag synchronously. An error result has the default value and no variant or reason, as in `FlagsClient`.
+    func details<T>(key: String, defaultValue: T) -> FlagDetails<T> where T: Equatable, T: FlagValue {
+        let state = self.state
+        guard let context = state.context else {
+            return FlagDetails(key: key, value: defaultValue, error: .providerNotReady)
+        }
+        let assignments: FlagAssignmentsResponse
+        switch Self.select(state.configuration, for: context) {
+        case .success(let selected):
+            assignments = selected
+        case .failure(let error):
+            return FlagDetails(key: key, value: defaultValue, error: error)
+        }
+
+        // An encoded configuration keys its flags by salted hashes, as in `FlagsRepository`.
+        let lookupKey = assignments.obfuscation?.lookupKey(for: key) ?? key
+        if assignments.failedFlags[lookupKey] != nil {
+            return FlagDetails(key: key, value: defaultValue, error: .parseError)
+        }
+        guard let assignment = assignments.flags[lookupKey] else {
+            return FlagDetails(key: key, value: defaultValue, error: .flagNotFound)
+        }
+        return FlagDetails<T>(key: key, assignment: assignment) ?? FlagDetails(key: key, value: defaultValue, error: .typeMismatch)
+    }
+
+    private static func configurationError(_ configuration: PortableFlagsConfiguration?, for context: FlagsEvaluationContext) -> FlagEvaluationError? {
+        guard case .failure(let error) = select(configuration, for: context) else {
+            return nil
+        }
+        return error
+    }
+
+    /// The browser's `selectFlagsConfiguration`, without rules or experimentation opt-out.
+    private static func select(
+        _ configuration: PortableFlagsConfiguration?,
+        for context: FlagsEvaluationContext
+    ) -> Result<FlagAssignmentsResponse, FlagEvaluationError> {
+        guard let configuration else {
+            return .failure(.providerNotReady)
+        }
+        guard let precomputed = configuration.precomputed else {
+            // The configuration contains no usable capability.
+            return .failure(.parseError)
+        }
+        guard matches(precomputed.context, context) else {
+            return .failure(.invalidContext)
+        }
+        return .success(precomputed.assignments)
+    }
+
+    /// The browser's `configMatchesContext`: a configuration saved without a context matches any context.
+    private static func matches(_ saved: [String: AnyValue]?, _ context: FlagsEvaluationContext) -> Bool {
+        guard let saved else {
+            return true
+        }
+        // The targeting key replaces an attribute with the same name.
+        let current = context.attributes.merging(["targetingKey": .string(context.targetingKey)]) { _, targetingKey in targetingKey }
+        // C6: JavaScript number equality, where 30 equals 30.0, is an open question and is not handled yet.
+        return saved == current
+    }
+}

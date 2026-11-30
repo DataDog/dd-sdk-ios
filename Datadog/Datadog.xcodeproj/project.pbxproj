@@ -894,6 +894,8 @@
 		62FAD0013000000000000001 /* FlagKeyObfuscation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62FAD0013000000000000002 /* FlagKeyObfuscation.swift */; };
 		FF3700000000000000000001 /* PortableFlagsConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF3700000000000000000002 /* PortableFlagsConfiguration.swift */; };
 		FF3700000000000000000003 /* PortableFlagsConfigurationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF3700000000000000000004 /* PortableFlagsConfigurationTests.swift */; };
+		FF3700000000000000000005 /* FlagsCoreEvaluator.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF3700000000000000000006 /* FlagsCoreEvaluator.swift */; };
+		FF3700000000000000000007 /* FlagsCoreEvaluatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF3700000000000000000008 /* FlagsCoreEvaluatorTests.swift */; };
 		62FAD0013000000000000005 /* FlagKeyObfuscationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62FAD0013000000000000006 /* FlagKeyObfuscationTests.swift */; };
 		6482FB0E2EE885C60042234B /* FlagsClientInternal.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6482FB0D2EE885C20042234B /* FlagsClientInternal.swift */; };
 		65BD3573CA443F7594C3513C /* token_enc.c in Sources */ = {isa = PBXBuildFile; fileRef = 1F2A41BE821B131A3DA7DA4D /* token_enc.c */; };
@@ -3107,6 +3109,8 @@
 		62FAD0013000000000000002 /* FlagKeyObfuscation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlagKeyObfuscation.swift; sourceTree = "<group>"; };
 		FF3700000000000000000002 /* PortableFlagsConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PortableFlagsConfiguration.swift; sourceTree = "<group>"; };
 		FF3700000000000000000004 /* PortableFlagsConfigurationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PortableFlagsConfigurationTests.swift; sourceTree = "<group>"; };
+		FF3700000000000000000006 /* FlagsCoreEvaluator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlagsCoreEvaluator.swift; sourceTree = "<group>"; };
+		FF3700000000000000000008 /* FlagsCoreEvaluatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlagsCoreEvaluatorTests.swift; sourceTree = "<group>"; };
 		62FAD0013000000000000006 /* FlagKeyObfuscationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlagKeyObfuscationTests.swift; sourceTree = "<group>"; };
 		6482FB0D2EE885C20042234B /* FlagsClientInternal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlagsClientInternal.swift; sourceTree = "<group>"; };
 		65E33CD3F87D3955EAF5C884 /* sharpyuv_dsp.c */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.c; path = sharpyuv_dsp.c; sourceTree = "<group>"; };
@@ -4736,6 +4740,7 @@
 				5BF802742E9CD28500097B0E /* RUMFlagEvaluationReporterTests.swift */,
 				5BB294AF2E82CCA100CAA44B /* ExposureRequestBuilderTests.swift */,
 				8DADC3C02E7CCF190060F558 /* FlagsClientTests.swift */,
+				FF3700000000000000000008 /* FlagsCoreEvaluatorTests.swift */,
 				5B1D026C2E8D078F00AB2391 /* FallbackFlagsClientTests.swift */,
 				5B5B8CB52E8BCA5F00A6740E /* FlagsRepositoryTests.swift */,
 				F1A600000000000000000003 /* FirstFlagsCallbackTests.swift */,
@@ -4838,6 +4843,7 @@
 				1C96142F8D90B684C33314D6 /* PrecomputedConfigurationFetcher.swift */,
 				5B5B8CC12E8C0E8900A6740E /* FlagsClientProtocol.swift */,
 				8DADC3AE2E7CCF0D0060F558 /* FlagsClient.swift */,
+				FF3700000000000000000006 /* FlagsCoreEvaluator.swift */,
 				5BBDF1C22E97B33300670CEB /* FallbackFlagsClient.swift */,
 				5B5B8CC42E8C14B200A6740E /* FlagsClientRegistry.swift */,
 				5B5B8CBE2E8BDB0D00A6740E /* FlagsData.swift */,
@@ -9339,6 +9345,7 @@
 				5B16A3702E83EE340046A863 /* FlagAssignmentsResponse.swift in Sources */,
 				62FAD0013000000000000001 /* FlagKeyObfuscation.swift in Sources */,
 				FF3700000000000000000001 /* PortableFlagsConfiguration.swift in Sources */,
+				FF3700000000000000000005 /* FlagsCoreEvaluator.swift in Sources */,
 				5B1D027D2E8D896300AB2391 /* FlagAssignmentsFetcher.swift in Sources */,
 				8374007B895DE469BE9C79BF /* PrecomputedConfigurationFetcher.swift in Sources */,
 				5B1D027E2E8D896300AB2391 /* FlagAssignmentsRequest.swift in Sources */,
@@ -9377,6 +9384,7 @@
 				A33380013000000000000001 /* FlagsEvaluationContextTests.swift in Sources */,
 				62FAD0013000000000000005 /* FlagKeyObfuscationTests.swift in Sources */,
 				FF3700000000000000000003 /* PortableFlagsConfigurationTests.swift in Sources */,
+				FF3700000000000000000007 /* FlagsCoreEvaluatorTests.swift in Sources */,
 				5B1D02912E8ED10500AB2391 /* ExposureEventTests.swift in Sources */,
 				5B1D026E2E8D079F00AB2391 /* FallbackFlagsClientTests.swift in Sources */,
 				5B1D027A2E8D6DE700AB2391 /* FlagAssignmentsFetcherTests.swift in Sources */,
