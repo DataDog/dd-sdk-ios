@@ -8,6 +8,7 @@ import XCTest
 import TestUtilities
 import DatadogInternal
 
+@_spi(Internal)
 @testable import DatadogFlags
 
 final class FlagsRequestDiagnosticsTests: XCTestCase {
@@ -51,6 +52,14 @@ final class FlagsRequestDiagnosticsTests: XCTestCase {
             XCTAssertEqual(buffer[8] >> 6, 2)
         }
         XCTAssertNotEqual(first["sdk"], try decode(FlagsRequestDiagnostics().accept())["sdk"])
+    }
+
+    func testOpenFeatureProviderFlagAddsAPIToLaterSnapshots() throws {
+        defer { Flags.usesOpenFeatureProvider = false }
+        let owner = FlagsRequestDiagnostics()
+        XCTAssertNil(try decode(owner.accept())["sdk"].dictionary?["api"])
+        Flags.usesOpenFeatureProvider = true
+        XCTAssertEqual(try decode(owner.accept())["sdk"].dictionary?["api"], .string("openfeature"))
     }
 
     func testConcurrentContextUpdatesProduceTypedDiagnostics() throws {

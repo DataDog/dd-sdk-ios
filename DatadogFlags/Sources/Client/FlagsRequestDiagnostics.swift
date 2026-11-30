@@ -16,9 +16,11 @@ internal final class FlagsRequestDiagnostics {
     struct Snapshot: Encodable {
         struct SDK: Encodable {
             let instanceID: String
+            let api: String?
 
             private enum CodingKeys: String, CodingKey {
                 case instanceID = "instance_id"
+                case api
             }
         }
 
@@ -61,6 +63,6 @@ internal final class FlagsRequestDiagnostics {
         // The first accepted context initialises this repository; subsequent calls change context.
         let trigger: Trigger = sequence == 0 ? .initialization : .contextChange
         sequence = min(sequence + 1, 9_007_199_254_740_991)
-        return Snapshot(sdk: .init(instanceID: instanceID), fetch: .init(sequence: sequence, trigger: trigger))
+        return Snapshot(sdk: .init(instanceID: instanceID, api: Flags.usesOpenFeatureProvider ? "openfeature" : nil), fetch: .init(sequence: sequence, trigger: trigger))
     }
 }

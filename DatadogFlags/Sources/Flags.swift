@@ -308,3 +308,8 @@ public enum Flags {
         try core.register(feature: feature)
     }
 }
+
+extension Flags {
+    /// Set by the Datadog OpenFeature provider. Flag requests then send `diagnostics.sdk.api` as `openfeature`.
+    @_spi(Internal) @ReadWriteLock public static var usesOpenFeatureProvider: Bool = false
+}
