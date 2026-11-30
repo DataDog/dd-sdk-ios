@@ -1,23 +1,29 @@
 # Proposed multi-scene integration
 
-This candidate is for code review and real-app integration. The API is proposed and may change. API approval, physical iPhone Duo acceptance, final CI and maintainer approval are still required before merge. It is not an SDK release.
+This guide is for reviewing the candidate and trying it in an app. The proposed API may change. Before merge, the candidate still needs API approval, physical iPhone Duo acceptance, final CI and maintainer approval.
 
 ## Install the complete stack
 
-Use the tip of `valpertui/s3-guarded-scene-api-delivery` in `DataDog/dd-sdk-ios`, rather than an intermediate dependency branch. Pin a reviewed commit in your package declaration or Xcode package requirement.
+Choose a reviewed commit from the complete stack on `valpertui/s3-guarded-scene-api-delivery`. Pin that commit in Xcode or in your Swift package declaration:
 
 ```swift
 .package(url: "https://github.com/DataDog/dd-sdk-ios.git",
-         branch: "valpertui/s3-guarded-scene-api-delivery")
+         revision: "<COMMIT_SHA>")
 ```
 
-This package requires Swift tools 6.2 or later. Add the existing `DatadogCore` and `DatadogRUM` package products to your application target. Keep the other Datadog products your app uses. Use normal `import DatadogCore` and `import DatadogRUM`; no SPI imports or validation build flags are needed. Package and import migration is allowed for the breaking release. CocoaPods is outside this candidate's release scope.
+This package requires Swift tools 6.2 or later. Add the `DatadogCore` and `DatadogRUM` package products to your app target and keep the other Datadog products your app uses. Use regular `import DatadogCore` and `import DatadogRUM` statements. The candidate uses Swift Package Manager.
 
 ## Enable tracking
 
-Multi-scene tracking is off by default. Existing instrumentation and enabled SDK features must continue working when it is unused. After any package or import migration, existing apps do not need tracking-call rewrites, new view modifiers, scene registration or manual context propagation.
+Multi-scene tracking is off by default. With the flag off, keep your existing tracking calls and enabled SDK features after updating the package and imports. You can leave scene registration, view modifiers and manual context propagation out of that migration.
 
-For an opted-in UIKit app, keep the app's existing UIScene lifecycle and set the flag before enabling RUM:
+Automatic multi-scene tracking requires:
+
+- iOS 27 or later.
+- Boolean `true` for `UIApplicationSupportsMultipleScenes` inside `UIApplicationSceneManifest`.
+- The `multiSceneTracking` feature flag set before you enable RUM.
+
+Earlier systems and unsupported scene configurations use the existing tracking path. Your app still owns its `UIScene` lifecycle and window creation. Use your app's consent policy when initializing the SDK. The UIKit example below assumes consent has already been granted.
 
 ```swift
 import DatadogCore
@@ -38,8 +44,6 @@ func configureTelemetry(clientToken: String, applicationID: String) {
 }
 ```
 
-Use your application's consent policy rather than copying `.granted` unconditionally. Automatic scene tracking additionally requires iOS 27 or later and Boolean `true` for `UIApplicationSupportsMultipleScenes` inside `UIApplicationSceneManifest`. Earlier systems and unsupported scene configurations use the existing tracking path. Setting the flag does not create application windows or implement the app's scene lifecycle.
-
 ## Target manual work
 
 The proposed scene overloads are available on iOS 15 and later. Invoke UI scene APIs on the main thread. Use the scene belonging to the view that owns the work:
@@ -59,19 +63,19 @@ func trackDetail(in scene: UIWindowScene) {
         url: URL(string: "https://example.invalid/detail")!,
         view: target
     )
-    // After completing the request, use the same resource key.
+    // After the request completes, stop the Resource with the same key.
     monitor.stopResource(resourceKey: "detail-request", statusCode: 200, kind: .native)
     monitor.stopView(key: "detail", in: scene)
 }
 ```
 
-`RUMViewTarget.current(in:)` selects the scene's tracked view when the SDK processes the command. It is not a public view ID or a promise to retain a view indefinitely. On earlier systems or when the flag is Off, these overloads keep the existing attribution behavior. Resource and operation ownership follows the SDK's accepted start/completion rules. Navigation callbacks use the currently tracked RUM view; a native completion callback can still belong to Detail before Home becomes the tracked view.
+`RUMViewTarget.current(in:)` asks the SDK to look up that scene's tracked view when it handles each call. If a pop callback runs while Detail is still the tracked view, an action or a new Resource from the callback belongs to Detail. Once the SDK starts tracking Home, the next targeted action belongs to Home. Complete a Resource with the key used at its start, even if the scene has moved to another view. On iOS 15–26 or with the flag off, the scene overloads use existing attribution.
 
-Objective-C uses `DDRUMViewTarget` and the corresponding target-taking monitor selectors. The factory can return `nil` for rejected input. Keep the existing Objective-C error and resource completion methods.
+In Objective-C, call `[DDRUMViewTarget currentInScene:scene]` on the main thread. The factory returns `nil` off the main thread. Pass the target to a scene-aware monitor selector, including `addErrorWithMessage:stack:source:view:attributes:` for a standalone error. For Resource completion, call the existing `stopResource` or `stopResourceWithError` method with the same key you used at the start.
 
-## SwiftUI navigation
+## Track SwiftUI navigation
 
-The proposed `RUMNavigationHost`, `RUMNavigationDestination` and `RUMNavigationMetadata` APIs require iOS 27 or later. Guard them with `@available` or `if #available` and keep your existing view tracking on older systems. Observe the app's existing router instead of maintaining a second route stack just for telemetry.
+The proposed `RUMNavigationHost`, `RUMNavigationDestination` and `RUMNavigationMetadata` APIs require iOS 27 or later. Guard them with `@available` or `if #available` and keep your existing view tracking on older systems. Observe the route state your app already uses for navigation.
 
 ```swift
 import Combine
@@ -94,7 +98,7 @@ func catalogContent(current: CurrentValueSubject<CatalogPage, Never>) -> some Vi
 }
 ```
 
-Keep the publisher or router alive for the navigation host's lifetime. Use a Combine publisher or, with Swift 6.4 or later, an Observation closure to report semantic destinations. A content-only host leaves your existing RUM view tracking in place. Metadata supplies view names and paths while the app's router controls navigation.
+Keep the publisher or router alive for the navigation host's lifetime. With Swift 6.4 or later and Observation available, `RUMNavigationHost(observingCurrentDestination:metadata:in:content:)` takes a closure that returns the current `RUMNavigationDestination`. Initializing the host with only a content builder leaves existing RUM view tracking in place. Metadata supplies view names and paths while the app's router controls navigation.
 
 ## What this candidate establishes
 
@@ -102,4 +106,7 @@ The stack reuses accepted ownership, lifetime, fallback and transition evidence 
 
 The consumer fixture is a compile/link check, not evidence of backend delivery or a completed real-app journey. Record the pinned revision, integration changes, exercised journeys and observed RUM owners during real-app integration. Those observations supplement the existing evidence.
 
-Split view and tab bar capture limitations remain. The SDK does not promise identical event counts between collapsed and expanded layouts. Attribution must follow the tracked view. Session Replay captured-content correctness, optional networking benchmarks and unavailable React Native SPM integration are outside the completed qualification. Physical Duo and final API approval remain open.
+### Known limitations
+
+- Split view and tab bar capture limitations still apply. Collapsed and expanded layouts can produce different event counts. Check that events belong to the tracked view.
+- Session Replay captured-content correctness, optional networking benchmarks and React Native Swift Package Manager integration are outside the completed qualification.
