@@ -268,8 +268,11 @@ internal final class URLSessionRUMResourcesHandler: DatadogURLSessionHandlerSupp
             attributes[LLMAttributes.totalTokens] = usage.totalTokens
         }
 
-        // Time to first token only makes sense for streamed responses.
-        if mimeType?.contains("text/event-stream") == true,
+        // Time to first token only makes sense for successful streamed responses. Some providers (Gemini) send
+        // errors as `text/event-stream` when streaming was requested, and an error has no first token.
+        let isSuccess = (200..<300).contains(interception.completion?.httpResponse?.statusCode ?? 0)
+        if isSuccess,
+           mimeType?.contains("text/event-stream") == true,
            let firstChunkDate = interception.firstChunkDate,
            let requestStart = interception.fetchStartDate {
             let timeToFirstToken = firstChunkDate.timeIntervalSince(requestStart)

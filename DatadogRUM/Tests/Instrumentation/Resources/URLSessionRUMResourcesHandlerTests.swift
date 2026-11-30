@@ -1320,6 +1320,37 @@ class URLSessionRUMResourcesHandlerTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(attributes["llm.time_to_first_token"] as? Double), 0.5, accuracy: 0.001)
     }
 
+    func testGivenStreamedLLMErrorResponse_whenInterceptionCompletes_itDoesNotAddTimeToFirstToken() throws {
+        let receiveCommand = expectation(description: "Receive RUMStopResourceCommand")
+        var stopResourceCommand: RUMStopResourceCommand?
+        commandSubscriber.onCommandReceived = { command in
+            if let command = command as? RUMStopResourceCommand {
+                stopResourceCommand = command
+                receiveCommand.fulfill()
+            }
+        }
+
+        // Given - Gemini sends errors as `text/event-stream` when streaming was requested
+        let errorBody = #"{"error":{"code":503,"message":"This model is currently experiencing high demand.","status":"UNAVAILABLE"}}"#
+        let requestStart: Date = .mockDecember15th2019At10AMUTC()
+        let request = ImmutableRequest(request: .mockWith(url: "https://generativelanguage.googleapis.com/v1beta/models/m:streamGenerateContent?alt=sse"))
+        let taskInterception = URLSessionTaskInterception(request: request, isFirstParty: false, trackingMode: .registeredDelegate)
+        taskInterception.register(startDate: requestStart)
+        taskInterception.register(firstChunkDate: requestStart.addingTimeInterval(0.9))
+        taskInterception.register(nextData: Data(errorBody.utf8))
+        taskInterception.register(response: HTTPURLResponse.mockWith(statusCode: 503, mimeType: "text/event-stream"), error: nil)
+
+        // When
+        handler.interceptionDidComplete(interception: taskInterception)
+
+        // Then
+        waitForExpectations(timeout: 0.5, handler: nil)
+
+        let attributes = try XCTUnwrap(stopResourceCommand?.attributes)
+        XCTAssertEqual(attributes["llm.model_provider"] as? String, "google")
+        XCTAssertNil(attributes["llm.time_to_first_token"], "A failed request has no answer, so it has no time to first token")
+    }
+
     // MARK: - Disallow List
 
     func testGivenDisallowedURL_whenInterceptionStartsAndCompletes_itDoesNotSendAnyRUMCommand() throws {
