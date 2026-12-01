@@ -180,6 +180,87 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false), .init(key: "flag", value: false, reason: "ERROR", error: .general))
     }
 
+    // MARK: - Dependency evaluations (the browser's precomputed-dependencies cases)
+
+    func testErrorRecordKeepsTheServerErrorWhenItsDependenciesAgree() throws {
+        // A failed dependency is allowed under an error record, also next to its own top-level assignment.
+        let record: [String: Any] = [
+            "reason": "ERROR", "errorCode": "GENERAL",
+            "dependencyEvaluations": [
+                ["flagKey": "parent", "isPresentInAssignment": true],
+                ["flagKey": "missing-parent", "reason": "ERROR", "errorCode": "FLAG_NOT_FOUND"],
+                ["flagKey": "flag", "reason": "ERROR", "errorCode": "GENERAL", "errorMessage": "Path-specific failure"],
+            ],
+        ]
+        let evaluator = try evaluator(flags: ["parent": flag(), "flag": flag()], errors: ["root": record])
+
+        XCTAssertEqual(evaluator.details(key: "root", defaultValue: false), .init(key: "root", value: false, reason: "ERROR", error: .general))
+        XCTAssertEqual(evaluator.details(key: "missing-parent", defaultValue: false).error, .flagNotFound)
+    }
+
+    func testServedFlagWithAFailedDependencyIsParseError() throws {
+        let root = flag(dependencies: [["flagKey": "parent", "reason": "ERROR", "errorCode": "FLAG_NOT_FOUND"]])
+        let evaluator = try evaluator(flags: ["root": root, "parent": flag()])
+
+        XCTAssertEqual(evaluator.details(key: "root", defaultValue: false), .init(key: "root", value: false, error: .parseError))
+        // With the wrong type too: the dependency check comes first, as in the browser.
+        XCTAssertEqual(evaluator.details(key: "root", defaultValue: "default").error, .parseError)
+    }
+
+    func testSuccessfulDependencyNeedsAValidTopLevelAssignment() throws {
+        let invalidParents: [String: Any] = [
+            "absent": NSNull(), // no top-level assignment at all
+            "quarantined": flag(value: "not-a-boolean"),
+            "error-assignment": flag().merging(["reason": "ERROR"]) { _, new in new },
+        ]
+        for (name, parent) in invalidParents {
+            for isPresentInAssignment in [true, false] {
+                var flags: [String: Any] = ["root": flag(dependencies: [["flagKey": "parent", "isPresentInAssignment": isPresentInAssignment]])]
+                flags["parent"] = parent is NSNull ? nil : parent
+                let evaluator = try evaluator(flags: flags)
+                XCTAssertEqual(evaluator.details(key: "root", defaultValue: false).error, .parseError, name)
+            }
+        }
+        // A dependency that the server could not evaluate is not a top-level assignment either.
+        let evaluator = try evaluator(
+            flags: ["root": flag(dependencies: [["flagKey": "parent", "isPresentInAssignment": true]])],
+            errors: ["parent": ["reason": "ERROR", "errorCode": "GENERAL"]]
+        )
+        XCTAssertEqual(evaluator.details(key: "root", defaultValue: false).error, .parseError)
+    }
+
+    func testDependenciesThatAgreeKeepTheServedValueAndTheTypeMismatch() throws {
+        let evaluator = try evaluator(flags: ["root": flag(dependencies: [["flagKey": "parent", "isPresentInAssignment": true]]), "parent": flag()])
+
+        XCTAssertEqual(evaluator.details(key: "root", defaultValue: false).value, true)
+        XCTAssertNil(evaluator.details(key: "root", defaultValue: false).error)
+        XCTAssertEqual(evaluator.details(key: "root", defaultValue: "default"), .init(key: "root", value: "default", error: .typeMismatch))
+    }
+
+    func testFailedDependencyWithAnInvalidTopLevelRecordIsParseError() throws {
+        let record: [String: Any] = [
+            "reason": "ERROR", "errorCode": "GENERAL",
+            "dependencyEvaluations": [["flagKey": "parent", "reason": "ERROR", "errorCode": "GENERAL"]],
+        ]
+        let evaluator = try evaluator(errors: ["root": record, "parent": NSNull()])
+
+        XCTAssertEqual(evaluator.details(key: "root", defaultValue: false), .init(key: "root", value: false, error: .parseError))
+    }
+
+    func testEncodedConfigurationChecksOnlyFailedDependencies() throws {
+        // Dependency keys are encrypted with the key of their root flag, and the core does not decrypt them.
+        let encrypted = String(repeating: "A", count: 38)
+        let declared = ["scheme": "flag-key-sha256-v1", "salt": salt, "dependencyKeyEncryption": ["scheme": "dependency-key-hkdf-sha256-aes-256-gcm-v1"]] as [String: Any]
+        let attributes: [String: Any] = ["obfuscated": true, "obfuscation": declared]
+        let evaluator = FlagsCoreEvaluator { _ in }
+        try evaluator.setConfiguration(wire(version: 2, flags: [digest: flag(dependencies: [["flagKey": encrypted, "isPresentInAssignment": true]])], attributes: attributes))
+        try evaluator.setContext(user)
+        XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false).value, true)
+
+        try evaluator.setConfiguration(wire(version: 2, flags: [digest: flag(dependencies: [["flagKey": encrypted, "reason": "ERROR", "errorCode": "GENERAL"]])], attributes: attributes))
+        XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false).error, .parseError)
+    }
+
     func testInvalidWireThrowsAndKeepsPreviousConfiguration() throws {
         var events: [FlagsCoreEvaluator.Event] = []
         let evaluator = FlagsCoreEvaluator { events.append($0) }
@@ -259,8 +340,9 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
     // MARK: - Helpers
 
     private let digest = "9817872c144b018abd77e3915bd77e2c27f4f534dccff8ffaca27361e3a5e1ee"
+    private let salt = "000102030405060708090a0b0c0d0e0f"
     private var encoding: [String: Any] {
-        ["obfuscated": true, "obfuscation": ["scheme": "flag-key-sha256-v1", "salt": "000102030405060708090a0b0c0d0e0f"]]
+        ["obfuscated": true, "obfuscation": ["scheme": "flag-key-sha256-v1", "salt": salt]]
     }
 
     private func flag(type: String = "boolean", value: Any = true, allocationKey: String = "allocation") -> [String: Any] {
@@ -268,6 +350,18 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
             "allocationKey": allocationKey, "variationKey": "variant", "variationType": type,
             "variationValue": value, "reason": "TARGETING_MATCH", "doLog": true,
         ]
+    }
+
+    private func flag(dependencies: [[String: Any]]) -> [String: Any] {
+        flag().merging(["dependencyEvaluations": dependencies]) { _, new in new }
+    }
+
+    /// An evaluator with the given flags and error records, and the context of `user`.
+    private func evaluator(flags: [String: Any] = [:], errors: [String: Any] = [:]) throws -> FlagsCoreEvaluator {
+        let evaluator = FlagsCoreEvaluator { _ in }
+        try evaluator.setConfiguration(wire(flags: flags, attributes: ["flagEvaluationErrors": errors]))
+        try evaluator.setContext(user)
+        return evaluator
     }
 
     private func wire(
