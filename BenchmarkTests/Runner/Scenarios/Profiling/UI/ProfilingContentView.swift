@@ -31,11 +31,6 @@ struct ProfilingContentView: View {
 
     private var rumMonitor: RUMMonitorProtocol { RUMMonitor.shared() }
 
-    init() {
-        // Block TTID for 1 second to have App launch profiling data.
-        Thread.sleep(forTimeInterval: 1)
-    }
-
     var body: some View {
         Form {
             Section(header: Text("Profiling signal")) {
@@ -186,7 +181,11 @@ private extension ProfilingContentView {
 
         sendTask = Task(priority: .userInitiated) {
             if configuration.signal.blocksMainThread {
-                try? await Task.sleep(nanoseconds: Constants.progressViewLeadTime)
+                do {
+                    try await Task.sleep(nanoseconds: Constants.progressViewLeadTime)
+                } catch {
+                    return
+                }
             }
 
             await send(configuration)
@@ -210,12 +209,12 @@ private extension ProfilingContentView {
     }
 
     func sendLongTask(using configuration: ProfilingConfiguration) {
-        runHighProcessingBlock(for: configuration.longTaskDuration)
+        Self.runHighProcessingBlock(for: configuration.longTaskDuration)
         recordSignal(label: "Long task", duration: configuration.longTaskDuration)
     }
 
     func sendAppHang(using configuration: ProfilingConfiguration) {
-        runHighProcessingBlock(for: configuration.appHangDuration)
+        Self.runHighProcessingBlock(for: configuration.appHangDuration)
         recordSignal(label: "App hang", duration: configuration.appHangDuration)
     }
 
@@ -228,9 +227,16 @@ private extension ProfilingContentView {
             options: ProfilingOptions(sampleRate: .maxSampleRate)
         )
 
-        _ = await Task.detached(priority: .userInitiated) {
-            await runHighProcessingBlock(for: configuration.operationDuration)
-        }.value
+        await withTaskGroup(of: Double.self) { group in
+            group.addTask(priority: .userInitiated) {
+                Self.runHighProcessingBlock(for: configuration.operationDuration)
+            }
+            _ = await group.next()
+        }
+
+        guard !Task.isCancelled else {
+            return
+        }
 
         if configuration.shouldFailOperation {
             rumMonitor.failOperation(name: name, reason: .other)
@@ -245,12 +251,12 @@ private extension ProfilingContentView {
     }
 
     @discardableResult
-    func runHighProcessingBlock(for duration: TimeInterval) -> Double {
+    nonisolated static func runHighProcessingBlock(for duration: TimeInterval) -> Double {
         let deadline = ProcessInfo.processInfo.systemUptime + max(duration, Constants.minimumWorkDuration)
         var accumulator = 0.0
         var current = 1.0
 
-        while ProcessInfo.processInfo.systemUptime < deadline {
+        while !Task.isCancelled, ProcessInfo.processInfo.systemUptime < deadline {
             for _ in 0 ..< Constants.workChunkSize {
                 accumulator += sin(current) * cos(current / 3)
                 current += 0.0001
