@@ -9,9 +9,6 @@ import XCTest
 import DatadogInternal
 @testable import DatadogFlags
 
-// Diagnostic CI bisect: this file is temporarily excluded to isolate the shared
-// all-platform unit-test failure. Re-enable immediately after the run completes.
-#if false
 final class ExtendedEvaluationDetailsTests: XCTestCase {
     func testGoldenRoundTripIsCanonical() throws {
         #if SWIFT_PACKAGE
@@ -211,4 +208,3 @@ final class ExtendedEvaluationDetailsTests: XCTestCase {
 private extension Collection {
     var single: Element? { count == 1 ? first : nil }
 }
-#endif
