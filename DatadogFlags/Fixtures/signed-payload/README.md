@@ -10,8 +10,8 @@ This branch puts a native Swift verifier for signed feature flag (FFE) payloads 
 | --- | --- |
 | `DatadogFlags/Sources/Signing/` | The verifier (8 files, about 900 lines). All types are `internal`. There is no public API change. |
 | `DatadogFlags/Sources/Client/FlagAssignmentsFetcher.swift` | The hook. An optional `signedPayloadVerifier` (default `nil`) verifies the response body before it is decoded. |
-| `DatadogFlags/Tests/Signing/` | 77 tests: the 72 tests of the standalone package and 5 tests for the fetcher hook. |
-| `ci/feature-flags-precomputed-fixtures.json` | A pin for the shared vectors: `DataDog/ffe-system-test-data`, folder `response-signing/rc-detached/`, commit `b2dac16410b67cb4d286386109751ed4b3cdff3b`, with `keys/` excluded. |
+| `DatadogFlags/Tests/Signing/` | 78 tests: the 72 tests of the standalone package and 6 tests for the fetcher hook. |
+| `ci/feature-flags-precomputed-fixtures.json` | A pin for the shared vectors: `DataDog/ffe-system-test-data`, folder `response-signing/rc-detached/`, commit `44876adc6b41a57a267443b8c91925ff6c828513`, with `keys/` excluded. |
 | `ci/sync-feature-flags-precomputed-fixtures.py` | A new `exclude` option for `files` sources, so that the private test keys never enter this public repository. |
 | `DatadogFlags/Fixtures/rc-detached/` | The fetched vectors (git-ignored): `certs/`, `payloads/`, `vectors.json`, `README.md`. |
 | `DatadogFlags/Fixtures/signed-payload/measure-size.sh` | The size measurement against a baseline checkout. |
@@ -45,7 +45,7 @@ This fetches the pinned vectors into `DatadogFlags/Fixtures/rc-detached/`.
 xcodebuild test -workspace Datadog.xcworkspace -scheme DatadogFlags -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -only-testing:DatadogFlagsTests
 ```
 
-Result on 2026-12-01, iPhone 17 Pro simulator, iOS 27.0, Xcode 27.0: **569 tests, 0 failures** in `DatadogFlagsTests`. The signing suites:
+Result on 2026-12-01, iPhone 17 Pro simulator, iOS 27.0, Xcode 27.0: **570 tests, 0 failures** in `DatadogFlagsTests`. The signing suites:
 
 | Suite | Tests | Failures |
 | --- | --- | --- |
@@ -54,11 +54,11 @@ Result on 2026-12-01, iPhone 17 Pro simulator, iOS 27.0, Xcode 27.0: **569 tests
 | `SyntheticChainTests` | 36 | 0 |
 | `MalformedInputTests` | 19 | 0 |
 | `FuzzTests` | 8 | 0 |
-| `FlagAssignmentsFetcherSigningTests` | 5 | 0 |
+| `FlagAssignmentsFetcherSigningTests` | 6 | 0 |
 
 `CanonicalPrecomputedTests` needs `make feature-flags-fixtures-pull` first. Without it, it fails on `develop` too.
 
-The shared spike payload uses `"variationType":"BOOLEAN"` and `"STRING"`. This SDK reads only lower-case types. It decodes the document, but it puts each flag in `failedFlags`. The fetcher tests check that verification passes and that both keys reach the decoder. A real signed payload must use the types that the SDK reads.
+The accepted payload decodes with no `failedFlags`. An earlier vector commit used upper-case `variationType` values, which this SDK does not read; commit `44876adc` fixed this.
 
 `swift test` for the whole package does not build on `develop`: `DatadogWebViewTrackingTests` uses internal members that the SwiftPM build does not expose. This is not related to this branch.
 

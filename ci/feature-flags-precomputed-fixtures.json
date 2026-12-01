@@ -18,7 +18,7 @@
       "kind": "files",
       "prefix": "response-signing/rc-detached/",
       "destination": "DatadogFlags/Fixtures/rc-detached",
-      "commit": "b2dac16410b67cb4d286386109751ed4b3cdff3b",
+      "commit": "44876adc6b41a57a267443b8c91925ff6c828513",
       "exclude": [
         "keys/"
       ],

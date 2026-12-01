@@ -7,14 +7,10 @@
 import XCTest
 import DatadogInternal
 import TestUtilities
-@testable import DatadogFlags
+@_spi(Internal) @testable import DatadogFlags
 
 /// SPIKE: the `SignedPayloadVerifier` hook in `FlagAssignmentsFetcher`.
 /// The full path runs: fetch, verify the body bytes, then decode.
-///
-/// The shared spike payload uses `"variationType":"BOOLEAN"` and `"STRING"`. This SDK reads
-/// only lower-case types, so it decodes the document but drops each flag into `failedFlags`.
-/// The tests therefore check that both keys reach the decoder.
 final class FlagAssignmentsFetcherSigningTests: XCTestCase {
     private let valid = Fixtures.validCase()
     private static let payloadKeys: Set<String> = ["checkout-redesign", "paywall-copy"]
@@ -50,6 +46,14 @@ final class FlagAssignmentsFetcherSigningTests: XCTestCase {
     func testValidSignedResponseIsDecoded() throws {
         let result = fetch(body: valid.payload, signature: valid.detachedSignature, verifier: try verifier())
         XCTAssertEqual(Set(try result.get().decodedKeys), Self.payloadKeys)
+    }
+
+    func testAcceptedPayloadDecodesWithNoFailedFlags() throws {
+        let response = try fetch(body: valid.payload, signature: valid.detachedSignature, verifier: try verifier()).get()
+        XCTAssertEqual(Set(response.flags.keys), Self.payloadKeys)
+        XCTAssertTrue(response.failedFlags.isEmpty, "\(response.failedFlags)")
+        XCTAssertEqual(response.flags["checkout-redesign"]?.variation, .boolean(true))
+        XCTAssertEqual(response.flags["paywall-copy"]?.variation, .string("Try 7 days free"))
     }
 
     func testTamperedResponseIsDropped() throws {
