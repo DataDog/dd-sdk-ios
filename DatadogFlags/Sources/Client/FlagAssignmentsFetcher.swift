@@ -357,8 +357,8 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
     ) {
         let prepared: URLRequest?
         do { prepared = try verifier.prepare(request) } catch {
-            let reason = error as? FlagsSigningError ?? .unsupportedRequest
-            reportSigning(reason, telemetry: telemetry)
+            let reason = FlagsSigningError.reason(of: error) ?? .unsupportedRequest
+            reportSigning(reason, rule: (error as? FlagsSigningRuleFailure)?.rule, telemetry: telemetry)
             guard responseSigningMode == .observe else {
                 completion(.failure(.responseSigningFailed(reason: reason.rawValue)))
                 return
@@ -431,8 +431,12 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
                                 DD.logger.debug("Flag response signing: minimum-not-before-ignored.")
                             }
                         } catch {
-                            let reason = error as? FlagsSigningError ?? .invalidProof
-                            self.reportSigning(reason, telemetry: telemetry)
+                            let reason = FlagsSigningError.reason(of: error) ?? .invalidProof
+                            self.reportSigning(
+                                reason,
+                                rule: (error as? FlagsSigningRuleFailure)?.rule,
+                                telemetry: telemetry
+                            )
                             guard self.responseSigningMode == .observe else {
                                 completion(.failure(.responseSigningFailed(reason: reason.rawValue)))
                                 return
@@ -477,13 +481,15 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
         return isDatadog ? site : "custom"
     }
 
-    private func reportSigning(_ error: FlagsSigningError?, telemetry: SigningTelemetryContext) {
-        if let error, reportedSigningOutcomes.insert(error.rawValue).inserted {
+    /// `rule` is the v2 rule code. It goes to the user log and telemetry, and never carries a header value.
+    private func reportSigning(_ error: FlagsSigningError?, rule: String? = nil, telemetry: SigningTelemetryContext) {
+        if let error, reportedSigningOutcomes.insert(error.rawValue + (rule.map { ":" + $0 } ?? "")).inserted {
             // One user log for each code. `required` fails closed, so it logs an error; `observe` only warns.
+            let message = error.logMessage + (rule.map { " Rule: \($0)." } ?? "")
             if responseSigningMode == .required {
-                DD.logger.error(error.logMessage)
+                DD.logger.error(message)
             } else {
-                DD.logger.warn(error.logMessage + " Flags are not verified.")
+                DD.logger.warn(message + " Flags are not verified.")
             }
         }
         let mode: String
@@ -497,9 +503,10 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
             return
         }
         let result = error == nil ? "verified" : "unverified"
-        // The event id carries (mode, result, reason). RUM telemetry deduplicates by id for each session and
+        // The event id carries (mode, result, reason) and the v2 rule. RUM telemetry deduplicates by id for each session and
         // samples the events, so the SDK keeps no dedupe set of its own: a sampled-out event can be sent again.
         let key = "\(mode):\(result):\(error?.rawValue ?? "")"
+            + (rule.map { ":" + $0 } ?? "")
         var attributes: [String: Encodable] = [
             "mode": mode,
             "result": result,
@@ -508,6 +515,9 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
         ]
         if let error {
             attributes["reason"] = error.rawValue
+        }
+        if let rule {
+            attributes["rule"] = rule
         }
         featureScope.telemetry.debug(id: "flags.response_signing:" + key, message: "flags.response_signing", attributes: attributes)
     }

@@ -13,6 +13,14 @@ extension Flags {
     /// Experimental. Response signing is in preview and works only on the Datadog staging endpoint. The API can change or be removed in a minor release, based on customer feedback.
     ///
     /// Controls optional verification of assignment responses.
+    /// The signing wire protocol. PROTOTYPE: internal only.
+    internal enum ResponseSigningProtocol {
+        /// The custom binary transcript (`datadog.feature-flags.precomputed-assignments.v1`).
+        case v1
+        /// The FFE profile of RFC 9421 HTTP Message Signatures (`datadog.feature-flags.precomputed-assignments.v2`).
+        case v2
+    }
+
     public enum ResponseSigningMode {
         /// Preserve ordinary request and cache behavior without signing work.
         case off
@@ -46,28 +54,35 @@ extension Flags {
         internal var trustedRootCertificates: [Data]
         /// The lowest time, in Unix seconds, that the verifier uses as the device clock. See `FlagsResponseVerifier.buildFloor`.
         internal var buildFloor: UInt64
+        /// PROTOTYPE: the wire protocol. The public initializer uses v2 (the RFC 9421 profile). v1 stays available so
+        /// the two protocols can be compared.
+        internal var protocolVersion: ResponseSigningProtocol
 
         public init(mode: ResponseSigningMode = .off, expireVerifiedFlags: Bool = false) {
             self.init(
                 mode: mode,
                 trustedRootCertificates: [],
                 expireVerifiedFlags: expireVerifiedFlags,
-                buildFloor: FlagsResponseVerifier.buildFloor
+                buildFloor: FlagsResponseVerifier.buildFloor,
+                protocolVersion: .v2
             )
         }
 
         /// Tests verify fixtures at their own clock, which is before the build floor. So this initializer
-        /// turns the floor off unless a test sets it.
+        /// turns the floor off unless a test sets it. It keeps v1 unless a test sets the protocol, because most
+        /// signing tests are v1 tests.
         internal init(
             mode: ResponseSigningMode,
             trustedRootCertificates: [Data],
             expireVerifiedFlags: Bool = false,
-            buildFloor: UInt64 = 0
+            buildFloor: UInt64 = 0,
+            protocolVersion: ResponseSigningProtocol = .v1
         ) {
             self.mode = mode
             self.expireVerifiedFlags = expireVerifiedFlags
             self.trustedRootCertificates = trustedRootCertificates
             self.buildFloor = buildFloor
+            self.protocolVersion = protocolVersion
         }
 
         /// The only endpoint that serves signed assignments: the staging (`datad0g.com`) assignment edge.
@@ -108,7 +123,9 @@ extension Flags {
                 Response signing is disabled for this configuration, and flags are not verified.
                 """
             )
-            return ResponseSigningConfiguration()
+            var off = ResponseSigningConfiguration()
+            off.protocolVersion = protocolVersion
+            return off
         }
 
         internal func roots(for endpoint: URL?) -> [Data] {
@@ -508,9 +525,9 @@ internal final class FlagsResponseVerifier {
     let scope = UUID()
     let configuration: Flags.ResponseSigningConfiguration
     let floorStore: any FlagsSigningFloorStore
-    private let uptime: () -> TimeInterval
+    let uptime: () -> TimeInterval
     /// The configured and bundled roots, parsed once instead of on each verification.
-    private let parsedRoots: [Data: FlagsSigningCertificate]
+    let parsedRoots: [Data: FlagsSigningCertificate]
 
     init(
         configuration: Flags.ResponseSigningConfiguration,
@@ -540,6 +557,10 @@ internal final class FlagsResponseVerifier {
             data.append(value)
         }
         append(Data(String(describing: configuration.mode).utf8))
+        if configuration.protocolVersion == .v2 {
+            // v1 scopes stay unchanged. A v2 scope never matches a v1 scope.
+            append(Data("v2".utf8))
+        }
         append(Data((request.url?.absoluteString ?? "").utf8))
         append(Data(environment.utf8))
         data.append(flagSelection == nil ? 0 : 1)
@@ -556,7 +577,10 @@ internal final class FlagsResponseVerifier {
                 "dd-client-token", "authorization", "content-type", "x-rkyv", "x-use-cache",
                 "x-dd-feature-flags-capabilities"
             ]
-        ).subtracting([Self.prefix + "request-nonce", Self.prefix + "signature-version", "dd-application-id"]).sorted()
+        ).subtracting([
+            Self.prefix + "request-nonce", Self.prefix + "signature-version", "dd-application-id", "accept-signature",
+            "content-digest"
+        ]).sorted()
         for name in names {
             append(Data(name.utf8))
             if let value = request.value(forHTTPHeaderField: name) {
@@ -588,6 +612,9 @@ internal final class FlagsResponseVerifier {
         else {
             throw FlagsSigningError.invalidCertificate
         }
+        if configuration.protocolVersion == .v2 {
+            return try prepareV2(original)
+        }
         var request = original
         for key in [
             "dd-client-token", "authorization", "content-type", "dd-application-id", "x-rkyv", "x-use-cache",
@@ -600,18 +627,8 @@ internal final class FlagsResponseVerifier {
                 )
             }
         }
-        var nonce = [UInt8](repeating: 0, count: 16)
-        let status = nonce.withUnsafeMutableBytes { bytes in
-            guard let address = bytes.baseAddress else {
-                return errSecParam
-            }
-            return SecRandomCopyBytes(kSecRandomDefault, bytes.count, address)
-        }
-        guard status == errSecSuccess else {
-            throw FlagsSigningError.unavailableCrypto
-        }
         request.setValue(Self.signatureVersion, forHTTPHeaderField: Self.prefix + "signature-version")
-        request.setValue(Self.hex(Data(nonce)), forHTTPHeaderField: Self.prefix + "request-nonce")
+        request.setValue(try Self.randomNonce(), forHTTPHeaderField: Self.prefix + "request-nonce")
         let existing = (request.value(forHTTPHeaderField: "x-dd-feature-flags-capabilities") ?? "")
             .split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         request.setValue(
@@ -627,8 +644,26 @@ internal final class FlagsResponseVerifier {
         return request
     }
 
+    /// 16 bytes from the system CSPRNG, as 32 lowercase hex digits. A new value for each request.
+    static func randomNonce() throws -> String {
+        var nonce = [UInt8](repeating: 0, count: 16)
+        let status = nonce.withUnsafeMutableBytes { bytes in
+            guard let address = bytes.baseAddress else {
+                return errSecParam
+            }
+            return SecRandomCopyBytes(kSecRandomDefault, bytes.count, address)
+        }
+        guard status == errSecSuccess else {
+            throw FlagsSigningError.unavailableCrypto
+        }
+        return hex(Data(nonce))
+    }
+
     func verify(request: URLRequest, response: HTTPURLResponse, body: Data, now: Date) throws
         -> FlagsResponseVerification {
+        if configuration.protocolVersion == .v2 {
+            return try verifyV2(request: request, response: response, body: body, now: now)
+        }
         _ = try Self.requestComponents(request)
         guard body.count <= Self.maximumResponseBytes else {
             throw FlagsSigningError.responseTooLarge
@@ -651,8 +686,56 @@ internal final class FlagsResponseVerifier {
         let expiresAt = try Self.seconds(Self.header(response, "expires-at"))
         // DRAFT wire: optional, and bound in the transcript when present.
         let minimumNotBefore = try Self.optionalHeader(response, "minimum-leaf-not-before").map(Self.seconds)
-        // effectiveNow = max(now, build floor, high-water mark). A clock set back cannot make an older proof or leaf
-        // valid again. The marks of all configured roots apply: each one is a time that a trusted signer reached.
+        let clock = proofClock(roots: roots, now: now)
+        try Self.checkProofTime(issuedAt: issuedAt, expiresAt: expiresAt, at: clock.seconds)
+        let chain = try checkChain(
+            leafDER: leafDER,
+            intermediateDERs: intermediateDERs,
+            roots: roots,
+            issuedAt: issuedAt,
+            expiresAt: expiresAt,
+            at: clock.seconds
+        )
+        let signature = try Self.base64(Self.header(response, "signature"), limit: 72)
+        let transcript = try Self.transcript(
+            request: request,
+            status: response.statusCode,
+            body: body,
+            issuedAt: issuedAt,
+            expiresAt: expiresAt,
+            leaf: leafDER,
+            intermediates: intermediateDERs,
+            responseHeaders: responseHeaders,
+            minimumNotBefore: minimumNotBefore
+        )
+        do {
+            try Self.verifySignature(signature, bytes: transcript, key: chain.leaf.publicKey)
+        } catch FlagsSigningError.invalidCertificate {
+            // The signature header is not a strict DER ECDSA signature: a malformed proof, not a chain failure.
+            throw FlagsSigningError.invalidProof
+        }
+        return try admit(
+            chain: chain,
+            issuedAt: issuedAt,
+            expiresAt: expiresAt,
+            clock: clock,
+            responseHeaders: responseHeaders,
+            minimumNotBefore: minimumNotBefore
+        )
+    }
+
+    /// The device clock and the time that the verifier uses for every time check.
+    struct ProofClock {
+        let deviceNow: TimeInterval
+        /// The build floor and the high-water marks of the configured roots.
+        let timeFloor: TimeInterval
+        /// `effectiveNow = max(now, timeFloor)`.
+        let seconds: TimeInterval
+    }
+
+    /// effectiveNow = max(now, build floor, high-water mark). A clock set back cannot make an older proof or leaf
+    /// valid again. The marks of all configured roots apply: each one is a time that a trusted signer reached.
+    func proofClock(roots: [Data], now: Date) -> ProofClock {
         let deviceNow = now.timeIntervalSince1970
         var timeFloor = Double(configuration.buildFloor)
         for data in roots {
@@ -661,12 +744,32 @@ internal final class FlagsResponseVerifier {
                 timeFloor = max(timeFloor, Double(mark))
             }
         }
-        let seconds = max(deviceNow, timeFloor)
+        return ProofClock(deviceNow: deviceNow, timeFloor: timeFloor, seconds: max(deviceNow, timeFloor))
+    }
+
+    static func checkProofTime(issuedAt: UInt64, expiresAt: UInt64, at seconds: TimeInterval) throws {
         guard Double(issuedAt) <= seconds + 30, Double(expiresAt) > seconds,
             expiresAt > issuedAt, expiresAt - issuedAt <= 300
         else {
             throw FlagsSigningError.expiredProof
         }
+    }
+
+    /// A leaf and its intermediates that chain to `anchor`, a configured root.
+    struct VerifiedChain {
+        let leaf: FlagsSigningCertificate
+        let anchor: Data
+    }
+
+    /// The v1 chain rules. v2 uses them without a change.
+    func checkChain(
+        leafDER: Data,
+        intermediateDERs: [Data],
+        roots: [Data],
+        issuedAt: UInt64,
+        expiresAt: UInt64,
+        at seconds: TimeInterval
+    ) throws -> VerifiedChain {
         let leaf = try FlagsSigningCertificate(der: leafDER, role: .leaf)
         // F16: a leaf never spans more than the issuance policy, as the edge checks before it signs.
         guard leaf.notAfter - leaf.notBefore <= Self.maximumLeafLifetime else {
@@ -706,26 +809,21 @@ internal final class FlagsResponseVerifier {
                 throw FlagsSigningError.expiredProof
             }
         }
-        let signature = try Self.base64(Self.header(response, "signature"), limit: 72)
-        let transcript = try Self.transcript(
-            request: request,
-            status: response.statusCode,
-            body: body,
-            issuedAt: issuedAt,
-            expiresAt: expiresAt,
-            leaf: leafDER,
-            intermediates: intermediateDERs,
-            responseHeaders: responseHeaders,
-            minimumNotBefore: minimumNotBefore
-        )
-        do {
-            try Self.verifySignature(signature, bytes: transcript, key: leaf.publicKey)
-        } catch FlagsSigningError.invalidCertificate {
-            // The signature header is not a strict DER ECDSA signature: a malformed proof, not a chain failure.
-            throw FlagsSigningError.invalidProof
-        }
+        return VerifiedChain(leaf: leaf, anchor: anchor)
+    }
+
+    /// Runs after the signature check: applies the leaf floor, moves the client state and builds the proof.
+    func admit(
+        chain: VerifiedChain,
+        issuedAt: UInt64,
+        expiresAt: UInt64,
+        clock: ProofClock,
+        responseHeaders: [(name: String, value: String?)],
+        minimumNotBefore: UInt64?
+    ) throws -> FlagsResponseVerification {
+        let leaf = chain.leaf
         // The floor applies to the leaf only. It is never compared with an intermediate.
-        let anchorKey = Self.hex(Self.digest(anchor))
+        let anchorKey = Self.hex(Self.digest(chain.anchor))
         let required = configuration.mode == .required
         if let stored = floorStore.value(forKey: Self.leafFloorKey(anchorKey), waitForRead: required),
             leaf.notBefore < Double(stored) {
@@ -733,13 +831,14 @@ internal final class FlagsResponseVerifier {
         }
         // Every check passed. One response moves the mark at most 30 s past the device clock, so a leaked key
         // cannot move it far into the future.
+        let deviceNow = clock.deviceNow
         if deviceNow + 30 >= 0 {
             floorStore.store(min(issuedAt, UInt64(deviceNow + 30)), forKey: Self.highWaterMarkKey(anchorKey))
         }
         var verification = FlagsResponseVerification(scope: scope, verifiedAt: deviceNow, expiresAt: Double(expiresAt))
-        verification.monotonicBaseline = seconds
+        verification.monotonicBaseline = clock.seconds
         verification.verifiedUptime = uptime()
-        verification.timeFloor = timeFloor
+        verification.timeFloor = clock.timeFloor
         for (name, value) in responseHeaders {
             verification.verifiedResponseHeaders[name] = .some(value)
         }
@@ -911,11 +1010,11 @@ internal final class FlagsResponseVerifier {
         return attributes["flag_selection"] is [String: Any]
     }
 
-    private static func defaultPort(_ scheme: String) -> Int { scheme == "https" ? 443 : 80 }
+    static func defaultPort(_ scheme: String) -> Int { scheme == "https" ? 443 : 80 }
 
     /// Intermediates in issuance order: index 0 issued the leaf, and a pinned root issued the last one.
     /// The header joins 1 to 3 standard base64 DER entries with "," and no spaces.
-    private static func chain(_ response: HTTPURLResponse) throws -> [Data] {
+    static func chain(_ response: HTTPURLResponse) throws -> [Data] {
         let value = try singleHeader(response, "signing-chain")
         let entries = value.split(separator: ",", omittingEmptySubsequences: false)
         guard value.utf8.count <= maximumIntermediates * 5_465 - 1,
@@ -936,7 +1035,7 @@ internal final class FlagsResponseVerifier {
         }
     }
 
-    private static func verifySignature(_ signature: Data, bytes: Data, key: Data) throws {
+    static func verifySignature(_ signature: Data, bytes: Data, key: Data) throws {
         try FlagsSigningCertificate.validateSignature(signature)
         guard let publicKey = try? P256.Signing.PublicKey(x963Representation: key),
             let parsed = try? P256.Signing.ECDSASignature(derRepresentation: signature),
@@ -946,7 +1045,7 @@ internal final class FlagsResponseVerifier {
         }
     }
 
-    private static func header(_ response: HTTPURLResponse, _ suffix: String) throws -> String {
+    static func header(_ response: HTTPURLResponse, _ suffix: String) throws -> String {
         let value = try singleHeader(response, suffix)
         guard value.utf8.count <= 5_464, !value.contains(",") else {
             throw FlagsSigningError.invalidProof
@@ -962,7 +1061,7 @@ internal final class FlagsResponseVerifier {
         return try header(response, suffix)
     }
 
-    private static func singleHeader(_ response: HTTPURLResponse, _ suffix: String) throws -> String {
+    static func singleHeader(_ response: HTTPURLResponse, _ suffix: String) throws -> String {
         let name = prefix + suffix
         let values = response.allHeaderFields.compactMap { key, value -> String? in
             guard let key = key as? String, key.lowercased() == name else {
@@ -976,7 +1075,7 @@ internal final class FlagsResponseVerifier {
         return value
     }
 
-    private static func seconds(_ string: String) throws -> UInt64 {
+    static func seconds(_ string: String) throws -> UInt64 {
         guard !string.isEmpty, string.utf8.count <= 16, string.utf8.allSatisfy({ (48...57).contains($0) }),
             string == "0" || !string.hasPrefix("0"), let value = UInt64(string), value <= 9_007_199_254_740_991
         else {
@@ -985,7 +1084,7 @@ internal final class FlagsResponseVerifier {
         return value
     }
 
-    private static func base64(_ value: String, limit: Int) throws -> Data {
+    static func base64(_ value: String, limit: Int) throws -> Data {
         guard value.utf8.count <= 4 * ((limit + 2) / 3), let decoded = Data(base64Encoded: value),
             !decoded.isEmpty, decoded.count <= limit, decoded.base64EncodedString() == value
         else {
@@ -994,8 +1093,8 @@ internal final class FlagsResponseVerifier {
         return decoded
     }
 
-    private static func digest(_ data: Data) -> Data { Data(SHA256.hash(data: data)) }
-    private static func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
+    static func digest(_ data: Data) -> Data { Data(SHA256.hash(data: data)) }
+    static func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
     private static func appendLength(_ value: Data, to output: inout Data) throws {
         guard let length = UInt32(exactly: value.count) else {
             throw FlagsSigningError.invalidProof
@@ -1015,7 +1114,7 @@ internal final class FlagsResponseVerifier {
             try appendLength(Data((value ?? "").utf8), to: &output)
         }
     }
-    private static func appendInteger<T: FixedWidthInteger>(_ value: T, to output: inout Data) {
+    static func appendInteger<T: FixedWidthInteger>(_ value: T, to output: inout Data) {
         var bigEndian = value.bigEndian
         withUnsafeBytes(of: &bigEndian) { output.append(contentsOf: $0) }
     }
