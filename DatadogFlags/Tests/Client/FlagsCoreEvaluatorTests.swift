@@ -238,6 +238,113 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false), .init(key: "flag", value: false, reason: "ERROR", error: .general))
     }
 
+    // MARK: - Experimentation opt-out (the browser's acknowledgesExperimentationOptOut rules)
+
+    private let optOutAt = "2026-10-19T12:00:00.123456789Z"
+
+    /// Installs an entry saved for `context` with the given `evaluation_options`, and returns the error for `context`.
+    private func optOutError(
+        mode: FlagsClient.ExperimentationOptOutMode,
+        context: FlagsEvaluationContext,
+        acknowledgement: Any?,
+        saveContext: Bool = true
+    ) throws -> FlagEvaluationError? {
+        let evaluator = FlagsCoreEvaluator(experimentationOptOutMode: mode) { _ in }
+        var saved: [String: Any] = context.attributes.compactMapValues { value in
+            guard case .string(let string) = value else {
+                return nil
+            }
+            return string
+        }
+        saved["targetingKey"] = context.targetingKey
+        try evaluator.setConfiguration(wire(
+            context: saveContext ? saved : nil,
+            attributes: acknowledgement.map { ["evaluation_options": $0] } ?? [:]
+        ))
+        do {
+            try evaluator.setContext(context)
+            return evaluator.details(key: "flag", defaultValue: false).error
+        } catch {
+            XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false).error, error as? FlagEvaluationError)
+            return error as? FlagEvaluationError
+        }
+    }
+
+    func testDisabledOptOutRejectsAnEntryThatAcknowledgesAnOptOut() throws {
+        // With the default mode, the context attribute is ignored, even when it is not a valid timestamp.
+        let context = FlagsEvaluationContext(targetingKey: "user", attributes: ["dd_experimentation_opt_out_at": .string("not a timestamp")])
+        let rejected: [Any] = [
+            ["experimentation_opt_out": true],
+            ["experimentation_opt_out_mode": "immediate"],
+            ["experimentation_opt_out_mode": "future_experiments_only", "dd_experimentation_opt_out_at": optOutAt],
+        ]
+        for acknowledgement in rejected {
+            XCTAssertEqual(try optOutError(mode: .disabled, context: context, acknowledgement: acknowledgement), .invalidContext, "\(acknowledgement)")
+        }
+        // The browser accepts other values, which the stricter check of FlagsClient would reject.
+        let accepted: [Any?] = [
+            nil, [:], ["experimentation_opt_out": false], ["experimentation_opt_out": "true"],
+            ["experimentation_opt_out_mode": "unknown"], ["experimentation_opt_out_mode": 1],
+            ["dd_experimentation_opt_out_at": optOutAt], "not an object",
+        ]
+        for acknowledgement in accepted {
+            XCTAssertNil(try optOutError(mode: .disabled, context: context, acknowledgement: acknowledgement), "\(String(describing: acknowledgement))")
+        }
+    }
+
+    func testImmediateOptOutNeedsAnAcknowledgedEntryForTheSubject() throws {
+        let optedOut = FlagsEvaluationContext(targetingKey: "user", attributes: ["dd_experimentation_opt_out_at": .string(optOutAt)])
+        let accepted: [Any] = [
+            ["experimentation_opt_out": true],
+            ["experimentation_opt_out": true, "experimentation_opt_out_mode": "immediate"],
+            // The browser does not read the timestamp of an immediate acknowledgement.
+            ["experimentation_opt_out": true, "dd_experimentation_opt_out_at": "2000-01-01T00:00:00Z"],
+        ]
+        for acknowledgement in accepted {
+            XCTAssertNil(try optOutError(mode: .immediate, context: optedOut, acknowledgement: acknowledgement), "\(acknowledgement)")
+        }
+        let rejected: [Any?] = [
+            nil, ["experimentation_opt_out": false], ["experimentation_opt_out_mode": "immediate"],
+            ["experimentation_opt_out": true, "experimentation_opt_out_mode": "future_experiments_only"],
+            ["experimentation_opt_out": true, "experimentation_opt_out_mode": NSNull()],
+        ]
+        for acknowledgement in rejected {
+            XCTAssertEqual(try optOutError(mode: .immediate, context: optedOut, acknowledgement: acknowledgement), .invalidContext, "\(String(describing: acknowledgement))")
+        }
+        // An entry saved without a context is not computed for this subject.
+        XCTAssertEqual(try optOutError(mode: .immediate, context: optedOut, acknowledgement: ["experimentation_opt_out": true], saveContext: false), .invalidContext)
+        // Without the attribute, the subject is not opted out, so the entry must not acknowledge an opt-out.
+        XCTAssertNil(try optOutError(mode: .immediate, context: user, acknowledgement: nil, saveContext: false))
+        XCTAssertEqual(try optOutError(mode: .immediate, context: user, acknowledgement: ["experimentation_opt_out": true]), .invalidContext)
+    }
+
+    func testFutureOptOutNeedsTheSameCutoff() throws {
+        let optedOut = FlagsEvaluationContext(targetingKey: "user", attributes: ["dd_experimentation_opt_out_at": .string(optOutAt)])
+        let future = "future_experiments_only"
+        // The same instant in another offset, with digits past nanoseconds that are dropped without rounding.
+        for cutoff in [optOutAt, "2026-10-19t08:00:00.123456789999-04:00"] {
+            let acknowledgement = ["experimentation_opt_out_mode": future, "dd_experimentation_opt_out_at": cutoff]
+            XCTAssertNil(try optOutError(mode: .futureExperimentsOnly, context: optedOut, acknowledgement: acknowledgement), cutoff)
+        }
+        let rejected: [Any?] = [
+            nil, ["experimentation_opt_out_mode": future],
+            ["experimentation_opt_out_mode": future, "dd_experimentation_opt_out_at": "2026-10-19T12:00:00.12345679Z"],
+            ["experimentation_opt_out_mode": "immediate", "dd_experimentation_opt_out_at": optOutAt],
+            ["experimentation_opt_out": true, "dd_experimentation_opt_out_at": optOutAt],
+        ]
+        for acknowledgement in rejected {
+            XCTAssertEqual(try optOutError(mode: .futureExperimentsOnly, context: optedOut, acknowledgement: acknowledgement), .invalidContext, "\(String(describing: acknowledgement))")
+        }
+    }
+
+    func testInvalidOptOutTimestampIsInvalidContextBeforeAnyConfiguration() throws {
+        let evaluator = FlagsCoreEvaluator(experimentationOptOutMode: .immediate) { _ in }
+        let context = FlagsEvaluationContext(targetingKey: "user", attributes: ["dd_experimentation_opt_out_at": .string("2026-02-29T00:00:00Z")])
+
+        XCTAssertThrowsError(try evaluator.setContext(context)) { XCTAssertEqual($0 as? FlagEvaluationError, .invalidContext) }
+        XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false).error, .invalidContext)
+    }
+
     // MARK: - Dependency evaluations (the browser's precomputed-dependencies cases)
 
     func testErrorRecordKeepsTheServerErrorWhenItsDependenciesAgree() throws {
