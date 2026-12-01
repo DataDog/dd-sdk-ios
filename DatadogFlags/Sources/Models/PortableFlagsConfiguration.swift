@@ -32,6 +32,7 @@ internal struct PortableFlagsConfiguration {
 
     struct Precomputed: Codable {
         let response: String
+        /// The context that the configuration was computed for. It never contains `dd_assignment_token`.
         let context: [String: AnyValue]?
         let fetchedAt: Double?
         let etag: String?
@@ -45,20 +46,31 @@ internal struct PortableFlagsConfiguration {
             case response, context, fetchedAt, etag
         }
 
-        init(from decoder: Decoder) throws {
-            let container = try decoder.container(keyedBy: CodingKeys.self)
-            response = try container.decode(String.self, forKey: .response)
-            context = try container.contains(.context) ? container.decode([String: AnyValue].self, forKey: .context) : nil
-            fetchedAt = try container.contains(.fetchedAt) ? container.decode(Double.self, forKey: .fetchedAt) : nil
-            etag = try container.contains(.etag) ? container.decode(String.self, forKey: .etag) : nil
+        /// Builds an entry from a response body, with the same checks as when the entry is read from a string.
+        init(response: String, context: [String: AnyValue]?, fetchedAt: Double?, etag: String?) throws {
             if let targetingKey = context?["targetingKey"] {
                 guard case .string = targetingKey else { throw Failure.invalidPrecomputed }
             }
             if let fetchedAt, !fetchedAt.isFinite { throw Failure.invalidPrecomputed }
             let parsed = try Self.decodeResponse(response)
-            assignments = parsed.assignments
-            evaluationErrors = parsed.evaluationErrors
-            dependencyEvaluations = parsed.dependencyEvaluations
+            self.response = response
+            // The assignment token is a credential. The browser removes it before it saves a context.
+            self.context = context?.filter { $0.key != AssignmentAuthorization.contextAttribute }
+            self.fetchedAt = fetchedAt
+            self.etag = etag
+            self.assignments = parsed.assignments
+            self.evaluationErrors = parsed.evaluationErrors
+            self.dependencyEvaluations = parsed.dependencyEvaluations
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            try self.init(
+                response: container.decode(String.self, forKey: .response),
+                context: container.contains(.context) ? container.decode([String: AnyValue].self, forKey: .context) : nil,
+                fetchedAt: container.contains(.fetchedAt) ? container.decode(Double.self, forKey: .fetchedAt) : nil,
+                etag: container.contains(.etag) ? container.decode(String.self, forKey: .etag) : nil
+            )
         }
 
         private struct ParsedResponse {
@@ -281,5 +293,15 @@ internal struct PortableFlagsConfiguration {
             try container.encode(precomputed?.assignments.obfuscation == nil ? 1 : 2, forKey: .version)
             try container.encodeIfPresent(precomputed, forKey: .precomputed)
         }
+    }
+}
+
+extension FlagsEvaluationContext {
+    /// The context in the shape that a portable configuration saves: the attributes, and `targetingKey`, which replaces
+    /// an attribute with the same name. Like the browser, it leaves out the `dd_assignment_token` credential.
+    var portableContext: [String: AnyValue] {
+        var context = attributes.merging(["targetingKey": .string(targetingKey)]) { _, targetingKey in targetingKey }
+        context.removeValue(forKey: AssignmentAuthorization.contextAttribute)
+        return context
     }
 }

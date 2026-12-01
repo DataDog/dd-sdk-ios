@@ -109,6 +109,41 @@ final class PortableFlagsConfigurationTests: XCTestCase {
         XCTAssertTrue(precomputed.assignments.failedFlags.isEmpty)
     }
 
+    func testSavedContextNeverContainsTheAssignmentToken() throws {
+        let context: [String: AnyValue] = ["targetingKey": .string("subject"), "dd_assignment_token": .string("header.payload.signature")]
+        let response = try string(["data": ["attributes": ["createdAt": 0, "flags": ["flag": flag()]]]])
+        let built = try PortableFlagsConfiguration.Precomputed(response: response, context: context, fetchedAt: nil, etag: nil)
+        let read = try XCTUnwrap(PortableFlagsConfiguration.fromString(try wire(entry: ["context": ["targetingKey": "subject", "dd_assignment_token": "jwt"]])).precomputed)
+        for precomputed in [built, read] {
+            XCTAssertEqual(precomputed.context, ["targetingKey": .string("subject")])
+            let encoded = try PortableFlagsConfiguration(precomputed: precomputed, failure: nil).toString()
+            XCTAssertFalse(encoded.contains("dd_assignment_token"))
+        }
+    }
+
+    func testPortableContextHasTheTargetingKeyAndNoAssignmentToken() {
+        let context = FlagsEvaluationContext(
+            targetingKey: "subject",
+            attributes: ["targetingKey": .string("attribute"), "plan": .string("pro"), "dd_assignment_token": .string("jwt")]
+        )
+        XCTAssertEqual(context.portableContext, ["targetingKey": .string("subject"), "plan": .string("pro")])
+    }
+
+    func testBuildingAnEntryChecksItLikeReadingOne() throws {
+        let response = try string(["data": ["attributes": ["createdAt": 0, "flags": ["flag": flag()]]]])
+        let invalid: [(String, [String: AnyValue]?, Double?)] = [
+            (response, ["targetingKey": .int(1)], nil), (response, nil, .nan), (response, nil, .infinity), ("not JSON", nil, nil),
+        ]
+        for (body, context, fetchedAt) in invalid {
+            XCTAssertThrowsError(try PortableFlagsConfiguration.Precomputed(response: body, context: context, fetchedAt: fetchedAt, etag: nil))
+        }
+        let built = try PortableFlagsConfiguration.Precomputed(response: response, context: nil, fetchedAt: 2, etag: "e")
+        let read = try XCTUnwrap(PortableFlagsConfiguration.fromString(try wire(entry: ["response": response, "fetchedAt": 2, "etag": "e"])).precomputed)
+        XCTAssertEqual(built.assignments, read.assignments)
+        XCTAssertEqual(built.fetchedAt, read.fetchedAt)
+        XCTAssertEqual(built.etag, read.etag)
+    }
+
     func testAbsentAndEmptyContextRemainDistinct() throws {
         let absent = PortableFlagsConfiguration.fromString(try wire())
         let empty = PortableFlagsConfiguration.fromString(try wire(entry: ["context": [:]]))
