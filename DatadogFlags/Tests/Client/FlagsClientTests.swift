@@ -11,9 +11,6 @@ import DatadogInternal
 @_spi(Internal)
 @testable import DatadogFlags
 
-// Diagnostic CI bisect: this file is temporarily excluded to isolate the shared
-// all-platform unit-test failure. Re-enable immediately after the run completes.
-#if false
 final class FlagsClientTests: XCTestCase {
     func testSubjectAuthorizationIsolationReturnsGeneralDefaultAndUsesSanitizedRequestedContext() {
         let requestedContext = FlagsEvaluationContext(
@@ -3131,4 +3128,3 @@ final class TrackingConsentObserverTests: XCTestCase {
         XCTAssertTrue((feature.messageReceiver as? TrackingConsentObserver) === feature.trackingConsentObserver)
     }
 }
-#endif
