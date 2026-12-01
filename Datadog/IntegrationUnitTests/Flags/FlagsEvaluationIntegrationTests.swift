@@ -5,7 +5,7 @@
  */
 
 import XCTest
-import TestUtilities
+@testable import TestUtilities
 import DatadogInternal
 import Network
 
@@ -1028,6 +1028,67 @@ final class SnapshotExposureIntegrationTests: XCTestCase {
             completed.fulfill()
         }
         wait(for: [completed], timeout: 3)
+    }
+
+    private func makeLiveCore(in directory: CoreDirectory, contextQueue: DispatchQueue) -> DatadogCore {
+        DatadogCore(
+            directory: directory,
+            dateProvider: SystemDateProvider(),
+            initialConsent: .granted,
+            performance: .mockAny(),
+            httpClient: HTTPClientMock(),
+            encryption: nil,
+            contextProvider: DatadogContextProvider(context: .mockWith(trackingConsent: .granted), queue: contextQueue),
+            applicationVersion: "1",
+            maxBatchesPerUpload: 1,
+            backgroundTasksEnabled: false
+        )
+    }
+
+    private func makeLiveClient(in core: DatadogCore) throws -> FlagsClientInternal {
+        Flags.enable(with: .init(trackEvaluations: false), in: core)
+        return try XCTUnwrap(FlagsClient.create(in: core) as? FlagsClientInternal)
+    }
+
+    func testAcceptedSubmissionCompletesBeforeTheStorageQueueRuns() throws {
+        let directory = try temporaryUniqueCoreDirectory().create()
+        defer { try? directory.delete() }
+        let core = makeLiveCore(in: directory, contextQueue: DispatchQueue(label: "test.flags.context"))
+        let client = try makeLiveClient(in: core)
+        core.readWriteQueue.suspend()
+        wait(for: [expectDecision(.admitted, from: client)], timeout: 1)
+        wait(for: [expectDecision(.duplicate, from: client)], timeout: 1)
+        core.readWriteQueue.resume()
+        core.readWriteQueue.sync {}
+        core.stop()
+    }
+
+    func testTeardownSettlesQueuedAdmissionsBeforeTheContextRuns() throws {
+        struct Replacement: DatadogFeature {
+            static let name = FlagsFeature.name
+            let messageReceiver: FeatureMessageReceiver = NOPFeatureMessageReceiver()
+        }
+        enum Teardown: CaseIterable { case stop, replace, deinitialize }
+
+        for teardown in Teardown.allCases {
+            let directory = try temporaryUniqueCoreDirectory().create()
+            defer { try? directory.delete() }
+            let queue = DispatchQueue(label: "test.flags.context")
+            var core: DatadogCore? = makeLiveCore(in: directory, contextQueue: queue)
+            let client = try makeLiveClient(in: XCTUnwrap(core))
+            queue.sync {}
+            queue.suspend()
+            let record = expectDecision(.unavailable, from: client, sendToDatadog: false)
+            let send = expectDecision(.unavailable, from: client)
+            switch teardown {
+            case .stop: core?.stop()
+            case .replace: try core?.register(feature: Replacement())
+            case .deinitialize: core = nil
+            }
+            wait(for: [record, send], timeout: 1)
+            queue.resume()
+            queue.sync {}
+        }
     }
 
     func testStoppedFeatureRejectsRecordOnlyOnRetainedClient() throws {

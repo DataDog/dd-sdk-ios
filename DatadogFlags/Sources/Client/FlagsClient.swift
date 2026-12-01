@@ -542,6 +542,10 @@ extension FlagsClient: FlagsClientInternal {
             FlagSnapshotExposureDecision.ineligible.deliver(to: completion)
             return {}
         }
+        guard isFeatureActive() else {
+            FlagSnapshotExposureDecision.unavailable.deliver(to: completion)
+            return {}
+        }
         let subject = context.extractingAssignmentAuthorization().context
         return exposureLogger.admitSnapshotExposure(
             for: key,

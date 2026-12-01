@@ -73,16 +73,23 @@ internal final class ExposureTracker {
     }
 
     func track(_ exposure: Exposure) -> Bool {
+        admit(exposure) { true } == .admitted
+    }
+
+    func admit(_ exposure: Exposure, submitIfNew: () -> Bool) -> FlagSnapshotExposureDecision {
         lock.lock()
         defer { lock.unlock() }
 
         let key = ExposureKey(exposure)
         let assignment = Assignment(exposure)
         guard assignmentsByExposureKey.object(forKey: key)?.isEqual(to: assignment) != true else {
-            return false
+            return .duplicate
+        }
+        guard submitIfNew() else {
+            return .unavailable
         }
 
         assignmentsByExposureKey.setObject(assignment, forKey: key)
-        return true
+        return .admitted
     }
 }

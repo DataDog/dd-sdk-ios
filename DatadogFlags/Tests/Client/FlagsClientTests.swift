@@ -2298,6 +2298,7 @@ final class ExposureDecisionRecorder: @unchecked Sendable {
 final class SnapshotExposureAdmissionTests: XCTestCase {
     private var featureScope = FeatureScopeMock(context: .mockWith(trackingConsent: .granted))
     private let clock = DateProviderMock()
+    private let admissions = SnapshotAdmissions()
     private let repository = FlagsRepositoryMock()
     private let evaluationLogger = EvaluationLoggerMock()
     private let rumReporter = RUMFlagEvaluationReporterMock()
@@ -2306,7 +2307,13 @@ final class SnapshotExposureAdmissionTests: XCTestCase {
     private func makeClient(trackExposures: Bool = true, timeout: TimeInterval = 5) -> FlagsClient {
         FlagsClient(
             repository: repository,
-            exposureLogger: ExposureLogger(dateProvider: clock, featureScope: featureScope, sendsExposures: trackExposures, snapshotAdmissionTimeout: timeout),
+            exposureLogger: ExposureLogger(
+                dateProvider: clock,
+                featureScope: featureScope,
+                sendsExposures: trackExposures,
+                snapshotAdmissionTimeout: timeout,
+                admissions: admissions
+            ),
             evaluationLogger: evaluationLogger,
             rumFlagEvaluationReporter: rumReporter
         )
@@ -2491,6 +2498,81 @@ final class SnapshotExposureAdmissionTests: XCTestCase {
         XCTAssertEqual(result, .admitted)
         XCTAssertEqual(scopeRequests, 1)
         XCTAssertEqual(exposures.map(\.timestamp), [126_000])
+    }
+
+    func testRejectedSubmissionLeavesThePreviousAssignmentInTheCache() {
+        let client = makeClient()
+        XCTAssertEqual(admit(client, key: "flag", assignment: assignment(), context: subject, sendToDatadog: false), .admitted)
+        let changed = assignment(variation: "off")
+        featureScope.acceptSubmission = { false }
+        XCTAssertEqual(admit(client, key: "flag", assignment: changed, context: subject, sendToDatadog: true), .unavailable)
+        XCTAssertEqual(admit(client, key: "flag", assignment: assignment(), context: subject, sendToDatadog: false), .duplicate)
+        XCTAssertTrue(exposures.isEmpty)
+        featureScope.acceptSubmission = { true }
+        XCTAssertEqual(admit(client, key: "flag", assignment: changed, context: subject, sendToDatadog: true), .admitted)
+        XCTAssertEqual(exposures.count, 1)
+    }
+
+    func testClosedGenerationRejectsRequestsBeforeAcquiringAScope() {
+        let client = makeClient(timeout: 60)
+        featureScope.onEventWriteContext = { XCTFail("Closed feature requested a writer") }
+        admissions.close()
+        XCTAssertEqual(admit(client, key: "flag", assignment: assignment(), context: subject, sendToDatadog: true), .unavailable)
+    }
+
+    func testCloseAfterClaimSettlesBeforePolicyReturns() {
+        let logger = ExposureLogger(dateProvider: clock, featureScope: featureScope, snapshotAdmissionTimeout: 60, admissions: admissions)
+        let result = expectation(description: "settled while evaluating policy")
+        _ = logger.admitSnapshotExposure(
+            for: "flag",
+            assignment: assignment(),
+            evaluationContext: subject,
+            sendsToDatadog: true,
+            allowsExposure: {
+                self.admissions.close()
+                self.wait(for: [result], timeout: 1)
+                return true
+            },
+            completion: {
+                XCTAssertEqual($0, .unavailable)
+                result.fulfill()
+            }
+        )
+        XCTAssertTrue(exposures.isEmpty)
+        XCTAssertFalse(logger.logExposure(for: "flag", assignment: assignment(), evaluationContext: subject, sendsToDatadog: false).isCacheHit)
+    }
+
+    func testCloseDuringSendSettlesBeforeTheWriterReturns() {
+        defer { featureScope.acceptSubmission = { true } }
+        let result = expectation(description: "settled during submission")
+        featureScope.acceptSubmission = {
+            self.admissions.close()
+            self.wait(for: [result], timeout: 1)
+            return true
+        }
+        let client = makeClient(timeout: 60)
+        client.admitSnapshotExposure(key: "flag", assignment: assignment(), context: subject, sendToDatadog: true) {
+            XCTAssertEqual($0, .unavailable)
+            result.fulfill()
+        }
+        XCTAssertEqual(exposures.count, 1)
+    }
+
+    func testCancelThenCloseDuringSendStaysSilent() {
+        featureScope = FeatureScopeMock(context: .mockWith(trackingConsent: .granted), deferEventWriteContext: true)
+        let client = makeClient(timeout: 60)
+        defer { featureScope.acceptSubmission = { true } }
+        let result = expectation(description: "canceled")
+        result.isInverted = true
+        let cancel = client.admitSnapshotExposure(key: "flag", assignment: assignment(), context: subject, sendToDatadog: true) { _ in result.fulfill() }
+        featureScope.acceptSubmission = {
+            cancel()
+            self.admissions.close()
+            return false
+        }
+        featureScope.flushDeferredEventWriteContexts()
+        wait(for: [result], timeout: 0.1)
+        XCTAssertTrue(exposures.isEmpty)
     }
 
     func testDroppedScopeTimesOutAndLateDeliveryLeavesCacheEmpty() {

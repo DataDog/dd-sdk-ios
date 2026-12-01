@@ -8,7 +8,7 @@ import Foundation
 import DatadogInternal
 
 /// Writer performing writes asynchronously on a given queue.
-internal struct AsyncWriter: Writer {
+internal struct AsyncWriter: SubmissionReportingWriter {
     private let writer: Writer
     private let queue: DispatchQueue
     /// Keeps sudden termination disabled until the write completes, including writes made after the event
@@ -23,6 +23,11 @@ internal struct AsyncWriter: Writer {
         self.writer = otherWriter
         self.queue = queue
         self.suddenTermination = suddenTermination
+    }
+
+    func submit<T: Encodable>(value: T) -> Bool {
+        write(value: value)
+        return true
     }
 
     func write<T: Encodable, M: Encodable>(value: T, metadata: M?, completion: @escaping CompletionHandler) {

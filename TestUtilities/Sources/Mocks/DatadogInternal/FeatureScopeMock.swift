@@ -13,9 +13,17 @@ public final class FeatureScopeMock: FeatureScope, @unchecked Sendable {
         let block: (DatadogContext, Writer) -> Void
     }
 
-    private struct EventWriterMock: Writer {
+    private struct EventWriterMock: SubmissionReportingWriter {
         weak var scope: FeatureScopeMock?
         let bypassConsent: Bool
+
+        func submit<T: Encodable>(value: T) -> Bool {
+            guard let scope, scope.acceptSubmission() else {
+                return false
+            }
+            write(value: value)
+            return true
+        }
 
         func write<T, M>(value: T, metadata: M?, completion: @escaping CompletionHandler) where T: Encodable, M: Encodable {
             scope?.events.append((value, metadata, bypassConsent))
@@ -35,6 +43,7 @@ public final class FeatureScopeMock: FeatureScope, @unchecked Sendable {
     public let dataStore: DataStore
     /// Called when an event write context is requested, before its block runs.
     public var onEventWriteContext: (() -> Void)?
+    public var acceptSubmission: () -> Bool = { true }
 
     public init(
         context: DatadogContext = .mockAny(),

@@ -71,7 +71,7 @@ public protocol FlagsClientInternal: AnyObject {
 
     /// Records the exposure of an assignment that the caller evaluated, in the cache that native evaluations use.
     /// `context` is the context the caller captured with the assignment; `nil` means the evaluation has no subject.
-    /// The SDK checks consent on its context queue. Completion reports the cache decision, independent of persistence.
+    /// The SDK checks consent on its context queue. A send is admitted when the writer accepts the handoff.
     /// Call the returned closure to cancel pending admission and suppress its completion.
     /// > Warning: This is an internal method and can break in the future.
     @_spi(Internal)
@@ -159,8 +159,7 @@ public enum FlagSnapshotExposureDecision: Equatable {
     case duplicate
     /// The evaluation has no subject, logs no exposures, or has a blank allocation key or variant.
     case ineligible
-    /// The client cannot decide: it lacks support, the tracking consent is other than granted,
-    /// or the native context policy rejects the captured context.
+    /// The SDK could not authorize or submit the exposure, or the feature stopped during admission.
     case unavailable
 
     internal func deliver(to completion: @escaping (Self) -> Void) {

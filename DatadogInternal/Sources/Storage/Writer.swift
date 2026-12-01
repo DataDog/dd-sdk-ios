@@ -16,6 +16,11 @@ public protocol Writer {
     func write<T: Encodable, M: Encodable>(value: T, metadata: M?, completion: @escaping CompletionHandler)
 }
 
+/// Reports whether the write was accepted for submission, independently of disk completion.
+public protocol SubmissionReportingWriter: Writer {
+    func submit<T: Encodable>(value: T) -> Bool
+}
+
 extension Writer {
     /// Encodes given encodable value and writes to the destination.
     /// Uses `write(value:metadata:)` with `nil` metadata.

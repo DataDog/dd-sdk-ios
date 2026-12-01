@@ -416,6 +416,16 @@ internal final class DatadogCore {
         allStorages.forEach { $0.setIgnoreFilesAgeWhenReading(to: false) }
     }
 
+    deinit {
+        stopFeatures()
+    }
+
+    private func stopFeatures() {
+        var removed: [String: DatadogFeature] = [:]
+        _features.mutate { swap(&$0, &removed) }
+        removed.values.forEach { ($0 as? StoppableFeature)?.stop() }
+    }
+
     /// Stops all processes for this instance of the Datadog core by
     /// deallocating all Features and their storage & upload units,
     /// and disconnecting the message bus.
@@ -427,8 +437,8 @@ internal final class DatadogCore {
         terminationObserver = nil
         #endif
         remoteConfigurationProvider?.stop()
+        stopFeatures()
         stores = [:]
-        features = [:]
         bus.disconnect()
     }
 }
@@ -488,7 +498,9 @@ extension DatadogCore: DatadogCoreProtocol {
             storage.clearUnauthorizedData()
         }
 
-        features[T.name] = feature
+        var previous: DatadogFeature?
+        _features.mutate { previous = $0.updateValue(feature, forKey: T.name) }
+        (previous as? StoppableFeature)?.stop()
         add(messageReceiver: feature.messageReceiver, forKey: T.name)
     }
 

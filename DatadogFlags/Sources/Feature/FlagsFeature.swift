@@ -27,6 +27,7 @@ internal struct FlagsFeature: DatadogRemoteFeature {
     let performanceOverride: PerformancePresetOverride?
     let issueReporter: IssueReporter
     private let evaluationAggregator: EvaluationAggregator?
+    private let admissions = SnapshotAdmissions()
 
     init(
         configuration: Flags.Configuration,
@@ -47,11 +48,12 @@ internal struct FlagsFeature: DatadogRemoteFeature {
             telemetry: featureScope.telemetry
         )
         clientRegistry = FlagsClientRegistry()
-        makeExposureLogger = { featureScope in
+        makeExposureLogger = { [admissions] featureScope in
             ExposureLogger(
                 dateProvider: SystemDateProvider(),
                 featureScope: featureScope,
-                sendsExposures: configuration.trackExposures
+                sendsExposures: configuration.trackExposures,
+                admissions: admissions
             )
         }
 
@@ -88,6 +90,12 @@ internal struct FlagsFeature: DatadogRemoteFeature {
         performanceOverride = PerformancePresetOverride(maxObjectsInFile: 50)
 
         issueReporter = IssueReporter.default(isGracefulModeEnabled: configuration.gracefulModeEnabled)
+    }
+}
+
+extension FlagsFeature: StoppableFeature {
+    func stop() {
+        admissions.close()
     }
 }
 

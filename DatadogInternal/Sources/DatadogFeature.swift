@@ -18,6 +18,11 @@ public protocol DatadogFeature {
     var messageReceiver: FeatureMessageReceiver { get }
 }
 
+/// A feature with pending operations to settle when the core removes its registration.
+public protocol StoppableFeature: DatadogFeature {
+    func stop()
+}
+
 /// A Datadog Feature that holds data in memory before writing it to storage.
 ///
 /// When the core clears all data, it asks conforming features to drop what they hold in memory, then

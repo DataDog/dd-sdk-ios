@@ -198,12 +198,21 @@ private struct FeatureScopeProxy: FeatureScope {
 }
 
 private final class FeatureScopeInterceptor: @unchecked Sendable {
-    struct InterceptingWriter: Writer {
+    struct InterceptingWriter: SubmissionReportingWriter {
         static let jsonEncoder = JSONEncoder.dd.default()
 
         let group: DispatchGroup
         let actualWriter: Writer
         unowned var interception: FeatureScopeInterceptor?
+
+        func submit<T: Encodable>(value: T) -> Bool {
+            guard let writer = actualWriter as? SubmissionReportingWriter, writer.submit(value: value) else {
+                return false
+            }
+            let data = try! Self.jsonEncoder.encode(value)
+            interception?.events.append((value, Optional<Data>.none as Any, data))
+            return true
+        }
 
         func write<T: Encodable, M: Encodable>(value: T, metadata: M, completion: @escaping () -> Void) {
             group.enter()
