@@ -401,7 +401,7 @@ extension FlagsClient: FlagsClientProtocol {
             )
             var details = FlagDetails(key: key, value: defaultValue, error: .general)
             details.observeFullEvaluationData = snapshot.observeFullEvaluationData
-            return details
+            return withExposure(details, context: context)
         }
 
         if let failure = snapshot.evaluationFailure {
@@ -421,7 +421,7 @@ extension FlagsClient: FlagsClientProtocol {
             )
             var details = FlagDetails(key: key, value: defaultValue, error: .general)
             details.observeFullEvaluationData = snapshot.observeFullEvaluationData
-            return details
+            return withExposure(details, context: context)
         }
 
         guard let flagAssignment = snapshot.assignment else {
