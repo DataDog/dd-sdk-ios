@@ -72,10 +72,13 @@ public final class FlagsClient {
 
         /// Enables exposure logging for this client.
         ///
-        /// When `false`, evaluations through this client send nothing to the exposures intake. The client still
-        /// deduplicates exposures in its own cache, so the exposure decisions it gives the OpenFeature provider
-        /// stay correct, and a later evaluation of the same flag and subject through another client still logs
-        /// its exposure. Flag values and assignments are unchanged.
+        /// When `false`, evaluations through this client are not exposures: the client sends nothing to the
+        /// exposures intake, records nothing in its exposure cache, and gives the OpenFeature provider's exposure
+        /// hook no exposure. A later evaluation of the same flag and subject through another client still logs its
+        /// exposure. Flag values and assignments are unchanged.
+        ///
+        /// This differs from ``Flags/Configuration/trackExposures`` set to `false`, which stops the sends to
+        /// Datadog but keeps exposures for the hook.
         ///
         /// This can only narrow ``Flags/Configuration/trackExposures``: when exposure logging is disabled
         /// for the SDK, this client logs no exposures either.
@@ -365,10 +368,10 @@ public final class FlagsClient {
                 initializationTimeout: feature.initializationTimeout,
                 experimentationOptOutMode: configuration.experimentationOptOutMode
             ),
-            // Per-client settings only narrow the SDK-wide ones. With `trackExposures: false`, the client keeps its own
-            // exposure cache and sends nothing. With `trackEvaluations: false`, it gets no-op loggers and adds nothing
-            // to the evaluation aggregator, which all clients share.
-            exposureLogger: feature.makeExposureLogger(featureScope, configuration.trackExposures),
+            // Per-client settings only narrow the SDK-wide ones. A client with a setting turned off gets a no-op logger,
+            // so a peek neither reaches the exposure hook nor marks the flag as exposed, and adds nothing to the
+            // evaluation aggregator, which all clients share.
+            exposureLogger: configuration.trackExposures ? feature.makeExposureLogger(featureScope) : NOPExposureLogger(),
             evaluationLogger: configuration.trackEvaluations ? feature.makeEvaluationLogger(featureScope) : NOPEvaluationLogger(),
             rumFlagEvaluationReporter: configuration.trackEvaluations
                 ? feature.makeRUMFlagEvaluationReporter(featureScope)
@@ -601,8 +604,9 @@ extension FlagsClient: FlagsClientInternal {
             return .ineligible
         }
         let subject = context.extractingAssignmentAuthorization().context
-        // The caller evaluated this assignment, so only granted consent and the native context policy permit a record.
-        guard trackingConsent() == .granted, repository.acceptsCapturedExposure(for: subject) else {
+        // The caller evaluated this assignment, so only exposure tracking for this client, granted consent and the
+        // native context policy permit a record.
+        guard configuration.trackExposures, trackingConsent() == .granted, repository.acceptsCapturedExposure(for: subject) else {
             return .unavailable
         }
         let decision = exposureLogger.logExposure(

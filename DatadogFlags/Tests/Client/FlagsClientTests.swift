@@ -2405,20 +2405,28 @@ final class FlagsClientExposureDecisionTests: XCTestCase {
         XCTAssertEqual([first.exposure.isCacheHit, repeated.exposure.isCacheHit], [false, true])
     }
 
-    func testWithClientTrackExposuresDisabledDecisionsStayCorrectAndNothingIsSent() throws {
+    func testWithClientTrackExposuresDisabledEvaluationsAreNotExposures() throws {
         let data = try JSONEncoder().encode(FlagsData(flags: ["flag": holdoutAssignment], context: context, date: .mockAny()))
         let core = SingleFeatureCoreMock<FlagsFeature>(
-            dataStore: DataStoreMock(storage: ["peek": .value(data, dataStoreDefaultKeyVersion)])
+            dataStore: DataStoreMock(storage: [
+                "peek": .value(data, dataStoreDefaultKeyVersion),
+                FlagsClient.defaultName: .value(data, dataStoreDefaultKeyVersion),
+            ])
         )
         Flags.enable(in: core)
-        let client = try XCTUnwrap(FlagsClient.create(configuration: .init(trackExposures: false), name: "peek", in: core) as? FlagsClientInternal)
+        let peekClient = try XCTUnwrap(FlagsClient.create(configuration: .init(trackExposures: false), name: "peek", in: core) as? FlagsClientInternal)
+        let defaultClient = try XCTUnwrap(FlagsClient.create(in: core) as? FlagsClientInternal)
 
-        let first = try XCTUnwrap(client.getDetailsWithExposure(key: "flag", defaultValue: false))
-        let repeated = try XCTUnwrap(client.getDetailsWithExposure(key: "flag", defaultValue: false))
+        let peeks = try (0..<2).map { _ in try XCTUnwrap(peekClient.getDetailsWithExposure(key: "flag", defaultValue: false)) }
+        let recorded = try XCTUnwrap(defaultClient.getDetailsWithExposure(key: "flag", defaultValue: false))
 
-        XCTAssertEqual(core.events(ofType: ExposureEvent.self).count, 0)
-        XCTAssertEqual([first.exposure.shouldSend, repeated.exposure.shouldSend], [true, false])
-        XCTAssertEqual([first.exposure.isCacheHit, repeated.exposure.isCacheHit], [false, true])
+        // The provider's hook sees no exposure from the peek client, and the default client's exposure stays new.
+        XCTAssertEqual(peeks.map(\.exposure.isExposure), [false, false])
+        XCTAssertEqual(peeks.map(\.exposure.isCacheHit), [false, false])
+        XCTAssertEqual(peeks.map(\.details.value), [recorded.details.value, recorded.details.value])
+        XCTAssertTrue(recorded.exposure.isExposure)
+        XCTAssertFalse(recorded.exposure.isCacheHit)
+        XCTAssertEqual(core.events(ofType: ExposureEvent.self).count, 1)
     }
 
     func testWithTrackExposuresEnabledDatadogAndTheDecisionAgree() throws {
@@ -2623,6 +2631,22 @@ final class SnapshotExposureAdmissionTests: XCTestCase {
         consent.value = .granted
         XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: assignment(), context: subject, sendToDatadog: true), .admitted)
         XCTAssertEqual(exposures.count, 1)
+    }
+
+    func testAClientWithoutExposureTrackingIsUnavailableAndLeavesTheCacheEmpty() {
+        let client = FlagsClient(
+            repository: repository,
+            exposureLogger: ExposureLogger(dateProvider: DateProviderMock(), featureScope: featureScope),
+            evaluationLogger: evaluationLogger,
+            rumFlagEvaluationReporter: rumReporter,
+            configuration: .init(trackExposures: false),
+            trackingConsent: { [consent] in consent.value }
+        )
+
+        for sendToDatadog in [true, false] {
+            XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: assignment(), context: subject, sendToDatadog: sendToDatadog), .unavailable)
+        }
+        XCTAssertEqual(exposures.count, 0)
     }
 
     func testTheNativeContextPolicyGatesAdmissionAndSeesTheContextWithoutCredentials() throws {

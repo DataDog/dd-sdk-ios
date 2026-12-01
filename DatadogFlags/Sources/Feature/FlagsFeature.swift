@@ -22,8 +22,7 @@ internal struct FlagsFeature: DatadogRemoteFeature {
     let messageReceiver: any FeatureMessageReceiver
     let trackingConsentObserver: TrackingConsentObserver
     let clientRegistry: FlagsClientRegistry
-    /// The `Bool` is the client's `trackExposures`. It can only stop the sends that `Flags.Configuration.trackExposures` allows.
-    let makeExposureLogger: (any FeatureScope, Bool) -> any ExposureLogging
+    let makeExposureLogger: (any FeatureScope) -> any ExposureLogging
     let makeEvaluationLogger: (any FeatureScope) -> any EvaluationLogging
     let makeRUMFlagEvaluationReporter: (any FeatureScope) -> any RUMFlagEvaluationReporting
     let performanceOverride: PerformancePresetOverride?
@@ -51,11 +50,11 @@ internal struct FlagsFeature: DatadogRemoteFeature {
         trackingConsentObserver = TrackingConsentObserver()
         messageReceiver = trackingConsentObserver
         clientRegistry = FlagsClientRegistry()
-        makeExposureLogger = { featureScope, clientTracksExposures in
+        makeExposureLogger = { featureScope in
             ExposureLogger(
                 dateProvider: SystemDateProvider(),
                 featureScope: featureScope,
-                sendsExposures: configuration.trackExposures && clientTracksExposures
+                sendsExposures: configuration.trackExposures
             )
         }
 

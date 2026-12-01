@@ -154,8 +154,8 @@ public enum FlagSnapshotExposureDecision: Equatable {
     case duplicate
     /// The evaluation has no subject, logs no exposures, or has a blank allocation key or variant.
     case ineligible
-    /// The client cannot decide: it lacks support, the tracking consent is other than granted,
-    /// or the native context policy rejects the captured context.
+    /// The client cannot decide: it lacks support, it has `trackExposures` set to `false`, the tracking consent
+    /// is other than granted, or the native context policy rejects the captured context.
     case unavailable
 }
 
