@@ -628,12 +628,10 @@ extension FlagAssignmentsResponseTests {
           "\#(nfd)":{"reason":"ERROR","errorCode":"GENERAL","errorMessage":"nfd"}
         }}}}
         """#
-        let response = try FlagsNumericJSON
-            .decode(
+        let response = try FlagsNumericJSON.decode(
             FlagAssignmentsResponse.self,
             from: Data(json.utf8)
-            )
-            .addingKeySpellings(from: Data(json.utf8))
+        ).addingKeySpellings(from: Data(json.utf8))
         let data = FlagsData(
             flags: response.flags,
             flagEvaluationErrors: response.flagEvaluationErrors,
@@ -659,12 +657,10 @@ extension FlagAssignmentsResponseTests {
           "flagEvaluationErrors":{"\#(nfd)":{"reason":"ERROR","errorCode":"GENERAL"}}
         }}}
         """#
-        let response = try FlagsNumericJSON
-            .decode(
+        let response = try FlagsNumericJSON.decode(
             FlagAssignmentsResponse.self,
             from: Data(json.utf8)
-            )
-            .addingKeySpellings(from: Data(json.utf8))
+        ).addingKeySpellings(from: Data(json.utf8))
         var cache = FlagsRepository.CachedFlagsData(data: FlagsData(
             flags: response.flags,
             flagEvaluationErrors: response.flagEvaluationErrors,

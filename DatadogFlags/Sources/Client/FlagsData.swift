@@ -24,8 +24,6 @@ internal struct FlagsData: Equatable, Codable {
     /// An earlier reader ignores this field and reports these keys as missing, as it did before.
     var unparsedFlagKeys: [String]
 
-    // Keep the established initializer argument order because Swift call sites must use declaration order.
-    // swiftlint:disable function_default_parameter_at_end
     init(
         flags: [String: FlagAssignment],
         flagEvaluationErrors: [String: FlagEvaluationFailure] = [:],
@@ -59,7 +57,6 @@ internal struct FlagsData: Equatable, Codable {
         self.observeFullEvaluationData = observeFullEvaluationData
         self.unparsedFlagKeys = unparsedFlagKeys
     }
-    // swiftlint:enable function_default_parameter_at_end
 
     private enum CodingKeys: String, CodingKey {
         case flags, keySpellings, flagEvaluationErrors, errorKeySpellings, context, date, obfuscation, flagSelection
@@ -151,6 +148,7 @@ internal struct FlagsData: Equatable, Codable {
             || flags.values.contains(where: { !$0.dependencyEvaluations.isEmpty })
             || keySpellings.contains(where: { !$0.assignment.dependencyEvaluations.isEmpty })
     }
+
 }
 
 extension FlagsData: FlagNumericTokenRoot {

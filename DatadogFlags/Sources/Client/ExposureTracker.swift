@@ -85,12 +85,4 @@ internal final class ExposureTracker {
         assignmentsByExposureKey.setObject(assignment, forKey: key)
         return true
     }
-
-    /// Reads the current assignment without changing cache order or contents.
-    func contains(_ exposure: Exposure) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-
-        return assignmentsByExposureKey.object(forKey: ExposureKey(exposure))?.isEqual(to: Assignment(exposure)) == true
-    }
 }

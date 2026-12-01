@@ -16,17 +16,15 @@ final class EvaluationLoggerMock: EvaluationLogging {
         flagKey: String,
         assignment: FlagAssignment,
         context: FlagsEvaluationContext,
-        error: String?,
-        evaluatedAtMs: Int64?
+        error: String?
     )] = []
 
     func logEvaluation(
         for flagKey: String,
         assignment: FlagAssignment,
         evaluationContext: FlagsEvaluationContext,
-        flagError: String?,
-        evaluatedAtMs: Int64?
+        flagError: String?
     ) {
-        logEvaluationCalls.append((flagKey, assignment, evaluationContext, flagError, evaluatedAtMs))
+        logEvaluationCalls.append((flagKey, assignment, evaluationContext, flagError))
     }
 }

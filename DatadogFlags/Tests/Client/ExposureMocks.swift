@@ -65,14 +65,6 @@ final class ExposureLoggerMock: ExposureLogging {
 
     var decision: ExposureDecision?
 
-    func decision(
-        for flagKey: String,
-        assignment: FlagAssignment,
-        evaluationContext: FlagsEvaluationContext
-    ) -> ExposureDecision {
-        decision ?? ExposureDecision(isExposure: assignment.doLog, isCacheHit: false)
-    }
-
     func logExposure(
         for flagKey: String,
         assignment: FlagAssignment,
