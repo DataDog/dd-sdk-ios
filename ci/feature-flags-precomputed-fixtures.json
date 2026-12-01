@@ -18,7 +18,7 @@
       "kind": "files",
       "prefix": "response-signing/chain/",
       "destination": "DatadogFlags/Fixtures/response-signing-chain",
-      "commit": "b005b96ae51ee2122dc7eda1461e806dc1775238",
+      "commit": "0d4ed55dbbf39a115ed961e995250af02da0febe",
       "files": {
         "LICENSE": "LICENSE",
         "NOTICE": "NOTICE"
@@ -27,9 +27,9 @@
     {
       "name": "response-signing-v1",
       "kind": "files",
-      "prefix": "response-signing/v1s/",
+      "prefix": "response-signing/v1/",
       "destination": "DatadogFlags/Fixtures/response-signing-v1",
-      "commit": "b005b96ae51ee2122dc7eda1461e806dc1775238",
+      "commit": "0d4ed55dbbf39a115ed961e995250af02da0febe",
       "files": {
         "LICENSE": "LICENSE",
         "NOTICE": "NOTICE"
