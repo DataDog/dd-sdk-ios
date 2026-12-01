@@ -1,0 +1,45 @@
+[package]
+name = "ddrc-verify"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Verify-only C API over libdd-rc rc-x509-trust, for the iOS spike."
+
+# Standalone: not part of any parent workspace.
+[workspace]
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[features]
+default = ["non-fips"]
+fips = ["rc-x509-trust/fips", "rc-x509-roots/fips", "rc-crypto/fips"]
+non-fips = ["rc-x509-trust/non-fips", "rc-x509-roots/non-fips", "rc-crypto/non-fips"]
+
+[dependencies]
+rc-x509-trust = { git = "https://github.com/DataDog/libdd-rc", rev = "15f78ce43f64ec0cd1e7582cdd3c29c0d8eaddfb", default-features = false }
+rc-x509-roots = { git = "https://github.com/DataDog/libdd-rc", rev = "15f78ce43f64ec0cd1e7582cdd3c29c0d8eaddfb", default-features = false }
+rc-crypto = { git = "https://github.com/DataDog/libdd-rc", rev = "15f78ce43f64ec0cd1e7582cdd3c29c0d8eaddfb", default-features = false }
+
+# Default release profile: what a plain `cargo build --release` gives.
+[profile.release]
+opt-level = 3
+debug = false
+
+# Size-optimised profile for the size table.
+[profile.release-small]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+
+# Same as release-small, but with opt-level = "s".
+[profile.release-small-s]
+inherits = "release-small"
+opt-level = "s"
+
+[dev-dependencies]
+serde_json = "1"
+base64 = "0.22"

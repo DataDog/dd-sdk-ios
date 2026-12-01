@@ -308,3 +308,37 @@ if ProcessInfo.processInfo.environment["DD_TEST_UTILITIES_ENABLED"] != nil {
         )
     )
 }
+
+// PROTOTYPE: libdd-rc signed payload verification for DatadogFlags (iOS only).
+// Build the XCFramework first with `DatadogFlags/LibddRC/build-xcframework.sh`. See DatadogFlags/LibddRC/README.md.
+if ProcessInfo.processInfo.environment["DD_FLAGS_LIBDD_RC"] != nil {
+    package.targets += [
+        .binaryTarget(
+            name: "DDRCVerifyFFI",
+            path: "DatadogFlags/LibddRC/DDRCVerifyFFI.xcframework"
+        ),
+        .target(
+            name: "DatadogFlagsLibddRC",
+            dependencies: [
+                .target(name: "DDRCVerifyFFI", condition: .when(platforms: [.iOS])),
+            ],
+            path: "DatadogFlags/LibddRC/Sources"
+        ),
+        .testTarget(
+            name: "DatadogFlagsLibddRCTests",
+            dependencies: [
+                .target(name: "DatadogFlagsLibddRC"),
+                .target(name: "DatadogFlags"),
+                .target(name: "TestUtilities"),
+            ],
+            path: "DatadogFlags/LibddRC/Tests",
+            resources: [.copy("Fixtures/libdd-rc-vectors")]
+        ),
+    ]
+    package.products.append(
+        .library(
+            name: "DatadogFlagsLibddRC",
+            targets: ["DatadogFlagsLibddRC"]
+        )
+    )
+}
