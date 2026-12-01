@@ -5,6 +5,7 @@
  */
 
 import Foundation
+import DatadogInternal
 
 internal let extendedEvaluationDetailsMetadataKey = "__dd_extended_evaluation_details"
 
