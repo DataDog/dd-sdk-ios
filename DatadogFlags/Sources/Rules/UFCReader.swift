@@ -95,6 +95,8 @@ internal struct UFCReader {
     }
 
     /// Skips a field value by its wire type, so a newer schema does not break this decoder.
+    /// Data that matches the schema needs no skip, so it is not inlined into each message decoder. This keeps the decoder small.
+    @inline(never)
     mutating func skip(_ field: UFCField) throws {
         switch field.wireType {
         case .varint: _ = try varint()
