@@ -300,7 +300,11 @@ final class FlagAssignmentsRequestTests: XCTestCase {
 
             let components = try XCTUnwrap(request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) })
             XCTAssertEqual(components.queryItems?.filter { $0.name == "existing" }.map(\.value), ["1"], source)
-            XCTAssertEqual(components.queryItems?.contains { $0.name == "cap_dependent-flags-variant-key" }, false, source)
+            XCTAssertEqual(
+                components.queryItems?.contains(where: { $0.name == "cap_dependent-flags-variant-key" }),
+                false,
+                source
+            )
             XCTAssertNil(request.value(forHTTPHeaderField: "X-DD-FEATURE-FLAGS-CAPABILITIES"), source)
 
             let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
