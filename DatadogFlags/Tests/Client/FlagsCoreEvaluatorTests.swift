@@ -104,6 +104,48 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         XCTAssertNoThrow(try evaluator.setContext(user))
     }
 
+    func testContextNumbersCompareByValueAsInJavaScript() throws {
+        let evaluator = FlagsCoreEvaluator { _ in }
+        try evaluator.setConfiguration(wire(context: ["targetingKey": "user", "age": 30, "scores": [1.5, 2], "nested": ["level": 3]]))
+
+        // The browser reads 30 and 30.0 as the same number, in any position.
+        let matching = FlagsEvaluationContext(
+            targetingKey: "user",
+            attributes: ["age": .double(30), "scores": .array([.double(1.5), .double(2)]), "nested": .dictionary(["level": .double(3)])]
+        )
+        XCTAssertNoThrow(try evaluator.setContext(matching))
+        XCTAssertTrue(evaluator.details(key: "flag", defaultValue: false).value)
+
+        let mismatches: [AnyValue] = [.double(30.5), .string("30"), .double(.nan), .null]
+        for age in mismatches {
+            let context = FlagsEvaluationContext(targetingKey: "user", attributes: matching.attributes.merging(["age": age]) { _, new in new })
+            XCTAssertThrowsError(try evaluator.setContext(context), "\(age)")
+        }
+    }
+
+    func testContextValueEquality() {
+        let equal: [(AnyValue, AnyValue)] = [
+            (.int(30), .double(30)), (.double(-0.0), .int(0)), (.double(-0.0), .double(0)), (.null, .null),
+            (.string("2024-01-01T12:00:00.000Z"), .string("2024-01-01T12:00:00.000Z")),
+            (.array([.int(1), .dictionary(["a": .int(2)])]), .array([.double(1), .dictionary(["a": .double(2)])])),
+        ]
+        let different: [(AnyValue, AnyValue)] = [
+            (.double(.nan), .double(.nan)), (.double(.nan), .int(0)), (.int(1), .bool(true)), (.int(30), .string("30")),
+            (.int(9_007_199_254_740_993), .int(9_007_199_254_740_992)), (.int(Int.max), .double(9_223_372_036_854_775_807)),
+            (.string("2024-01-01T12:00:00.000Z"), .string("2024-01-01T13:00:00.000Z")),
+            (.array([.int(1), .int(2)]), .array([.int(2), .int(1)])), (.array([.int(1)]), .array([.int(1), .int(1)])),
+            (.dictionary(["a": .null]), .dictionary([:])), (.dictionary(["a": .int(1)]), .dictionary(["b": .int(1)])), (.null, .bool(false)),
+        ]
+        for (lhs, rhs) in equal {
+            XCTAssertTrue(FlagsCoreEvaluator.contextValuesEqual(lhs, rhs), "\(lhs) \(rhs)")
+            XCTAssertTrue(FlagsCoreEvaluator.contextValuesEqual(rhs, lhs), "\(rhs) \(lhs)")
+        }
+        for (lhs, rhs) in different {
+            XCTAssertFalse(FlagsCoreEvaluator.contextValuesEqual(lhs, rhs), "\(lhs) \(rhs)")
+            XCTAssertFalse(FlagsCoreEvaluator.contextValuesEqual(rhs, lhs), "\(rhs) \(lhs)")
+        }
+    }
+
     func testConfigurationWithoutContextMatchesAnyContext() throws {
         var events: [FlagsCoreEvaluator.Event] = []
         let evaluator = FlagsCoreEvaluator { events.append($0) }
