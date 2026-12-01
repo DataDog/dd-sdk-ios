@@ -73,6 +73,24 @@ internal struct PortableFlagsConfiguration {
             )
         }
 
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(response, forKey: .response)
+            // Like `JSON.stringify` in the browser, write NaN and infinite numbers as `null` instead of failing.
+            try container.encodeIfPresent(context?.mapValues(Self.jsonSafe), forKey: .context)
+            try container.encodeIfPresent(fetchedAt, forKey: .fetchedAt)
+            try container.encodeIfPresent(etag, forKey: .etag)
+        }
+
+        private static func jsonSafe(_ value: AnyValue) -> AnyValue {
+            switch value {
+            case .double(let number) where !number.isFinite: return .null
+            case .array(let values): return .array(values.map(jsonSafe))
+            case .dictionary(let values): return .dictionary(values.mapValues(jsonSafe))
+            default: return value
+            }
+        }
+
         private struct ParsedResponse {
             let assignments: FlagAssignmentsResponse
             let evaluationErrors: [String: EvaluationError]

@@ -109,6 +109,24 @@ final class PortableFlagsConfigurationTests: XCTestCase {
         XCTAssertTrue(precomputed.assignments.failedFlags.isEmpty)
     }
 
+    func testWritesNaNAndInfinityInTheContextAsNull() throws {
+        // A context built in code can hold numbers that JSON cannot represent. `JSON.stringify` writes them as `null`.
+        let context: [String: AnyValue] = [
+            "nan": .double(.nan), "list": .array([.double(.infinity), .int(1)]),
+            "nested": .dictionary(["negative": .double(-.infinity)]), "finite": .double(1.5),
+        ]
+        let response = try string(["data": ["attributes": ["createdAt": 0, "flags": ["flag": flag()]]]])
+        let precomputed = try PortableFlagsConfiguration.Precomputed(response: response, context: context, fetchedAt: 1, etag: nil)
+        let encoded = try PortableFlagsConfiguration(precomputed: precomputed, failure: nil).toString()
+        let entry = try XCTUnwrap(json(encoded)["precomputed"] as? [String: Any])
+        let written = try XCTUnwrap(entry["context"] as? [String: Any])
+        XCTAssertTrue(written["nan"] is NSNull)
+        XCTAssertEqual(written["finite"] as? Double, 1.5)
+        XCTAssertEqual(PortableFlagsConfiguration.fromString(encoded).precomputed?.context, [
+            "nan": .null, "list": .array([.null, .int(1)]), "nested": .dictionary(["negative": .null]), "finite": .double(1.5),
+        ])
+    }
+
     func testSavedContextNeverContainsTheAssignmentToken() throws {
         let context: [String: AnyValue] = ["targetingKey": .string("subject"), "dd_assignment_token": .string("header.payload.signature")]
         let response = try string(["data": ["attributes": ["createdAt": 0, "flags": ["flag": flag()]]]])
