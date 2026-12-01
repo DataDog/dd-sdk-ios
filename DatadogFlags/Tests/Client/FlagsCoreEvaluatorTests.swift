@@ -346,6 +346,46 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         }
     }
 
+    func testFutureAcknowledgementMatchesTheCutoffToTheNanosecond() throws {
+        // The browser's "acknowledgement %s matches" cases of experimentation-opt-out-future.test.ts.
+        let cutoff = "2026-10-01T12:00:00.123456789Z"
+        let optedOut = FlagsEvaluationContext(targetingKey: "subject", attributes: ["dd_experimentation_opt_out_at": .string(cutoff)])
+        let cases: [(String, Bool)] = [
+            ("2026-10-01T08:00:00.123456789-04:00", true), ("2026-10-01t12:00:00.123456789z", true),
+            ("2026-10-01T12:00:00.1234567890Z", true), ("2026-10-01T12:00:00.1234567899Z", true),
+            ("2026-10-01T12:00:00.123456788Z", false), ("2026-10-01T12:00:00.123456790Z", false),
+        ]
+        for (timestamp, matches) in cases {
+            let acknowledgement = ["experimentation_opt_out_mode": "future_experiments_only", "dd_experimentation_opt_out_at": timestamp]
+            let error = try optOutError(mode: .futureExperimentsOnly, context: optedOut, acknowledgement: acknowledgement)
+            XCTAssertEqual(error, matches ? nil : .invalidContext, timestamp)
+        }
+    }
+
+    func testOptOutScenariosOfTheBrowserConsentTests() throws {
+        // The browser's precomputed-consent.spec.ts scenarios, with a full acknowledgement for each mode.
+        let cutoff = "2026-10-21T00:00:00Z"
+        let optedOut = FlagsEvaluationContext(targetingKey: "user", attributes: ["dd_experimentation_opt_out_at": .string(cutoff)])
+        for (mode, wireMode) in [(FlagsClient.ExperimentationOptOutMode.immediate, "immediate"), (.futureExperimentsOnly, "future_experiments_only")] {
+            let acknowledgement: [String: Any] = [
+                "experimentation_opt_out": true, "experimentation_opt_out_mode": wireMode, "dd_experimentation_opt_out_at": cutoff,
+            ]
+            XCTAssertNil(try optOutError(mode: mode, context: optedOut, acknowledgement: acknowledgement), wireMode)
+        }
+
+        let future = FlagsClient.ExperimentationOptOutMode.futureExperimentsOnly
+        let acknowledgement: [String: Any] = [
+            "experimentation_opt_out": true, "experimentation_opt_out_mode": "future_experiments_only", "dd_experimentation_opt_out_at": cutoff,
+        ]
+        let invalidTimestamp = FlagsEvaluationContext(targetingKey: "user", attributes: ["dd_experimentation_opt_out_at": .string("invalid")])
+        XCTAssertEqual(try optOutError(mode: future, context: invalidTimestamp, acknowledgement: acknowledgement), .invalidContext)
+        XCTAssertEqual(try optOutError(mode: future, context: optedOut, acknowledgement: nil), .invalidContext)
+        let wrongCutoff = acknowledgement.merging(["dd_experimentation_opt_out_at": "2026-10-20T00:00:00Z"]) { _, new in new }
+        XCTAssertEqual(try optOutError(mode: future, context: optedOut, acknowledgement: wrongCutoff), .invalidContext)
+        XCTAssertEqual(try optOutError(mode: future, context: optedOut, acknowledgement: acknowledgement, saveContext: false), .invalidContext)
+        XCTAssertEqual(try optOutError(mode: .disabled, context: optedOut, acknowledgement: acknowledgement), .invalidContext)
+    }
+
     func testInvalidOptOutTimestampIsInvalidContextBeforeAnyConfiguration() throws {
         let evaluator = FlagsCoreEvaluator(experimentationOptOutMode: .immediate) { _ in }
         let context = FlagsEvaluationContext(targetingKey: "user", attributes: ["dd_experimentation_opt_out_at": .string("2026-02-29T00:00:00Z")])
