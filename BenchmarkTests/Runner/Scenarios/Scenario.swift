@@ -13,7 +13,7 @@ import UIKit
 /// Features, and create the initial view-controller.
 protocol Scenario {
     /// The initial view-controller of the scenario
-    var initialViewController: UIViewController { get }
+    @MainActor var initialViewController: UIViewController { get }
 
     /// Start instrumenting the application by enabling the Datadog SDK and
     /// its Features.

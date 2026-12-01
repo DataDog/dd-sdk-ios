@@ -10,6 +10,10 @@
 		111BAB552F12E89F00B4B492 /* ProfilingScenario.swift in Sources */ = {isa = PBXBuildFile; fileRef = 111BAB542F12E89200B4B492 /* ProfilingScenario.swift */; };
 		111BAB582F12E95200B4B492 /* ProfilingContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 111BAB572F12E94D00B4B492 /* ProfilingContentView.swift */; };
 		111BAB5A2F12EAA500B4B492 /* DatadogProfiling in Frameworks */ = {isa = PBXBuildFile; productRef = 111BAB592F12EAA500B4B492 /* DatadogProfiling */; };
+		11248AE730BDB50000638B14 /* MemoryProfilingContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11248AE630BDB50000638B14 /* MemoryProfilingContentView.swift */; };
+		11248AEB30BEE91100638B14 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11248AEA30BEE91100638B14 /* SceneDelegate.swift */; };
+		11248AED30BEE93A00638B14 /* ContinuousProfilingContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11248AEC30BEE93A00638B14 /* ContinuousProfilingContentView.swift */; };
+		3DB1E5C02EB8A10000F1A001 /* TimeseriesScenario.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DB1E5C12EB8A10000F1A001 /* TimeseriesScenario.swift */; };
 		86252B1B2D818E360098FAEF /* TraceScenario.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86252B1A2D818E360098FAEF /* TraceScenario.swift */; };
 		86252B1D2D8190DA0098FAEF /* TraceContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86252B1C2D8190DA0098FAEF /* TraceContentView.swift */; };
 		8649177D2D8875C300761363 /* RUMManualContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8649177C2D8875C300761363 /* RUMManualContentView.swift */; };
@@ -20,7 +24,6 @@
 		868DA2F72D71DD8A007D20D5 /* LogsHeavyTrafficContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 868DA2F62D71DD8A007D20D5 /* LogsHeavyTrafficContentView.swift */; };
 		868DA2F92D71E622007D20D5 /* LogsUtils.swift in Sources */ = {isa = PBXBuildFile; fileRef = 868DA2F82D71E622007D20D5 /* LogsUtils.swift */; };
 		86FA742B2D89C49400F69130 /* RUMAutoScenario.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86FA742A2D89C49400F69130 /* RUMAutoScenario.swift */; };
-		3DB1E5C02EB8A10000F1A001 /* TimeseriesScenario.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DB1E5C12EB8A10000F1A001 /* TimeseriesScenario.swift */; };
 		86FA742D2D89C4B800F69130 /* RUMAutoContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86FA742C2D89C4B800F69130 /* RUMAutoContentView.swift */; };
 		86FA742F2D89CBF100F69130 /* CharactersView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86FA742E2D89CBF100F69130 /* CharactersView.swift */; };
 		86FA74312D89CC0400F69130 /* LocationsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86FA74302D89CC0400F69130 /* LocationsView.swift */; };
@@ -281,6 +284,10 @@
 /* Begin PBXFileReference section */
 		111BAB542F12E89200B4B492 /* ProfilingScenario.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfilingScenario.swift; sourceTree = "<group>"; };
 		111BAB572F12E94D00B4B492 /* ProfilingContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfilingContentView.swift; sourceTree = "<group>"; };
+		11248AE630BDB50000638B14 /* MemoryProfilingContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryProfilingContentView.swift; sourceTree = "<group>"; };
+		11248AEA30BEE91100638B14 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
+		11248AEC30BEE93A00638B14 /* ContinuousProfilingContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContinuousProfilingContentView.swift; sourceTree = "<group>"; };
+		3DB1E5C12EB8A10000F1A001 /* TimeseriesScenario.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimeseriesScenario.swift; sourceTree = "<group>"; };
 		86252B1A2D818E360098FAEF /* TraceScenario.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TraceScenario.swift; sourceTree = "<group>"; };
 		86252B1C2D8190DA0098FAEF /* TraceContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TraceContentView.swift; sourceTree = "<group>"; };
 		8649177C2D8875C300761363 /* RUMManualContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RUMManualContentView.swift; sourceTree = "<group>"; };
@@ -291,7 +298,6 @@
 		868DA2F62D71DD8A007D20D5 /* LogsHeavyTrafficContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogsHeavyTrafficContentView.swift; sourceTree = "<group>"; };
 		868DA2F82D71E622007D20D5 /* LogsUtils.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogsUtils.swift; sourceTree = "<group>"; };
 		86FA742A2D89C49400F69130 /* RUMAutoScenario.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RUMAutoScenario.swift; sourceTree = "<group>"; };
-		3DB1E5C12EB8A10000F1A001 /* TimeseriesScenario.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimeseriesScenario.swift; sourceTree = "<group>"; };
 		86FA742C2D89C4B800F69130 /* RUMAutoContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RUMAutoContentView.swift; sourceTree = "<group>"; };
 		86FA742E2D89CBF100F69130 /* CharactersView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CharactersView.swift; sourceTree = "<group>"; };
 		86FA74302D89CC0400F69130 /* LocationsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationsView.swift; sourceTree = "<group>"; };
@@ -566,8 +572,18 @@
 			isa = PBXGroup;
 			children = (
 				111BAB572F12E94D00B4B492 /* ProfilingContentView.swift */,
+				11248AE630BDB50000638B14 /* MemoryProfilingContentView.swift */,
+				11248AEC30BEE93A00638B14 /* ContinuousProfilingContentView.swift */,
 			);
 			path = UI;
+			sourceTree = "<group>";
+		};
+		3DB1E5C22EB8A10000F1A001 /* Timeseries */ = {
+			isa = PBXGroup;
+			children = (
+				3DB1E5C12EB8A10000F1A001 /* TimeseriesScenario.swift */,
+			);
+			path = Timeseries;
 			sourceTree = "<group>";
 		};
 		86252B182D818DFB0098FAEF /* Trace */ = {
@@ -638,14 +654,6 @@
 				8F2DDA1C470A9D1089E143FD /* Mock */,
 			);
 			path = RUMAuto;
-			sourceTree = "<group>";
-		};
-		3DB1E5C22EB8A10000F1A001 /* Timeseries */ = {
-			isa = PBXGroup;
-			children = (
-				3DB1E5C12EB8A10000F1A001 /* TimeseriesScenario.swift */,
-			);
-			path = Timeseries;
 			sourceTree = "<group>";
 		};
 		86FA74272D89C45800F69130 /* UI */ = {
@@ -1227,13 +1235,14 @@
 		D29F754E2C4AA07E00288638 /* Runner */ = {
 			isa = PBXGroup;
 			children = (
-				D29F754F2C4AA07E00288638 /* AppDelegate.swift */,
-				D276069D2C514F37002D2A14 /* AppConfiguration.swift */,
-				D24E15F22C776956005AE4E8 /* BenchmarkProfiler.swift */,
-				D23734962D773DD1004CCAED /* BenchmarkMeter.swift */,
-				D26806102D9D84130004C54A /* BenchmarkVitals.swift */,
-				D276069C2C514F37002D2A14 /* Scenarios */,
 				D29F755D2C4AA08000288638 /* Info.plist */,
+				D276069D2C514F37002D2A14 /* AppConfiguration.swift */,
+				D29F754F2C4AA07E00288638 /* AppDelegate.swift */,
+				D23734962D773DD1004CCAED /* BenchmarkMeter.swift */,
+				D24E15F22C776956005AE4E8 /* BenchmarkProfiler.swift */,
+				D26806102D9D84130004C54A /* BenchmarkVitals.swift */,
+				11248AEA30BEE91100638B14 /* SceneDelegate.swift */,
+				D276069C2C514F37002D2A14 /* Scenarios */,
 			);
 			path = Runner;
 			sourceTree = "<group>";
@@ -1598,6 +1607,7 @@
 				86FA742B2D89C49400F69130 /* RUMAutoScenario.swift in Sources */,
 				3DB1E5C02EB8A10000F1A001 /* TimeseriesScenario.swift in Sources */,
 				86FA74392D8AC2C700F69130 /* RickMortyService.swift in Sources */,
+				11248AED30BEE93A00638B14 /* ContinuousProfilingContentView.swift in Sources */,
 				86FBEDDD2D8C491E005CFCC4 /* EpisodeDetailViewController.swift in Sources */,
 				86252B1D2D8190DA0098FAEF /* TraceContentView.swift in Sources */,
 				86FBEDD12D8C2B04005CFCC4 /* LocationCollectionViewCell.swift in Sources */,
@@ -1618,6 +1628,7 @@
 				86FA74352D89CC2400F69130 /* DocsView.swift in Sources */,
 				D294EA332D088377009582F3 /* SessionReplaySwiftUIScenario.swift in Sources */,
 				86FA74412D8AF38F00F69130 /* LocationDetailViewController.swift in Sources */,
+				11248AE730BDB50000638B14 /* MemoryProfilingContentView.swift in Sources */,
 				D27606A12C514F37002D2A14 /* SessionReplayScenario.swift in Sources */,
 				8649177D2D8875C300761363 /* RUMManualContentView.swift in Sources */,
 				868DA2F92D71E622007D20D5 /* LogsUtils.swift in Sources */,
@@ -1629,6 +1640,7 @@
 				86FA743F2D8AE85B00F69130 /* LocationsViewController.swift in Sources */,
 				111BAB582F12E95200B4B492 /* ProfilingContentView.swift in Sources */,
 				86FA74312D89CC0400F69130 /* LocationsView.swift in Sources */,
+				11248AEB30BEE91100638B14 /* SceneDelegate.swift in Sources */,
 				D24E15F32C776956005AE4E8 /* BenchmarkProfiler.swift in Sources */,
 				D24BFD472C6B916B00AB9604 /* SyntheticScenario.swift in Sources */,
 				D27606A32C514F37002D2A14 /* Scenario.swift in Sources */,
