@@ -600,12 +600,22 @@ extension FlagsClient: FlagsClientProtocol {
                     )
                 }
                 parents.append(ParentEvaluationDetailsWire(
-                    flagKey: flagKey, value: nil, valueType: nil, variant: nil, reason: "ERROR",
+                    flagKey: flagKey,
+                    value: nil,
+                    valueType: nil,
+                    variant: nil,
+                    reason: "ERROR",
                     errorCode: OpenFeatureErrorCode(
                         rawValue: EvaluationErrorCode.sanitized(errorCode) ?? EvaluationErrorCode.general
                     ),
-                    sanitizedErrorMessage: nil, allocationKey: nil, targetingRuleKey: nil, serialId: nil,
-                    doLog: false, isPresentInAssignment: false, exposureCacheHit: nil, features: nil
+                    sanitizedErrorMessage: nil,
+                    allocationKey: nil,
+                    targetingRuleKey: nil,
+                    serialId: nil,
+                    doLog: false,
+                    isPresentInAssignment: false,
+                    exposureCacheHit: nil,
+                    features: nil
                 ))
             }
         }
@@ -617,7 +627,9 @@ extension FlagsClient: FlagsClientProtocol {
         evaluatedAtMs: Int64,
         observeFullEvaluationData: Bool
     ) -> String? {
-        guard !parents.isEmpty else { return nil }
+        guard !parents.isEmpty else {
+            return nil
+        }
         return ExtendedEvaluationDetailsCodec.encode(ExtendedEvaluationDetailsWire(
             evaluatedAtMs: evaluatedAtMs,
             observeFullEvaluationData: observeFullEvaluationData,
@@ -654,18 +666,27 @@ extension FlagsClient: FlagsClientProtocol {
             valueType = nil
         }
         return ParentEvaluationDetailsWire(
-            flagKey: flagKey, value: value, valueType: valueType,
-            variant: assignment.variationKey, reason: assignment.reason, errorCode: nil,
+            flagKey: flagKey,
+            value: value,
+            valueType: valueType,
+            variant: assignment.variationKey,
+            reason: assignment.reason,
+            errorCode: nil,
             sanitizedErrorMessage: nil,
             allocationKey: assignment.allocationKey.isEmpty ? nil : assignment.allocationKey,
-            targetingRuleKey: nil, serialId: assignment.serialID.map(Double.init), doLog: assignment.doLog,
-            isPresentInAssignment: isPresentInAssignment, exposureCacheHit: exposureCacheHit,
+            targetingRuleKey: nil,
+            serialId: assignment.serialID.map(Double.init),
+            doLog: assignment.doLog,
+            isPresentInAssignment: isPresentInAssignment,
+            exposureCacheHit: exposureCacheHit,
             features: routedFeatures(assignment.features)
         )
     }
 
     private func routedFeatures(_ features: [SplitFeature]) -> RoutedFeaturesWire? {
-        guard !features.isEmpty else { return nil }
+        guard !features.isEmpty else {
+            return nil
+        }
         func route(_ destination: SplitFeature.Destination) -> [Int]? {
             let indices = features.indices.filter { features[$0].routes(to: destination) }
             return indices.isEmpty ? nil : indices
@@ -740,10 +761,18 @@ extension FlagsClient: FlagsClientProtocol {
     }
 
     private func evaluationValueType<T>(_ type: T.Type) -> String {
-        if type == Bool.self { return "boolean" }
-        if type == String.self { return "string" }
-        if type == Int.self { return "integer" }
-        if type == Double.self { return "double" }
+        if type == Bool.self {
+            return "boolean"
+        }
+        if type == String.self {
+            return "string"
+        }
+        if type == Int.self {
+            return "integer"
+        }
+        if type == Double.self {
+            return "double"
+        }
         return "object"
     }
 
@@ -776,7 +805,9 @@ extension FlagsClient: FlagsClientInternal {
     @_spi(Internal)
     public func observeEvaluation(_ evaluation: FlagEvaluationObservation, context: FlagsEvaluationContext) {
         let records = evaluation.rehydrated()
-        guard let root = records.last else { return }
+        guard let root = records.last else {
+            return
+        }
         let rootSucceeded = root.errorCode == nil && root.reason != "ERROR"
 
         for (index, record) in records.enumerated() {

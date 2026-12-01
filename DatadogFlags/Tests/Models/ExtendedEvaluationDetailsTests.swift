@@ -23,13 +23,17 @@ final class ExtendedEvaluationDetailsTests: XCTestCase {
     }
 
     func testCanonicalizesValuesAndFeatureRoutes() throws {
-        let wire = envelope([parent(
-            value: .dictionary(["z": .int(1), "a": .int(2)]),
-            features: RoutedFeaturesWire(
-                values: [FeatureEntry("z", .string("v")), FeatureEntry("a", .bool(true))],
-                publicHook: [0], exposureEvent: [1], evaluationEvent: nil
+        let wire = envelope([
+            parent(
+                value: .dictionary(["z": .int(1), "a": .int(2)]),
+                features: RoutedFeaturesWire(
+                    values: [FeatureEntry("z", .string("v")), FeatureEntry("a", .bool(true))],
+                    publicHook: [0],
+                    exposureEvent: [1],
+                    evaluationEvent: nil
+                )
             )
-        )])
+        ])
 
         let encoded = try XCTUnwrap(ExtendedEvaluationDetailsCodec.encode(wire))
 
@@ -116,15 +120,30 @@ final class ExtendedEvaluationDetailsTests: XCTestCase {
         XCTAssertNil(ExtendedEvaluationDetailsCodec.encode(envelope([parent(value: deep)])))
         XCTAssertNotNil(ExtendedEvaluationDetailsCodec.encode(envelope([parent(value: nodesAtLimit)])))
         XCTAssertNil(ExtendedEvaluationDetailsCodec.encode(envelope([parent(value: nodesOverLimit)])))
-        XCTAssertNotNil(ExtendedEvaluationDetailsCodec.encode(envelope([parent(features: RoutedFeaturesWire(
-            values: [FeatureEntry("feature", .string(String(repeating: "x", count: 2_048)))], publicHook: nil, exposureEvent: nil, evaluationEvent: nil
-        ))])))
-        XCTAssertNil(ExtendedEvaluationDetailsCodec.encode(envelope([parent(features: RoutedFeaturesWire(
-            values: [FeatureEntry("feature", .string(String(repeating: "x", count: 2_049)))], publicHook: nil, exposureEvent: nil, evaluationEvent: nil
-        ))])))
-        XCTAssertNil(ExtendedEvaluationDetailsCodec.encode(envelope([parent(features: RoutedFeaturesWire(
-            values: (0...128).map { FeatureEntry("k\($0)", .bool(true)) }, publicHook: nil, exposureEvent: nil, evaluationEvent: nil
-        ))])))
+        XCTAssertNotNil(ExtendedEvaluationDetailsCodec.encode(envelope([
+            parent(features: RoutedFeaturesWire(
+                values: [FeatureEntry("feature", .string(String(repeating: "x", count: 2_048)))],
+                publicHook: nil,
+                exposureEvent: nil,
+                evaluationEvent: nil
+            ))
+        ])))
+        XCTAssertNil(ExtendedEvaluationDetailsCodec.encode(envelope([
+            parent(features: RoutedFeaturesWire(
+                values: [FeatureEntry("feature", .string(String(repeating: "x", count: 2_049)))],
+                publicHook: nil,
+                exposureEvent: nil,
+                evaluationEvent: nil
+            ))
+        ])))
+        XCTAssertNil(ExtendedEvaluationDetailsCodec.encode(envelope([
+            parent(features: RoutedFeaturesWire(
+                values: (0...128).map { FeatureEntry("k\($0)", .bool(true)) },
+                publicHook: nil,
+                exposureEvent: nil,
+                evaluationEvent: nil
+            ))
+        ])))
     }
 
     private func envelope(_ parents: [ParentEvaluationDetailsWire], timestamp: Int64 = 1) -> ExtendedEvaluationDetailsWire {
@@ -138,18 +157,41 @@ final class ExtendedEvaluationDetailsTests: XCTestCase {
         features: RoutedFeaturesWire? = nil
     ) -> ParentEvaluationDetailsWire {
         ParentEvaluationDetailsWire(
-            flagKey: flagKey, value: value, valueType: nil, variant: nil, reason: "STATIC", errorCode: nil,
-            sanitizedErrorMessage: nil, allocationKey: nil, targetingRuleKey: nil, serialId: serialId,
-            doLog: true, isPresentInAssignment: true, exposureCacheHit: nil, features: features
+            flagKey: flagKey,
+            value: value,
+            valueType: nil,
+            variant: nil,
+            reason: "STATIC",
+            errorCode: nil,
+            sanitizedErrorMessage: nil,
+            allocationKey: nil,
+            targetingRuleKey: nil,
+            serialId: serialId,
+            doLog: true,
+            isPresentInAssignment: true,
+            exposureCacheHit: nil,
+            features: features
         )
     }
 
     private func details(flagKey: String) -> DatadogEvaluationDetails {
         DatadogEvaluationDetails(
-            flagKey: flagKey, value: nil, valueType: nil, variant: nil, reason: "STATIC", errorCode: nil,
-            errorMessage: nil, evaluatedAtMs: 2, observeFullEvaluationData: false, allocationKey: nil,
-            targetingRuleKey: nil, serialId: nil, doLog: false, isPresentInAssignment: true,
-            exposureCacheHit: nil, features: nil
+            flagKey: flagKey,
+            value: nil,
+            valueType: nil,
+            variant: nil,
+            reason: "STATIC",
+            errorCode: nil,
+            errorMessage: nil,
+            evaluatedAtMs: 2,
+            observeFullEvaluationData: false,
+            allocationKey: nil,
+            targetingRuleKey: nil,
+            serialId: nil,
+            doLog: false,
+            isPresentInAssignment: true,
+            exposureCacheHit: nil,
+            features: nil
         )
     }
 }

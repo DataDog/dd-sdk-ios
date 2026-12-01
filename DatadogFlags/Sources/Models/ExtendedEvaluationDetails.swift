@@ -76,10 +76,20 @@ internal struct ParentEvaluationDetailsWire: Equatable, Codable {
     let features: RoutedFeaturesWire?
 
     init(
-        flagKey: String, value: AnyValue?, valueType: EvaluationValueType?, variant: String?, reason: String,
-        errorCode: OpenFeatureErrorCode?, sanitizedErrorMessage: String?, allocationKey: String?,
-        targetingRuleKey: String?, serialId: Double?, doLog: Bool, isPresentInAssignment: Bool,
-        exposureCacheHit: Bool?, features: RoutedFeaturesWire?
+        flagKey: String,
+        value: AnyValue?,
+        valueType: EvaluationValueType?,
+        variant: String?,
+        reason: String,
+        errorCode: OpenFeatureErrorCode?,
+        sanitizedErrorMessage: String?,
+        allocationKey: String?,
+        targetingRuleKey: String?,
+        serialId: Double?,
+        doLog: Bool,
+        isPresentInAssignment: Bool,
+        exposureCacheHit: Bool?,
+        features: RoutedFeaturesWire?
     ) {
         self.flagKey = flagKey
         self.value = value
@@ -187,17 +197,19 @@ internal struct ExtendedEvaluationDetails: Equatable {
 private enum EnvelopeError: Error { case invalid }
 
 internal enum ExtendedEvaluationDetailsCodec {
-    private static let maxBytes = 64 * 1024
+    private static let maxBytes = 64 * 1_024
     private static let maxParents = 64
-    private static let maxString = 2 * 1024
+    private static let maxString = 2 * 1_024
     private static let maxFeatureKey = 256
     private static let maxFeatures = 128
     private static let maxDepth = 16
-    private static let maxNodes = 2 * 1024
+    private static let maxNodes = 2 * 1_024
     private static let maxSafeInteger: Int64 = 9_007_199_254_740_991
 
     static func encode(_ wire: ExtendedEvaluationDetailsWire) -> String? {
-        guard let normalized = normalize(wire) else { return nil }
+        guard let normalized = normalize(wire) else {
+            return nil
+        }
         let result = canonicalEnvelope(normalized)
         return result.utf8.count <= maxBytes ? result : nil
     }
@@ -207,7 +219,9 @@ internal enum ExtendedEvaluationDetailsCodec {
               let data = encoded.data(using: .utf8),
               !hasInvalidOptionalNull(data),
               let decoded = try? JSONDecoder().decode(ExtendedEvaluationDetailsWire.self, from: data)
-        else { return nil }
+        else {
+            return nil
+        }
         return normalize(decoded)
     }
 
@@ -222,7 +236,9 @@ internal enum ExtendedEvaluationDetailsCodec {
         ]
         let optionalRouteKeys = ["publicHook", "exposureEvent", "evaluationEvent"]
         for parent in parents {
-            if optionalParentKeys.contains(where: { parent[$0] is NSNull }) { return true }
+            if optionalParentKeys.contains(where: { parent[$0] is NSNull }) {
+                return true
+            }
             if let features = parent["features"] as? [String: Any],
                optionalRouteKeys.contains(where: { features[$0] is NSNull }) { return true }
         }
@@ -265,10 +281,14 @@ internal enum ExtendedEvaluationDetailsCodec {
     private static func normalize(_ wire: ExtendedEvaluationDetailsWire) -> ExtendedEvaluationDetailsWire? {
         guard wire.version == 1, wire.evaluatedAtMs >= 0, wire.evaluatedAtMs <= maxSafeInteger,
               wire.parentEvaluations.count <= maxParents
-        else { return nil }
+        else {
+            return nil
+        }
         var parents: [ParentEvaluationDetailsWire] = []
         for parent in wire.parentEvaluations {
-            guard let normalized = normalize(parent) else { return nil }
+            guard let normalized = normalize(parent) else {
+                return nil
+            }
             parents.append(normalized)
         }
         return ExtendedEvaluationDetailsWire(
@@ -279,38 +299,68 @@ internal enum ExtendedEvaluationDetailsCodec {
     }
 
     private static func normalize(_ parent: ParentEvaluationDetailsWire) -> ParentEvaluationDetailsWire? {
-        guard bounded(parent.flagKey), bounded(parent.reason) else { return nil }
-        for value in [parent.variant, parent.sanitizedErrorMessage, parent.allocationKey, parent.targetingRuleKey] {
-            if let value, !bounded(value) { return nil }
+        guard bounded(parent.flagKey), bounded(parent.reason) else {
+            return nil
         }
-        if let serialId = parent.serialId, !serialId.isFinite { return nil }
-        if let value = parent.value, !boundedValue(value) { return nil }
-        guard let features = normalizedFeatures(parent.features) else { return nil }
+        for value in [parent.variant, parent.sanitizedErrorMessage, parent.allocationKey, parent.targetingRuleKey] {
+            if let value, !bounded(value) {
+                return nil
+            }
+        }
+        if let serialId = parent.serialId, !serialId.isFinite {
+            return nil
+        }
+        if let value = parent.value, !boundedValue(value) {
+            return nil
+        }
+        guard let features = normalizedFeatures(parent.features) else {
+            return nil
+        }
         return ParentEvaluationDetailsWire(
-            flagKey: parent.flagKey, value: parent.value, valueType: parent.valueType,
-            variant: parent.variant, reason: parent.reason, errorCode: parent.errorCode,
-            sanitizedErrorMessage: parent.sanitizedErrorMessage, allocationKey: parent.allocationKey,
-            targetingRuleKey: parent.targetingRuleKey, serialId: parent.serialId, doLog: parent.doLog,
-            isPresentInAssignment: parent.isPresentInAssignment, exposureCacheHit: parent.exposureCacheHit,
+            flagKey: parent.flagKey,
+            value: parent.value,
+            valueType: parent.valueType,
+            variant: parent.variant,
+            reason: parent.reason,
+            errorCode: parent.errorCode,
+            sanitizedErrorMessage: parent.sanitizedErrorMessage,
+            allocationKey: parent.allocationKey,
+            targetingRuleKey: parent.targetingRuleKey,
+            serialId: parent.serialId,
+            doLog: parent.doLog,
+            isPresentInAssignment: parent.isPresentInAssignment,
+            exposureCacheHit: parent.exposureCacheHit,
             features: features
         )
     }
 
     /// A nil input is valid and returns a double-optional sentinel through the caller's guard.
     private static func normalizedFeatures(_ features: RoutedFeaturesWire?) -> RoutedFeaturesWire?? {
-        guard let features else { return .some(nil) }
+        guard let features else {
+            return .some(nil)
+        }
         guard features.values.count <= maxFeatures,
               Set(features.values.map(\.key)).count == features.values.count,
               features.values.allSatisfy({ bounded($0.key, max: maxFeatureKey) && featureValue($0.value) })
-        else { return nil }
+        else {
+            return nil
+        }
         let ordered = features.values.enumerated().sorted { $0.element.key < $1.element.key }
         let remap = Dictionary(uniqueKeysWithValues: ordered.enumerated().map { ($0.element.offset, $0.offset) })
         func route(_ indices: [Int]?) -> [Int]?? {
-            guard let indices else { return .some(nil) }
-            guard Set(indices).count == indices.count, indices.allSatisfy({ features.values.indices.contains($0) }) else { return nil }
+            guard let indices else {
+                return .some(nil)
+            }
+            guard Set(indices).count == indices.count,
+                  indices.allSatisfy({ features.values.indices.contains($0) })
+            else {
+                return nil
+            }
             var result: [Int] = []
             for index in indices {
-                guard let mapped = remap[index] else { return nil }
+                guard let mapped = remap[index] else {
+                    return nil
+                }
                 result.append(mapped)
             }
             let sorted = result.sorted()
@@ -319,10 +369,14 @@ internal enum ExtendedEvaluationDetailsCodec {
         guard let publicHook = route(features.publicHook),
               let exposureEvent = route(features.exposureEvent),
               let evaluationEvent = route(features.evaluationEvent)
-        else { return nil }
+        else {
+            return nil
+        }
         return .some(RoutedFeaturesWire(
-            values: ordered.map(\.element), publicHook: publicHook,
-            exposureEvent: exposureEvent, evaluationEvent: evaluationEvent
+            values: ordered.map(\.element),
+            publicHook: publicHook,
+            exposureEvent: exposureEvent,
+            evaluationEvent: evaluationEvent
         ))
     }
 
@@ -333,24 +387,47 @@ internal enum ExtendedEvaluationDetailsCodec {
         return RoutedFeatures(publicHook: route(features.publicHook), exposureEvent: route(features.exposureEvent), evaluationEvent: route(features.evaluationEvent))
     }
 
-    private static func boundedValue(_ value: AnyValue, depth: Int = 0, nodes: inout Int) -> Bool {
-        guard depth <= maxDepth else { return false }
-        nodes += 1
-        guard nodes <= maxNodes else { return false }
-        switch value {
-        case .string(let value): return value.utf16.count <= maxString
-        case .double(let value): return value.isFinite
-        case .dictionary(let value): return value.allSatisfy {
-            $0.key.utf16.count <= maxFeatureKey && boundedValue($0.value, depth: depth + 1, nodes: &nodes)
+    private static func boundedValue(_ value: AnyValue, nodes: inout Int, depth: Int = 0) -> Bool {
+        guard depth <= maxDepth else {
+            return false
         }
-        case .array(let value): return value.allSatisfy { boundedValue($0, depth: depth + 1, nodes: &nodes) }
-        default: return true
+        nodes += 1
+        guard nodes <= maxNodes else {
+            return false
+        }
+        switch value {
+        case .string(let value):
+            return value.utf16.count <= maxString
+        case .double(let value):
+            return value.isFinite
+        case .dictionary(let value):
+            return value.allSatisfy {
+                $0.key.utf16.count <= maxFeatureKey && boundedValue($0.value, nodes: &nodes, depth: depth + 1)
+            }
+        case .array(let value):
+            return value.allSatisfy { boundedValue($0, nodes: &nodes, depth: depth + 1) }
+        default:
+            return true
         }
     }
 
-    private static func boundedValue(_ value: AnyValue) -> Bool { var nodes = 0; return boundedValue(value, nodes: &nodes) }
+    private static func boundedValue(_ value: AnyValue) -> Bool {
+        var nodes = 0
+        return boundedValue(value, nodes: &nodes)
+    }
     private static func featureValue(_ value: AnyValue) -> Bool {
-        switch value { case .string(let value): return value.utf16.count <= maxString; case .bool: return true; case .double(let value): return value.isFinite; case .int: return true; default: return false }
+        switch value {
+        case .string(let value):
+            return value.utf16.count <= maxString
+        case .bool:
+            return true
+        case .double(let value):
+            return value.isFinite
+        case .int:
+            return true
+        default:
+            return false
+        }
     }
     private static func bounded(_ value: String, max: Int = maxString) -> Bool { !value.isEmpty && value.utf16.count <= max }
 

@@ -267,11 +267,22 @@ public struct FlagEvaluationObservation: Equatable {
     public let extendedEvaluationDetails: String?
 
     public init(
-        flagKey: String, value: AnyValue?, variant: String?, reason: String, errorCode: String?, allocationKey: String?,
-        evaluatedAtMs: Int64, observeFullEvaluationData: Bool, evaluationTelemetryOptedOut: Bool,
-        valueType: String?, doLog: Bool,
-        serialID: Int?, exposureCacheHit: Bool?, publicHookFeatures: [String: AnyValue],
-        exposureFeatures: [String: AnyValue], evaluationFeatures: [String: AnyValue],
+        flagKey: String,
+        value: AnyValue?,
+        variant: String?,
+        reason: String,
+        errorCode: String?,
+        allocationKey: String?,
+        evaluatedAtMs: Int64,
+        observeFullEvaluationData: Bool,
+        evaluationTelemetryOptedOut: Bool,
+        valueType: String?,
+        doLog: Bool,
+        serialID: Int?,
+        exposureCacheHit: Bool?,
+        publicHookFeatures: [String: AnyValue],
+        exposureFeatures: [String: AnyValue],
+        evaluationFeatures: [String: AnyValue],
         extendedEvaluationDetails: String?
     ) {
         self.flagKey = flagKey
@@ -325,7 +336,9 @@ public struct RehydratedFlagEvaluation: Equatable {
         allocationKey = details.allocationKey
         observeFullEvaluationData = details.observeFullEvaluationData
         serialID = details.serialId.flatMap { value in
-            guard value.isFinite, value.rounded() == value else { return nil }
+            guard value.isFinite, value.rounded() == value else {
+                return nil
+            }
             return Int(exactly: value)
         }
         doLog = details.doLog

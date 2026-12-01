@@ -179,12 +179,22 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertTrue(fixture.evaluations.logEvaluationCalls.isEmpty)
         let telemetry = try XCTUnwrap(result?.telemetry)
         fixture.client.observeEvaluation(FlagEvaluationObservation(
-            flagKey: "root", value: .string("fallback"), variant: nil, reason: "ERROR", errorCode: "GENERAL",
-            allocationKey: nil, evaluatedAtMs: telemetry.evaluatedAtMs,
+            flagKey: "root",
+            value: .string("fallback"),
+            variant: nil,
+            reason: "ERROR",
+            errorCode: "GENERAL",
+            allocationKey: nil,
+            evaluatedAtMs: telemetry.evaluatedAtMs,
             observeFullEvaluationData: telemetry.observeFullEvaluationData,
             evaluationTelemetryOptedOut: telemetry.evaluationTelemetryOptedOut,
-            valueType: telemetry.valueType, doLog: false, serialID: nil, exposureCacheHit: nil,
-            publicHookFeatures: [:], exposureFeatures: [:], evaluationFeatures: [:],
+            valueType: telemetry.valueType,
+            doLog: false,
+            serialID: nil,
+            exposureCacheHit: nil,
+            publicHookFeatures: [:],
+            exposureFeatures: [:],
+            evaluationFeatures: [:],
             extendedEvaluationDetails: result?.extendedEvaluationDetails
         ), context: telemetryContext(nil))
 
@@ -203,9 +213,11 @@ final class FlagsClientTests: XCTestCase {
     }
 
     func testAbsentOrInvalidDependencyEnvelopeObservesOnlyTheRoot() {
-        let oversizedParents = (0...64).map {
-            #"{"flagKey":"parent-\#($0)","reason":"DEFAULT","doLog":false,"isPresentInAssignment":false}"#
-        }.joined(separator: ",")
+        let oversizedParents = (0...64)
+            .map {
+                #"{"flagKey":"parent-\#($0)","reason":"DEFAULT","doLog":false,"isPresentInAssignment":false}"#
+            }
+            .joined(separator: ",")
         let envelopes: [String?] = [
             nil,
             "not-json",
@@ -216,11 +228,22 @@ final class FlagsClientTests: XCTestCase {
         for envelope in envelopes {
             let fixture = makeTelemetryFixture(enabled: false)
             fixture.client.observeEvaluation(FlagEvaluationObservation(
-                flagKey: "root", value: .bool(true), variant: "root-on", reason: "TARGETING_MATCH",
-                errorCode: nil, allocationKey: "root-allocation", evaluatedAtMs: 1,
-                observeFullEvaluationData: false, evaluationTelemetryOptedOut: false,
-                valueType: "boolean", doLog: false, serialID: nil, exposureCacheHit: nil,
-                publicHookFeatures: [:], exposureFeatures: [:], evaluationFeatures: [:],
+                flagKey: "root",
+                value: .bool(true),
+                variant: "root-on",
+                reason: "TARGETING_MATCH",
+                errorCode: nil,
+                allocationKey: "root-allocation",
+                evaluatedAtMs: 1,
+                observeFullEvaluationData: false,
+                evaluationTelemetryOptedOut: false,
+                valueType: "boolean",
+                doLog: false,
+                serialID: nil,
+                exposureCacheHit: nil,
+                publicHookFeatures: [:],
+                exposureFeatures: [:],
+                evaluationFeatures: [:],
                 extendedEvaluationDetails: envelope
             ), context: telemetryContext(nil))
 
@@ -247,14 +270,21 @@ final class FlagsClientTests: XCTestCase {
         let telemetry = try XCTUnwrap(result.telemetry)
 
         deferred.client.observeEvaluation(FlagEvaluationObservation(
-            flagKey: result.details.key, value: .bool(result.details.value), variant: result.details.variant,
-            reason: result.details.reason ?? "UNKNOWN", errorCode: nil,
-            allocationKey: result.details.allocationKey, evaluatedAtMs: telemetry.evaluatedAtMs,
+            flagKey: result.details.key,
+            value: .bool(result.details.value),
+            variant: result.details.variant,
+            reason: result.details.reason ?? "UNKNOWN",
+            errorCode: nil,
+            allocationKey: result.details.allocationKey,
+            evaluatedAtMs: telemetry.evaluatedAtMs,
             observeFullEvaluationData: telemetry.observeFullEvaluationData,
             evaluationTelemetryOptedOut: telemetry.evaluationTelemetryOptedOut,
-            valueType: telemetry.valueType, doLog: telemetry.doLog, serialID: telemetry.serialID,
+            valueType: telemetry.valueType,
+            doLog: telemetry.doLog,
+            serialID: telemetry.serialID,
             exposureCacheHit: result.exposure.isExposure ? result.exposure.isCacheHit : nil,
-            publicHookFeatures: result.exposure.features, exposureFeatures: telemetry.exposureFeatures,
+            publicHookFeatures: result.exposure.features,
+            exposureFeatures: telemetry.exposureFeatures,
             evaluationFeatures: telemetry.evaluationFeatures,
             extendedEvaluationDetails: result.extendedEvaluationDetails
         ), context: telemetryContext(nil))
@@ -272,14 +302,22 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertTrue(telemetry.evaluationTelemetryOptedOut)
 
         fixture.client.observeEvaluation(FlagEvaluationObservation(
-            flagKey: result.details.key, value: .bool(result.details.value), variant: result.details.variant,
-            reason: result.details.reason ?? "UNKNOWN", errorCode: nil,
-            allocationKey: result.details.allocationKey, evaluatedAtMs: telemetry.evaluatedAtMs,
+            flagKey: result.details.key,
+            value: .bool(result.details.value),
+            variant: result.details.variant,
+            reason: result.details.reason ?? "UNKNOWN",
+            errorCode: nil,
+            allocationKey: result.details.allocationKey,
+            evaluatedAtMs: telemetry.evaluatedAtMs,
             observeFullEvaluationData: telemetry.observeFullEvaluationData,
             evaluationTelemetryOptedOut: telemetry.evaluationTelemetryOptedOut,
-            valueType: telemetry.valueType, doLog: telemetry.doLog, serialID: telemetry.serialID,
-            exposureCacheHit: result.exposure.isCacheHit, publicHookFeatures: result.exposure.features,
-            exposureFeatures: telemetry.exposureFeatures, evaluationFeatures: telemetry.evaluationFeatures,
+            valueType: telemetry.valueType,
+            doLog: telemetry.doLog,
+            serialID: telemetry.serialID,
+            exposureCacheHit: result.exposure.isCacheHit,
+            publicHookFeatures: result.exposure.features,
+            exposureFeatures: telemetry.exposureFeatures,
+            evaluationFeatures: telemetry.evaluationFeatures,
             extendedEvaluationDetails: result.extendedEvaluationDetails
         ), context: telemetryContext(.bool(true)))
 
@@ -306,12 +344,22 @@ final class FlagsClientTests: XCTestCase {
         for (index, result) in resolutions.enumerated() {
             let telemetry = try XCTUnwrap(result.telemetry)
             client.observeEvaluation(FlagEvaluationObservation(
-                flagKey: "flag", value: .bool(true), variant: "variant", reason: "TARGETING_MATCH",
-                errorCode: nil, allocationKey: "allocation", evaluatedAtMs: telemetry.evaluatedAtMs,
-                observeFullEvaluationData: false, evaluationTelemetryOptedOut: false,
-                valueType: "boolean", doLog: true, serialID: nil,
+                flagKey: "flag",
+                value: .bool(true),
+                variant: "variant",
+                reason: "TARGETING_MATCH",
+                errorCode: nil,
+                allocationKey: "allocation",
+                evaluatedAtMs: telemetry.evaluatedAtMs,
+                observeFullEvaluationData: false,
+                evaluationTelemetryOptedOut: false,
+                valueType: "boolean",
+                doLog: true,
+                serialID: nil,
                 exposureCacheHit: index == 0 ? true : false,
-                publicHookFeatures: [:], exposureFeatures: [:], evaluationFeatures: [:],
+                publicHookFeatures: [:],
+                exposureFeatures: [:],
+                evaluationFeatures: [:],
                 extendedEvaluationDetails: nil
             ), context: telemetryContext(nil))
         }
@@ -327,14 +375,23 @@ final class FlagsClientTests: XCTestCase {
         fixture.repository.flagsData = telemetryFlagsData(context: telemetryContext(nil, subject: "new-user"))
 
         fixture.client.observeEvaluation(FlagEvaluationObservation(
-            flagKey: "flag", value: .bool(true), variant: result.details.variant,
-            reason: result.details.reason ?? "UNKNOWN", errorCode: nil,
-            allocationKey: result.details.allocationKey, evaluatedAtMs: telemetry.evaluatedAtMs,
+            flagKey: "flag",
+            value: .bool(true),
+            variant: result.details.variant,
+            reason: result.details.reason ?? "UNKNOWN",
+            errorCode: nil,
+            allocationKey: result.details.allocationKey,
+            evaluatedAtMs: telemetry.evaluatedAtMs,
             observeFullEvaluationData: telemetry.observeFullEvaluationData,
-            evaluationTelemetryOptedOut: false, valueType: telemetry.valueType, doLog: telemetry.doLog,
-            serialID: telemetry.serialID, exposureCacheHit: true,
-            publicHookFeatures: result.exposure.features, exposureFeatures: telemetry.exposureFeatures,
-            evaluationFeatures: telemetry.evaluationFeatures, extendedEvaluationDetails: nil
+            evaluationTelemetryOptedOut: false,
+            valueType: telemetry.valueType,
+            doLog: telemetry.doLog,
+            serialID: telemetry.serialID,
+            exposureCacheHit: true,
+            publicHookFeatures: result.exposure.features,
+            exposureFeatures: telemetry.exposureFeatures,
+            evaluationFeatures: telemetry.evaluationFeatures,
+            extendedEvaluationDetails: nil
         ), context: telemetryContext(nil, subject: "user"))
 
         XCTAssertEqual(fixture.exposures.logExposureCalls.count, 1)
