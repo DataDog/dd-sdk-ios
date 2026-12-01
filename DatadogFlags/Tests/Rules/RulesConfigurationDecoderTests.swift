@@ -128,8 +128,9 @@ final class RulesConfigurationDecoderTests: XCTestCase {
     }
 
     func testSkipsUnknownFieldsOfEveryWireType() throws {
-        // Fields 1000 to 1003, unknown to the schema: a varint, a fixed64, 3 length-delimited bytes and a fixed32.
+        // Fields 1000 to 1004, unknown to the schema: a varint, a fixed64, 3 length-delimited bytes, a fixed32 and a group.
         let unknownFields: [UInt8] = [0xC0, 0x3E, 0x01, 0xC9, 0x3E, 1, 2, 3, 4, 5, 6, 7, 8, 0xD2, 0x3E, 0x03, 1, 2, 3, 0xDD, 0x3E, 1, 2, 3, 4]
+            + [0xE3, 0x3E, 0x08, 0x01, 0xE4, 0x3E]
         let configuration = try RulesConfigurationDecoder.decode(browserFixture + unknownFields)
         XCTAssertEqual(configuration.environmentName, "prod")
         XCTAssertEqual(Array(configuration.flags.keys), ["test-flag"])
@@ -218,6 +219,35 @@ final class RulesConfigurationDecoderTests: XCTestCase {
         XCTAssertEqual(merged.strings, browser.strings + allFields.strings)
         XCTAssertEqual(merged.conditions.count, browser.conditions.count + allFields.conditions.count)
         XCTAssertEqual(Set(merged.flags.keys), Set(browser.flags.keys).union(allFields.flags.keys))
+    }
+
+    // MARK: - Malformed data
+
+    func testAcceptsAndRejectsTheSameBytesAsSwiftProtobuf() {
+        // Each case gives the same result with SwiftProtobuf 1.41.0. Field 1000 is unknown to the schema.
+        let unpaddedHeader: [UInt8] = [0x01, 0x41] // field 2 (`environment_name`) is "A" after its header
+        let cases: [(name: String, bytes: [UInt8], accepted: Bool)] = [
+            ("unknown group", [0xC3, 0x3E, 0x08, 0x01, 0xC4, 0x3E], true),
+            ("unknown group with the end tag of another group", [0xC3, 0x3E, 0xCC, 0x3E], false),
+            ("unknown group without an end tag", [0xC3, 0x3E, 0x08, 0x01], false),
+            ("end tag outside a group", [0xC4, 0x3E], false),
+            ("known field sent as a group", [0x13, 0x08, 0x05, 0x14], true),
+            ("group in a map entry", field(3, field(1, Array("f".utf8)) + [0x4B, 0x4C]), true),
+            ("5-byte field header", [0x92, 0x80, 0x80, 0x80, 0x00] + unpaddedHeader, true),
+            ("6-byte field header", [0x92, 0x80, 0x80, 0x80, 0x80, 0x00] + unpaddedHeader, false),
+            ("6-byte field header in a map entry", field(3, [0x8A, 0x80, 0x80, 0x80, 0x80, 0x00, 0x01, 0x66]), true),
+            ("field number 0", [0x00, 0x01], false),
+            ("wire type 7", [0x0F], false),
+            ("11-byte varint", [0x50] + [UInt8](repeating: 0xFF, count: 10) + [0x01], false),
+            ("invalid UTF-8 in a map key", field(3, field(1, [0xFF])), false),
+            ("any bytes in a bytes field", field(9, field(10, field(2, [0xFF]))), true),
+            ("packed run that ends inside a varint", field(9, field(1, field(1, [0x80]))), false),
+            ("known field with another wire type", [0x15, 1, 2, 3, 4] + field(2, Array("A".utf8)), true),
+        ]
+        for testCase in cases {
+            let decoded = try? RulesConfigurationDecoder.decode(Data(testCase.bytes))
+            XCTAssertEqual(decoded != nil, testCase.accepted, testCase.name)
+        }
     }
 
     func testCorruptedDataNeverCrashes() {
