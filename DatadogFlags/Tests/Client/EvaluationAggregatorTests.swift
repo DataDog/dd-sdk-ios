@@ -440,3 +440,41 @@ extension EvaluationAggregatorTests {
         XCTAssertEqual(scope.eventsWritten(ofType: FlagEvaluationEvent.self).count, 2)
     }
 }
+
+extension EvaluationAggregatorTests {
+    func testWithoutAnEvaluationDateTheCurrentDateIsUsed() throws {
+        // FlagsClient records without a date. Its buckets keep the date of the latest evaluation as the last one.
+        let start = Date(timeIntervalSince1970: 1_000)
+        let dateProvider = DateProviderMock(now: start)
+        let scope = FeatureScopeMock()
+        let aggregator = EvaluationAggregator(dateProvider: dateProvider, featureScope: scope, flushInterval: 100)
+
+        aggregator.recordEvaluation(for: "flag", assignment: .mockAnyBoolean(), evaluationContext: .mockAny(), flagError: nil)
+        dateProvider.now = start.addingTimeInterval(-10)
+        aggregator.recordEvaluation(for: "flag", assignment: .mockAnyBoolean(), evaluationContext: .mockAny(), flagError: nil)
+        aggregator.sendEvaluations()
+
+        let event = try XCTUnwrap(scope.eventsWritten(ofType: FlagEvaluationEvent.self).first)
+        XCTAssertEqual(event.timestamp, start.timeIntervalSince1970.dd.toInt64Milliseconds)
+        XCTAssertEqual(event.firstEvaluation, start.timeIntervalSince1970.dd.toInt64Milliseconds)
+        XCTAssertEqual(event.lastEvaluation, start.addingTimeInterval(-10).timeIntervalSince1970.dd.toInt64Milliseconds)
+    }
+
+    func testEvaluationDatesSetTheFirstAndLastEvaluationInAnyOrder() throws {
+        let scope = FeatureScopeMock()
+        let aggregator = EvaluationAggregator(dateProvider: DateProviderMock(now: Date(timeIntervalSince1970: 1)), featureScope: scope, flushInterval: 100)
+        let first = Date(timeIntervalSince1970: 1_700_000_000.25)
+        let dates = [first.addingTimeInterval(5), first, first.addingTimeInterval(30), first.addingTimeInterval(10)]
+
+        for date in dates {
+            aggregator.recordEvaluation(for: "flag", assignment: .mockAnyBoolean(), evaluationContext: .mockAny(), flagError: nil, evaluationDate: date)
+        }
+        aggregator.sendEvaluations()
+
+        let event = try XCTUnwrap(scope.eventsWritten(ofType: FlagEvaluationEvent.self).first)
+        XCTAssertEqual(event.evaluationCount, 4)
+        XCTAssertEqual(event.timestamp, first.timeIntervalSince1970.dd.toInt64Milliseconds)
+        XCTAssertEqual(event.firstEvaluation, first.timeIntervalSince1970.dd.toInt64Milliseconds)
+        XCTAssertEqual(event.lastEvaluation, first.addingTimeInterval(30).timeIntervalSince1970.dd.toInt64Milliseconds)
+    }
+}

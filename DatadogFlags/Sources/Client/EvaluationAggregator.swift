@@ -38,11 +38,13 @@ internal final class EvaluationAggregator {
         // Note: We don't flush here due to exclusivity conflict with DatadogCore.stop()
     }
 
+    /// - Parameter evaluationDate: When the caller evaluated the flag. `nil` uses the current date, as `FlagsClient` does.
     func recordEvaluation(
         for flagKey: String,
         assignment: FlagAssignment,
         evaluationContext: FlagsEvaluationContext,
-        flagError: String?
+        flagError: String?,
+        evaluationDate: Date? = nil
     ) {
         let errorMessage = EvaluationErrorCode.sanitized(flagError ?? (assignment.reason == "ERROR" ? EvaluationErrorCode.general : nil))
         let observeFullEvaluationData = assignment.observeFullEvaluationData
@@ -52,7 +54,7 @@ internal final class EvaluationAggregator {
         // AnyValue, Array and Dictionary are value types: this is an owned copy-on-write value.
         let context = observeFullEvaluationData ? evaluationContext.attributes : [:]
         let features = errorMessage == nil ? assignment.features.values(for: .evaluation) : [:]
-        let now = dateProvider.now.timeIntervalSince1970.dd.toInt64Milliseconds
+        let now = (evaluationDate ?? dateProvider.now).timeIntervalSince1970.dd.toInt64Milliseconds
 
         let key = AggregationKey(
             flagKey: flagKey,
@@ -70,7 +72,13 @@ internal final class EvaluationAggregator {
         _aggregations.mutate { aggregations in
             if var existing = aggregations[key] {
                 existing.evaluationCount += 1
-                existing.lastEvaluation = now
+                if evaluationDate == nil {
+                    existing.lastEvaluation = now
+                } else {
+                    // Evaluation dates from callers can arrive out of order.
+                    existing.firstEvaluation = min(existing.firstEvaluation, now)
+                    existing.lastEvaluation = max(existing.lastEvaluation, now)
+                }
                 aggregations[key] = existing
             } else {
                 let runtimeDefaultUsed = assignment.reason == "DEFAULT" || errorMessage != nil
@@ -234,7 +242,7 @@ private struct AggregatedEvaluation {
     let errorMessage: String?
     let context: [String: AnyValue]
 
-    let firstEvaluation: Int64
+    var firstEvaluation: Int64
     var lastEvaluation: Int64
     var evaluationCount: Int
     let runtimeDefaultUsed: Bool?
