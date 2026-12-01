@@ -36,6 +36,9 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
     let customEndpoint: URL?
     let customHeaders: [String: String]?
     let flagSelection: CanonicalFlagSelection?
+    /// SPIKE: verifies the signed precompute response before it is decoded. `nil` (the default) turns
+    /// verification off. See `DatadogFlags/Fixtures/signed-payload/README.md`.
+    let signedPayloadVerifier: SignedPayloadVerifier?
 
     private let featureScope: any FeatureScope
     private let assignmentFetchQueue: DispatchQueue
@@ -49,6 +52,9 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
         "malformed_selection", "too_many_values", "invalid_key_pattern", "invalid_tag", "tag_load_failed"
     ]
     private static let unknownFlagSelectionIgnoredReason = "unknown"
+    /// SPIKE: the response header that carries the base64 `rc.x509.signature.v1.DetachedSignature`.
+    /// The server-side FFE signing API is not final, so this name is a placeholder.
+    static let detachedSignatureHeader = "DD-FFE-Detached-Signature"
     private static let redactedFlagSelectionIgnoredReason = "redacted"
     // The longest known reason is 19 bytes, so a longer value is reported as `unknown` without a lookup.
     private static let maxFlagSelectionIgnoredReasonBytes = 32
@@ -78,6 +84,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
         customHeaders: [String: String]?,
         flagSelection: CanonicalFlagSelection?,
         featureScope: any FeatureScope,
+        signedPayloadVerifier: SignedPayloadVerifier? = nil,
         assignmentFetchQueue: DispatchQueue = DispatchQueue(
             label: "com.datadoghq.ios-sdk-flags-assignment-fetch",
             qos: .utility,
@@ -89,6 +96,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
         self.customHeaders = customHeaders
         self.flagSelection = flagSelection
         self.featureScope = featureScope
+        self.signedPayloadVerifier = signedPayloadVerifier
         self.assignmentFetchQueue = assignmentFetchQueue
         self.fetch = fetch
     }
@@ -152,7 +160,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
                 diagnostics: diagnostics,
                 assignmentToken: assignmentToken
             )
-            fetch(request) { [assignmentFetchQueue, featureScope, flagSelection, unknownDestinationWarnings] result in
+            fetch(request) { [assignmentFetchQueue, featureScope, flagSelection, unknownDestinationWarnings, signedPayloadVerifier] result in
                 assignmentFetchQueue.async {
                     Self.handleFetchResult(
                         result,
@@ -162,6 +170,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
                         requestCarriedAssignmentToken: assignmentToken != nil,
                         featureScope: featureScope,
                         unknownDestinationWarnings: unknownDestinationWarnings,
+                        signedPayloadVerifier: signedPayloadVerifier,
                         completion: completion
                     )
                 }
@@ -197,6 +206,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
         requestCarriedAssignmentToken: Bool,
         featureScope: any FeatureScope,
         unknownDestinationWarnings: UnknownFeatureDestinationWarnings,
+        signedPayloadVerifier: SignedPayloadVerifier? = nil,
         completion: @escaping (Result<FlagAssignmentsResponse, FlagsError>) -> Void
     ) {
         switch result {
@@ -221,6 +231,25 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
                 }
                 completion(.failure(.networkError(error)))
                 return
+            }
+            // SPIKE: the signature covers the exact body bytes, so verify before any decoding.
+            if let signedPayloadVerifier {
+                guard let header = httpResponse.value(forHTTPHeaderField: detachedSignatureHeader),
+                      let envelope = Data(base64Encoded: header) else {
+                    DD.logger.warn("Flag assignments response has no valid detached signature. The response is dropped.")
+                    completion(.failure(.invalidResponse))
+                    return
+                }
+                if case let .rejected(kind, _) = signedPayloadVerifier.verify(payload: data, detachedSignature: envelope) {
+                    DD.logger.warn("Flag assignments response signature is not valid (\(kind.rawValue)). The response is dropped.")
+                    featureScope.telemetry.debug(
+                        id: "flags:signature-rejected:\(kind.rawValue)",
+                        message: "Flag assignments signature rejected",
+                        attributes: ["reason": kind.rawValue]
+                    )
+                    completion(.failure(.invalidResponse))
+                    return
+                }
             }
             do {
                 let response = try FlagsNumericJSON.decode(FlagAssignmentsResponse.self, from: data).addingKeySpellings(from: data)
