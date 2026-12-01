@@ -7,21 +7,11 @@
 import Foundation
 import DatadogInternal
 
-/// A precomputed configuration detached from any client.
-///
-/// It carries the same data as the `precomputed` entry of the portable configuration string: the raw `response`
-/// body, the `context` it was computed for, `fetchedAt` in milliseconds since epoch, and the optional `etag`.
-/// `assignments` is `response` decoded once. `context` never contains the assignment authorization token, so the
-/// configuration is safe to store.
-internal struct FetchedPrecomputedConfiguration: Equatable {
-    let response: String
-    let context: FlagsEvaluationContext
-    let fetchedAt: Double
-    let etag: String?
-    let assignments: FlagAssignmentsResponse
-}
-
 /// Fetches precomputed assignments for one context and returns them as a detached configuration.
+///
+/// The result is the `precomputed` entry of the portable configuration string, the same type that the codec reads:
+/// the raw `response` body, the `context` it was computed for (without the assignment token, so it is safe to store),
+/// `fetchedAt` in milliseconds since epoch, and the optional `etag`.
 ///
 /// It reuses the request and response code of `FlagsClient`, but it does not read or change any client state,
 /// repository, cache or listener. The caller decides what to do with the result.
@@ -47,7 +37,7 @@ internal final class PrecomputedConfigurationFetcher {
     /// Fetches the configuration for `context`. The completion runs on a background queue.
     func fetch(
         for context: FlagsEvaluationContext,
-        completion: @escaping (Result<FetchedPrecomputedConfiguration, FlagsError>) -> Void
+        completion: @escaping (Result<PortableFlagsConfiguration.Precomputed, FlagsError>) -> Void
     ) {
         let authorization = context.extractingAssignmentAuthorization()
         let targetingContext = authorization.context
@@ -74,18 +64,18 @@ internal final class PrecomputedConfigurationFetcher {
             assignmentToken: authorization.token
         ) { result in
             completion(result.flatMap { fetched in
-                guard let body = String(data: fetched.body, encoding: .utf8) else {
+                // The codec decodes the body again with the rules of a saved string, as the browser does, so a fetched
+                // entry and the same entry loaded from a string behave the same.
+                guard let body = String(data: fetched.body, encoding: .utf8),
+                      let precomputed = try? PortableFlagsConfiguration.Precomputed(
+                          response: body,
+                          context: targetingContext.portableContext,
+                          fetchedAt: fetchedAt,
+                          etag: fetched.etag
+                      ) else {
                     return .failure(.invalidResponse)
                 }
-                return .success(
-                    FetchedPrecomputedConfiguration(
-                        response: body,
-                        context: targetingContext,
-                        fetchedAt: fetchedAt,
-                        etag: fetched.etag,
-                        assignments: fetched.response
-                    )
-                )
+                return .success(precomputed)
             })
         }
     }

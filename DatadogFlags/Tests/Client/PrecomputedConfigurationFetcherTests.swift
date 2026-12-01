@@ -15,9 +15,22 @@ final class PrecomputedConfigurationFetcherTests: XCTestCase {
     private let featureScope = FeatureScopeMock()
     private let now = Date(timeIntervalSince1970: 1_700_000_000.250)
 
+    /// A response body as the server sends it: the portable configuration needs `createdAt`, which the mock leaves out.
+    private static let body: Data = {
+        // swiftlint:disable force_try force_cast
+        var response = try! JSONSerialization.jsonObject(with: .mockAnyFlagAssignmentsResponse()) as! [String: Any]
+        var data = response["data"] as! [String: Any]
+        var attributes = data["attributes"] as! [String: Any]
+        attributes["createdAt"] = "2026-01-01T00:00:00Z"
+        data["attributes"] = attributes
+        response["data"] = data
+        return try! JSONSerialization.data(withJSONObject: response, options: .sortedKeys)
+        // swiftlint:enable force_try force_cast
+    }()
+
     private func makeFetcher(
         mode: FlagsClient.ExperimentationOptOutMode = .disabled,
-        body: Data = .mockAnyFlagAssignmentsResponse(),
+        body: Data = PrecomputedConfigurationFetcherTests.body,
         headers: [String: String]? = nil,
         onRequest: @escaping (URLRequest) -> Void = { _ in }
     ) -> PrecomputedConfigurationFetcher {
@@ -43,9 +56,9 @@ final class PrecomputedConfigurationFetcherTests: XCTestCase {
     private func fetch(
         _ fetcher: PrecomputedConfigurationFetcher,
         context: FlagsEvaluationContext = .mockAny()
-    ) -> Result<FetchedPrecomputedConfiguration, FlagsError>? {
+    ) -> Result<PortableFlagsConfiguration.Precomputed, FlagsError>? {
         let completed = expectation(description: "completed")
-        var captured: Result<FetchedPrecomputedConfiguration, FlagsError>?
+        var captured: Result<PortableFlagsConfiguration.Precomputed, FlagsError>?
         fetcher.fetch(for: context) { result in
             captured = result
             completed.fulfill()
@@ -56,19 +69,44 @@ final class PrecomputedConfigurationFetcherTests: XCTestCase {
 
     func testFetchReturnsDetachedConfiguration() throws {
         // Given
-        let body = Data.mockAnyFlagAssignmentsResponse()
         let context = FlagsEvaluationContext(targetingKey: "user-1", attributes: ["plan": .string("premium")])
-        let fetcher = makeFetcher(body: body, headers: ["ETag": "\"abc123\""])
+        let fetcher = makeFetcher(headers: ["ETag": "\"abc123\""])
 
         // When
         let configuration = try XCTUnwrap(fetch(fetcher, context: context)?.get())
 
         // Then
-        XCTAssertEqual(configuration.response, String(decoding: body, as: UTF8.self))
-        XCTAssertEqual(configuration.context, context)
-        XCTAssertEqual(configuration.fetchedAt, 1_700_000_000_250, accuracy: 0.5)
+        XCTAssertEqual(configuration.response, String(decoding: Self.body, as: UTF8.self))
+        XCTAssertEqual(configuration.context, ["targetingKey": .string("user-1"), "plan": .string("premium")])
+        XCTAssertEqual(try XCTUnwrap(configuration.fetchedAt), 1_700_000_000_250, accuracy: 0.5)
         XCTAssertEqual(configuration.etag, "\"abc123\"")
         XCTAssertEqual(configuration.assignments.flags, FlagAssignmentsResponse.mockAny().flags)
+    }
+
+    func testFetchedConfigurationIsTheSameAfterASaveAndLoad() throws {
+        // Given
+        let context = FlagsEvaluationContext(targetingKey: "user-1", attributes: ["plan": .string("premium"), "age": .int(30)])
+        let configuration = try XCTUnwrap(fetch(makeFetcher(headers: ["ETag": "v1"]), context: context)?.get())
+
+        // When
+        let saved = try PortableFlagsConfiguration(precomputed: configuration, failure: nil).toString()
+        let loaded = try XCTUnwrap(PortableFlagsConfiguration.fromString(saved).precomputed)
+
+        // Then
+        XCTAssertEqual(loaded.response, configuration.response)
+        XCTAssertEqual(loaded.context, configuration.context)
+        XCTAssertEqual(loaded.fetchedAt, configuration.fetchedAt)
+        XCTAssertEqual(loaded.etag, configuration.etag)
+        XCTAssertEqual(loaded.assignments, configuration.assignments)
+    }
+
+    func testFetchRejectsABodyThatIsNotAPortableConfiguration() {
+        // The network parser accepts a body without `createdAt`, but a saved string needs it, as in the browser.
+        let result = fetch(makeFetcher(body: .mockAnyFlagAssignmentsResponse()))
+
+        guard case .failure(.invalidResponse) = result else {
+            return XCTFail("Expected invalidResponse, got \(String(describing: result))")
+        }
     }
 
     func testFetchKeepsNilEtagWhenHeaderIsAbsentOrEmpty() throws {
@@ -95,8 +133,8 @@ final class PrecomputedConfigurationFetcherTests: XCTestCase {
 
         // Then
         XCTAssertEqual(capturedRequest?.value(forHTTPHeaderField: "DD-Assignment-Token"), "header.payload.signature")
-        XCTAssertNil(configuration.context.attributes["dd_assignment_token"])
-        XCTAssertEqual(configuration.context.attributes["plan"], .string("premium"))
+        XCTAssertNil(configuration.context?["dd_assignment_token"])
+        XCTAssertEqual(configuration.context?["plan"], .string("premium"))
     }
 
     func testFetchRejectsMalformedOptOutWithoutARequest() {
