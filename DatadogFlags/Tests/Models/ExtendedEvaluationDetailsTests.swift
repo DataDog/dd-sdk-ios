@@ -4,7 +4,9 @@
  * Copyright 2019-Present Datadog, Inc.
  */
 
+import Foundation
 import XCTest
+import DatadogInternal
 @testable import DatadogFlags
 
 final class ExtendedEvaluationDetailsTests: XCTestCase {
