@@ -26,8 +26,8 @@ extension FlagsSigningError {
     }
 }
 
-/// Response signing: the FFE profile of RFC 9421 HTTP Message Signatures. The public name is v1, the internal name is
-/// v1s. See `PROFILE.md` in ffe-system-test-data. The chain rules, the time rules and the client state are shared code.
+/// Response signing v1: the FFE profile of RFC 9421 HTTP Message Signatures. It replaces the earlier custom-transcript
+/// v1. See `PROFILE.md` in ffe-system-test-data. The chain rules, the time rules and the client state are shared code.
 extension FlagsResponseVerifier {
     typealias StructuredFields = FlagsStructuredFields
 

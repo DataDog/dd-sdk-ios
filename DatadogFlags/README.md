@@ -39,7 +39,7 @@ Staging only; production is not supported yet. Production support comes in a lat
 
 The SDK does not send `X-stream`. The edge buffers the responses that it signs. Until the edge buffering build is on staging, `required` on staging fails closed and `observe` reports `missing-proof`.
 
-The public response-signing protocol is v1 (internal name v1s). It is the FFE profile of RFC 9421 HTTP Message Signatures. The profile is `PROFILE.md` in ffe-system-test-data. A response carries the leaf in `x-datadog-feature-flags-signing-certificate` and 1 to 3 intermediates in `x-datadog-feature-flags-signing-chain`. The chain header joins standard base64 DER entries with `,` and no spaces. Index 0 issued the leaf, and a pinned root issued the last entry. The earlier custom-transcript protocol (signature version `1`, the `response-signing-v1` capability) is removed. The SDK does not accept its proofs. X.509 v3 certificate encoding is unchanged.
+The response-signing protocol is v1. It is the FFE profile of RFC 9421 HTTP Message Signatures. The profile is `PROFILE.md` in ffe-system-test-data. A response carries the leaf in `x-datadog-feature-flags-signing-certificate` and 1 to 3 intermediates in `x-datadog-feature-flags-signing-chain`. The chain header joins standard base64 DER entries with `,` and no spaces. Index 0 issued the leaf, and a pinned root issued the last entry. The earlier custom-transcript protocol (signature version `1`, the `response-signing-v1` capability) is removed. The SDK does not accept its proofs. X.509 v3 certificate encoding is unchanged.
 
 Response signing is disabled by default. It is available only for the staging assignment endpoint. `DatadogSite` has no staging case, so set `customFlagsEndpoint` to the staging endpoint. For every other endpoint, `observe` is a no-op: the SDK logs a warning, sends the ordinary request, and does not verify flags. For every other endpoint, `required` fails closed: the SDK logs an error once when Flags is enabled, sends no assignment request, puts the client in its error state, and returns `FlagsError.responseSigningFailed(reason: "unsupported-site")` on every fetch. To use Flags outside staging, remove `required` or use `observe`. Signing protects response integrity; subject authorization remains separate.
 
@@ -76,7 +76,7 @@ At signing cutover, the staging edge can serve unsigned 200 responses until the 
 
 ## The RFC 9421 profile
 
-The SDK has one signing protocol: public name v1, internal name v1s. The chain rules, the time rules, the Keychain high-water mark, the leaf floor, the modes and the reason codes are shared code.
+The SDK has one signing protocol, v1. It replaces the earlier custom-transcript v1 completely. The chain rules, the time rules, the Keychain high-water mark, the leaf floor, the modes and the reason codes are shared code.
 
 Request:
 
@@ -200,12 +200,12 @@ Tests verify the shared fixtures at their own clock, which is before the build f
 
 ## Validation and shared fixtures
 
-The corpus is the `response-signing-v1s` source (`response-signing/v1s/`), fetched into `DatadogFlags/Fixtures/response-signing-v1s`. `FlagsResponseSigningCorpusTests` checks the manifest checksum and counts, and verifies all 245 response cases (56 accepted, 189 rejected). The signer cases are server-only, so the SDK skips them. For each accepted case, it compares the exact signature base and the verified act-on headers. For each rejected case, it compares the reason code, and the rule code when the case does not mark it informative. For the cases with repeated field lines (`rule_code_informative`), the test compares the reason code only. For `repeated-capabilities-request-lines` (`platform_dependent`), it checks only that the SDK rejects the response.
+The corpus is the `response-signing-v1` source, fetched into `DatadogFlags/Fixtures/response-signing-v1`. `FlagsResponseSigningCorpusTests` checks the manifest checksum and counts, and verifies all 245 response cases (56 accepted, 189 rejected). The signer cases are server-only, so the SDK skips them. For each accepted case, it compares the exact signature base and the verified act-on headers. For each rejected case, it compares the reason code, and the rule code when the case does not mark it informative. For the cases with repeated field lines (`rule_code_informative`), the test compares the reason code only. For `repeated-capabilities-request-lines` (`platform_dependent`), it checks only that the SDK rejects the response.
 
 `ci/feature-flags-precomputed-fixtures.json` pins the signing sources from ffe-system-test-data, in the same pipeline as the precomputed corpus. `make feature-flags-fixtures-pull` fetches them into git-ignored folders outside every SwiftPM target:
 
 - `response-signing-chain` (`response-signing/chain/`) into `DatadogFlags/Fixtures/response-signing-chain`.
-- `response-signing-v1s` (`response-signing/v1s/`) into `DatadogFlags/Fixtures/response-signing-v1s`.
+- `response-signing-v1` into `DatadogFlags/Fixtures/response-signing-v1`.
 
 Each folder has a `SOURCE.json` with the commit and the file checksums.
 The chain tests use `now` from `chain/manifest.json`.

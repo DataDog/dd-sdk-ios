@@ -12,7 +12,7 @@ import DatadogInternal
 @_spi(Internal)
 @testable import DatadogFlags
 
-/// Response signing (v1s): the FFE profile of RFC 9421 (`PROFILE.md` in ffe-system-test-data). One test group for each
+/// Response signing v1: the FFE profile of RFC 9421 (`PROFILE.md` in ffe-system-test-data). One test group for each
 /// verifier rule. The test signer builds the signature base on its own, from the profile text.
 final class FlagsResponseSigningProfileTests: XCTestCase {
     private typealias Verifier = FlagsResponseVerifier
@@ -752,9 +752,9 @@ final class FlagsResponseSigningCorpusTests: XCTestCase {
     }
 
     func testEveryResponseCaseOfThePinnedCorpus() throws {
-        let data = try Data(contentsOf: SharedSigningFixtures.url("response-signing-v1s", "corpus", "json"))
+        let data = try Data(contentsOf: SharedSigningFixtures.url("response-signing-v1", "corpus", "json"))
         let manifest = try JSONSerialization.jsonObject(
-            with: Data(contentsOf: SharedSigningFixtures.url("response-signing-v1s", "manifest", "json"))
+            with: Data(contentsOf: SharedSigningFixtures.url("response-signing-v1", "manifest", "json"))
         ) as? [String: Any]
         let entry = (manifest?["files"] as? [String: Any])?["corpus.json"] as? [String: Any]
         XCTAssertEqual(entry?["sha256"] as? String, SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())

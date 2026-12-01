@@ -556,8 +556,8 @@ internal final class FlagsResponseVerifier {
             data.append(value)
         }
         append(Data(String(describing: configuration.mode).utf8))
-        // The RFC 9421 profile ("v1s"). A scope of the earlier transcript protocol never matches.
-        append(Data("v1s".utf8))
+        // The RFC 9421 profile. A scope of the earlier transcript protocol never matches.
+        append(Data("rfc9421".utf8))
         append(Data((request.url?.absoluteString ?? "").utf8))
         append(Data(environment.utf8))
         data.append(flagSelection == nil ? 0 : 1)

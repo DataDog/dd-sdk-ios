@@ -25,10 +25,10 @@
       }
     },
     {
-      "name": "response-signing-v1s",
+      "name": "response-signing-v1",
       "kind": "files",
       "prefix": "response-signing/v1s/",
-      "destination": "DatadogFlags/Fixtures/response-signing-v1s",
+      "destination": "DatadogFlags/Fixtures/response-signing-v1",
       "commit": "b005b96ae51ee2122dc7eda1461e806dc1775238",
       "files": {
         "LICENSE": "LICENSE",

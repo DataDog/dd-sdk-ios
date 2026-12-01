@@ -2,6 +2,6 @@
 # at the commits pinned in ci/feature-flags-precomputed-fixtures.json. Kept outside every SwiftPM target path.
 precomputed/
 response-signing-chain/
-response-signing-v1s/
+response-signing-v1/
 # Staging folders that stay if the fetch script is interrupted
 .precompute-*/
