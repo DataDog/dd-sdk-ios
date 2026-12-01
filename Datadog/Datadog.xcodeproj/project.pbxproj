@@ -418,6 +418,7 @@
 		5B0A9B8D2E3BBB4500A8131C /* GraphicsFilter+Reflection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B0A9B8C2E3BBB3D00A8131C /* GraphicsFilter+Reflection.swift */; };
 		5B0E0626300637B5004CF4D3 /* NSObject+SessionReplay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B0E0625300637A8004CF4D3 /* NSObject+SessionReplay.swift */; };
 		5B0E75DB2E9690D200F66739 /* ExposureTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B0E75D92E9690C400F66739 /* ExposureTracker.swift */; };
+		FF3C7AC40000000000000006 /* FlagsTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF3C7AC40000000000000005 /* FlagsTracker.swift */; };
 		FF3C7AC40000000000000004 /* PersistentExposureCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF3C7AC40000000000000003 /* PersistentExposureCache.swift */; };
 		FF3C7AC40000000000000002 /* ExposureCacheEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF3C7AC40000000000000001 /* ExposureCacheEntry.swift */; };
 		5B0E75DD2E96C57800F66739 /* IssueReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B0E75DC2E96C57400F66739 /* IssueReporter.swift */; };
@@ -457,6 +458,7 @@
 		5B4F552D2E853B3B00A241C3 /* ExposureLoggerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B4F552B2E853B2E00A241C3 /* ExposureLoggerTests.swift */; };
 		5B4F552F2E853D7700A241C3 /* FlagsClientMocks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B4F552E2E853D7200A241C3 /* FlagsClientMocks.swift */; };
 		5B4F55312E85400000A241C3 /* ExposureTrackerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B4F55302E85400000A241C3 /* ExposureTrackerTests.swift */; };
+		FF3C7AC40000000000000008 /* FlagsTrackerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF3C7AC40000000000000007 /* FlagsTrackerTests.swift */; };
 		FF3C7AC4000000000000000C /* ExposureCacheEntryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF3C7AC4000000000000000B /* ExposureCacheEntryTests.swift */; };
 		FF3C7AC4000000000000000A /* PersistentExposureCacheTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF3C7AC40000000000000009 /* PersistentExposureCacheTests.swift */; };
 		5B5522483020ECAF008AC88A /* SRWireframe+ReplayID.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B5522473020ECA6008AC88A /* SRWireframe+ReplayID.swift */; };
@@ -2491,6 +2493,7 @@
 		5B0A9B8C2E3BBB3D00A8131C /* GraphicsFilter+Reflection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "GraphicsFilter+Reflection.swift"; sourceTree = "<group>"; };
 		5B0E0625300637A8004CF4D3 /* NSObject+SessionReplay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NSObject+SessionReplay.swift"; sourceTree = "<group>"; };
 		5B0E75D92E9690C400F66739 /* ExposureTracker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExposureTracker.swift; sourceTree = "<group>"; };
+		FF3C7AC40000000000000005 /* FlagsTracker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlagsTracker.swift; sourceTree = "<group>"; };
 		FF3C7AC40000000000000003 /* PersistentExposureCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersistentExposureCache.swift; sourceTree = "<group>"; };
 		FF3C7AC40000000000000001 /* ExposureCacheEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExposureCacheEntry.swift; sourceTree = "<group>"; };
 		5B0E75DC2E96C57400F66739 /* IssueReporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IssueReporter.swift; sourceTree = "<group>"; };
@@ -2530,6 +2533,7 @@
 		5B4F552B2E853B2E00A241C3 /* ExposureLoggerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExposureLoggerTests.swift; sourceTree = "<group>"; };
 		5B4F552E2E853D7200A241C3 /* FlagsClientMocks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlagsClientMocks.swift; sourceTree = "<group>"; };
 		5B4F55302E85400000A241C3 /* ExposureTrackerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExposureTrackerTests.swift; sourceTree = "<group>"; };
+		FF3C7AC40000000000000007 /* FlagsTrackerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlagsTrackerTests.swift; sourceTree = "<group>"; };
 		FF3C7AC4000000000000000B /* ExposureCacheEntryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExposureCacheEntryTests.swift; sourceTree = "<group>"; };
 		FF3C7AC40000000000000009 /* PersistentExposureCacheTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersistentExposureCacheTests.swift; sourceTree = "<group>"; };
 		5B5522473020ECA6008AC88A /* SRWireframe+ReplayID.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SRWireframe+ReplayID.swift"; sourceTree = "<group>"; };
@@ -4698,6 +4702,7 @@
 				5B16A3722E8434140046A863 /* ExposureMocks.swift */,
 				5B4F552B2E853B2E00A241C3 /* ExposureLoggerTests.swift */,
 				5B4F55302E85400000A241C3 /* ExposureTrackerTests.swift */,
+				FF3C7AC40000000000000007 /* FlagsTrackerTests.swift */,
 				FF3C7AC4000000000000000B /* ExposureCacheEntryTests.swift */,
 				FF3C7AC40000000000000009 /* PersistentExposureCacheTests.swift */,
 				5BF802742E9CD28500097B0E /* RUMFlagEvaluationReporterTests.swift */,
@@ -4794,6 +4799,7 @@
 				6482FB0D2EE885C20042234B /* FlagsClientInternal.swift */,
 				5BB294BF2E83E02100CAA44B /* ExposureLogger.swift */,
 				5B0E75D92E9690C400F66739 /* ExposureTracker.swift */,
+				FF3C7AC40000000000000005 /* FlagsTracker.swift */,
 				FF3C7AC40000000000000003 /* PersistentExposureCache.swift */,
 				FF3C7AC40000000000000001 /* ExposureCacheEntry.swift */,
 				5BF802712E9CD12E00097B0E /* RUMFlagEvaluationReporter.swift */,
@@ -9267,6 +9273,7 @@
 				5B5B8CC32E8C0E9100A6740E /* FlagsClientProtocol.swift in Sources */,
 				5BA8C3102E785A2000B1DA80 /* Flags.swift in Sources */,
 				5B0E75DB2E9690D200F66739 /* ExposureTracker.swift in Sources */,
+				FF3C7AC40000000000000006 /* FlagsTracker.swift in Sources */,
 				FF3C7AC40000000000000004 /* PersistentExposureCache.swift in Sources */,
 				FF3C7AC40000000000000002 /* ExposureCacheEntry.swift in Sources */,
 				5B16A3702E83EE340046A863 /* FlagAssignmentsResponse.swift in Sources */,
@@ -9292,6 +9299,7 @@
 				5BB294B02E82CCA400CAA44B /* ExposureRequestBuilderTests.swift in Sources */,
 				5B4F552D2E853B3B00A241C3 /* ExposureLoggerTests.swift in Sources */,
 				5B4F55312E85400000A241C3 /* ExposureTrackerTests.swift in Sources */,
+				FF3C7AC40000000000000008 /* FlagsTrackerTests.swift in Sources */,
 				FF3C7AC4000000000000000C /* ExposureCacheEntryTests.swift in Sources */,
 				FF3C7AC4000000000000000A /* PersistentExposureCacheTests.swift in Sources */,
 				5B4F552F2E853D7700A241C3 /* FlagsClientMocks.swift in Sources */,
