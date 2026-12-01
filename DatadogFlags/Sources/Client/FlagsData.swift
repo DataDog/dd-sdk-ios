@@ -26,9 +26,9 @@ internal struct FlagsData: Equatable, Codable {
 
     init(
         flags: [String: FlagAssignment],
-        flagEvaluationErrors: [String: FlagEvaluationFailure] = [:],
         context: FlagsEvaluationContext,
         date: Date,
+        flagEvaluationErrors: [String: FlagEvaluationFailure] = [:],
         obfuscation: FlagKeyObfuscation? = nil,
         flagSelection: CanonicalFlagSelection? = nil,
         experimentationOptOutPolicy: ExperimentationOptOut? = nil,
@@ -148,7 +148,6 @@ internal struct FlagsData: Equatable, Codable {
             || flags.values.contains(where: { !$0.dependencyEvaluations.isEmpty })
             || keySpellings.contains(where: { !$0.assignment.dependencyEvaluations.isEmpty })
     }
-
 }
 
 extension FlagsData: FlagNumericTokenRoot {
