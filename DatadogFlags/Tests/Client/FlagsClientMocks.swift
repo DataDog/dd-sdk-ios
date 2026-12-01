@@ -184,29 +184,11 @@ final class FlagsRepositoryMock: FlagsRepositoryProtocol {
     }
 
     func evaluationSnapshot(for key: String) -> FlagEvaluationSnapshot {
-        let lookupKey = flagsData?.obfuscation?.lookupKey(for: key) ?? key
-        let assignment = flagsData?.flags[lookupKey]
-        let failure = flagsData?.flagEvaluationErrors[lookupKey]
-        let trace = assignment?.dependencyEvaluations ?? failure?.dependencyEvaluations ?? []
-        let dependencies = trace.compactMap { evaluation -> ResolvedDependencyEvaluation? in
-            switch evaluation {
-            case .success(let dependencyKey, let isPresent):
-                guard let dependency = flagsData?.flags[dependencyKey] else {
-                    return nil
-                }
-                return .success(flagKey: dependencyKey, assignment: dependency, isPresentInAssignment: isPresent)
-            case .failure(let dependencyKey, let errorCode, let errorMessage):
-                return .failure(flagKey: dependencyKey, errorCode: errorCode, errorMessage: errorMessage)
-            }
-        }
-        return FlagEvaluationSnapshot(
+        FlagEvaluationSnapshot(
             context: flagsData?.context,
-            assignment: assignment,
+            assignment: flagAssignment(for: key),
             telemetryOptedOut: telemetry.isOptedOut(evaluating: flagsData?.context),
             observeFullEvaluationData: flagsData?.observeFullEvaluationData ?? false,
-            evaluationFailure: failure,
-            dependencyEvaluations: dependencies,
-            hasInvalidDependencyGraph: dependencies.count != trace.count,
             requestedContext: requestedContext,
             error: evaluationError
         )

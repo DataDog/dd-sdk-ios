@@ -238,8 +238,6 @@ See [the README](README.md#subject-authorization-for-assignment-downloads) for t
 - **Exposure decisions:** the SDK makes one decision per evaluation and gives it to the Datadog OpenFeature provider through `@_spi(Internal)` `getDetailsWithExposure(key:defaultValue:)`. The provider's `ExposureHook` passes it to customer code. With `trackExposures` set to `false`, the SDK stops sending exposures and keeps deduplicating them.
 - With `enableEvaluationTelemetryOptOutParameter`, a context attribute `dd_evaluation_telemetry_opt_out: .bool(true)` suppresses evaluation events and RUM annotations for that subject, but not exposures. See `DatadogFlags/README.md`.
 
-Native iOS clients replay prerequisite evaluations when evaluating a dependent flag. Every reached prerequisite contributes evaluation telemetry. Only prerequisites marked as present in the selected assignment contribute exposure and RUM enrichment, and only after the root evaluation succeeds. A malformed local prerequisite graph returns the caller's default and reports `PARSE_ERROR` evaluation telemetry.
-
 ### Experimentation Opt-Out
 - `experimentationOptOutMode` reads the context attribute `dd_experimentation_opt_out_at`, an RFC3339 timestamp string. `.immediate` excludes the subject from all experiment allocations; `.futureExperimentsOnly` excludes experiments activated at or after the timestamp.
 - A malformed value fails `setEvaluationContext` with `.invalidContext` without a request, and evaluations return `.invalidContext`.
