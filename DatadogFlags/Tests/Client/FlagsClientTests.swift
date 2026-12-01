@@ -11,9 +11,6 @@ import DatadogInternal
 @_spi(Internal)
 @testable import DatadogFlags
 
-// Diagnostic CI bisect: isolate this file from the remaining
-// shared test-target failure.
-#if false
 final class FlagsClientTests: XCTestCase {
     func testSubjectAuthorizationIsolationReturnsGeneralDefaultAndUsesSanitizedRequestedContext() {
         let requestedContext = FlagsEvaluationContext(
@@ -2163,6 +2160,8 @@ extension FeatureMessage {
     }
 }
 
+// Diagnostic CI bisect: isolate the lower helper suites from the main client suite.
+#if false
 final class FlagsClientExposureDecisionTests: XCTestCase {
     private let context = FlagsEvaluationContext(targetingKey: "user-1", attributes: ["tier": .string("gold")])
 
