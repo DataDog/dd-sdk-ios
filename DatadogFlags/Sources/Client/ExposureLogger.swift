@@ -21,6 +21,13 @@ internal struct ExposureDecision: Equatable {
 }
 
 internal protocol ExposureLogging {
+    /// Returns the current verdict without recording or sending the exposure.
+    func decision(
+        for flagKey: String,
+        assignment: FlagAssignment,
+        evaluationContext: FlagsEvaluationContext
+    ) -> ExposureDecision
+
     /// Records the exposure in the cache and returns the verdict. Call it for successful evaluations.
     /// - Parameter sendsToDatadog: `false` records in the cache and writes no event, whatever exposure tracking is set to.
     @discardableResult
@@ -54,6 +61,25 @@ internal final class ExposureLogger: ExposureLogging {
         self.dateProvider = dateProvider
         self.featureScope = featureScope
         self.sendsExposures = sendsExposures
+    }
+
+    @discardableResult
+    func decision(
+        for flagKey: String,
+        assignment: FlagAssignment,
+        evaluationContext: FlagsEvaluationContext
+    ) -> ExposureDecision {
+        guard assignment.doLog else {
+            return .notAnExposure
+        }
+        let exposure = ExposureTracker.Exposure(
+            targetingKey: evaluationContext.targetingKey,
+            flagKey: flagKey,
+            allocationKey: assignment.allocationKey,
+            variationKey: assignment.variationKey,
+            serialID: assignment.serialID
+        )
+        return ExposureDecision(isExposure: true, isCacheHit: loggedExposures.contains(exposure))
     }
 
     @discardableResult

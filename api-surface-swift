@@ -1609,7 +1609,8 @@ public final class FlagsClient
     public func setEvaluationContext(_ context: FlagsEvaluationContext,completion: @escaping (Result<Void, FlagsError>) -> Void)
     public func getDetails<T>(key: String, defaultValue: T) -> FlagDetails<T> where T: Equatable, T: FlagValue
 [?] extension FlagsClient: FlagsClientInternal
-    public func getDetailsWithExposure<T>(key: String, defaultValue: T) -> FlagDetailsWithExposure<T>? where T: Equatable, T: FlagValue
+    public func resolveDetails<T>(key: String, defaultValue: T) -> FlagDetailsWithExposure<T>? where T: Equatable, T: FlagValue
+    public func observeEvaluation(_ evaluation: FlagEvaluationObservation, context: FlagsEvaluationContext)
     public func getFlagAssignments() -> [String: FlagAssignment]?
     public func sendFlagEvaluation(key: String, assignment: FlagAssignment, context: FlagsEvaluationContext)
     public func sendFlagExposure(key: String, assignment: FlagAssignment, context: FlagsEvaluationContext)
@@ -1620,7 +1621,8 @@ public final class FlagsClient
 [?] extension FlagsClient
     public func getFlagAssignmentsWithConsent() -> (assignments: [String: FlagAssignment], observeFullEvaluationData: Bool)?
 public protocol FlagsClientInternal: AnyObject
-    func getDetailsWithExposure<T>(key: String, defaultValue: T) -> FlagDetailsWithExposure<T>? where T: Equatable, T: FlagValue
+    func resolveDetails<T>(key: String, defaultValue: T) -> FlagDetailsWithExposure<T>? where T: Equatable, T: FlagValue
+    func observeEvaluation(_ evaluation: FlagEvaluationObservation, context: FlagsEvaluationContext)
     func getFlagAssignments() -> [String: FlagAssignment]?
     func getFlagAssignmentsWithConsent() -> (assignments: [String: FlagAssignment], observeFullEvaluationData: Bool)?
     func sendFlagEvaluation(key: String, assignment: FlagAssignment, context: FlagsEvaluationContext)
@@ -1630,7 +1632,8 @@ public protocol FlagsClientInternal: AnyObject
     func sendFlagRUMEvaluation(key: String, variant: String, context: FlagsEvaluationContext)
     func admitSnapshotExposure(key: String,assignment: FlagAssignment,context: FlagsEvaluationContext?,sendToDatadog: Bool) -> FlagSnapshotExposureDecision
 [?] extension FlagsClientInternal
-    public func getDetailsWithExposure<T>(key: String, defaultValue: T) -> FlagDetailsWithExposure<T>? where T: Equatable, T: FlagValue
+    public func resolveDetails<T>(key: String, defaultValue: T) -> FlagDetailsWithExposure<T>? where T: Equatable, T: FlagValue
+    public func observeEvaluation(_ evaluation: FlagEvaluationObservation, context: FlagsEvaluationContext)
     public func getFlagAssignments() -> [String: FlagAssignment]?
     public func sendFlagEvaluation(key: String, assignment: FlagAssignment, context: FlagsEvaluationContext)
     public func sendFlagExposure(key: String, assignment: FlagAssignment, context: FlagsEvaluationContext)
@@ -1655,7 +1658,57 @@ public struct FlagExposureDecision: Equatable
 public struct FlagDetailsWithExposure<T: Equatable>
     public let details: FlagDetails<T>
     public let exposure: FlagExposureDecision
-    public init(details: FlagDetails<T>, exposure: FlagExposureDecision)
+    public let extendedEvaluationDetails: String?
+    public let telemetry: FlagEvaluationTelemetry?
+    public init(details: FlagDetails<T>,exposure: FlagExposureDecision,extendedEvaluationDetails: String? = nil,telemetry: FlagEvaluationTelemetry? = nil)
+public struct FlagEvaluationTelemetry: Equatable
+    public let evaluatedAtMs: Int64
+    public let observeFullEvaluationData: Bool
+    public let evaluationTelemetryOptedOut: Bool
+    public let valueType: String?
+    public let doLog: Bool
+    public let serialID: Int?
+    public let exposureFeatures: [String: AnyValue]
+    public let evaluationFeatures: [String: AnyValue]
+    public init(evaluatedAtMs: Int64,observeFullEvaluationData: Bool,evaluationTelemetryOptedOut: Bool,valueType: String?,doLog: Bool,serialID: Int?,exposureFeatures: [String: AnyValue],evaluationFeatures: [String: AnyValue])
+public struct FlagEvaluationObservation: Equatable
+    public let flagKey: String
+    public let value: AnyValue?
+    public let variant: String?
+    public let reason: String
+    public let errorCode: String?
+    public let allocationKey: String?
+    public let evaluatedAtMs: Int64
+    public let observeFullEvaluationData: Bool
+    public let evaluationTelemetryOptedOut: Bool
+    public let valueType: String?
+    public let doLog: Bool
+    public let serialID: Int?
+    public let exposureCacheHit: Bool?
+    public let publicHookFeatures: [String: AnyValue]
+    public let exposureFeatures: [String: AnyValue]
+    public let evaluationFeatures: [String: AnyValue]
+    public let extendedEvaluationDetails: String?
+    public init(flagKey: String,value: AnyValue?,variant: String?,reason: String,errorCode: String?,allocationKey: String?,evaluatedAtMs: Int64,observeFullEvaluationData: Bool,evaluationTelemetryOptedOut: Bool,valueType: String?,doLog: Bool,serialID: Int?,exposureCacheHit: Bool?,publicHookFeatures: [String: AnyValue],exposureFeatures: [String: AnyValue],evaluationFeatures: [String: AnyValue],extendedEvaluationDetails: String?)
+[?] extension FlagEvaluationObservation
+    public func rehydrated() -> [RehydratedFlagEvaluation]
+public struct RehydratedFlagEvaluation: Equatable
+    public let flagKey: String
+    public let value: AnyValue?
+    public let valueType: String?
+    public let evaluatedAtMs: Int64
+    public let variant: String?
+    public let reason: String
+    public let errorCode: String?
+    public let allocationKey: String?
+    public let observeFullEvaluationData: Bool
+    public let serialID: Int?
+    public let doLog: Bool
+    public let isPresentInAssignment: Bool
+    public let exposureCacheHit: Bool?
+    public let publicHookFeatures: [String: AnyValue]
+    public let exposureFeatures: [String: AnyValue]
+    public let evaluationFeatures: [String: AnyValue]
 public protocol FlagsClientProtocol: AnyObject
     var state: FlagsStateObservable
     func onFirstFlags(_ listener: @escaping FlagsClientEventListener) -> any FlagsSubscription

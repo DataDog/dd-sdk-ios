@@ -408,3 +408,41 @@ internal enum ExtendedEvaluationDetailsCodec {
         value.rounded() == value && abs(value) <= 9_007_199_254_740_991 ? String(format: "%.0f", locale: Locale(identifier: "en_US_POSIX"), value) : String(value)
     }
 }
+
+extension FlagEvaluationObservation {
+    /// Rehydrates dependencies followed by the final root, without reading mutable SDK state.
+    @_spi(Internal)
+    public func rehydrated() -> [RehydratedFlagEvaluation] {
+        let root = DatadogEvaluationDetails(
+            flagKey: flagKey,
+            value: value,
+            valueType: valueType.flatMap(EvaluationValueType.init(rawValue:)),
+            variant: variant,
+            reason: reason,
+            errorCode: errorCode.flatMap {
+                OpenFeatureErrorCode(rawValue: EvaluationErrorCode.sanitized($0) ?? EvaluationErrorCode.general)
+            },
+            errorMessage: nil,
+            evaluatedAtMs: evaluatedAtMs,
+            observeFullEvaluationData: observeFullEvaluationData,
+            allocationKey: allocationKey,
+            targetingRuleKey: nil,
+            serialId: serialID.map(Double.init),
+            doLog: doLog,
+            isPresentInAssignment: errorCode == nil && reason != "ERROR",
+            exposureCacheHit: exposureCacheHit,
+            features: RoutedFeatures(
+                publicHook: publicHookFeatures.isEmpty ? nil : publicHookFeatures,
+                exposureEvent: exposureFeatures.isEmpty ? nil : exposureFeatures,
+                evaluationEvent: evaluationFeatures.isEmpty ? nil : evaluationFeatures
+            )
+        )
+        let extended = ExtendedEvaluationDetailsCodec.rehydrate(RootEvaluationDetails(
+            details: root,
+            flagMetadata: extendedEvaluationDetails.map {
+                [extendedEvaluationDetailsMetadataKey: .string($0)]
+            } ?? [:]
+        ))
+        return (extended.parentEvaluations + [extended.root]).map(RehydratedFlagEvaluation.init)
+    }
+}
