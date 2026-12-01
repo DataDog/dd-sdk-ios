@@ -15,12 +15,31 @@ internal struct PortableFlagsConfiguration {
         case unsupportedRules
     }
 
+    /// A flag that the server could not evaluate: a valid record of `flagEvaluationErrors`. As in the browser,
+    /// a read of this flag returns the default value with reason `ERROR` and this error code.
+    struct EvaluationError: Equatable {
+        /// The server's error code. The browser accepts only `GENERAL` in a valid record.
+        let errorCode: String
+        let errorMessage: String?
+    }
+
+    /// One entry of `dependencyEvaluations`: a flag that the server evaluated as a prerequisite of another flag.
+    enum DependencyEvaluation: Equatable {
+        /// `isPresentInAssignment` tells if the dependency is on the path of the selected assignment.
+        case evaluated(flagKey: String, isPresentInAssignment: Bool)
+        case failed(flagKey: String, errorCode: String, errorMessage: String?)
+    }
+
     struct Precomputed: Codable {
         let response: String
         let context: [String: AnyValue]?
         let fetchedAt: Double?
         let etag: String?
         let assignments: FlagAssignmentsResponse
+        /// The valid records of `flagEvaluationErrors`, by flag key (a salted hash in an encoded configuration).
+        let evaluationErrors: [String: EvaluationError]
+        /// The `dependencyEvaluations` of each flag and error record that has some, by flag key.
+        let dependencyEvaluations: [String: [DependencyEvaluation]]
 
         private enum CodingKeys: String, CodingKey {
             case response, context, fetchedAt, etag
@@ -36,10 +55,19 @@ internal struct PortableFlagsConfiguration {
                 guard case .string = targetingKey else { throw Failure.invalidPrecomputed }
             }
             if let fetchedAt, !fetchedAt.isFinite { throw Failure.invalidPrecomputed }
-            assignments = try Self.decodeAssignments(response)
+            let parsed = try Self.decodeResponse(response)
+            assignments = parsed.assignments
+            evaluationErrors = parsed.evaluationErrors
+            dependencyEvaluations = parsed.dependencyEvaluations
         }
 
-        private static func decodeAssignments(_ response: String) throws -> FlagAssignmentsResponse {
+        private struct ParsedResponse {
+            let assignments: FlagAssignmentsResponse
+            let evaluationErrors: [String: EvaluationError]
+            let dependencyEvaluations: [String: [DependencyEvaluation]]
+        }
+
+        private static func decodeResponse(_ response: String) throws -> ParsedResponse {
             let decoder = JSONDecoder()
             // Unrepresentable JSON numbers reject the entry before per-flag validation.
             let payload = try decoder.decode([String: AnyValue].self, from: Data(response.utf8))
@@ -59,7 +87,7 @@ internal struct PortableFlagsConfiguration {
             metadata["flags"] = .dictionary([:])
             let metadataData = try encoder.encode(["data": AnyValue.dictionary(["attributes": .dictionary(metadata)])])
             let parsed = try decoder.decode(FlagAssignmentsResponse.self, from: metadataData)
-            // Dependency evaluations are validated like the browser does, but evaluation does not use them yet.
+            // Dependency evaluations are validated like the browser does, and kept for evaluation.
             var isDependencyKey: (String) -> Bool = { _ in true }
             if let obfuscation = parsed.obfuscation {
                 // Validate even keys whose values failed to decode.
@@ -72,23 +100,31 @@ internal struct PortableFlagsConfiguration {
             // Decode flags independently; a malformed assignment must not hide its valid siblings.
             var validFlags: [String: FlagAssignment] = [:]
             var failedFlags: [String: String] = [:]
+            var dependencyEvaluations: [String: [DependencyEvaluation]] = [:]
             for (key, flag) in flags {
                 // An error result belongs in `flagEvaluationErrors`, not in `flags`.
                 if case .dictionary(let fields) = flag, fields["reason"] != .string("ERROR"),
-                   validDependencies(fields["dependencyEvaluations"], isKey: isDependencyKey),
+                   let dependencies = parseDependencies(fields["dependencyEvaluations"], isKey: isDependencyKey),
                    let normalized = normalize(flag),
                    let encoded = try? encoder.encode(normalized),
                    let assignment = try? decoder.decode(FlagAssignment.self, from: encoded) {
                     validFlags[key] = assignment
+                    dependencyEvaluations[key] = dependencies.isEmpty ? nil : dependencies
                 } else {
                     failedFlags[key] = "Invalid precomputed flag configuration"
                 }
             }
-            // A valid error record leaves its flag absent, so reads keep returning the default value.
-            for (key, error) in evaluationErrors where !validEvaluationError(error, isDependencyKey: isDependencyKey) {
-                failedFlags[key] = "Invalid precomputed flag evaluation error"
+            // A valid error record is kept with its error code, so that reads return the server's error.
+            var validErrors: [String: EvaluationError] = [:]
+            for (key, record) in evaluationErrors {
+                if case let (error, dependencies)? = parseEvaluationError(record, isDependencyKey: isDependencyKey) {
+                    validErrors[key] = error
+                    dependencyEvaluations[key] = dependencies.isEmpty ? nil : dependencies
+                } else {
+                    failedFlags[key] = "Invalid precomputed flag evaluation error"
+                }
             }
-            return FlagAssignmentsResponse(
+            let assignments = FlagAssignmentsResponse(
                 flags: validFlags,
                 failedFlags: failedFlags,
                 obfuscation: parsed.obfuscation,
@@ -99,6 +135,7 @@ internal struct PortableFlagsConfiguration {
                 // Keeps evaluation telemetry consent, as the network parser does.
                 observeFullEvaluationData: parsed.observeFullEvaluationData
             )
+            return ParsedResponse(assignments: assignments, evaluationErrors: validErrors, dependencyEvaluations: dependencyEvaluations)
         }
 
         private static func validTimestamp(_ value: AnyValue) -> Bool {
@@ -109,49 +146,60 @@ internal struct PortableFlagsConfiguration {
             }
         }
 
-        /// Mirrors the browser's `isPrecomputedErrorFlag`.
-        private static func validEvaluationError(_ value: AnyValue, isDependencyKey: (String) -> Bool) -> Bool {
-            guard case .dictionary(let fields) = value else {
-                return false
+        /// Mirrors the browser's `isPrecomputedErrorFlag`, and returns the record with its dependency evaluations.
+        private static func parseEvaluationError(
+            _ value: AnyValue,
+            isDependencyKey: (String) -> Bool
+        ) -> (EvaluationError, [DependencyEvaluation])? {
+            guard case .dictionary(let fields) = value, fields["reason"] == .string("ERROR"),
+                  case .string(let errorCode) = fields["errorCode"], errorCode == "GENERAL",
+                  fields["errorMessage"] == nil || nonEmptyString(fields["errorMessage"]) != nil,
+                  let dependencies = parseDependencies(fields["dependencyEvaluations"], isKey: isDependencyKey) else {
+                return nil
             }
-            return fields["reason"] == .string("ERROR") && fields["errorCode"] == .string("GENERAL")
-                && (fields["errorMessage"] == nil || nonEmptyString(fields["errorMessage"]))
-                && validDependencies(fields["dependencyEvaluations"], isKey: isDependencyKey)
+            return (EvaluationError(errorCode: errorCode, errorMessage: nonEmptyString(fields["errorMessage"])), dependencies)
         }
 
         /// Mirrors the browser's `isDependencyEvaluations`: an optional list with one result per dependency key.
-        private static func validDependencies(_ value: AnyValue?, isKey: (String) -> Bool) -> Bool {
-            guard case .array(let dependencies) = value ?? .array([]) else {
-                return false
+        /// Returns `nil` if the list is not valid.
+        private static func parseDependencies(_ value: AnyValue?, isKey: (String) -> Bool) -> [DependencyEvaluation]? {
+            guard case .array(let entries) = value ?? .array([]) else {
+                return nil
             }
             var keys: Set<String> = []
-            for dependency in dependencies {
-                guard case .dictionary(let fields) = dependency, case .string(let key) = fields["flagKey"], !key.isEmpty,
-                      isKey(key), keys.insert(key).inserted, validDependency(fields) else {
-                    return false
+            var dependencies: [DependencyEvaluation] = []
+            for entry in entries {
+                guard case .dictionary(let fields) = entry, let key = nonEmptyString(fields["flagKey"]),
+                      isKey(key), keys.insert(key).inserted, let dependency = parseDependency(key, fields) else {
+                    return nil
                 }
+                dependencies.append(dependency)
             }
-            return true
+            return dependencies
         }
 
         /// Mirrors the browser's `isDependencyEvaluation`: an error result explains the failure, and any other
         /// result only says whether the dependency is in the assignment.
-        private static func validDependency(_ fields: [String: AnyValue]) -> Bool {
+        private static func parseDependency(_ key: String, _ fields: [String: AnyValue]) -> DependencyEvaluation? {
             if fields["reason"] == .string("ERROR") {
-                return nonEmptyString(fields["errorCode"]) && fields["isPresentInAssignment"] == nil
-                    && (fields["errorMessage"] == nil || nonEmptyString(fields["errorMessage"]))
+                guard let errorCode = nonEmptyString(fields["errorCode"]), fields["isPresentInAssignment"] == nil,
+                      fields["errorMessage"] == nil || nonEmptyString(fields["errorMessage"]) != nil else {
+                    return nil
+                }
+                return .failed(flagKey: key, errorCode: errorCode, errorMessage: nonEmptyString(fields["errorMessage"]))
             }
-            guard case .bool = fields["isPresentInAssignment"] else {
-                return false
+            guard case .bool(let isPresentInAssignment) = fields["isPresentInAssignment"],
+                  [fields["reason"], fields["errorCode"], fields["errorMessage"]].allSatisfy({ $0 == nil || $0 == .null }) else {
+                return nil
             }
-            return [fields["reason"], fields["errorCode"], fields["errorMessage"]].allSatisfy { $0 == nil || $0 == .null }
+            return .evaluated(flagKey: key, isPresentInAssignment: isPresentInAssignment)
         }
 
-        private static func nonEmptyString(_ value: AnyValue?) -> Bool {
-            guard case .string(let string) = value else {
-                return false
+        private static func nonEmptyString(_ value: AnyValue?) -> String? {
+            guard case .string(let string) = value, !string.isEmpty else {
+                return nil
             }
-            return !string.isEmpty
+            return string
         }
 
         private static func encryptsDependencyKeys(_ obfuscation: AnyValue?) -> Bool {

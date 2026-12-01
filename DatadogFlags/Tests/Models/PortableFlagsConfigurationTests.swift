@@ -217,7 +217,7 @@ final class PortableFlagsConfigurationTests: XCTestCase {
         XCTAssertEqual(PortableFlagsConfiguration.fromString(try wire(flags: ["plaintext": [:]], attributes: encoding)).failure, .invalidPrecomputed)
     }
 
-    func testValidEvaluationErrorLeavesFlagAbsentAndSiblingsValid() throws {
+    func testKeepsValidEvaluationErrorsWithTheirErrorCodeAndSiblingsStayValid() throws {
         let errors: [String: Any] = [
             "failed": evaluationError,
             "explained": [
@@ -226,11 +226,20 @@ final class PortableFlagsConfigurationTests: XCTestCase {
             ],
         ]
         let parsed = PortableFlagsConfiguration.fromString(try wire(attributes: ["flagEvaluationErrors": errors]))
-        let assignments = try XCTUnwrap(parsed.precomputed).assignments
+        let precomputed = try XCTUnwrap(parsed.precomputed)
         XCTAssertNil(parsed.failure)
-        XCTAssertEqual(Array(assignments.flags.keys), ["flag"])
-        XCTAssertTrue(assignments.failedFlags.isEmpty)
-        XCTAssertEqual(PortableFlagsConfiguration.fromString(try parsed.toString()).precomputed?.assignments, assignments)
+        XCTAssertEqual(Array(precomputed.assignments.flags.keys), ["flag"])
+        XCTAssertTrue(precomputed.assignments.failedFlags.isEmpty)
+        // The browser keeps the whole record, so that a read returns the server's error code instead of FLAG_NOT_FOUND.
+        XCTAssertEqual(precomputed.evaluationErrors, [
+            "failed": .init(errorCode: "GENERAL", errorMessage: nil),
+            "explained": .init(errorCode: "GENERAL", errorMessage: "Dependency failed"),
+        ])
+        XCTAssertEqual(precomputed.dependencyEvaluations, ["explained": [.evaluated(flagKey: "flag", isPresentInAssignment: true)]])
+        let output = try XCTUnwrap(PortableFlagsConfiguration.fromString(try parsed.toString()).precomputed)
+        XCTAssertEqual(output.assignments, precomputed.assignments)
+        XCTAssertEqual(output.evaluationErrors, precomputed.evaluationErrors)
+        XCTAssertEqual(output.dependencyEvaluations, precomputed.dependencyEvaluations)
     }
 
     func testRejectsFlagEvaluationErrorsThatAreNotAnObject() throws {
@@ -287,6 +296,10 @@ final class PortableFlagsConfigurationTests: XCTestCase {
         let parsed = PortableFlagsConfiguration.fromString(try wire(flags: ["flag": flag(dependencies: valid)]))
         XCTAssertNotNil(parsed.precomputed?.assignments.flags["flag"])
         XCTAssertTrue(try XCTUnwrap(parsed.precomputed).assignments.failedFlags.isEmpty)
+        XCTAssertEqual(parsed.precomputed?.dependencyEvaluations["flag"], [
+            .evaluated(flagKey: "a", isPresentInAssignment: true), .evaluated(flagKey: "b", isPresentInAssignment: false),
+            .failed(flagKey: "c", errorCode: "TYPE_MISMATCH", errorMessage: "Wrong type"),
+        ])
 
         let invalid: [Any] = [
             NSNull(), [:], [NSNull()], [["isPresentInAssignment": true]], [dependency("")], [dependency("a"), dependency("a")],
