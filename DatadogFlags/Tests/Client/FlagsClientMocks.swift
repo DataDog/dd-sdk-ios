@@ -191,7 +191,9 @@ final class FlagsRepositoryMock: FlagsRepositoryProtocol {
         let dependencies = trace.compactMap { evaluation -> ResolvedDependencyEvaluation? in
             switch evaluation {
             case .success(let dependencyKey, let isPresent):
-                guard let dependency = flagsData?.flags[dependencyKey] else { return nil }
+                guard let dependency = flagsData?.flags[dependencyKey] else {
+                    return nil
+                }
                 return .success(flagKey: dependencyKey, assignment: dependency, isPresentInAssignment: isPresent)
             case .failure(let dependencyKey, let errorCode, let errorMessage):
                 return .failure(flagKey: dependencyKey, errorCode: errorCode, errorMessage: errorMessage)

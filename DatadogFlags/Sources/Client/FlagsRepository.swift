@@ -264,7 +264,9 @@ internal final class FlagsRepository {
                 switch evaluation {
                 case .success(_, let isPresentInAssignment):
                     let (assignment, failure) = self.evaluation(for: dependencyKey)
-                    guard let assignment, failure == nil else { return nil }
+                    guard let assignment, failure == nil else {
+                        return nil
+                    }
                     resolved.append(.success(
                         flagKey: dependencyKey,
                         assignment: assignment,
@@ -745,7 +747,6 @@ extension FlagsRepository: FlagsRepositoryProtocol {
             if trace.isEmpty {
                 return result(from: snapshot, assignment: assignment, evaluationFailure: evaluationFailure)
             }
-            break
         case .unparsed: return result(from: snapshot, assignment: nil, unparsed: true)
         case nil: return result(from: snapshot, assignment: nil)
         case .missingHash: break
@@ -958,9 +959,9 @@ extension FlagsRepository: FlagsRepositoryProtocol {
                 let operationCompletion = takeCompletion()
                 let flagsData = FlagsData(
                     flags: response.flags,
-                    flagEvaluationErrors: response.flagEvaluationErrors,
                     context: context,
                     date: self.dateProvider.now,
+                    flagEvaluationErrors: response.flagEvaluationErrors,
                     obfuscation: response.obfuscation,
                     flagSelection: self.flagSelection,
                     experimentationOptOutPolicy: policy,
