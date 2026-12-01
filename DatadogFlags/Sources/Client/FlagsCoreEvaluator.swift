@@ -91,12 +91,51 @@ internal final class FlagsCoreEvaluator {
         }
         // A flag that the server could not evaluate returns the server's reason and error code, as in the browser.
         if let evaluationError = precomputed.evaluationErrors[lookupKey] {
+            guard Self.dependenciesMatch(of: lookupKey, in: precomputed, allowingFailures: true) else {
+                return FlagDetails(key: key, value: defaultValue, error: .parseError)
+            }
             return FlagDetails(key: key, value: defaultValue, reason: "ERROR", error: Self.flagEvaluationError(evaluationError.errorCode))
         }
         guard let assignment = assignments.flags[lookupKey] else {
             return FlagDetails(key: key, value: defaultValue, error: .flagNotFound)
         }
+        guard Self.dependenciesMatch(of: lookupKey, in: precomputed, allowingFailures: false) else {
+            return FlagDetails(key: key, value: defaultValue, error: .parseError)
+        }
         return FlagDetails<T>(key: key, assignment: assignment) ?? FlagDetails(key: key, value: defaultValue, error: .typeMismatch)
+    }
+
+    /// The checks of the browser's `bindPrecomputedDependencyEvaluations`, without the telemetry. They return `false`
+    /// when the dependency evaluations of a flag do not agree with the other flags, and the flag then reads as a parse error:
+    /// - A served flag cannot have a failed dependency (`allowingFailures` is `true` only for a server error record).
+    /// - A successful dependency must have its own top-level assignment.
+    /// - A failed dependency must not have an invalid top-level error record.
+    ///
+    /// In an encoded configuration, a dependency key is encrypted with the key of its root flag. The core does not decrypt
+    /// it (#3514 adds the decryption for `FlagsClient`), so it cannot find the top-level flag, and only the first rule applies.
+    private static func dependenciesMatch(
+        of key: String,
+        in precomputed: PortableFlagsConfiguration.Precomputed,
+        allowingFailures: Bool
+    ) -> Bool {
+        let assignments = precomputed.assignments
+        let isEncoded = assignments.obfuscation != nil
+        for dependency in precomputed.dependencyEvaluations[key] ?? [] {
+            switch dependency {
+            case .failed(let flagKey, _, _):
+                guard allowingFailures else {
+                    return false
+                }
+                if !isEncoded && assignments.failedFlags[flagKey] == PortableFlagsConfiguration.invalidEvaluationErrorMessage {
+                    return false
+                }
+            case .evaluated(let flagKey, _):
+                if !isEncoded && assignments.flags[flagKey] == nil {
+                    return false
+                }
+            }
+        }
+        return true
     }
 
     /// The error of a server error record. The browser accepts only `GENERAL` in a valid record, and the codec
