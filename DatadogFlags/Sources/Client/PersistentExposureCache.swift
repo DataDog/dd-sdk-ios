@@ -1,0 +1,412 @@
+/*
+ * Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+ * This product includes software developed at Datadog (https://www.datadoghq.com/).
+ * Copyright 2019-Present Datadog, Inc.
+ */
+
+import Foundation
+import DatadogInternal
+
+/// The exposure cache of ``FlagsTracker``. It follows the browser SDK's rule for repeat exposures.
+///
+/// - It holds up to 50,000 entries and evicts the least recently used one. Repeats and new entries both count as use.
+/// - It survives restarts in the Flags data store. It saves `saveDelay` after a new entry, and on flush.
+/// - It is scoped like the browser's cache, by site, client token, exposure endpoint, env, service and source.
+///   Entries saved under another scope are not loaded.
+///
+/// The `FlagsClient` path keeps its own in-memory cache, `ExposureTracker`.
+internal final class PersistentExposureCache {
+    enum Constants {
+        /// The browser SDK's limit.
+        static let capacity = 50_000
+        static let storageKey = "flags-exposure-cache"
+        /// This format starts at 100, above the `FlagsDataStore` versions: that store keys its values by client name,
+        /// so it skips this value even for a client named like `storageKey`.
+        static let storageVersion: DataStoreKeyVersion = 100
+        static let saveDelay: TimeInterval = 1
+        static let readTimeout: TimeInterval = 0.1
+    }
+
+    private enum Phase {
+        case notLoaded
+        case loading
+        case loaded(scope: ExposureDigest)
+    }
+
+    private struct State {
+        var entries: ExposureLRU
+        var phase: Phase = .notLoaded
+        var hasUnsavedEntries = false
+        var isSaveScheduled = false
+        var stopsWaitingForLoad = false
+        var loadCompletions: [() -> Void] = []
+    }
+
+    private let featureScope: any FeatureScope
+    private let exposureEndpoint: URL?
+    private let capacity: Int
+    private let saveDelay: TimeInterval
+    private let readTimeout: TimeInterval
+    private let loadGroup = DispatchGroup()
+    private let saveQueue = DispatchQueue(
+        label: "com.datadoghq.ios-sdk-flags-exposure-cache",
+        autoreleaseFrequency: .workItem,
+        target: .global(qos: .utility)
+    )
+
+    @ReadWriteLock
+    private var state: State
+
+    /// - Parameter exposureEndpoint: The custom exposure endpoint, part of the scope as the browser's proxy is.
+    init(
+        featureScope: any FeatureScope,
+        exposureEndpoint: URL?,
+        capacity: Int = Constants.capacity,
+        saveDelay: TimeInterval = Constants.saveDelay,
+        readTimeout: TimeInterval = Constants.readTimeout
+    ) {
+        self.featureScope = featureScope
+        self.exposureEndpoint = exposureEndpoint
+        self.capacity = capacity
+        self.saveDelay = saveDelay
+        self.readTimeout = readTimeout
+        self.state = State(entries: ExposureLRU(capacity: capacity))
+    }
+
+    /// Starts reading the saved entries, once. `completion` runs on a background queue after the read.
+    /// If the SDK stops before the read finishes, `completion` does not run.
+    func load(completion: (() -> Void)? = nil) {
+        var startsLoading = false
+        var isLoaded = false
+        _state.mutate { state in
+            switch state.phase {
+            case .notLoaded:
+                state.phase = .loading
+                startsLoading = true
+                loadGroup.enter()
+                completion.map { state.loadCompletions.append($0) }
+            case .loading:
+                completion.map { state.loadCompletions.append($0) }
+            case .loaded:
+                isLoaded = true
+            }
+        }
+        if isLoaded, let completion {
+            DispatchQueue.global(qos: .utility).async(execute: completion)
+        }
+        guard startsLoading else {
+            return
+        }
+
+        featureScope.context { [weak self] context in
+            guard let self else {
+                return
+            }
+            let scope = Self.scope(of: context, exposureEndpoint: self.exposureEndpoint)
+            self.featureScope.dataStore.value(forKey: Constants.storageKey) { [weak self] result in
+                self?.finishLoading(result, scope: scope)
+            }
+        }
+    }
+
+    /// Records the exposure. Returns `true` for a new exposure: the cache held no entry for this flag and subject,
+    /// or an entry with another assignment or configuration. Returns `false` for a repeat.
+    ///
+    /// Before the saved entries load, this waits for them, up to `readTimeout`. After a wait times out, calls do not wait.
+    func admit(_ entry: ExposureCacheEntry) -> Bool {
+        load()
+        waitForLoad()
+
+        var isNew = false
+        _state.mutate { state in
+            guard state.entries.value(forKey: entry.key) != entry.value else {
+                return
+            }
+            isNew = true
+            state.entries.set(entry.value, forKey: entry.key)
+            state.hasUnsavedEntries = true
+            scheduleSave(&state)
+        }
+        return isNew
+    }
+
+    /// Queues a write of the unsaved entries in the data store now.
+    func flush() {
+        saveQueue.sync {
+            save()
+        }
+    }
+
+    // MARK: - Loading
+
+    private func waitForLoad() {
+        var shouldWait = false
+        _state.mutate { state in
+            if case .loading = state.phase {
+                shouldWait = !state.stopsWaitingForLoad
+            }
+        }
+        guard shouldWait, loadGroup.wait(timeout: .now() + readTimeout) == .timedOut else {
+            return
+        }
+        // Keep evaluations fast when the read is slow: entries recorded now take precedence when it finishes.
+        _state.mutate { $0.stopsWaitingForLoad = true }
+    }
+
+    private func finishLoading(_ result: DataStoreValueResult, scope: ExposureDigest) {
+        let saved = savedEntries(in: result, scope: scope)
+        var completions: [() -> Void] = []
+        _state.mutate { state in
+            // Entries recorded during the read are newer than the saved ones, as in the browser SDK.
+            let recorded = Array(state.entries)
+            state.entries.removeAll()
+            saved.entries.forEach { state.entries.set($0.value, forKey: $0.key) }
+            recorded.forEach { state.entries.set($0.value, forKey: $0.key) }
+            state.phase = .loaded(scope: scope)
+            if !recorded.isEmpty || saved.needsRewrite {
+                state.hasUnsavedEntries = true
+            }
+            scheduleSave(&state)
+            completions = state.loadCompletions
+            state.loadCompletions = []
+        }
+        loadGroup.leave()
+        for completion in completions {
+            DispatchQueue.global(qos: .utility).async(execute: completion)
+        }
+    }
+
+    private func savedEntries(
+        in result: DataStoreValueResult,
+        scope: ExposureDigest
+    ) -> (entries: [ExposureCacheEntry], needsRewrite: Bool) {
+        // The data store logs and reports read errors.
+        guard case .value(let data, let version) = result, version == Constants.storageVersion else {
+            return ([], false)
+        }
+        guard let saved = Self.decode(data) else {
+            featureScope.telemetry.error("Failed to decode the Flags exposure cache")
+            return ([], true)
+        }
+        // Entries of another scope stay saved until the next write replaces them.
+        guard saved.scope == scope else {
+            return ([], false)
+        }
+        return (saved.entries, saved.entries.count > capacity)
+    }
+
+    // MARK: - Saving
+
+    private func scheduleSave(_ state: inout State) {
+        // A save before the read finishes would replace the saved entries.
+        guard case .loaded = state.phase, state.hasUnsavedEntries, !state.isSaveScheduled else {
+            return
+        }
+        state.isSaveScheduled = true
+        saveQueue.asyncAfter(deadline: .now() + saveDelay) { [weak self] in
+            self?.save()
+        }
+    }
+
+    /// Runs on `saveQueue`.
+    private func save() {
+        var data: Data?
+        _state.mutate { state in
+            state.isSaveScheduled = false
+            guard state.hasUnsavedEntries, case .loaded(let scope) = state.phase else {
+                return
+            }
+            state.hasUnsavedEntries = false
+            data = Self.encode(scope: scope, entries: state.entries)
+        }
+        guard let data else {
+            return
+        }
+        featureScope.dataStore.setValue(data, forKey: Constants.storageKey, version: Constants.storageVersion)
+    }
+
+    // MARK: - Format
+
+    /// The scope digest of the browser SDK's cache, without its RUM application ID. On iOS that ID exists only during a
+    /// RUM session, so it would change the scope between launches, and iOS exposure events do not carry it.
+    static func scope(of context: DatadogContext, exposureEndpoint: URL?) -> ExposureDigest {
+        var scope = ExposureDigestBuilder(purpose: .scope)
+        scope.append(string: context.site.rawValue)
+        scope.append(string: context.clientToken)
+        scope.append(optionalString: exposureEndpoint?.absoluteString)
+        scope.append(string: context.env)
+        scope.append(string: context.service)
+        scope.append(string: context.source)
+        return scope.finalize()
+    }
+
+    private static let digestSize = 16
+    private static let entrySize = 2 * digestSize
+
+    /// The scope digest, then each entry's key and value digests, from the least recently used.
+    static func encode<Entries: Sequence>(scope: ExposureDigest, entries: Entries) -> Data where Entries.Element == ExposureCacheEntry {
+        var data = Data()
+        data.reserveCapacity(digestSize + entries.underestimatedCount * entrySize)
+        append(scope, to: &data)
+        for entry in entries {
+            append(entry.key, to: &data)
+            append(entry.value, to: &data)
+        }
+        return data
+    }
+
+    static func decode(_ data: Data) -> (scope: ExposureDigest, entries: [ExposureCacheEntry])? {
+        guard data.count >= digestSize, (data.count - digestSize) % entrySize == 0 else {
+            return nil
+        }
+        return data.withUnsafeBytes { bytes in
+            let scope = digest(in: bytes, at: 0)
+            var entries: [ExposureCacheEntry] = []
+            entries.reserveCapacity((bytes.count - digestSize) / entrySize)
+            var offset = digestSize
+            while offset < bytes.count {
+                entries.append(ExposureCacheEntry(key: digest(in: bytes, at: offset), value: digest(in: bytes, at: offset + digestSize)))
+                offset += entrySize
+            }
+            return (scope, entries)
+        }
+    }
+
+    private static func append(_ digest: ExposureDigest, to data: inout Data) {
+        withUnsafeBytes(of: digest.high.littleEndian) { data.append(contentsOf: $0) }
+        withUnsafeBytes(of: digest.low.littleEndian) { data.append(contentsOf: $0) }
+    }
+
+    private static func digest(in bytes: UnsafeRawBufferPointer, at offset: Int) -> ExposureDigest {
+        ExposureDigest(high: uint64(in: bytes, at: offset), low: uint64(in: bytes, at: offset + 8))
+    }
+
+    private static func uint64(in bytes: UnsafeRawBufferPointer, at offset: Int) -> UInt64 {
+        var value: UInt64 = 0
+        for index in (0..<8).reversed() {
+            value = value << 8 | UInt64(bytes[offset + index])
+        }
+        return value
+    }
+}
+
+/// Entries in least recently used order, with constant-time reads, writes and evictions.
+/// It iterates from the least recently used entry.
+///
+/// A doubly linked list in an array, indexed by key: up to about 5 MB at the 50,000-entry limit.
+internal struct ExposureLRU: Sequence {
+    fileprivate struct Node {
+        var key: ExposureDigest
+        var value: ExposureDigest
+        var older: Int32
+        var newer: Int32
+    }
+
+    fileprivate static let none: Int32 = -1
+
+    let capacity: Int
+    private var nodes: [Node] = []
+    private var indices: [ExposureDigest: Int32] = [:]
+    private var oldest: Int32 = none
+    private var newest: Int32 = none
+
+    init(capacity: Int) {
+        self.capacity = Swift.min(Swift.max(0, capacity), Int(Int32.max))
+    }
+
+    var count: Int { indices.count }
+
+    /// Returns the entry's value and marks the entry as the most recently used.
+    mutating func value(forKey key: ExposureDigest) -> ExposureDigest? {
+        guard let index = indices[key] else {
+            return nil
+        }
+        moveToNewest(index)
+        return nodes[Int(index)].value
+    }
+
+    /// Sets the entry as the most recently used. At capacity, a new key evicts the least recently used entry.
+    mutating func set(_ value: ExposureDigest, forKey key: ExposureDigest) {
+        if let index = indices[key] {
+            nodes[Int(index)].value = value
+            moveToNewest(index)
+            return
+        }
+        guard capacity > 0 else {
+            return
+        }
+        let node = Node(key: key, value: value, older: Self.none, newer: Self.none)
+        let index: Int32
+        if indices.count >= capacity {
+            index = oldest
+            unlink(index)
+            indices[nodes[Int(index)].key] = nil
+            nodes[Int(index)] = node
+        } else {
+            index = Int32(nodes.count)
+            nodes.append(node)
+        }
+        indices[key] = index
+        linkAsNewest(index)
+    }
+
+    struct Iterator: IteratorProtocol {
+        fileprivate let nodes: [Node]
+        fileprivate var index: Int32
+
+        mutating func next() -> ExposureCacheEntry? {
+            guard index != ExposureLRU.none else {
+                return nil
+            }
+            let node = nodes[Int(index)]
+            index = node.newer
+            return ExposureCacheEntry(key: node.key, value: node.value)
+        }
+    }
+
+    var underestimatedCount: Int { count }
+
+    func makeIterator() -> Iterator {
+        Iterator(nodes: nodes, index: oldest)
+    }
+
+    mutating func removeAll() {
+        nodes.removeAll()
+        indices.removeAll()
+        oldest = Self.none
+        newest = Self.none
+    }
+
+    private mutating func moveToNewest(_ index: Int32) {
+        guard index != newest else {
+            return
+        }
+        unlink(index)
+        linkAsNewest(index)
+    }
+
+    private mutating func unlink(_ index: Int32) {
+        let node = nodes[Int(index)]
+        if node.older != Self.none {
+            nodes[Int(node.older)].newer = node.newer
+        } else {
+            oldest = node.newer
+        }
+        if node.newer != Self.none {
+            nodes[Int(node.newer)].older = node.older
+        } else {
+            newest = node.older
+        }
+    }
+
+    private mutating func linkAsNewest(_ index: Int32) {
+        nodes[Int(index)].older = newest
+        nodes[Int(index)].newer = Self.none
+        if newest != Self.none {
+            nodes[Int(newest)].newer = index
+        } else {
+            oldest = index
+        }
+        newest = index
+    }
+}
