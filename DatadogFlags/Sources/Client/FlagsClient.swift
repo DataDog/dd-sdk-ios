@@ -108,7 +108,6 @@ public final class FlagsClient {
         static let invalidContext = "INVALID_CONTEXT"
         static let parseError = "PARSE_ERROR"
         static let general = "GENERAL"
-        static let parseError = "PARSE_ERROR"
     }
 
     /// The OpenFeature reason of an evaluation that returns the default value because of an error.
@@ -339,6 +338,7 @@ extension FlagsClient: FlagsClientProtocol {
     }
 
     fileprivate func evaluate<T>(key: String, defaultValue: T) -> FlagDetailsWithExposure<T> where T: Equatable, T: FlagValue {
+        let evaluatedAtMs = Date().timeIntervalSince1970.dd.toInt64Milliseconds
         let snapshot = repository.evaluationSnapshot(for: key)
         let context = snapshot.context
         let trackEvaluationTelemetry = !configuration.enableEvaluationTelemetryOptOutParameter || !snapshot.telemetryOptedOut
@@ -353,7 +353,10 @@ extension FlagsClient: FlagsClientProtocol {
                 evaluationContext: snapshot.requestedContext ?? .empty,
                 flagError: EvaluationError.general
             )
-            return withExposure(FlagDetails(key: key, value: defaultValue, reason: Self.errorReason, error: .general), context: snapshot.requestedContext ?? .empty)
+            return withExposure(
+                FlagDetails(key: key, value: defaultValue, reason: Self.errorReason, error: .general),
+                context: snapshot.requestedContext ?? .empty
+            )
         }
 
         if snapshot.error == .invalidContext {
@@ -365,7 +368,10 @@ extension FlagsClient: FlagsClientProtocol {
                 evaluationContext: evaluationContext,
                 flagError: EvaluationError.invalidContext
             )
-            return withExposure(FlagDetails(key: key, value: defaultValue, reason: Self.errorReason, error: .invalidContext), context: evaluationContext)
+            return withExposure(
+                FlagDetails(key: key, value: defaultValue, reason: Self.errorReason, error: .invalidContext),
+                context: evaluationContext
+            )
         }
         guard let context else {
             let evaluationContext = snapshot.requestedContext ?? .empty
@@ -376,7 +382,10 @@ extension FlagsClient: FlagsClientProtocol {
                 evaluationContext: evaluationContext,
                 flagError: EvaluationError.providerNotReady
             )
-            return withExposure(FlagDetails(key: key, value: defaultValue, reason: Self.errorReason, error: .providerNotReady), context: evaluationContext)
+            return withExposure(
+                FlagDetails(key: key, value: defaultValue, reason: Self.errorReason, error: .providerNotReady),
+                context: evaluationContext
+            )
         }
 
         if snapshot.error == .parseError {
@@ -402,11 +411,11 @@ extension FlagsClient: FlagsClientProtocol {
             )
             var details = FlagDetails(key: key, value: defaultValue, error: .general)
             details.observeFullEvaluationData = snapshot.observeFullEvaluationData
-            return details
+            return withExposure(details, context: context)
         }
 
         if let failure = snapshot.evaluationFailure {
-            trackDependencyEvaluations(
+            let parents = trackDependencyEvaluations(
                 snapshot.dependencyEvaluations,
                 context: context,
                 trackEvaluationTelemetry: trackEvaluationTelemetry,
@@ -422,7 +431,13 @@ extension FlagsClient: FlagsClientProtocol {
             )
             var details = FlagDetails(key: key, value: defaultValue, error: .general)
             details.observeFullEvaluationData = snapshot.observeFullEvaluationData
-            return details
+            return withExposure(
+                details,
+                context: context,
+                parentEvaluations: parents,
+                evaluatedAtMs: evaluatedAtMs,
+                observeFullEvaluationData: snapshot.observeFullEvaluationData
+            )
         }
 
         guard let flagAssignment = snapshot.assignment else {
@@ -439,7 +454,7 @@ extension FlagsClient: FlagsClientProtocol {
         }
 
         guard let value = flagAssignment.variation(as: T.self) else {
-            trackDependencyEvaluations(
+            let parents = trackDependencyEvaluations(
                 snapshot.dependencyEvaluations,
                 context: context,
                 trackEvaluationTelemetry: trackEvaluationTelemetry,
@@ -455,7 +470,13 @@ extension FlagsClient: FlagsClientProtocol {
             )
             var details = FlagDetails(key: key, value: defaultValue, reason: Self.errorReason, error: .typeMismatch)
             details.observeFullEvaluationData = snapshot.observeFullEvaluationData
-            return withExposure(details, context: context)
+            return withExposure(
+                details,
+                context: context,
+                parentEvaluations: parents,
+                evaluatedAtMs: evaluatedAtMs,
+                observeFullEvaluationData: snapshot.observeFullEvaluationData
+            )
         }
 
         var details = FlagDetails(
@@ -468,7 +489,7 @@ extension FlagsClient: FlagsClientProtocol {
         details.flagMetadata = flagAssignment.features.hookMetadata()
 
         details.observeFullEvaluationData = snapshot.observeFullEvaluationData
-        trackDependencyEvaluations(
+        let parents = trackDependencyEvaluations(
             snapshot.dependencyEvaluations,
             context: context,
             trackEvaluationTelemetry: trackEvaluationTelemetry,
@@ -476,11 +497,18 @@ extension FlagsClient: FlagsClientProtocol {
             rootSucceeded: true
         )
         let decision = trackEvaluation(key: key, assignment: flagAssignment, context: context, trackEvaluationTelemetry: trackEvaluationTelemetry)
-
         // The provider's hook counts an exposure only with an allocation and a variant, as the Android SDK does.
         // The Datadog send keeps its doLog-only rule.
         let hookDecision = flagAssignment.hasExposureKeys ? decision : .notAnExposure
-        return withExposure(details, context: context, features: flagAssignment.features, decision: hookDecision)
+        return withExposure(
+            details,
+            context: context,
+            features: flagAssignment.features,
+            decision: hookDecision,
+            parentEvaluations: parents,
+            evaluatedAtMs: evaluatedAtMs,
+            observeFullEvaluationData: snapshot.observeFullEvaluationData
+        )
     }
 
     private func trackDependencyEvaluations(
@@ -489,7 +517,8 @@ extension FlagsClient: FlagsClientProtocol {
         trackEvaluationTelemetry: Bool,
         observeFullEvaluationData: Bool,
         rootSucceeded: Bool
-    ) {
+    ) -> [ParentEvaluationDetailsWire] {
+        var parents: [ParentEvaluationDetailsWire] = []
         for dependency in dependencies {
             switch dependency {
             case .success(let flagKey, let assignment, let isPresentInAssignment):
@@ -501,24 +530,113 @@ extension FlagsClient: FlagsClientProtocol {
                         flagError: nil
                     )
                 }
-                guard rootSucceeded, isPresentInAssignment else { continue }
-                exposureLogger.logExposure(for: flagKey, assignment: assignment, evaluationContext: context)
-                if trackEvaluationTelemetry {
-                    rumFlagEvaluationReporter.sendFlagEvaluation(flagKey: flagKey, value: assignment.variationKey)
+                var exposureCacheHit: Bool?
+                if rootSucceeded, isPresentInAssignment {
+                    let decision = exposureLogger.logExposure(
+                        for: flagKey,
+                        assignment: assignment,
+                        evaluationContext: context
+                    )
+                    exposureCacheHit = decision.isExposure ? decision.isCacheHit : nil
+                    if trackEvaluationTelemetry {
+                        rumFlagEvaluationReporter.sendFlagEvaluation(flagKey: flagKey, value: assignment.variationKey)
+                    }
                 }
+                parents.append(parentEvaluationDetails(
+                    flagKey: flagKey,
+                    assignment: assignment,
+                    isPresentInAssignment: isPresentInAssignment,
+                    exposureCacheHit: exposureCacheHit
+                ))
             case .failure(let flagKey, let errorCode, _):
-                guard trackEvaluationTelemetry else { continue }
-                var dependencyAssignment = Self.defaultAssignment
-                dependencyAssignment.reason = "ERROR"
-                dependencyAssignment.observeFullEvaluationData = observeFullEvaluationData
-                evaluationLogger.logEvaluation(
-                    for: flagKey,
-                    assignment: dependencyAssignment,
-                    evaluationContext: context,
-                    flagError: errorCode
-                )
+                if trackEvaluationTelemetry {
+                    var dependencyAssignment = Self.defaultAssignment
+                    dependencyAssignment.reason = "ERROR"
+                    dependencyAssignment.observeFullEvaluationData = observeFullEvaluationData
+                    evaluationLogger.logEvaluation(
+                        for: flagKey,
+                        assignment: dependencyAssignment,
+                        evaluationContext: context,
+                        flagError: errorCode
+                    )
+                }
+                parents.append(ParentEvaluationDetailsWire(
+                    flagKey: flagKey, value: nil, valueType: nil, variant: nil, reason: "ERROR",
+                    errorCode: OpenFeatureErrorCode(
+                        rawValue: EvaluationErrorCode.sanitized(errorCode) ?? EvaluationErrorCode.general
+                    ),
+                    sanitizedErrorMessage: nil, allocationKey: nil, targetingRuleKey: nil, serialId: nil,
+                    doLog: false, isPresentInAssignment: false, exposureCacheHit: nil, features: nil
+                ))
             }
         }
+        return parents
+    }
+
+    private func encodeExtendedEvaluationDetails(
+        parents: [ParentEvaluationDetailsWire],
+        evaluatedAtMs: Int64,
+        observeFullEvaluationData: Bool
+    ) -> String? {
+        guard !parents.isEmpty else { return nil }
+        return ExtendedEvaluationDetailsCodec.encode(ExtendedEvaluationDetailsWire(
+            evaluatedAtMs: evaluatedAtMs,
+            observeFullEvaluationData: observeFullEvaluationData,
+            parentEvaluations: parents
+        ))
+    }
+
+    private func parentEvaluationDetails(
+        flagKey: String,
+        assignment: FlagAssignment,
+        isPresentInAssignment: Bool,
+        exposureCacheHit: Bool?
+    ) -> ParentEvaluationDetailsWire {
+        let value: AnyValue?
+        let valueType: EvaluationValueType?
+        switch assignment.variation {
+        case .boolean(let variation):
+            value = .bool(variation)
+            valueType = .boolean
+        case .string(let variation):
+            value = .string(variation)
+            valueType = .string
+        case .integer(let variation):
+            value = .int(variation)
+            valueType = .integer
+        case .double(let variation):
+            value = .double(variation)
+            valueType = .double
+        case .object(let variation):
+            value = variation
+            valueType = .object
+        case .unknown:
+            value = nil
+            valueType = nil
+        }
+        return ParentEvaluationDetailsWire(
+            flagKey: flagKey, value: value, valueType: valueType,
+            variant: assignment.variationKey, reason: assignment.reason, errorCode: nil,
+            sanitizedErrorMessage: nil,
+            allocationKey: assignment.allocationKey.isEmpty ? nil : assignment.allocationKey,
+            targetingRuleKey: nil, serialId: assignment.serialID.map(Double.init), doLog: assignment.doLog,
+            isPresentInAssignment: isPresentInAssignment, exposureCacheHit: exposureCacheHit,
+            features: routedFeatures(assignment.features)
+        )
+    }
+
+    private func routedFeatures(_ features: [SplitFeature]) -> RoutedFeaturesWire? {
+        guard !features.isEmpty else { return nil }
+        func route(_ destination: SplitFeature.Destination) -> [Int]? {
+            let indices = features.indices.filter { features[$0].routes(to: destination) }
+            return indices.isEmpty ? nil : indices
+        }
+        return RoutedFeaturesWire(
+            values: features.map { FeatureEntry($0.key, $0.value) },
+            publicHook: route(.hook),
+            exposureEvent: route(.exposure),
+            evaluationEvent: route(.evaluation)
+        )
     }
 
     @discardableResult
@@ -549,7 +667,10 @@ extension FlagsClient: FlagsClientProtocol {
         _ details: FlagDetails<T>,
         context: FlagsEvaluationContext,
         features: [SplitFeature] = [],
-        decision: ExposureDecision = .notAnExposure
+        decision: ExposureDecision = .notAnExposure,
+        parentEvaluations: [ParentEvaluationDetailsWire] = [],
+        evaluatedAtMs: Int64 = 0,
+        observeFullEvaluationData: Bool = false
     ) -> FlagDetailsWithExposure<T> {
         FlagDetailsWithExposure(
             details: details,
@@ -558,6 +679,11 @@ extension FlagsClient: FlagsClientProtocol {
                 isCacheHit: decision.isCacheHit,
                 targetingKey: context.hasTargetingKey ? context.targetingKey : nil,
                 features: features.values(for: .hook)
+            ),
+            extendedEvaluationDetails: encodeExtendedEvaluationDetails(
+                parents: parentEvaluations,
+                evaluatedAtMs: evaluatedAtMs,
+                observeFullEvaluationData: observeFullEvaluationData
             )
         )
     }

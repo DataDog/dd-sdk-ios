@@ -10,6 +10,7 @@ import DatadogInternal
 public protocol FlagsClientInternal: AnyObject {
     /// Evaluates like `getDetails(key:defaultValue:)`, records and sends the exposure the same way,
     /// and returns the exposure decision for the Datadog OpenFeature provider's exposure hook.
+    /// Dependent evaluations also return a serialized details envelope on the SPI result carrier.
     /// Returns nil for a client that cannot evaluate.
     /// > Warning: This is an internal method and can break in the future.
     @_spi(Internal)
@@ -188,9 +189,16 @@ public struct FlagExposureDecision: Equatable {
 public struct FlagDetailsWithExposure<T: Equatable> {
     public let details: FlagDetails<T>
     public let exposure: FlagExposureDecision
+    /// Serialized Datadog-owned dependency evaluation details for provider adapters.
+    public let extendedEvaluationDetails: String?
 
-    public init(details: FlagDetails<T>, exposure: FlagExposureDecision) {
+    public init(
+        details: FlagDetails<T>,
+        exposure: FlagExposureDecision,
+        extendedEvaluationDetails: String? = nil
+    ) {
         self.details = details
         self.exposure = exposure
+        self.extendedEvaluationDetails = extendedEvaluationDetails
     }
 }
