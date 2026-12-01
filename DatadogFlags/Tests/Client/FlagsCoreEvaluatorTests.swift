@@ -179,6 +179,15 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         XCTAssertNil(evaluator.details(key: "unallocated", defaultValue: false).allocationKey)
     }
 
+    func testSavedConfigurationIsNeverStale() throws {
+        // As in the browser, a saved configuration serves the server's reason, however old it is.
+        let evaluator = FlagsCoreEvaluator { _ in }
+        try evaluator.setConfiguration(wire(fetchedAt: 0))
+        try evaluator.setContext(user)
+
+        XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false).reason, "TARGETING_MATCH")
+    }
+
     func testMalformedFlagIsParseErrorWhileSiblingsAreServed() throws {
         let evaluator = FlagsCoreEvaluator { _ in }
         try evaluator.setConfiguration(wire(flags: ["malformed": ["variationType": "boolean"], "flag": flag()]))
@@ -533,12 +542,14 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         version: Int = 1,
         flags: [String: Any]? = nil,
         context: [String: Any]? = nil,
-        attributes: [String: Any] = [:]
+        attributes: [String: Any] = [:],
+        fetchedAt: Double? = nil
     ) throws -> String {
         let attributes = ["createdAt": "2026-01-01T00:00:00Z", "flags": flags ?? ["flag": flag()]]
             .merging(attributes) { _, replacement in replacement }
         var precomputed: [String: Any] = ["response": try string(["data": ["attributes": attributes]])]
         precomputed["context"] = context
+        precomputed["fetchedAt"] = fetchedAt
         return try string(["version": version, "precomputed": precomputed])
     }
 
