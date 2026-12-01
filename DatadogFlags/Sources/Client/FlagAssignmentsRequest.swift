@@ -37,6 +37,14 @@ extension URLRequest {
         request.setValue("application/vnd.api+json", forHTTPHeaderField: "Content-Type")
         request.setValue("gzip, deflate, br", forHTTPHeaderField: "Accept-Encoding")
         request.setValue(context.clientToken, forHTTPHeaderField: "dd-client-token")
+        // Bridge SDKs that consume raw snapshots cannot resolve encoded keys yet.
+        if FlagKeyObfuscation.isSupported(source: context.source) {
+            request.setValue(
+                [FlagKeyObfuscation.capability].sorted().joined(separator: ","),
+                forHTTPHeaderField: "X-DD-FEATURE-FLAGS-CAPABILITIES"
+            )
+        }
+
         if let applicationId = context.additionalContext(ofType: RUMCoreContext.self)?.applicationID {
             request.setValue(applicationId, forHTTPHeaderField: "dd-application-id")
         }
@@ -56,12 +64,6 @@ extension URLRequest {
             }
         }
         request.setValue(assignmentToken, forHTTPHeaderField: AssignmentAuthorization.header)
-
-        // Bridge SDKs that consume raw snapshots cannot resolve encoded keys yet.
-        request.setValue(
-            FlagKeyObfuscation.isSupported(source: context.source) ? FlagKeyObfuscation.capability : nil,
-            forHTTPHeaderField: "X-DD-FEATURE-FLAGS-CAPABILITIES"
-        )
 
         let requestBody = FlagAssignmentsRequestBody(
             environment: FlagAssignmentsRequestBody.Environment(
