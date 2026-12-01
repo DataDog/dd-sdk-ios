@@ -3,3 +3,5 @@
 precomputed/
 # Staging folders that stay if the fetch script is interrupted
 .precompute-*/
+# SPIKE: libdd-rc detached-signature vectors (response-signing/rc-detached/, without keys/)
+rc-detached/

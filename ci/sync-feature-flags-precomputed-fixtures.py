@@ -10,7 +10,8 @@ The default mode materializes every pin; --update moves the pins.
 
 Source kinds:
 - `precomputed-assignments`: the case corpus under `<prefix>cases/`, with extracted responses and an index.
-- `files`: every file under the prefix, copied byte for byte, with an index.
+- `files`: every file under the prefix, copied byte for byte, with an index. An optional `exclude` list names
+  folders under the prefix to leave out, for example private keys that must not enter this public repository.
 """
 import argparse
 import hashlib
@@ -87,7 +88,11 @@ def indexed(spec, result):
 
 def source_spec(spec):
     """Returns the source fields that select and shape the imported files."""
-    return {'kind': spec['kind'], 'prefix': spec['prefix'], 'files': spec['files']}
+    selected = {'kind': spec['kind'], 'prefix': spec['prefix'], 'files': spec['files']}
+    # Only a source that excludes folders records the field, so the provenance of other pins does not change.
+    if spec.get('exclude'):
+        selected['exclude'] = spec['exclude']
+    return selected
 
 
 def snapshot(source, ref, spec):
@@ -109,7 +114,8 @@ def snapshot(source, ref, spec):
             if spec['kind'] == 'precomputed-assignments':
                 if path.startswith(prefix + 'cases/') and path.endswith('.json'):
                     target = path[len(prefix):]
-            elif path.startswith(prefix):
+            elif path.startswith(prefix) and not any(path.startswith(prefix + folder)
+                                                     for folder in spec.get('exclude', [])):
                 target = path[len(prefix):]
         if target is None:
             continue
@@ -229,6 +235,11 @@ def load_sources(config):
         if not isinstance(spec.get('commit'), str) or not re.fullmatch(r'[0-9a-f]{40}', spec['commit']):
             raise ValueError(f'Source {name} must pin a full upstream commit SHA')
         spec.setdefault('files', {})
+        exclude = spec.setdefault('exclude', [])
+        if not isinstance(exclude, list) or (exclude and spec['kind'] != 'files') or not all(
+                isinstance(folder, str) and re.fullmatch(r'([A-Za-z0-9._-]+/)+', folder) and '..' not in folder
+                for folder in exclude):
+            raise ValueError(f'Source {name} exclude must list folders under the prefix that end with /')
         if not isinstance(spec['files'], dict) or not all(isinstance(k, str) and isinstance(v, str)
                                                           for k, v in spec['files'].items()):
             raise ValueError(f'Source {name} has an invalid file map')

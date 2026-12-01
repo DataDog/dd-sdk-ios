@@ -62,6 +62,10 @@ class LoadSourcesTests(unittest.TestCase):
             {'sources': [source(), source(name='other', destination='Fixtures/chain/nested')]},
             {'sources': [source(name='other', destination='Fixtures/chain/nested'), source()]},
             {'sources': [source(), source(name='other', destination='fixtures/Chain')]},
+            {'sources': [source(exclude='nested/')]},
+            {'sources': [source(exclude=['nested'])]},
+            {'sources': [source(exclude=['../nested/'])]},
+            {'sources': [source(name='precomputed', kind='precomputed-assignments', exclude=['cases/'])]},
         ]
         for config in invalid:
             with self.assertRaises(ValueError, msg=json.dumps(config)):
@@ -100,6 +104,17 @@ class SnapshotTests(unittest.TestCase):
                          ['LICENSE', 'index.json', 'nested/leaf.json', 'root-a.pem'])
         self.assertEqual(json.loads(result['index.json']), ['nested/leaf.json', 'root-a.pem'])
         self.assertEqual(result['root-a.pem'], b'root\n')
+
+    def test_files_kind_leaves_out_excluded_folders(self):
+        spec = source(exclude=['nested/'])
+        result = sync.snapshot(self.repository, 'HEAD', spec)
+        self.assertEqual(json.loads(result['index.json']), ['root-a.pem'])
+        self.assertNotIn('nested/leaf.json', result)
+        self.assertEqual(json.loads(result['SOURCE.json'])['source']['exclude'], ['nested/'])
+
+    def test_source_without_exclude_keeps_its_provenance(self):
+        result = sync.snapshot(self.repository, 'HEAD', source())
+        self.assertNotIn('exclude', json.loads(result['SOURCE.json'])['source'])
 
     def test_precomputed_kind_extracts_cases_and_raw_responses(self):
         spec = source(name='precomputed-assignments', kind='precomputed-assignments',

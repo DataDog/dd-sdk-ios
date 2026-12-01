@@ -11,10 +11,12 @@ This branch puts a native Swift verifier for signed feature flag (FFE) payloads 
 | `DatadogFlags/Sources/Signing/` | The verifier (8 files, about 900 lines). All types are `internal`. There is no public API change. |
 | `DatadogFlags/Sources/Client/FlagAssignmentsFetcher.swift` | The hook. An optional `signedPayloadVerifier` (default `nil`) verifies the response body before it is decoded. |
 | `DatadogFlags/Tests/Signing/` | 77 tests: the 72 tests of the standalone package and 5 tests for the fetcher hook. |
-| `DatadogFlags/Fixtures/signed-payload/` | The shared spike fixtures: `certs/`, `payloads/`, `vectors.json`. The private keys of the spike are **not** copied. |
+| `ci/feature-flags-precomputed-fixtures.json` | A pin for the shared vectors: `DataDog/ffe-system-test-data`, folder `response-signing/rc-detached/`, commit `b2dac16410b67cb4d286386109751ed4b3cdff3b`, with `keys/` excluded. |
+| `ci/sync-feature-flags-precomputed-fixtures.py` | A new `exclude` option for `files` sources, so that the private test keys never enter this public repository. |
+| `DatadogFlags/Fixtures/rc-detached/` | The fetched vectors (git-ignored): `certs/`, `payloads/`, `vectors.json`, `README.md`. |
 | `DatadogFlags/Fixtures/signed-payload/measure-size.sh` | The size measurement against a baseline checkout. |
 
-The fixtures are TEST ONLY. Never trust their root in production.
+The vectors are TEST ONLY. Never trust their root in production. All SDK sessions of the spike use the same vectors from `ffe-system-test-data`. The commit is on branch `leo.romanovsky/rc-detached-signing-vectors`, not on the default branch yet.
 
 ## The hook
 
@@ -36,6 +38,8 @@ Without a verifier (the default), nothing changes. Nothing in the SDK creates a 
 ```bash
 make feature-flags-fixtures-pull
 ```
+
+This fetches the pinned vectors into `DatadogFlags/Fixtures/rc-detached/`.
 
 ```bash
 xcodebuild test -workspace Datadog.xcworkspace -scheme DatadogFlags -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -only-testing:DatadogFlagsTests
@@ -99,3 +103,12 @@ They implement a **different contract**. I did not reuse their code. The differe
 The prior branches have parts that this branch does not have: replay and rollback protection, and clock-floor storage. A production design must decide which contract the precompute endpoint uses. If it uses the libdd-rc contract, these protections are still missing.
 
 The two DER parsers have similar strict rules (minimal lengths, no high tag numbers, BOOLEAN and INTEGER rules). The prior parser also checks the DER order of SET elements and limits depth and node count. These limits are good ideas to add here.
+
+## Revocation
+
+`SecTrust` cannot check a CRL that the SDK supplies. The iOS 27.0 SDK headers (`SecTrust.h`, `SecPolicy.h`) have no function to attach CRL data:
+
+- `SecPolicyCreateRevocation(kSecRevocationCRLMethod)` makes `SecTrust` fetch CRLs from the network. It cannot use CRL bytes that we give it.
+- `SecTrustSetOCSPResponse` attaches DER OCSP responses (RFC 2560). This is the only way to supply revocation data. It needs an OCSP responder in the RC PKI. I did not test it.
+
+Options: check a supplied CRL in Swift (parse it, verify its signature with `SecKeyVerifySignature`, and look up the serial), use OCSP responses, or do as libdd-rc does and remove revoked certificates out of band (for example a short leaf lifetime, or a deny list in the signed configuration).

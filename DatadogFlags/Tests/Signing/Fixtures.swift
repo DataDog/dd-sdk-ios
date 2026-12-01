@@ -8,13 +8,14 @@ import Foundation
 import XCTest
 @testable import DatadogFlags
 
-/// Loads the libdd-rc mobile spike vectors from `DatadogFlags/Fixtures/signed-payload/vectors.json`.
+/// Loads the shared libdd-rc detached-signature vectors (ffe-system-test-data `response-signing/rc-detached/`).
+/// `make feature-flags-fixtures-pull` fetches them at the commit pinned in `ci/feature-flags-precomputed-fixtures.json`.
 enum Fixtures {
     static let root: URL = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent() // Signing
         .deletingLastPathComponent() // Tests
         .deletingLastPathComponent() // DatadogFlags
-        .appendingPathComponent("Fixtures/signed-payload")
+        .appendingPathComponent("Fixtures/rc-detached")
 
     struct Case {
         let name: String
@@ -32,7 +33,7 @@ enum Fixtures {
     static func data(_ path: String) -> Data {
         let url = root.appendingPathComponent(path)
         guard let data = try? Data(contentsOf: url) else {
-            fatalError("cannot read fixture \(url.path)")
+            fatalError("cannot read fixture \(url.path). Run `make feature-flags-fixtures-pull`.")
         }
         return data
     }

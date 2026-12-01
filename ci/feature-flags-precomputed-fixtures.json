@@ -12,6 +12,20 @@
         "LICENSE": "LICENSE",
         "NOTICE": "NOTICE"
       }
+    },
+    {
+      "name": "rc-detached",
+      "kind": "files",
+      "prefix": "response-signing/rc-detached/",
+      "destination": "DatadogFlags/Fixtures/rc-detached",
+      "commit": "b2dac16410b67cb4d286386109751ed4b3cdff3b",
+      "exclude": [
+        "keys/"
+      ],
+      "files": {
+        "LICENSE": "LICENSE",
+        "NOTICE": "NOTICE"
+      }
     }
   ]
 }
