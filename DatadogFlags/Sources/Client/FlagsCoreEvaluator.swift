@@ -170,13 +170,35 @@ internal final class FlagsCoreEvaluator {
     }
 
     /// The browser's `configMatchesContext`: a configuration saved without a context matches any context.
+    /// Otherwise the saved context must equal the current one, with the equality of the browser (see `contextValuesEqual`).
     private static func matches(_ saved: [String: AnyValue]?, _ context: FlagsEvaluationContext) -> Bool {
         guard let saved else {
             return true
         }
         // The saved shape: the targeting key replaces an attribute with the same name. Like the browser, leave out the
         // `dd_assignment_token` credential, so that a context with a new token still matches.
-        // C6: JavaScript number equality, where 30 equals 30.0, is an open question and is not handled yet.
-        return saved == context.portableContext
+        return contextValuesEqual(.dictionary(saved), .dictionary(context.portableContext))
+    }
+
+    /// The deep equality of the browser's `valuesEqual`, for JSON values:
+    /// - Numbers compare by value, so `.int(30)` equals `.double(30.0)`, and NaN equals nothing. Unlike JavaScript,
+    ///   integers are not rounded to doubles, so two different integers above 2^53 stay different.
+    /// - Lists compare element by element, and objects key by key.
+    /// - `AnyValue` has no date: a date is the ISO 8601 string that the browser writes (`toISOString()`, with
+    ///   milliseconds), and it compares as a string.
+    static func contextValuesEqual(_ lhs: AnyValue, _ rhs: AnyValue) -> Bool {
+        switch (lhs, rhs) {
+        case let (.int(lhs), .int(rhs)): return lhs == rhs
+        case let (.double(lhs), .double(rhs)): return lhs == rhs
+        case let (.int(integer), .double(number)), let (.double(number), .int(integer)): return Int(exactly: number) == integer
+        case let (.string(lhs), .string(rhs)): return lhs == rhs
+        case let (.bool(lhs), .bool(rhs)): return lhs == rhs
+        case (.null, .null): return true
+        case let (.array(lhs), .array(rhs)):
+            return lhs.count == rhs.count && zip(lhs, rhs).allSatisfy { contextValuesEqual($0, $1) }
+        case let (.dictionary(lhs), .dictionary(rhs)):
+            return lhs.count == rhs.count && lhs.allSatisfy { key, value in rhs[key].map { contextValuesEqual(value, $0) } ?? false }
+        default: return false
+        }
     }
 }
