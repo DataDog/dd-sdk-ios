@@ -52,6 +52,7 @@ internal struct UFCFlagsConfiguration: UFCMessage {
 /// One `map<string, Flag>` entry. A missing key is `""` and a missing value is an empty flag.
 /// A later entry with the same key replaces the earlier one, but a value that appears twice in one entry merges.
 internal struct UFCFlagEntry: UFCMessage {
+    static let isMapEntry = true
     var key = "", value = UFCFlag()
     mutating func decode(_ field: UFCField, from reader: inout UFCReader) throws {
         switch field.number {

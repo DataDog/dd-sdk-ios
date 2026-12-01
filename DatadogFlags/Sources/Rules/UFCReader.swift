@@ -10,10 +10,14 @@ import Foundation
 /// `wireTypeMismatch` means a known field has an unexpected wire type: `UFCMessage` decoding skips such a field.
 internal enum UFCDecodingError: Error, Equatable {
     case truncated, malformedVarint, invalidWireType, invalidFieldNumber, invalidUTF8, wireTypeMismatch
+    /// An end-group tag without a matching start-group tag.
+    case unmatchedEndGroup
+    /// Messages and groups nested deeper than `UFCReader.maxDepth`.
+    case tooDeep
 }
 
-/// The protobuf wire types that the rules-based configuration can contain. Groups (3 and 4) are not supported.
-internal enum UFCWireType: UInt8 { case varint = 0, fixed64 = 1, lengthDelimited = 2, fixed32 = 5 }
+/// The protobuf wire types. proto3 has no group fields, but a group can arrive as an unknown field, so it is skipped.
+internal enum UFCWireType: UInt8 { case varint = 0, fixed64 = 1, lengthDelimited = 2, startGroup = 3, endGroup = 4, fixed32 = 5 }
 
 /// One field header: the field number and its wire type.
 internal struct UFCField {
@@ -23,23 +27,34 @@ internal struct UFCField {
 
 /// A schema message. Each type only maps its field numbers; the shared extension runs the loop.
 internal protocol UFCMessage {
+    /// `true` for a map entry. SwiftProtobuf reads map entries with other header and nesting rules: see `merge(_:depthBudget:)`.
+    static var isMapEntry: Bool { get }
     init()
     mutating func decode(_ field: UFCField, from reader: inout UFCReader) throws
 }
 
 extension UFCMessage {
+    static var isMapEntry: Bool { false }
+
     /// Decodes a message from its bytes.
     init(_ bytes: UnsafeRawBufferPointer) throws {
         self.init()
-        try merge(bytes)
+        try merge(bytes, depthBudget: UFCReader.maxDepth)
     }
 
-    /// Decodes the fields of `bytes` into this message: loops over fields, skips wire-type mismatches like unknown fields.
-    /// A field that is already set follows the proto3 merge rules: a later scalar value wins, a repeated field appends,
-    /// and a singular message merges (see `UFCReader.message`).
-    mutating func merge(_ bytes: UnsafeRawBufferPointer) throws {
-        var reader = UFCReader(bytes)
-        while let field = try reader.nextField() {
+    /// Decodes the fields of `bytes` into this message. A field that is already set follows the proto3 merge rules:
+    /// a later scalar value wins, a repeated field appends, and a singular message merges (see `UFCReader.message`).
+    ///
+    /// These rules follow SwiftProtobuf, so that both decoders accept and reject the same bytes:
+    /// - A known field with an unexpected wire type is skipped like an unknown field.
+    /// - A field header is at most 5 bytes in a message. In a map entry, it is any varint below `UInt32.max`.
+    /// - A message is one nesting level. A map entry is not.
+    mutating func merge(_ bytes: UnsafeRawBufferPointer, depthBudget: Int) throws {
+        var reader = UFCReader(bytes, depthBudget: depthBudget)
+        if !Self.isMapEntry {
+            try reader.enterNestedLevel()
+        }
+        while let field = try reader.nextField(shortHeader: !Self.isMapEntry) {
             do {
                 try decode(field, from: &reader)
             } catch UFCDecodingError.wireTypeMismatch {
@@ -55,20 +70,28 @@ internal protocol UFCEnum: RawRepresentable, Equatable where RawValue == Int32 {
 /// Reads the protobuf wire format from a byte buffer, which must stay valid while the reader is in use.
 /// It only decodes; the SDK never encodes this format.
 internal struct UFCReader {
+    /// The deepest nesting of messages and groups that the decoder accepts, as in SwiftProtobuf. It also limits the recursion.
+    static let maxDepth = 100
+
     private let bytes: UnsafeRawBufferPointer
     private var index = 0
+    /// How many more levels of nested messages and groups the bytes can open.
+    private var depthBudget: Int
 
-    init(_ bytes: UnsafeRawBufferPointer) { self.bytes = bytes }
+    init(_ bytes: UnsafeRawBufferPointer, depthBudget: Int = UFCReader.maxDepth) {
+        self.bytes = bytes
+        self.depthBudget = depthBudget
+    }
 
     /// Reads the next field header, or returns `nil` at the end of the buffer.
-    mutating func nextField() throws -> UFCField? {
+    /// - Parameter shortHeader: `true` in a message, where SwiftProtobuf reads at most 5 header bytes. See `header(short:)`.
+    mutating func nextField(shortHeader: Bool = true) throws -> UFCField? {
         guard index < bytes.count else {
             return nil
         }
-        let tag = try varint()
-        guard let wireType = UFCWireType(rawValue: UInt8(tag & 0x7)) else { throw UFCDecodingError.invalidWireType }
-        guard (1...0x1FFF_FFFF).contains(tag >> 3) else { throw UFCDecodingError.invalidFieldNumber }
-        return UFCField(number: Int(tag >> 3), wireType: wireType)
+        let field = try header(short: shortHeader)
+        guard field.wireType != .endGroup else { throw UFCDecodingError.unmatchedEndGroup }
+        return field
     }
 
     /// Skips a field value by its wire type, so a newer schema does not break this decoder.
@@ -77,8 +100,16 @@ internal struct UFCReader {
         case .varint: _ = try varint()
         case .fixed64: _ = try take(8)
         case .lengthDelimited: _ = try take(varint())
+        case .startGroup: try skipGroup(field.number)
+        case .endGroup: throw UFCDecodingError.unmatchedEndGroup
         case .fixed32: _ = try take(4)
         }
+    }
+
+    /// Counts one more level of nesting, and throws if the bytes nest deeper than `maxDepth`.
+    mutating func enterNestedLevel() throws {
+        depthBudget -= 1
+        guard depthBudget >= 0 else { throw UFCDecodingError.tooDeep }
     }
 
     // MARK: - Typed values: each one throws `wireTypeMismatch` before it reads anything.
@@ -95,7 +126,7 @@ internal struct UFCReader {
     mutating func message<M: UFCMessage>(_ field: UFCField, merging existing: M? = nil) throws -> M {
         let body = try lengthDelimited(field)
         var message = existing ?? M()
-        try message.merge(body)
+        try message.merge(body, depthBudget: depthBudget)
         return message
     }
 
@@ -111,20 +142,22 @@ internal struct UFCReader {
 
     mutating func string(_ field: UFCField) throws -> String {
         let raw = try lengthDelimited(field)
-        let string: String?
-        if #available(iOS 18.0, tvOS 18.0, watchOS 11.0, macOS 15.0, visionOS 2.0, *) {
-            string = String(validating: raw, as: UTF8.self)
-        } else {
-            string = String(bytes: raw, encoding: .utf8)
+        // The strict UTF-8 check of SwiftProtobuf, the same on every OS version.
+        var parser = Unicode.UTF8.ForwardParser()
+        var iterator = raw.makeIterator()
+        while true {
+            switch parser.parseScalar(from: &iterator) {
+            case .valid: continue
+            case .error: throw UFCDecodingError.invalidUTF8
+            case .emptyInput: return String(decoding: raw, as: UTF8.self)
+            }
         }
-        guard let string else { throw UFCDecodingError.invalidUTF8 }
-        return string
     }
 
     /// Appends a `repeated uint32` value. Protobuf allows the packed and the unpacked encoding.
     mutating func appendUInt32(_ field: UFCField, to values: inout [UInt32]) throws {
         if field.wireType == .lengthDelimited {
-            var packed = UFCReader(try take(varint()))
+            var packed = UFCReader(try lengthDelimited(field))
             while packed.index < packed.bytes.count {
                 values.append(UInt32(truncatingIfNeeded: try packed.varint()))
             }
@@ -135,13 +168,45 @@ internal struct UFCReader {
 
     // MARK: - Wire format
 
+    /// Reads a field header: a varint with the field number and the wire type.
+    ///
+    /// SwiftProtobuf reads the header of a message field in at most 5 bytes (`short`). It reads the header of a map entry
+    /// field or a group field as a varint of up to 10 bytes. Both must be below `UInt32.max`, so the field number has at
+    /// most 29 bits. It must not be 0, and the wire type must be known.
+    private mutating func header(short: Bool) throws -> UFCField {
+        let start = index
+        let tag = try varint()
+        guard tag < UInt32.max, !short || index - start <= 5 else { throw UFCDecodingError.malformedVarint }
+        guard let wireType = UFCWireType(rawValue: UInt8(tag & 0x7)) else { throw UFCDecodingError.invalidWireType }
+        guard tag >> 3 != 0 else { throw UFCDecodingError.invalidFieldNumber }
+        return UFCField(number: Int(tag >> 3), wireType: wireType)
+    }
+
+    /// Skips the fields of an unknown group up to its end tag. Each group is one nesting level.
+    private mutating func skipGroup(_ number: Int) throws {
+        try enterNestedLevel()
+        while true {
+            guard index < bytes.count else { throw UFCDecodingError.truncated }
+            let field = try header(short: false)
+            if field.wireType == .endGroup {
+                guard field.number == number else { throw UFCDecodingError.unmatchedEndGroup }
+                depthBudget += 1
+                return
+            }
+            try skip(field)
+        }
+    }
+
     private func expect(_ field: UFCField, _ wireType: UFCWireType) throws {
         guard field.wireType == wireType else { throw UFCDecodingError.wireTypeMismatch }
     }
 
     private mutating func lengthDelimited(_ field: UFCField) throws -> UnsafeRawBufferPointer {
         try expect(field, .lengthDelimited)
-        return try take(varint())
+        let length = try varint()
+        // Like SwiftProtobuf, reject a length of 2 GiB or more in a field that is decoded (an unknown field is only skipped).
+        guard length < 0x7FFF_FFFF else { throw UFCDecodingError.truncated }
+        return try take(length)
     }
 
     /// Reads a varint of up to 10 bytes. Bits above 64 are dropped.
