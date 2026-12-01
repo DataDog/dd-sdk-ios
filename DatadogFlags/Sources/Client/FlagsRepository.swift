@@ -28,6 +28,9 @@ internal protocol FlagsRepositoryProtocol {
     func onFirstFlags(_ listener: @escaping FlagsClientEventListener) -> any FlagsSubscription
     func assignmentsSnapshot() -> FlagsData?
 
+    /// Whether the native context policy accepts an exposure for a context the caller captured with its own assignment.
+    func acceptsCapturedExposure(for context: FlagsEvaluationContext) -> Bool
+
     func reset()
 
     func flush()
@@ -299,12 +302,6 @@ internal final class FlagsRepository {
     /// Synchronizes assignments, request supersession, and disk-read lifecycle. Client-state transitions
     /// acquire this lock before the state-manager lock; listeners and completions run after unlocking.
     private struct RepositoryState {
-        enum CapabilityIdentity {
-            case unknown
-            case native
-            case bridge
-        }
-
         var experimentationOptOutMode: FlagsClient.ExperimentationOptOutMode = .disabled
         var requestedOptOut: ExperimentationOptOut?
         var hasInvalidContext = false
@@ -325,13 +322,11 @@ internal final class FlagsRepository {
             }
         }
         var cachedFlagsData: FlagsData?
-        // Source identity can arrive after the disk cache. It gates only representations the bridge cannot decode.
-        var capabilityIdentity: CapabilityIdentity = .unknown
-
-        var supportsFlagKeyObfuscation: Bool { capabilityIdentity == .native }
+        // A missing or delayed context must not expose encoded assignments to legacy bridges.
+        var supportsFlagKeyObfuscation = false
 
         var readableFlagsData: FlagsData? {
-            guard let stored = flagsData, let data = capabilityProjection(of: stored) else {
+            guard let data = flagsData, data.obfuscation == nil || supportsFlagKeyObfuscation else {
                 return nil
             }
             if experimentationOptOutMode != .disabled {
@@ -348,12 +343,6 @@ internal final class FlagsRepository {
             return data
         }
 
-        func capabilityProjection(of data: FlagsData) -> FlagsData? {
-            guard data.obfuscation == nil || supportsFlagKeyObfuscation else {
-                return nil
-            }
-            return data
-        }
         /// Advances on accepted fetches and reset; zero means the initial disk read can still apply.
         var flagsDataVersion: UInt64 = 0
         /// Advances on every context request and reset, even when assignments have not changed.
@@ -457,7 +446,7 @@ internal final class FlagsRepository {
             }
             var publish: (() -> Void)?
             self._repositoryState.mutate { state in
-                state.capabilityIdentity = context.source == "ios" ? .native : .bridge
+                state.supportsFlagKeyObfuscation = FlagKeyObfuscation.isSupported(source: context.source)
                 publish = state.readableFlagsData.flatMap { self.firstFlags.reserve(keys: $0.allFlagKeys) }
             }
             Self.publishFirstFlags(publish)
@@ -670,11 +659,11 @@ internal final class FlagsRepository {
                 matching: context,
                 allowingSameSubject: state.assignmentSubjectIsolationRequired
             ),
-               state.capabilityProjection(of: matchingFlagsData) != nil {
+               matchingFlagsData.obfuscation == nil || state.supportsFlagKeyObfuscation {
                 state.flagsData = matchingFlagsData
                 // An eligible fallback re-establishes a usable assignment set.
                 state.assignmentSubjectIsolationRequired = false
-                publish = state.readableFlagsData.flatMap { firstFlags.reserve(keys: $0.allFlagKeys) }
+                publish = firstFlags.reserve(keys: matchingFlagsData.allFlagKeys)
                 newState = .stale
             } else {
                 // Drop active flags to prevent cross-context leakage. Keep the fallback cache:
@@ -818,6 +807,24 @@ extension FlagsRepository: FlagsRepositoryProtocol {
 
     func flagAssignments() -> [String: FlagAssignment]? {
         assignmentsSnapshot()?.flags
+    }
+
+    func acceptsCapturedExposure(for context: FlagsEvaluationContext) -> Bool {
+        let state = repositoryState
+        if state.experimentationOptOutMode != .disabled {
+            // The caller cannot attest that the server authorized an assignment for an opted-out subject.
+            guard context.attributes[ExperimentationOptOut.contextAttribute] == nil,
+                  state.latestRequestedContext == context else {
+                return false
+            }
+        }
+        if state.assignmentSubjectIsolationRequired {
+            guard let requested = state.latestRequestedContext,
+                  requested.targetingKey.utf8.elementsEqual(context.targetingKey.utf8) else {
+                return false
+            }
+        }
+        return true
     }
 
     func assignmentsSnapshot() -> FlagsData? {

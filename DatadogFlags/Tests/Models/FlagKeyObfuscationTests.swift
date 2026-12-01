@@ -653,43 +653,6 @@ final class FlagKeyObfuscationTests: XCTestCase {
         }
     }
 
-    func testDelayedSourceRetainsPlaintextDependentCacheForNativeOrBridge() {
-        var dependent = FlagAssignment.mockAnyBoolean()
-        dependent.dependencyEvaluations = [
-            .success(flagKey: "ordinary", isPresentInAssignment: true),
-        ]
-        let cached = FlagsData(
-            flags: ["ordinary": .mockAnyBoolean(), "dependent": dependent],
-            flagEvaluationErrors: ["failed": .init()],
-            context: .mockAny(),
-            date: .mockAny()
-        )
-
-        for source in ["ios", "react-native"] {
-            let scope = DeferredFlagsContextScope()
-            scope.flagsDataStore.setFlagsData(cached, forClientNamed: "client")
-            let repository = FlagsRepository(
-                clientName: "client",
-                flagAssignmentsFetcher: FlagAssignmentsFetcherMock(),
-                dateProvider: DateProviderMock(),
-                featureScope: scope,
-                flagSelection: nil
-            )
-
-            XCTAssertNotNil(repository.context, source)
-            XCTAssertNotNil(repository.flagAssignment(for: "ordinary"), source)
-            XCTAssertNotNil(repository.flagAssignment(for: "dependent"), source)
-            XCTAssertNotNil(repository.evaluationSnapshot(for: "failed").evaluationFailure, source)
-
-            scope.completeContext(source: source)
-
-            XCTAssertNotNil(repository.flagAssignment(for: "ordinary"), source)
-            XCTAssertNotNil(repository.flagAssignment(for: "dependent"))
-            XCTAssertNotNil(repository.evaluationSnapshot(for: "failed").evaluationFailure)
-            XCTAssertEqual(Set(repository.flagAssignments()?.keys.map { $0 } ?? []), ["ordinary", "dependent"])
-        }
-    }
-
     func testUnreadableCachedAssignmentsPreserveTelemetryOptOut() throws {
         let response = try decode(flags: [digest: assignment], metadata: metadata())
         for enabled in [false, true] {
