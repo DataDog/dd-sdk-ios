@@ -108,7 +108,6 @@ public final class FlagsClient {
         static let invalidContext = "INVALID_CONTEXT"
         static let parseError = "PARSE_ERROR"
         static let general = "GENERAL"
-        static let parseError = "PARSE_ERROR"
     }
 
     /// The OpenFeature reason of an evaluation that returns the default value because of an error.
