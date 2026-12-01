@@ -8,7 +8,7 @@ use serde_json::Value;
 
 #[test]
 fn all_vectors_match() {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../Tests/Fixtures/libdd-rc-vectors");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../Tests/Fixtures/rc-detached");
     let v: Value = serde_json::from_slice(&fs::read(dir.join("vectors.json")).unwrap()).unwrap();
     let read = |p: &Value| fs::read(dir.join(p.as_str().unwrap())).unwrap();
     let roots: Vec<Vec<u8>> = v["trusted_roots"].as_array().unwrap().iter().map(read).collect();

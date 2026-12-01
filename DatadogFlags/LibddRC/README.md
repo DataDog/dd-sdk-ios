@@ -4,7 +4,7 @@ STE-style. This folder is a prototype for a write-up. It is not a product change
 
 It embeds [libdd-rc](https://github.com/DataDog/libdd-rc) (Rust, commit `15f78ce43f64ec0cd1e7582cdd3c29c0d8eaddfb`) to verify signed feature flag payloads. It uses `rc_x509_trust::TrustStore::verify` only. It does not use the `rc-x509-client` event loop.
 
-The source of this code is the standalone spike `ios-libdd-rc/` in `libdd-rc-mobile-spike` (branch `leo.romanovsky/ios-libdd-rc-7c1272`, commit `119eed4`). The spike has the size measurement scripts and more variants.
+The vectors are the shared set in `ffe-system-test-data` (see [Shared vectors](#shared-vectors)). The source of this code is the standalone spike `ios-libdd-rc/` in `libdd-rc-mobile-spike` (branch `leo.romanovsky/ios-libdd-rc-7c1272`, commit `119eed4`). The spike has the size measurement scripts and more variants.
 
 ## What is here
 
@@ -14,7 +14,8 @@ The source of this code is the standalone spike `ios-libdd-rc/` in `libdd-rc-mob
 | `build-xcframework.sh` | Builds `aarch64-apple-ios`, `aarch64-apple-ios-sim` and `x86_64-apple-ios`, and makes `DDRCVerifyFFI.xcframework` in this folder. |
 | `Sources/SignedPayloadVerifier.swift` | Module `DatadogFlagsLibddRC`: the Swift API over the C API. |
 | `Tests/` | XCTest: the 20 shared vectors, and the vectors through the real `FlagAssignmentsFetcher`. |
-| `Tests/Fixtures/libdd-rc-vectors/` | Public test certificates, payloads and `vectors.json` from the spike. The private keys are not in this repository. |
+| `Tests/Fixtures/rc-detached/` | Shared vectors from `DataDog/ffe-system-test-data`, folder `response-signing/rc-detached/`, pinned at commit `b2dac16410b67cb4d286386109751ed4b3cdff3b`. `SOURCE.json` records the commit and the SHA-256 of each file. The `keys/` folder is not copied. |
+| `sync-rc-detached-vectors.py` | Writes or verifies the snapshot. Change the vectors upstream, then move `COMMIT` in the script. |
 
 The seam in `DatadogFlags` is in `DatadogFlags/Sources/Client/FlagAssignmentsFetcher.swift`:
 - `FlagsSignedPayloadVerifying`: the protocol that a verifier implements.
@@ -75,6 +76,20 @@ cargo test --manifest-path DatadogFlags/LibddRC/rust/Cargo.toml
 - The 15 reject vectors give `FlagsError.invalidResponse`.
 - 4 accept vectors decode.
 - `valid_empty_payload` has a valid signature over an empty body. libdd-rc accepts it, then the JSON decoder rejects it, as expected.
+
+## Shared vectors
+
+The vectors come from `DataDog/ffe-system-test-data` (branch `leo.romanovsky/rc-detached-signing-vectors`, commit `b2dac16`). This follows the response signing branches: a committed snapshot with a `SOURCE.json` provenance file. The `develop` sync script (`ci/sync-feature-flags-precomputed-fixtures.py`) cannot exclude `keys/`, so this prototype uses its own small script.
+
+```bash
+python3 DatadogFlags/LibddRC/sync-rc-detached-vectors.py --verify
+```
+
+To refresh from a local checkout:
+
+```bash
+python3 DatadogFlags/LibddRC/sync-rc-detached-vectors.py --source ~/path/to/ffe-system-test-data
+```
 
 ## Prototype transport
 

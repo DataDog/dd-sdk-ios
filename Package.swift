@@ -332,7 +332,7 @@ if ProcessInfo.processInfo.environment["DD_FLAGS_LIBDD_RC"] != nil {
                 .target(name: "TestUtilities"),
             ],
             path: "DatadogFlags/LibddRC/Tests",
-            resources: [.copy("Fixtures/libdd-rc-vectors")]
+            resources: [.copy("Fixtures/rc-detached")]
         ),
     ]
     package.products.append(

@@ -8,7 +8,7 @@
 import DatadogFlagsLibddRC
 import XCTest
 
-/// Runs every case in `Fixtures/libdd-rc-vectors/vectors.json` through `SignedPayloadVerifier`.
+/// Runs every case in `Fixtures/rc-detached/vectors.json` through `SignedPayloadVerifier`.
 final class SignedPayloadVerifierVectorTests: XCTestCase {
     struct Vectors: Decodable {
         let trusted_roots: [String]
@@ -31,7 +31,7 @@ final class SignedPayloadVerifierVectorTests: XCTestCase {
         let detached_signature_proto_b64: String
     }
 
-    static let fixtures = Bundle.module.url(forResource: "libdd-rc-vectors", withExtension: nil)!
+    static let fixtures = Bundle.module.url(forResource: "rc-detached", withExtension: nil)!
 
     static func read(_ path: String) throws -> Data {
         try Data(contentsOf: fixtures.appendingPathComponent(path))
