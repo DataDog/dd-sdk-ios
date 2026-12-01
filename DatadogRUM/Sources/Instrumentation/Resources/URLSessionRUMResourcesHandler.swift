@@ -292,7 +292,7 @@ internal final class URLSessionRUMResourcesHandler: DatadogURLSessionHandlerSupp
 
         // Streaming speed and stalls, also only for successful streamed responses.
         if isSuccess, mimeType?.contains("text/event-stream") == true {
-            attributes[LLMAttributes.longestStall] = interception.longestChunkGap
+            attributes[LLMAttributes.longestNetworkGap] = interception.longestChunkGap
             if let first = interception.firstChunkDate,
                let last = interception.lastChunkDate,
                let outputTokens = usage?.outputTokens, outputTokens > 0,

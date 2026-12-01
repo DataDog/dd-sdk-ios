@@ -93,8 +93,9 @@ internal enum LLMAttributes {
     static let clientSideKey = "llm.client_side_key"
     /// Seconds the provider reports spending on the request, to compare with the network timings.
     static let providerProcessingTime = "llm.provider_processing_time"
-    /// Longest time in seconds between two chunks of a streamed response.
-    static let longestStall = "llm.longest_stall"
+    /// Longest time in seconds between two network chunks of a streamed response. This is the network side:
+    /// it says nothing about when text appears on screen.
+    static let longestNetworkGap = "llm.longest_network_gap"
     /// Seconds per output token while streaming: (last chunk - first chunk) / output tokens.
     static let timePerOutputToken = "llm.time_per_output_token"
     static let inputTokens = "llm.input_tokens"
