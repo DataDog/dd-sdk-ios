@@ -722,8 +722,10 @@ final class FlagsResponseSigningCorpusTests: XCTestCase {
 
     /// The chain rule codes (step 9). The SDK reports their reason code and no rule code.
     private static let chainRuleCodes: Set<String> = [
-        "certificate-time", "certificate-encoding", "chain-root", "chain-link", "leaf-eku", "root-eku", "root-path-length",
-        "intermediate-path-length"
+        "certificate-time", "certificate-encoding", "chain-root", "chain-link", "chain-name", "leaf-eku", "root-eku",
+        "root-path-length", "intermediate-path-length", "leaf-basic-constraints", "leaf-key-usage", "leaf-lifetime",
+        "intermediate-basic-constraints", "intermediate-key-usage", "intermediate-eku", "critical-extension",
+        "unsupported-constraint", "key-identifier", "validity-containment"
     ]
 
     /// The SDK's own request copy. `URLRequest` joins repeated lines with ",".
@@ -750,20 +752,13 @@ final class FlagsResponseSigningCorpusTests: XCTestCase {
     }
 
     func testEveryResponseCaseOfThePinnedCorpus() throws {
-        let data = try Data(contentsOf: SharedSigningFixtures.url("response-signing-v2", "corpus", "json"))
+        let data = try Data(contentsOf: SharedSigningFixtures.url("response-signing-v1s", "corpus", "json"))
         let manifest = try JSONSerialization.jsonObject(
-            with: Data(contentsOf: SharedSigningFixtures.url("response-signing-v2", "manifest", "json"))
+            with: Data(contentsOf: SharedSigningFixtures.url("response-signing-v1s", "manifest", "json"))
         ) as? [String: Any]
         let entry = (manifest?["files"] as? [String: Any])?["corpus.json"] as? [String: Any]
         XCTAssertEqual(entry?["sha256"] as? String, SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
         let corpus = try JSONDecoder().decode(Corpus.self, from: data)
-        // Until the pin moves to the corpus of ffe-system-test-data PR #91 that uses the `.v1` tag and low-S
-        // signatures, the test is skipped. Remove the skip with that pin.
-        let accepted = try XCTUnwrap(corpus.cases.first(where: \.expected_accept))
-        let accept = accepted.request.headers.first { $0.first?.lowercased() == "accept-signature" }?.last ?? ""
-        if !accept.contains(#"tag="datadog.feature-flags.precomputed-assignments.v1""#) {
-            throw XCTSkip("The pinned corpus does not use the `.v1` tag yet. Pin the corpus with the `.v1` tag.")
-        }
         XCTAssertEqual(corpus.cases.count, entry?["response_cases"] as? Int)
         XCTAssertEqual(corpus.cases.filter(\.expected_accept).count, entry?["accepted"] as? Int)
 
@@ -815,13 +810,13 @@ final class FlagsResponseSigningCorpusTests: XCTestCase {
                 } else {
                     XCTAssertTrue(
                         Self.chainRuleCodes.contains(vector.rejection_reason ?? ""),
-                        "\(vector.id): v1 reason \(error) for rule \(vector.rejection_reason ?? "")"
+                        "\(vector.id): reason \(error) for rule \(vector.rejection_reason ?? "")"
                     )
                 }
             }
         }
-        XCTAssertEqual(acceptedCount, 39)
-        XCTAssertEqual(rejected, 154)
+        XCTAssertEqual(acceptedCount, 56)
+        XCTAssertEqual(rejected, 189)
     }
 }
 

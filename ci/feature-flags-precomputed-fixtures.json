@@ -14,34 +14,22 @@
       }
     },
     {
-      "name": "response-signing-v1",
-      "kind": "files",
-      "prefix": "response-signing/v1/",
-      "destination": "DatadogFlags/Fixtures/response-signing-v1",
-      "commit": "f9eabd7ff0581c405a79aadcfcd3b476d37bf0c7",
-      "files": {
-        "response-signing/README.md": "README.md",
-        "LICENSE": "LICENSE",
-        "NOTICE": "NOTICE"
-      }
-    },
-    {
       "name": "response-signing-chain",
       "kind": "files",
       "prefix": "response-signing/chain/",
       "destination": "DatadogFlags/Fixtures/response-signing-chain",
-      "commit": "f9eabd7ff0581c405a79aadcfcd3b476d37bf0c7",
+      "commit": "b005b96ae51ee2122dc7eda1461e806dc1775238",
       "files": {
         "LICENSE": "LICENSE",
         "NOTICE": "NOTICE"
       }
     },
     {
-      "name": "response-signing-v2",
+      "name": "response-signing-v1s",
       "kind": "files",
-      "prefix": "response-signing/v2/",
-      "destination": "DatadogFlags/Fixtures/response-signing-v2",
-      "commit": "7b605f7b2679652aabc7f2684ba0bcaf9723af7c",
+      "prefix": "response-signing/v1s/",
+      "destination": "DatadogFlags/Fixtures/response-signing-v1s",
+      "commit": "b005b96ae51ee2122dc7eda1461e806dc1775238",
       "files": {
         "LICENSE": "LICENSE",
         "NOTICE": "NOTICE"

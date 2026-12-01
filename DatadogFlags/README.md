@@ -200,15 +200,12 @@ Tests verify the shared fixtures at their own clock, which is before the build f
 
 ## Validation and shared fixtures
 
-The corpus is the `response-signing-v2` source (`response-signing/v2/`), fetched into `DatadogFlags/Fixtures/response-signing-v2`. `FlagsResponseSigningCorpusTests` checks the manifest checksum and counts, and verifies all response cases. For each accepted case, it compares the exact signature base and the verified act-on headers. For each rejected case, it compares the reason code, and the rule code when the case does not mark it informative. For the cases with repeated field lines (`rule_code_informative`), the test compares the reason code only. For `repeated-capabilities-request-lines` (`platform_dependent`), it checks only that the SDK rejects the response.
-
-The pinned corpus still uses the `.v2` tag and accepts high-S signatures. So the corpus test is skipped until the pin moves to the corpus that uses the `.v1` tag and low-S signatures (ffe-system-test-data PR #91).
+The corpus is the `response-signing-v1s` source (`response-signing/v1s/`), fetched into `DatadogFlags/Fixtures/response-signing-v1s`. `FlagsResponseSigningCorpusTests` checks the manifest checksum and counts, and verifies all 245 response cases (56 accepted, 189 rejected). The signer cases are server-only, so the SDK skips them. For each accepted case, it compares the exact signature base and the verified act-on headers. For each rejected case, it compares the reason code, and the rule code when the case does not mark it informative. For the cases with repeated field lines (`rule_code_informative`), the test compares the reason code only. For `repeated-capabilities-request-lines` (`platform_dependent`), it checks only that the SDK rejects the response.
 
 `ci/feature-flags-precomputed-fixtures.json` pins the signing sources from ffe-system-test-data, in the same pipeline as the precomputed corpus. `make feature-flags-fixtures-pull` fetches them into git-ignored folders outside every SwiftPM target:
 
-- `response-signing-v1` (`response-signing/v1/`) into `DatadogFlags/Fixtures/response-signing-v1`. The SDK tests use only its certificate `extension-profile` suite. The transcript suites of that folder apply to the removed protocol.
 - `response-signing-chain` (`response-signing/chain/`) into `DatadogFlags/Fixtures/response-signing-chain`.
-- `response-signing-v2` (`response-signing/v2/`) into `DatadogFlags/Fixtures/response-signing-v2`.
+- `response-signing-v1s` (`response-signing/v1s/`) into `DatadogFlags/Fixtures/response-signing-v1s`.
 
 Each folder has a `SOURCE.json` with the commit and the file checksums.
 The chain tests use `now` from `chain/manifest.json`.

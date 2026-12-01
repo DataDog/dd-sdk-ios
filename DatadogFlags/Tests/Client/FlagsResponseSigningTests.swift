@@ -2651,7 +2651,7 @@ extension FlagsResponseSigningTests {
     /// InhibitAnyPolicy must also fail when they are not critical. The leaf parser rejects them before any
     /// signature check, so a swapped OID byte isolates the rule.
     func testNonCriticalConstraintExtensionsAreRejected() throws {
-        let url = try SharedSigningFixtures.url("response-signing-v1", "extension-profile", "json")
+        let url = try SharedSigningFixtures.url("response-signing-v1s", "corpus", "json")
         let profile = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
         let cases = try XCTUnwrap(profile["cases"] as? [[String: Any]])
         let vector = try XCTUnwrap(cases.first { $0["id"] as? String == "noncritical-policy-mappings" })

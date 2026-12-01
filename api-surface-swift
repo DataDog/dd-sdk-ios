@@ -1673,7 +1673,9 @@ public enum FlagsClientState: Sendable
     public struct ResponseSigningConfiguration
         public var mode: ResponseSigningMode
         public var expireVerifiedFlags: Bool
-        public init(mode: ResponseSigningMode = .off, expireVerifiedFlags: Bool = false)
+        public var maxStaleAge: TimeInterval
+        public static let defaultMaxStaleAge: TimeInterval = 8 * 60 * 60
+        public init(mode: ResponseSigningMode = .off,expireVerifiedFlags: Bool = false,maxStaleAge: TimeInterval = defaultMaxStaleAge)
 public protocol FlagsStateListener: AnyObject
     func flagsStateDidChange(_ newState: FlagsClientState)
 public protocol FlagsStateObservable: AnyObject
