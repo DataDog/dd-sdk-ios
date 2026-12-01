@@ -11,9 +11,6 @@ import TestUtilities
 @_spi(Internal)
 @testable import DatadogFlags
 
-// Diagnostic CI bisect: temporarily excludes the early dependent-flags test
-// partition. Re-enable immediately after this run completes.
-#if false
 final class FlagKeyObfuscationTests: XCTestCase {
     func testDecryptsCanonicalDependencyKeyVectorAndRejectsTampering() throws {
         let encoding = try JSONDecoder().decode(
@@ -895,4 +892,3 @@ private final class DeferredFlagsContextScope: FeatureScope, @unchecked Sendable
     func set<Context>(context: @escaping () -> Context?) where Context: AdditionalContext { }
     func set(anonymousId: String?) { }
 }
-#endif

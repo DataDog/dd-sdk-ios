@@ -11,9 +11,6 @@ import DatadogInternal
 @_spi(Internal)
 @testable import DatadogFlags
 
-// Diagnostic CI bisect: temporarily excludes the early dependent-flags test
-// partition. Re-enable immediately after this run completes.
-#if false
 final class FlagsRepositoryTests: XCTestCase {
     private let featureScope = FeatureScopeMock()
 
@@ -4877,4 +4874,3 @@ final class CapturedExposurePolicyTests: XCTestCase {
         XCTAssertFalse(repository.acceptsCapturedExposure(for: other))
     }
 }
-#endif

@@ -10,9 +10,6 @@ import DatadogInternal
 
 @testable import DatadogFlags
 
-// Diagnostic CI bisect: temporarily excludes the early dependent-flags test
-// partition. Re-enable immediately after this run completes.
-#if false
 final class FlagAssignmentsRequestTests: XCTestCase {
     private let testURL = URL(string: "https://test.example.com/precompute-assignments")!
 
@@ -804,4 +801,3 @@ extension String {
         return result
     }
 }
-#endif

@@ -11,9 +11,6 @@ import DatadogInternal
 @_spi(Internal)
 @testable import DatadogFlags
 
-// Diagnostic CI bisect: temporarily excludes the early dependent-flags test
-// partition. Re-enable immediately after this run completes.
-#if false
 final class FlagAssignmentsFetcherTests: XCTestCase {
     private let featureScope = FeatureScopeMock()
 
@@ -928,4 +925,3 @@ final class FlagAssignmentsFetcherTests: XCTestCase {
         return (dd.logger.errorMessages, scope.telemetryMock.messages)
     }
 }
-#endif
