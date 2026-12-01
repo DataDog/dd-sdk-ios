@@ -15,6 +15,11 @@ internal struct PortableFlagsConfiguration {
         case unsupportedRules
     }
 
+    /// The `failedFlags` message of a flag whose assignment is not valid, as in the browser.
+    static let invalidFlagMessage = "Invalid precomputed flag configuration"
+    /// The `failedFlags` message of a flag whose `flagEvaluationErrors` record is not valid, as in the browser.
+    static let invalidEvaluationErrorMessage = "Invalid precomputed flag evaluation error"
+
     /// A flag that the server could not evaluate: a valid record of `flagEvaluationErrors`. As in the browser,
     /// a read of this flag returns the default value with reason `ERROR` and this error code.
     struct EvaluationError: Equatable {
@@ -141,7 +146,7 @@ internal struct PortableFlagsConfiguration {
                     validFlags[key] = assignment
                     dependencyEvaluations[key] = dependencies.isEmpty ? nil : dependencies
                 } else {
-                    failedFlags[key] = "Invalid precomputed flag configuration"
+                    failedFlags[key] = invalidFlagMessage
                 }
             }
             // A valid error record is kept with its error code, so that reads return the server's error.
@@ -151,7 +156,7 @@ internal struct PortableFlagsConfiguration {
                     validErrors[key] = error
                     dependencyEvaluations[key] = dependencies.isEmpty ? nil : dependencies
                 } else {
-                    failedFlags[key] = "Invalid precomputed flag evaluation error"
+                    failedFlags[key] = invalidEvaluationErrorMessage
                 }
             }
             let assignments = FlagAssignmentsResponse(
