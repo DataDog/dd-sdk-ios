@@ -130,10 +130,14 @@ internal struct FlagKeyObfuscation: Equatable, Codable {
     }
 
     private static func decodeBase64URL(_ value: String) -> Data? {
-        guard isEncryptedDependencyKey(value) else { return nil }
+        guard isEncryptedDependencyKey(value) else {
+            return nil
+        }
         var encoded = value.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
         encoded.append(String(repeating: "=", count: (4 - encoded.count % 4) % 4))
-        guard let decoded = Data(base64Encoded: encoded) else { return nil }
+        guard let decoded = Data(base64Encoded: encoded) else {
+            return nil
+        }
         let canonical = decoded.base64EncodedString()
             .replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_")

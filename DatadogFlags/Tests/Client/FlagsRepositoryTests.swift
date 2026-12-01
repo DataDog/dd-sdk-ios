@@ -22,12 +22,14 @@ final class FlagsRepositoryTests: XCTestCase {
             flagAssignmentsFetcher: FlagAssignmentsFetcherMock { _, completion in
                 completion(.success(.init(
                     flags: ["root": root, "ordinary": .mockAnyBoolean()],
-                    flagEvaluationErrors: ["failed": .init(
-                        errorCode: "GENERAL",
-                        dependencyEvaluations: [
-                            .success(flagKey: "missing-parent", isPresentInAssignment: true)
-                        ]
-                    )]
+                    flagEvaluationErrors: [
+                        "failed": .init(
+                            errorCode: "GENERAL",
+                            dependencyEvaluations: [
+                                .success(flagKey: "missing-parent", isPresentInAssignment: true)
+                            ]
+                        )
+                    ]
                 )))
             },
             dateProvider: DateProviderMock(),
