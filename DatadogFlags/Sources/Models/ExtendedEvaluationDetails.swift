@@ -364,7 +364,7 @@ internal enum ExtendedEvaluationDetailsCodec {
             return nil
         }
         return .some(RoutedFeaturesWire(
-            values: ordered.map(\.element),
+            values: ordered.map { $0.element },
             publicHook: publicHook,
             exposureEvent: exposureEvent,
             evaluationEvent: evaluationEvent

@@ -140,7 +140,7 @@ final class FlagsClientTests: XCTestCase {
             fixture.exposures.logExposureCalls[0].assignment.features.values(for: .exposure),
             ["all-routes": .string("feature-value")]
         )
-        XCTAssertEqual(fixture.rum.sendFlagEvaluationCalls.map(\.0), ["selected-parent", "reached-parent", "root"])
+        XCTAssertEqual(fixture.rum.sendFlagEvaluationCalls.map { $0.0 }, ["selected-parent", "reached-parent", "root"])
     }
 
     func testFinalRootErrorEmitsDependencyEvaluationsAndRUMButSuppressesAllExposures() throws {
@@ -201,7 +201,7 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertEqual(fixture.evaluations.logEvaluationCalls.map(\.flagKey), ["parent", "missing", "root"])
         XCTAssertEqual(fixture.evaluations.logEvaluationCalls.map(\.error), [nil, "FLAG_NOT_FOUND", "GENERAL"])
         XCTAssertTrue(fixture.exposures.logExposureCalls.isEmpty)
-        XCTAssertEqual(fixture.rum.sendFlagEvaluationCalls.map(\.0), ["parent"])
+        XCTAssertEqual(fixture.rum.sendFlagEvaluationCalls.map { $0.0 }, ["parent"])
     }
 
     func testIndependentEvaluationDoesNotAttachExtendedDetails() throws {
@@ -603,7 +603,7 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertEqual(fixture.evaluations.logEvaluationCalls.map(\.flagKey), ["parent", "root"])
         XCTAssertEqual(fixture.evaluations.logEvaluationCalls.map(\.error), [nil, "TYPE_MISMATCH"])
         XCTAssertTrue(fixture.exposures.logExposureCalls.isEmpty)
-        XCTAssertEqual(fixture.rum.sendFlagEvaluationCalls.map(\.0), ["parent"])
+        XCTAssertEqual(fixture.rum.sendFlagEvaluationCalls.map { $0.0 }, ["parent"])
     }
 
     func testMalformedDependencyGraphReportsParseErrorAndReturnsPublicGeneral() {
