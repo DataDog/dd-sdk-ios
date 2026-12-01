@@ -21,13 +21,18 @@ internal final class FlagsCoreEvaluator {
         var context: FlagsEvaluationContext?
     }
 
+    private let experimentationOptOutMode: FlagsClient.ExperimentationOptOutMode
     private let onEvent: (Event) -> Void
 
     @ReadWriteLock
     private var state = State()
 
-    /// - Parameter onEvent: Receives events on the thread that installs the configuration, after the lock is released.
-    init(onEvent: @escaping (Event) -> Void) {
+    /// - Parameters:
+    ///   - experimentationOptOutMode: How the context's `dd_experimentation_opt_out_at` applies, like the option of the
+    ///     browser's `DatadogCoreProvider`. The default is `.disabled`.
+    ///   - onEvent: Receives events on the thread that installs the configuration, after the lock is released.
+    init(experimentationOptOutMode: FlagsClient.ExperimentationOptOutMode = .disabled, onEvent: @escaping (Event) -> Void) {
+        self.experimentationOptOutMode = experimentationOptOutMode
         self.onEvent = onEvent
     }
 
@@ -41,12 +46,12 @@ internal final class FlagsCoreEvaluator {
 
         var events: [Event] = []
         _state.mutate { state in
-            let couldEvaluate = state.context.map { Self.configurationError(state.configuration, for: $0) == nil } ?? false
+            let couldEvaluate = state.context.map { configurationError(state.configuration, for: $0) == nil } ?? false
             state.configuration = configuration
             guard let context = state.context else {
                 return
             }
-            if let error = Self.configurationError(configuration, for: context) {
+            if let error = configurationError(configuration, for: context) {
                 events = [.error(error)]
             } else {
                 events = couldEvaluate ? [.configurationChanged] : [.ready, .configurationChanged]
@@ -61,7 +66,7 @@ internal final class FlagsCoreEvaluator {
         var error: FlagEvaluationError?
         _state.mutate { state in
             state.context = context
-            error = Self.configurationError(state.configuration, for: context)
+            error = configurationError(state.configuration, for: context)
         }
         if let error {
             throw error
@@ -76,7 +81,7 @@ internal final class FlagsCoreEvaluator {
             return FlagDetails(key: key, value: defaultValue, error: .providerNotReady)
         }
         let precomputed: PortableFlagsConfiguration.Precomputed
-        switch Self.select(state.configuration, for: context) {
+        switch select(state.configuration, for: context) {
         case .success(let selected):
             precomputed = selected
         case .failure(let error):
@@ -144,18 +149,25 @@ internal final class FlagsCoreEvaluator {
         errorCode == "GENERAL" ? .general : .parseError
     }
 
-    private static func configurationError(_ configuration: PortableFlagsConfiguration?, for context: FlagsEvaluationContext) -> FlagEvaluationError? {
+    private func configurationError(_ configuration: PortableFlagsConfiguration?, for context: FlagsEvaluationContext) -> FlagEvaluationError? {
         guard case .failure(let error) = select(configuration, for: context) else {
             return nil
         }
         return error
     }
 
-    /// The browser's `selectFlagsConfiguration`, without rules or experimentation opt-out.
-    private static func select(
+    /// The browser's `selectFlagsConfiguration`, without rules.
+    private func select(
         _ configuration: PortableFlagsConfiguration?,
         for context: FlagsEvaluationContext
     ) -> Result<PortableFlagsConfiguration.Precomputed, FlagEvaluationError> {
+        let policy: ExperimentationOptOut?
+        do {
+            policy = try context.experimentationOptOut(mode: experimentationOptOutMode)
+        } catch {
+            // An invalid `dd_experimentation_opt_out_at`. The browser checks it before anything else.
+            return .failure(.invalidContext)
+        }
         guard let configuration else {
             return .failure(.providerNotReady)
         }
@@ -163,11 +175,41 @@ internal final class FlagsCoreEvaluator {
             // The configuration contains no usable capability.
             return .failure(.parseError)
         }
-        guard matches(precomputed.context, context) else {
+        // An opted-out subject needs assignments computed for that subject, so a saved entry without a context cannot serve it.
+        guard Self.matches(precomputed.context, context), policy == nil || precomputed.context != nil,
+              Self.acknowledges(precomputed.assignments, policy) else {
             return .failure(.invalidContext)
         }
         return .success(precomputed)
     }
+
+    /// The browser's `acknowledgesExperimentationOptOut`: the saved assignments must have been filtered with the
+    /// requested policy. With opt-out disabled, an entry that acknowledges an opt-out is rejected too.
+    ///
+    /// These rules differ from the stricter check of `FlagsClient` (`ExperimentationOptOut.accepts`), which this
+    /// does not change. For example, with opt-out disabled, the browser ignores `dd_experimentation_opt_out_at` and
+    /// an unknown mode in the acknowledgement.
+    private static func acknowledges(_ response: FlagAssignmentsResponse, _ policy: ExperimentationOptOut?) -> Bool {
+        let immediate = ExperimentationOptOut.immediate.wireMode
+        switch policy {
+        case nil:
+            return response.experimentationOptOut != true
+                && response.experimentationOptOutMode != immediate
+                && response.experimentationOptOutMode != Self.futureExperimentsOnlyWireMode
+        case .immediate:
+            return response.experimentationOptOut == true
+                && (response.experimentationOptOutMode == nil || response.experimentationOptOutMode == immediate)
+        case .futureExperimentsOnly(let cutoff):
+            guard response.experimentationOptOutMode == Self.futureExperimentsOnlyWireMode,
+                  let acknowledged = response.experimentationOptOutAt,
+                  let instant = try? OptOutInstant(rfc3339: acknowledged) else {
+                return false
+            }
+            return instant == cutoff
+        }
+    }
+
+    private static let futureExperimentsOnlyWireMode = "future_experiments_only"
 
     /// The browser's `configMatchesContext`: a configuration saved without a context matches any context.
     /// Otherwise the saved context must equal the current one, with the equality of the browser (see `contextValuesEqual`).
