@@ -101,6 +101,7 @@ Response verification, in this order. Each step gives one rule code and one reas
 | 7. Component values (rule 5) | `covered-component-absent`, `multiple-field-lines`, `combined-response-header`, `header-value-not-ascii` | `invalid-proof` |
 | 8. Time (rule 9) | `response-time` | `expired-proof` |
 | 9. Chain (rule 8) | v1 chain rules | v1 reason code |
+| 9. Chain (rule 8) | a root that issued the chain is outside its validity window (`certificate-time`) | `expired-proof` (v1: `invalid-certificate`) |
 | 10. Body (rule 12) | `response-digest-syntax` | `invalid-proof` |
 | 10. Body (rule 12) | `response-digest` | `invalid-signature` |
 | 11. Signature (rule 11) | `signature-length`, `signature-encoding` | `invalid-proof` |
@@ -204,7 +205,7 @@ Tests verify the shared fixtures at their own clock, which is before the build f
 
 ## Validation and shared fixtures
 
-The v2 corpus is the `response-signing-v2` source (`response-signing/v2/`), fetched into `DatadogFlags/Fixtures/response-signing-v2`. `FlagsResponseSigningV2CorpusTests` checks the manifest checksum and counts, and verifies all 192 response cases. For each accepted case, it compares the exact signature base and the verified act-on headers. For each rejected case, it compares the reason code, and the rule code when the case does not mark it informative. Two cases (`future-leaf`, `leaf-not-before-after-issued-at`) have times outside the root window, so the v1 chain code reports `invalid-certificate`. The test lists them as known divergences until the corpus moves their times.
+The v2 corpus is the `response-signing-v2` source (`response-signing/v2/`), fetched into `DatadogFlags/Fixtures/response-signing-v2`. `FlagsResponseSigningV2CorpusTests` checks the manifest checksum and counts, and verifies all 193 response cases. For each accepted case, it compares the exact signature base and the verified act-on headers. For each rejected case, it compares the reason code, and the rule code when the case does not mark it informative. For the cases with repeated field lines (`rule_code_informative`), the test compares the reason code only. For `repeated-capabilities-request-lines` (`platform_dependent`), it checks only that the SDK rejects the response.
 
 `ci/feature-flags-precomputed-fixtures.json` pins two signing sources from ffe-system-test-data, in the same pipeline as the precomputed corpus. `make feature-flags-fixtures-pull` fetches them into git-ignored folders outside every SwiftPM target:
 

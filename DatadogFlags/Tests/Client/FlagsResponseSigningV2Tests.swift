@@ -525,6 +525,32 @@ final class FlagsResponseSigningV2Tests: XCTestCase {
         XCTAssertNoThrow(try verify(verifier, request, Signer(credential: "backup-root")))
     }
 
+    func testRule8RootOutsideItsWindowIsAnExpiredProofInV2AndAnInvalidCertificateInV1() throws {
+        let rootNotBefore = try FlagsSigningCertificate(der: SigningChainFixture.root("root-a"), role: .anchor).notBefore
+        let verifier = try makeVerifier()
+        let request = try makeRequest(verifier)
+        let early = rootNotBefore - 1
+        XCTAssertThrowsError(try verify(verifier, request, Signer(now: early), at: early)) { error in
+            XCTAssertEqual(FlagsSigningError.reason(of: error), .expiredProof)
+        }
+        let chain = try SigningChainFixture.credential("two-intermediates")
+        let v1 = FlagsResponseVerifier(
+            configuration: .init(mode: .required, trustedRootCertificates: [try SigningChainFixture.root("root-a")])
+        )
+        XCTAssertThrowsError(
+            try v1.checkChain(
+                leafDER: chain.leaf,
+                intermediateDERs: chain.intermediates,
+                roots: [try SigningChainFixture.root("root-a")],
+                issuedAt: UInt64(early),
+                expiresAt: UInt64(early + 300),
+                at: early
+            )
+        ) { error in
+            XCTAssertEqual(error as? FlagsSigningError, .invalidCertificate)
+        }
+    }
+
     func testRule9TimeRulesUseCreatedAndExpires() throws {
         let verifier = try makeVerifier()
         let request = try makeRequest(verifier)
@@ -694,14 +720,8 @@ final class FlagsResponseSigningV2CorpusTests: XCTestCase {
         let signature_base: String?
         let verified_response_headers: [String: String]?
         let rule_code_informative: Bool?
+        let platform_dependent: Bool?
     }
-
-    /// Cases whose times are also outside the root window. The v1 chain code then finds no valid root and reports
-    /// `invalid-certificate`. Reported to the corpus owner: the generator should keep these times inside the root window.
-    private static let knownDivergences: [String: String] = [
-        "future-leaf": "invalid-certificate",
-        "leaf-not-before-after-issued-at": "invalid-certificate"
-    ]
 
     /// The v1 chain rule codes (step 9). The SDK reports their v1 reason code and no v2 rule code.
     private static let chainRuleCodes: Set<String> = [
@@ -778,11 +798,11 @@ final class FlagsResponseSigningV2CorpusTests: XCTestCase {
                     continue
                 }
                 rejected += 1
-                XCTAssertEqual(
-                    FlagsSigningError.reason(of: error)?.rawValue,
-                    Self.knownDivergences[vector.id] ?? vector.sdk_reason,
-                    vector.id
-                )
+                // A repeated capabilities line is not visible on iOS. The case asserts only the rejection.
+                guard vector.platform_dependent != true else {
+                    continue
+                }
+                XCTAssertEqual(FlagsSigningError.reason(of: error)?.rawValue, vector.sdk_reason, vector.id)
                 if let failure = error as? FlagsSigningRuleFailure {
                     // A repeated field line arrives joined, so its rule code is informative.
                     if vector.rule_code_informative != true {
@@ -797,7 +817,7 @@ final class FlagsResponseSigningV2CorpusTests: XCTestCase {
             }
         }
         XCTAssertEqual(accepted, 39)
-        XCTAssertEqual(rejected, 153)
+        XCTAssertEqual(rejected, 154)
     }
 }
 

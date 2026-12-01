@@ -761,14 +761,16 @@ internal final class FlagsResponseVerifier {
         let anchor: Data
     }
 
-    /// The v1 chain rules. v2 uses them without a change.
+    /// The v1 chain rules. v2 uses them with one change: `rootWindowFailure` is the error for a root that issued
+    /// the chain but is outside its validity window. v1 reports `invalid-certificate`, v2 reports `expired-proof`.
     func checkChain(
         leafDER: Data,
         intermediateDERs: [Data],
         roots: [Data],
         issuedAt: UInt64,
         expiresAt: UInt64,
-        at seconds: TimeInterval
+        at seconds: TimeInterval,
+        rootWindowFailure: FlagsSigningError = .invalidCertificate
     ) throws -> VerifiedChain {
         let leaf = try FlagsSigningCertificate(der: leafDER, role: .leaf)
         // F16: a leaf never spans more than the issuance policy, as the edge checks before it signs.
@@ -789,18 +791,23 @@ internal final class FlagsResponseVerifier {
             throw FlagsSigningError.invalidProof
         }
         var anchor: Data?
+        var issuerOutsideWindow = false
         for data in roots {
             guard let root = parsedRoots[data],
                 root.pathLength.map({ $0 >= intermediates.count }) ?? true,
-                (try? Self.verifyChild(last, parent: root)) != nil,
-                root.notBefore <= seconds, seconds < root.notAfter,
-                Double(issuedAt) >= root.notBefore, Double(expiresAt) <= root.notAfter
+                (try? Self.verifyChild(last, parent: root)) != nil
             else { continue }
+            guard root.notBefore <= seconds, seconds < root.notAfter,
+                Double(issuedAt) >= root.notBefore, Double(expiresAt) <= root.notAfter
+            else {
+                issuerOutsideWindow = true
+                continue
+            }
             anchor = data
             break
         }
         guard let anchor else {
-            throw FlagsSigningError.invalidCertificate
+            throw issuerOutsideWindow ? rootWindowFailure : FlagsSigningError.invalidCertificate
         }
         for certificate in [leaf] + intermediates {
             guard certificate.notBefore <= seconds, seconds < certificate.notAfter,

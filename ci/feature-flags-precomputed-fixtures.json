@@ -41,7 +41,7 @@
       "kind": "files",
       "prefix": "response-signing/v2/",
       "destination": "DatadogFlags/Fixtures/response-signing-v2",
-      "commit": "386740506eb3a1e54121371f83fb72cb8048e3c1",
+      "commit": "805d25758b16ca67460474de11198d0f8554a4b5",
       "files": {
         "LICENSE": "LICENSE",
         "NOTICE": "NOTICE"

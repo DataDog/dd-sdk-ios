@@ -221,7 +221,9 @@ extension FlagsResponseVerifier {
             roots: roots,
             issuedAt: proof.created,
             expiresAt: proof.expires,
-            at: clock.seconds
+            at: clock.seconds,
+            // A root that issued the chain but is outside its window is a time failure, as in the browser and Android.
+            rootWindowFailure: .expiredProof
         )
         // Step 10: rule 12. The SDK parses the same bytes that it hashed, after every check.
         guard let responseDigest = try? Self.sha256Digest(proof.responseDigest) else {
