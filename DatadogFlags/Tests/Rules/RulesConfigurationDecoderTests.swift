@@ -146,6 +146,80 @@ final class RulesConfigurationDecoderTests: XCTestCase {
         }
     }
 
+    // MARK: - proto3 merge
+
+    /// A length-delimited field (wire type 2) with a field number below 16 and a body shorter than 128 bytes.
+    private func field(_ number: UInt8, _ body: [UInt8]) -> [UInt8] { [number << 3 | 2, UInt8(body.count)] + body }
+    /// A varint field (wire type 0) with a field number below 16 and a value below 128.
+    private func field(_ number: UInt8, varint value: UInt8) -> [UInt8] { [number << 3, value] }
+
+    func testMergesASingularMessageThatAppearsTwice() throws {
+        // `created_at` (1) and `evaluator_params` (11) appear twice. The second occurrence adds its fields to the first one.
+        let bytes = field(1, field(1, varint: 5)) + field(11, field(1, varint: 3)) + field(1, field(2, varint: 7)) + field(11, [])
+        let configuration = try RulesConfigurationDecoder.decode(Data(bytes))
+        XCTAssertEqual(configuration.createdAt?.seconds, 5)
+        XCTAssertEqual(configuration.createdAt?.nanos, 7)
+        XCTAssertEqual(configuration.evaluatorParams?.maxDependencyDepth, 3)
+    }
+
+    func testMergesTheSameOneofCaseAndReplacesAnotherCase() throws {
+        // Condition 0 is `all` (1) twice: the indexes append. Condition 1 is `all`, `any` (2), then `all` again: it starts over.
+        let conditions = field(9, field(1, field(1, varint: 1)) + field(1, field(1, varint: 2)))
+            + field(9, field(1, field(1, varint: 1)) + field(2, field(1, varint: 2)) + field(1, field(1, varint: 3)))
+        // The attribute is `attribute_path` (2) twice: the segments append.
+        let attribute = field(4, field(2, field(1, field(1, varint: 4))) + field(2, field(1, field(2, varint: 5))))
+        let configuration = try RulesConfigurationDecoder.decode(Data(conditions + attribute))
+
+        guard configuration.conditions.count == 2, case .all(let first) = configuration.conditions[0].kind,
+              case .all(let second) = configuration.conditions[1].kind, case .attributePath(let path)? = configuration.attributes.first?.kind else {
+            return XCTFail("Unexpected configuration: \(configuration)")
+        }
+        XCTAssertEqual(first.conditionIndexes, [1, 2])
+        XCTAssertEqual(second.conditionIndexes, [3])
+        XCTAssertEqual(path.segments.map(\.kind), [.objectKeyStringIndex(4), .arrayIndex(5)])
+    }
+
+    func testMergesNestedMessagesOfAFlag() throws {
+        // One allocation with `randomization_activated_at` (6) twice, and one partition key with `shard_md5` (2) twice.
+        let partitionKey = field(3, field(2, field(1, Array("s".utf8))) + field(2, field(3, varint: 9)))
+        let allocation = field(6, field(1, varint: 1)) + field(6, field(2, varint: 2)) + partitionKey
+        let entry = field(3, field(1, Array("f".utf8)) + field(2, field(4, allocation)))
+        let decoded = try XCTUnwrap(RulesConfigurationDecoder.decode(Data(entry)).flags["f"]?.allocations.first)
+
+        XCTAssertEqual(decoded.randomizationActivatedAt?.seconds, 1)
+        XCTAssertEqual(decoded.randomizationActivatedAt?.nanos, 2)
+        guard decoded.partitionKey.count == 1, case .shardMD5(let shard)? = decoded.partitionKey.first?.kind else {
+            return XCTFail("Unexpected partition key: \(decoded.partitionKey)")
+        }
+        XCTAssertEqual(shard.salt, "s")
+        XCTAssertEqual(shard.totalShards, 9)
+    }
+
+    func testMergesAMapValueOnlyInsideOneEntry() throws {
+        // In one entry, the value (2) appears twice and merges. A later entry with the same key replaces the whole entry.
+        let key = field(1, Array("f".utf8))
+        let entry = field(3, key + field(2, field(1, varint: 1)) + field(2, field(2, varint: 2)))
+        let merged = try XCTUnwrap(RulesConfigurationDecoder.decode(Data(entry)).flags["f"])
+        XCTAssertEqual(merged.minimumFeatureLevel, 1)
+        XCTAssertEqual(merged.variationType, .integer)
+
+        let replaced = try XCTUnwrap(RulesConfigurationDecoder.decode(Data(entry + field(3, key + field(2, field(2, varint: 3))))).flags["f"])
+        XCTAssertEqual(replaced.minimumFeatureLevel, 0)
+        XCTAssertEqual(replaced.variationType, .numeric)
+    }
+
+    func testDecodesConcatenatedConfigurationsAsOneMergedConfiguration() throws {
+        // Protobuf defines the merge of two messages as the decoding of their concatenated bytes.
+        let browser = try RulesConfigurationDecoder.decode(browserFixture)
+        let allFields = try RulesConfigurationDecoder.decode(allFieldsFixture)
+        let merged = try RulesConfigurationDecoder.decode(browserFixture + allFieldsFixture)
+        XCTAssertEqual(merged.environmentName, allFields.environmentName)
+        XCTAssertEqual(merged.createdAt?.seconds, allFields.createdAt?.seconds)
+        XCTAssertEqual(merged.strings, browser.strings + allFields.strings)
+        XCTAssertEqual(merged.conditions.count, browser.conditions.count + allFields.conditions.count)
+        XCTAssertEqual(Set(merged.flags.keys), Set(browser.flags.keys).union(allFields.flags.keys))
+    }
+
     func testCorruptedDataNeverCrashes() {
         // Deterministic random corruption: each result must be a configuration or an error, never a crash or a hang.
         var state: UInt64 = 42

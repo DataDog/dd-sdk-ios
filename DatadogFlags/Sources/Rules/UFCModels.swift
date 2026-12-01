@@ -7,6 +7,8 @@
 import Foundation
 
 // Decode-only Swift types for `DatadogFlags/Protos/ufc.proto`. Each `decode` maps the schema's field numbers.
+// A singular message field passes its current value to `reader.message(_:merging:)`, because proto3 merges a message
+// field that appears more than once. In a oneof, only a second occurrence of the same case merges.
 
 internal struct UFCFlagsConfiguration: UFCMessage {
     var createdAt: UFCTimestamp?
@@ -28,7 +30,7 @@ internal struct UFCFlagsConfiguration: UFCMessage {
 
     mutating func decode(_ field: UFCField, from reader: inout UFCReader) throws {
         switch field.number {
-        case 1: createdAt = try reader.message(field)
+        case 1: createdAt = try reader.message(field, merging: createdAt)
         case 2: environmentName = try reader.string(field)
         case 3:
             let entry: UFCFlagEntry = try reader.message(field)
@@ -40,7 +42,7 @@ internal struct UFCFlagsConfiguration: UFCMessage {
         case 8: jsonStrings.append(try reader.string(field))
         case 9: conditions.append(try reader.message(field))
         case 10: observeFullEvaluationData = try reader.bool(field)
-        case 11: evaluatorParams = try reader.message(field)
+        case 11: evaluatorParams = try reader.message(field, merging: evaluatorParams)
         case 12: environmentID = try reader.string(field)
         default: try reader.skip(field)
         }
@@ -48,12 +50,13 @@ internal struct UFCFlagsConfiguration: UFCMessage {
 }
 
 /// One `map<string, Flag>` entry. A missing key is `""` and a missing value is an empty flag.
+/// A later entry with the same key replaces the earlier one, but a value that appears twice in one entry merges.
 internal struct UFCFlagEntry: UFCMessage {
     var key = "", value = UFCFlag()
     mutating func decode(_ field: UFCField, from reader: inout UFCReader) throws {
         switch field.number {
         case 1: key = try reader.string(field)
-        case 2: value = try reader.message(field)
+        case 2: value = try reader.message(field, merging: value)
         default: try reader.skip(field)
         }
     }
@@ -141,7 +144,7 @@ internal struct UFCAllocation: UFCMessage {
         case 3: partitionKey.append(try reader.message(field))
         case 4: splits.append(try reader.message(field))
         case 5: logExposureEvent = try reader.bool(field)
-        case 6: randomizationActivatedAt = try reader.message(field)
+        case 6: randomizationActivatedAt = try reader.message(field, merging: randomizationActivatedAt)
         default: try reader.skip(field)
         }
     }
@@ -151,11 +154,12 @@ internal struct UFCPartitionKey: UFCMessage {
     enum Kind { case time, shardMD5(UFCMD5ShardPartitionKey) }
     var kind: Kind?
     mutating func decode(_ field: UFCField, from reader: inout UFCReader) throws {
-        switch field.number {
-        case 1:
+        switch (field.number, kind) {
+        case (1, _):
             _ = try reader.message(field) as UFCEmpty
             kind = .time
-        case 2: kind = .shardMD5(try reader.message(field))
+        case let (2, .shardMD5(current)?): kind = .shardMD5(try reader.message(field, merging: current))
+        case (2, _): kind = .shardMD5(try reader.message(field))
         default: try reader.skip(field)
         }
     }
@@ -220,11 +224,12 @@ internal struct UFCAttributeReference: UFCMessage {
     enum Kind { case targetingKey, attributePath(UFCAttributePath) }
     var kind: Kind?
     mutating func decode(_ field: UFCField, from reader: inout UFCReader) throws {
-        switch field.number {
-        case 1:
+        switch (field.number, kind) {
+        case (1, _):
             _ = try reader.message(field) as UFCEmpty
             kind = .targetingKey
-        case 2: kind = .attributePath(try reader.message(field))
+        case let (2, .attributePath(current)?): kind = .attributePath(try reader.message(field, merging: current))
+        case (2, _): kind = .attributePath(try reader.message(field))
         default: try reader.skip(field)
         }
     }
@@ -264,18 +269,30 @@ internal struct UFCCondition: UFCMessage {
     }
     var kind: Kind?
     mutating func decode(_ field: UFCField, from reader: inout UFCReader) throws {
-        switch field.number {
-        case 1: kind = .all(try reader.message(field))
-        case 2: kind = .any(try reader.message(field))
-        case 3: kind = .numeric(try reader.message(field))
-        case 4: kind = .regex(try reader.message(field))
-        case 5: kind = .stringMembership(try reader.message(field))
-        case 6: kind = .sha256Membership(try reader.message(field))
-        case 7: kind = .attributePresence(try reader.message(field))
-        case 8: kind = .version(try reader.message(field))
-        case 9: kind = .stringComparison(try reader.message(field))
-        case 10: kind = .sha256StringComparison(try reader.message(field))
-        case 11: kind = .flagEvaluationStringMembership(try reader.message(field))
+        switch (field.number, kind) {
+        case let (1, .all(current)?): kind = .all(try reader.message(field, merging: current))
+        case (1, _): kind = .all(try reader.message(field))
+        case let (2, .any(current)?): kind = .any(try reader.message(field, merging: current))
+        case (2, _): kind = .any(try reader.message(field))
+        case let (3, .numeric(current)?): kind = .numeric(try reader.message(field, merging: current))
+        case (3, _): kind = .numeric(try reader.message(field))
+        case let (4, .regex(current)?): kind = .regex(try reader.message(field, merging: current))
+        case (4, _): kind = .regex(try reader.message(field))
+        case let (5, .stringMembership(current)?): kind = .stringMembership(try reader.message(field, merging: current))
+        case (5, _): kind = .stringMembership(try reader.message(field))
+        case let (6, .sha256Membership(current)?): kind = .sha256Membership(try reader.message(field, merging: current))
+        case (6, _): kind = .sha256Membership(try reader.message(field))
+        case let (7, .attributePresence(current)?): kind = .attributePresence(try reader.message(field, merging: current))
+        case (7, _): kind = .attributePresence(try reader.message(field))
+        case let (8, .version(current)?): kind = .version(try reader.message(field, merging: current))
+        case (8, _): kind = .version(try reader.message(field))
+        case let (9, .stringComparison(current)?): kind = .stringComparison(try reader.message(field, merging: current))
+        case (9, _): kind = .stringComparison(try reader.message(field))
+        case let (10, .sha256StringComparison(current)?): kind = .sha256StringComparison(try reader.message(field, merging: current))
+        case (10, _): kind = .sha256StringComparison(try reader.message(field))
+        case let (11, .flagEvaluationStringMembership(current)?):
+            kind = .flagEvaluationStringMembership(try reader.message(field, merging: current))
+        case (11, _): kind = .flagEvaluationStringMembership(try reader.message(field))
         default: try reader.skip(field)
         }
     }

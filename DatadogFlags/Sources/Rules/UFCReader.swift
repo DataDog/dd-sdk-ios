@@ -28,9 +28,16 @@ internal protocol UFCMessage {
 }
 
 extension UFCMessage {
-    /// Decodes the message from its bytes: loops over fields, skips wire-type mismatches like unknown fields.
+    /// Decodes a message from its bytes.
     init(_ bytes: UnsafeRawBufferPointer) throws {
         self.init()
+        try merge(bytes)
+    }
+
+    /// Decodes the fields of `bytes` into this message: loops over fields, skips wire-type mismatches like unknown fields.
+    /// A field that is already set follows the proto3 merge rules: a later scalar value wins, a repeated field appends,
+    /// and a singular message merges (see `UFCReader.message`).
+    mutating func merge(_ bytes: UnsafeRawBufferPointer) throws {
         var reader = UFCReader(bytes)
         while let field = try reader.nextField() {
             do {
@@ -82,7 +89,15 @@ internal struct UFCReader {
     mutating func bool(_ field: UFCField) throws -> Bool { try uint64(field) != 0 }
     mutating func data(_ field: UFCField) throws -> Data { Data(try lengthDelimited(field)) }
     mutating func enumeration<E: UFCEnum>(_ field: UFCField) throws -> E { E(rawValue: try int32(field)) }
-    mutating func message<M: UFCMessage>(_ field: UFCField) throws -> M { try M(lengthDelimited(field)) }
+
+    /// Reads a singular message. If the field is already set, proto3 merges the two values, so pass the current value
+    /// as `existing`: the new fields are decoded into it.
+    mutating func message<M: UFCMessage>(_ field: UFCField, merging existing: M? = nil) throws -> M {
+        let body = try lengthDelimited(field)
+        var message = existing ?? M()
+        try message.merge(body)
+        return message
+    }
 
     mutating func uint64(_ field: UFCField) throws -> UInt64 {
         try expect(field, .varint)
