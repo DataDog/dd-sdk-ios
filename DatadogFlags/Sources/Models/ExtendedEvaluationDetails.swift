@@ -153,14 +153,10 @@ internal struct ParentEvaluationDetailsWire: Equatable, Codable {
 
 internal struct ExtendedEvaluationDetailsWire: Equatable, Codable {
     let version: Int
-    let evaluatedAtMs: Int64
-    let observeFullEvaluationData: Bool
     let parentEvaluations: [ParentEvaluationDetailsWire]
 
-    init(evaluatedAtMs: Int64, observeFullEvaluationData: Bool, parentEvaluations: [ParentEvaluationDetailsWire]) {
+    init(parentEvaluations: [ParentEvaluationDetailsWire]) {
         self.version = 1
-        self.evaluatedAtMs = evaluatedAtMs
-        self.observeFullEvaluationData = observeFullEvaluationData
         self.parentEvaluations = parentEvaluations
     }
 }
@@ -204,7 +200,6 @@ internal enum ExtendedEvaluationDetailsCodec {
     private static let maxFeatures = 128
     private static let maxDepth = 16
     private static let maxNodes = 2 * 1_024
-    private static let maxSafeInteger: Int64 = 9_007_199_254_740_991
 
     static func encode(_ wire: ExtendedEvaluationDetailsWire) -> String? {
         guard let normalized = normalize(wire) else {
@@ -264,8 +259,8 @@ internal enum ExtendedEvaluationDetailsCodec {
                 reason: parent.reason,
                 errorCode: parent.errorCode,
                 errorMessage: parent.sanitizedErrorMessage,
-                evaluatedAtMs: wire.evaluatedAtMs,
-                observeFullEvaluationData: wire.observeFullEvaluationData,
+                evaluatedAtMs: root.details.evaluatedAtMs,
+                observeFullEvaluationData: root.details.observeFullEvaluationData,
                 allocationKey: parent.allocationKey,
                 targetingRuleKey: parent.targetingRuleKey,
                 serialId: parent.serialId,
@@ -279,8 +274,7 @@ internal enum ExtendedEvaluationDetailsCodec {
     }
 
     private static func normalize(_ wire: ExtendedEvaluationDetailsWire) -> ExtendedEvaluationDetailsWire? {
-        guard wire.version == 1, wire.evaluatedAtMs >= 0, wire.evaluatedAtMs <= maxSafeInteger,
-              wire.parentEvaluations.count <= maxParents
+        guard wire.version == 1, wire.parentEvaluations.count <= maxParents
         else {
             return nil
         }
@@ -291,11 +285,7 @@ internal enum ExtendedEvaluationDetailsCodec {
             }
             parents.append(normalized)
         }
-        return ExtendedEvaluationDetailsWire(
-            evaluatedAtMs: wire.evaluatedAtMs,
-            observeFullEvaluationData: wire.observeFullEvaluationData,
-            parentEvaluations: parents
-        )
+        return ExtendedEvaluationDetailsWire(parentEvaluations: parents)
     }
 
     private static func normalize(_ parent: ParentEvaluationDetailsWire) -> ParentEvaluationDetailsWire? {
@@ -432,7 +422,7 @@ internal enum ExtendedEvaluationDetailsCodec {
     private static func bounded(_ value: String, max: Int = maxString) -> Bool { !value.isEmpty && value.utf16.count <= max }
 
     private static func canonicalEnvelope(_ wire: ExtendedEvaluationDetailsWire) -> String {
-        "{\"version\":1,\"evaluatedAtMs\":\(wire.evaluatedAtMs),\"observeFullEvaluationData\":\(wire.observeFullEvaluationData),\"parentEvaluations\":[\(wire.parentEvaluations.map(canonicalParent).joined(separator: ","))]}"
+        "{\"version\":1,\"parentEvaluations\":[\(wire.parentEvaluations.map(canonicalParent).joined(separator: ","))]}"
     }
 
     private static func canonicalParent(_ parent: ParentEvaluationDetailsWire) -> String {
@@ -490,6 +480,10 @@ extension FlagEvaluationObservation {
     /// Rehydrates dependencies followed by the final root, without reading mutable SDK state.
     @_spi(Internal)
     public func rehydrated() -> [RehydratedFlagEvaluation] {
+        let maxSafeInteger: Int64 = 9_007_199_254_740_991
+        let sharedEvaluatedAtMs = evaluatedAtMs.flatMap {
+            (0...maxSafeInteger).contains($0) ? $0 : nil
+        } ?? Date().timeIntervalSince1970.dd.toInt64Milliseconds
         let root = DatadogEvaluationDetails(
             flagKey: flagKey,
             value: value,
@@ -500,8 +494,8 @@ extension FlagEvaluationObservation {
                 OpenFeatureErrorCode(rawValue: EvaluationErrorCode.sanitized($0) ?? EvaluationErrorCode.general)
             },
             errorMessage: nil,
-            evaluatedAtMs: evaluatedAtMs,
-            observeFullEvaluationData: observeFullEvaluationData,
+            evaluatedAtMs: sharedEvaluatedAtMs,
+            observeFullEvaluationData: observeFullEvaluationData ?? false,
             allocationKey: allocationKey,
             targetingRuleKey: nil,
             serialId: serialID.map(Double.init),

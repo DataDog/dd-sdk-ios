@@ -46,13 +46,15 @@ final class ExtendedEvaluationDetailsTests: XCTestCase {
             parent(flagKey: "first", features: RoutedFeaturesWire(values: [FeatureEntry("x", .bool(true))], publicHook: [0], exposureEvent: [0], evaluationEvent: [0])),
             parent(flagKey: "second")
         ])))
-        let rootDetails = details(flagKey: "root")
+        let rootDetails = details(flagKey: "root", evaluatedAtMs: 42, observeFullEvaluationData: true)
         let root = RootEvaluationDetails(details: rootDetails, flagMetadata: [extendedEvaluationDetailsMetadataKey: .string(encoded)])
 
         let result = ExtendedEvaluationDetailsCodec.rehydrate(root)
 
         XCTAssertEqual(result.root, rootDetails)
         XCTAssertEqual(result.parentEvaluations.map(\.flagKey), ["first", "second"])
+        XCTAssertEqual(result.parentEvaluations.map(\.evaluatedAtMs), [42, 42])
+        XCTAssertEqual(result.parentEvaluations.map(\.observeFullEvaluationData), [true, true])
         XCTAssertEqual(result.parentEvaluations.first?.features?.publicHook, ["x": .bool(true)])
     }
 
@@ -61,7 +63,7 @@ final class ExtendedEvaluationDetailsTests: XCTestCase {
         for metadata: [String: AnyValue] in [
             [:],
             [extendedEvaluationDetailsMetadataKey: .string("{bad")],
-            [extendedEvaluationDetailsMetadataKey: .string(#"{"version":2,"evaluatedAtMs":1,"observeFullEvaluationData":false,"parentEvaluations":[]}"#)]
+            [extendedEvaluationDetailsMetadataKey: .string(#"{"version":2,"parentEvaluations":[]}"#)]
         ] {
             let result = ExtendedEvaluationDetailsCodec.rehydrate(RootEvaluationDetails(details: rootDetails, flagMetadata: metadata))
             XCTAssertEqual(result.root, rootDetails)
@@ -88,10 +90,11 @@ final class ExtendedEvaluationDetailsTests: XCTestCase {
         XCTAssertNil(ExtendedEvaluationDetailsCodec.encode(envelope(parents)))
     }
 
-    func testSafeTimestampBoundary() {
-        XCTAssertNil(ExtendedEvaluationDetailsCodec.encode(envelope([parent()], timestamp: -1)))
-        XCTAssertNil(ExtendedEvaluationDetailsCodec.encode(envelope([parent()], timestamp: 9_007_199_254_740_992)))
-        XCTAssertNotNil(ExtendedEvaluationDetailsCodec.encode(envelope([parent()], timestamp: 9_007_199_254_740_991)))
+    func testEnvelopeOmitsRootTimestampAndPrivacy() throws {
+        let encoded = try XCTUnwrap(ExtendedEvaluationDetailsCodec.encode(envelope([parent()])))
+
+        XCTAssertFalse(encoded.contains("evaluatedAtMs"))
+        XCTAssertFalse(encoded.contains("observeFullEvaluationData"))
     }
 
     func testFractionalSerialRoundTrip() throws {
@@ -102,7 +105,7 @@ final class ExtendedEvaluationDetailsTests: XCTestCase {
     }
 
     func testUtf8ByteBoundary() {
-        let header = #"{"version":1,"evaluatedAtMs":1,"observeFullEvaluationData":false,"parentEvaluations":[]"#
+        let header = #"{"version":1,"parentEvaluations":[]"#
         let exact = header + String(repeating: " ", count: 65_536 - header.utf8.count - 1) + "}"
 
         XCTAssertEqual(exact.utf8.count, 65_536)
@@ -146,8 +149,8 @@ final class ExtendedEvaluationDetailsTests: XCTestCase {
         ])))
     }
 
-    private func envelope(_ parents: [ParentEvaluationDetailsWire], timestamp: Int64 = 1) -> ExtendedEvaluationDetailsWire {
-        ExtendedEvaluationDetailsWire(evaluatedAtMs: timestamp, observeFullEvaluationData: false, parentEvaluations: parents)
+    private func envelope(_ parents: [ParentEvaluationDetailsWire]) -> ExtendedEvaluationDetailsWire {
+        ExtendedEvaluationDetailsWire(parentEvaluations: parents)
     }
 
     private func parent(
@@ -174,7 +177,11 @@ final class ExtendedEvaluationDetailsTests: XCTestCase {
         )
     }
 
-    private func details(flagKey: String) -> DatadogEvaluationDetails {
+    private func details(
+        flagKey: String,
+        evaluatedAtMs: Int64 = 2,
+        observeFullEvaluationData: Bool = false
+    ) -> DatadogEvaluationDetails {
         DatadogEvaluationDetails(
             flagKey: flagKey,
             value: nil,
@@ -183,8 +190,8 @@ final class ExtendedEvaluationDetailsTests: XCTestCase {
             reason: "STATIC",
             errorCode: nil,
             errorMessage: nil,
-            evaluatedAtMs: 2,
-            observeFullEvaluationData: false,
+            evaluatedAtMs: evaluatedAtMs,
+            observeFullEvaluationData: observeFullEvaluationData,
             allocationKey: nil,
             targetingRuleKey: nil,
             serialId: nil,

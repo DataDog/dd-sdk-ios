@@ -623,18 +623,12 @@ extension FlagsClient: FlagsClientProtocol {
     }
 
     private func encodeExtendedEvaluationDetails(
-        parents: [ParentEvaluationDetailsWire],
-        evaluatedAtMs: Int64,
-        observeFullEvaluationData: Bool
+        parents: [ParentEvaluationDetailsWire]
     ) -> String? {
         guard !parents.isEmpty else {
             return nil
         }
-        return ExtendedEvaluationDetailsCodec.encode(ExtendedEvaluationDetailsWire(
-            evaluatedAtMs: evaluatedAtMs,
-            observeFullEvaluationData: observeFullEvaluationData,
-            parentEvaluations: parents
-        ))
+        return ExtendedEvaluationDetailsCodec.encode(ExtendedEvaluationDetailsWire(parentEvaluations: parents))
     }
 
     private func parentEvaluationDetails(
@@ -743,9 +737,7 @@ extension FlagsClient: FlagsClientProtocol {
                 features: features.values(for: .hook)
             ),
             extendedEvaluationDetails: encodeExtendedEvaluationDetails(
-                parents: parentEvaluations,
-                evaluatedAtMs: evaluatedAtMs,
-                observeFullEvaluationData: observeFullEvaluationData
+                parents: parentEvaluations
             ),
             telemetry: FlagEvaluationTelemetry(
                 evaluatedAtMs: evaluatedAtMs,

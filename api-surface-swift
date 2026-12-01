@@ -1678,8 +1678,8 @@ public struct FlagEvaluationObservation: Equatable
     public let reason: String
     public let errorCode: String?
     public let allocationKey: String?
-    public let evaluatedAtMs: Int64
-    public let observeFullEvaluationData: Bool
+    public let evaluatedAtMs: Int64?
+    public let observeFullEvaluationData: Bool?
     public let evaluationTelemetryOptedOut: Bool
     public let valueType: String?
     public let doLog: Bool
@@ -1689,7 +1689,7 @@ public struct FlagEvaluationObservation: Equatable
     public let exposureFeatures: [String: AnyValue]
     public let evaluationFeatures: [String: AnyValue]
     public let extendedEvaluationDetails: String?
-    public init(flagKey: String,value: AnyValue?,variant: String?,reason: String,errorCode: String?,allocationKey: String?,evaluatedAtMs: Int64,observeFullEvaluationData: Bool,evaluationTelemetryOptedOut: Bool,valueType: String?,doLog: Bool,serialID: Int?,exposureCacheHit: Bool?,publicHookFeatures: [String: AnyValue],exposureFeatures: [String: AnyValue],evaluationFeatures: [String: AnyValue],extendedEvaluationDetails: String?)
+    public init(flagKey: String,value: AnyValue?,variant: String?,reason: String,errorCode: String?,allocationKey: String?,evaluatedAtMs: Int64?,observeFullEvaluationData: Bool?,evaluationTelemetryOptedOut: Bool,valueType: String?,doLog: Bool,serialID: Int?,exposureCacheHit: Bool?,publicHookFeatures: [String: AnyValue],exposureFeatures: [String: AnyValue],evaluationFeatures: [String: AnyValue],extendedEvaluationDetails: String?)
 [?] extension FlagEvaluationObservation
     public func rehydrated() -> [RehydratedFlagEvaluation]
 public struct RehydratedFlagEvaluation: Equatable

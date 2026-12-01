@@ -221,8 +221,8 @@ final class FlagsClientTests: XCTestCase {
         let envelopes: [String?] = [
             nil,
             "not-json",
-            #"{"version":99,"evaluatedAtMs":1,"observeFullEvaluationData":false,"parentEvaluations":[{"flagKey":"partial","reason":"DEFAULT","doLog":false,"isPresentInAssignment":false}]}"#,
-            #"{"version":1,"evaluatedAtMs":1,"observeFullEvaluationData":false,"parentEvaluations":[\#(oversizedParents)]}"#,
+            #"{"version":99,"parentEvaluations":[{"flagKey":"partial","reason":"DEFAULT","doLog":false,"isPresentInAssignment":false}]}"#,
+            #"{"version":1,"parentEvaluations":[\#(oversizedParents)]}"#,
         ]
 
         for envelope in envelopes {
@@ -250,6 +250,77 @@ final class FlagsClientTests: XCTestCase {
             XCTAssertEqual(fixture.evaluations.logEvaluationCalls.map(\.flagKey), ["root"])
             XCTAssertEqual(fixture.evaluations.logEvaluationCalls.first?.assignment.variation, .boolean(true))
             XCTAssertTrue(fixture.exposures.logExposureCalls.isEmpty)
+        }
+    }
+
+    func testRehydrationUsesOneFallbackTimestampAndAbsentPrivacyIsFalse() throws {
+        let parent = ParentEvaluationDetailsWire(
+            flagKey: "parent",
+            value: .bool(true),
+            valueType: .boolean,
+            variant: "on",
+            reason: "TARGETING_MATCH",
+            errorCode: nil,
+            sanitizedErrorMessage: nil,
+            allocationKey: "parent-allocation",
+            targetingRuleKey: nil,
+            serialId: nil,
+            doLog: true,
+            isPresentInAssignment: true,
+            exposureCacheHit: false,
+            features: nil
+        )
+        let wire = ExtendedEvaluationDetailsWire(parentEvaluations: [parent])
+        let envelope = try XCTUnwrap(ExtendedEvaluationDetailsCodec.encode(wire))
+        for invalidTimestamp: Int64? in [nil, -1, 9_007_199_254_740_992] {
+            let records = FlagEvaluationObservation(
+                flagKey: "root",
+                value: .bool(true),
+                variant: "on",
+                reason: "TARGETING_MATCH",
+                errorCode: nil,
+                allocationKey: "root-allocation",
+                evaluatedAtMs: invalidTimestamp,
+                observeFullEvaluationData: nil,
+                evaluationTelemetryOptedOut: false,
+                valueType: "boolean",
+                doLog: true,
+                serialID: nil,
+                exposureCacheHit: false,
+                publicHookFeatures: [:],
+                exposureFeatures: [:],
+                evaluationFeatures: [:],
+                extendedEvaluationDetails: envelope
+            ).rehydrated()
+
+            XCTAssertEqual(records.map(\.flagKey), ["parent", "root"])
+            XCTAssertEqual(Set(records.map(\.evaluatedAtMs)).count, 1)
+            XCTAssertGreaterThan(records[0].evaluatedAtMs, 0)
+            XCTAssertTrue(records.allSatisfy { !$0.observeFullEvaluationData })
+        }
+
+        for validTimestamp: Int64 in [0, 9_007_199_254_740_991] {
+            let records = FlagEvaluationObservation(
+                flagKey: "root",
+                value: .bool(true),
+                variant: "on",
+                reason: "TARGETING_MATCH",
+                errorCode: nil,
+                allocationKey: "root-allocation",
+                evaluatedAtMs: validTimestamp,
+                observeFullEvaluationData: false,
+                evaluationTelemetryOptedOut: false,
+                valueType: "boolean",
+                doLog: true,
+                serialID: nil,
+                exposureCacheHit: false,
+                publicHookFeatures: [:],
+                exposureFeatures: [:],
+                evaluationFeatures: [:],
+                extendedEvaluationDetails: envelope
+            ).rehydrated()
+
+            XCTAssertEqual(records.map(\.evaluatedAtMs), [validTimestamp, validTimestamp])
         }
     }
 
@@ -399,31 +470,63 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertEqual(fixture.exposures.logExposureCalls.first?.assignment.variationKey, "variant")
     }
 
-    func testDependentEnvelopeUsesConsentFromEvaluationSnapshot() throws {
-        for observeFullEvaluationData in [false, true] {
+    func testRootPrivacyAbsentFalseAndTrueOnlyChangesEvaluationPrivacy() throws {
+        for rootPrivacy: Bool? in [nil, false, true] {
+            let observeFullEvaluationData = rootPrivacy ?? false
             let fixture = makeTelemetryFixture(enabled: false)
             var root = FlagAssignment(
                 allocationKey: "root-allocation",
                 variationKey: "root-variant",
                 variation: .boolean(true),
                 reason: "TARGETING_MATCH",
-                doLog: false
+                doLog: true
             )
             root.dependencyEvaluations = [
-                .success(flagKey: "parent", isPresentInAssignment: false),
+                .success(flagKey: "parent", isPresentInAssignment: true),
             ]
+            let parent = FlagAssignment(
+                allocationKey: "parent-allocation",
+                variationKey: "parent-variant",
+                variation: .boolean(true),
+                reason: "TARGETING_MATCH",
+                doLog: true
+            )
             fixture.repository.flagsData = FlagsData(
-                flags: ["root": root, "parent": .mockAnyBoolean()],
+                flags: ["root": root, "parent": parent],
                 context: telemetryContext(nil),
                 date: .mockAny(),
                 observeFullEvaluationData: observeFullEvaluationData
             )
 
             let result = try XCTUnwrap(fixture.client.resolveDetails(key: "root", defaultValue: false))
-            let envelope = try XCTUnwrap(ExtendedEvaluationDetailsCodec.decode(result.extendedEvaluationDetails))
+            let encoded = try XCTUnwrap(result.extendedEvaluationDetails)
+            let telemetry = try XCTUnwrap(result.telemetry)
 
-            XCTAssertEqual(envelope.observeFullEvaluationData, observeFullEvaluationData)
+            XCTAssertFalse(encoded.contains("observeFullEvaluationData"))
+            XCTAssertFalse(encoded.contains("evaluatedAtMs"))
             XCTAssertEqual(result.details.observeFullEvaluationData, observeFullEvaluationData)
+            fixture.client.observeEvaluation(FlagEvaluationObservation(
+                flagKey: "root",
+                value: .bool(true),
+                variant: result.details.variant,
+                reason: result.details.reason ?? "UNKNOWN",
+                errorCode: nil,
+                allocationKey: result.details.allocationKey,
+                evaluatedAtMs: telemetry.evaluatedAtMs,
+                observeFullEvaluationData: rootPrivacy,
+                evaluationTelemetryOptedOut: false,
+                valueType: telemetry.valueType,
+                doLog: telemetry.doLog,
+                serialID: telemetry.serialID,
+                exposureCacheHit: result.exposure.isCacheHit,
+                publicHookFeatures: result.exposure.features,
+                exposureFeatures: telemetry.exposureFeatures,
+                evaluationFeatures: telemetry.evaluationFeatures,
+                extendedEvaluationDetails: encoded
+            ), context: telemetryContext(nil))
+
+            XCTAssertEqual(fixture.evaluations.logEvaluationCalls.map(\.assignment.observeFullEvaluationData), [observeFullEvaluationData, observeFullEvaluationData])
+            XCTAssertEqual(fixture.exposures.logExposureCalls.map(\.flagKey), ["parent", "root"])
         }
     }
 
