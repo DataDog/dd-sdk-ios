@@ -141,6 +141,45 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         XCTAssertEqual(evaluator.details(key: "fraction", defaultValue: 0), .init(key: "fraction", value: 0, error: .typeMismatch))
     }
 
+    func testFlagWithAnErrorRecordReturnsTheServerError() throws {
+        let evaluator = FlagsCoreEvaluator { _ in }
+        let errors: [String: Any] = ["failed": ["reason": "ERROR", "errorCode": "GENERAL", "errorMessage": "Could not evaluate"]]
+        try evaluator.setConfiguration(wire(attributes: ["flagEvaluationErrors": errors]))
+        try evaluator.setContext(user)
+
+        // As in the browser: the default value, with the record's reason and error code, instead of FLAG_NOT_FOUND.
+        XCTAssertEqual(evaluator.details(key: "failed", defaultValue: false), .init(key: "failed", value: false, reason: "ERROR", error: .general))
+        XCTAssertEqual(evaluator.details(key: "failed", defaultValue: "default"), .init(key: "failed", value: "default", reason: "ERROR", error: .general))
+        XCTAssertTrue(evaluator.details(key: "flag", defaultValue: false).value)
+        XCTAssertEqual(evaluator.details(key: "missing", defaultValue: false).error, .flagNotFound)
+    }
+
+    func testInvalidErrorRecordIsParseError() throws {
+        // The browser's "rejects malformed direct evaluation errors" cases. An error code other than GENERAL is invalid.
+        let records: [Any] = [
+            ["reason": "ERROR"], ["reason": "STATIC", "errorCode": "GENERAL"], ["reason": "ERROR", "errorCode": ""],
+            ["reason": "ERROR", "errorCode": "FLAG_NOT_FOUND"], ["reason": "ERROR", "errorCode": 12],
+            ["reason": "ERROR", "errorCode": "GENERAL", "errorMessage": ""], ["reason": "ERROR", "errorCode": "GENERAL", "errorMessage": 12],
+            NSNull(), false, 0, "",
+        ]
+        for record in records {
+            let evaluator = FlagsCoreEvaluator { _ in }
+            try evaluator.setConfiguration(wire(attributes: ["flagEvaluationErrors": ["failed": record]]))
+            try evaluator.setContext(user)
+            XCTAssertEqual(evaluator.details(key: "failed", defaultValue: false), .init(key: "failed", value: false, error: .parseError), "\(record)")
+            XCTAssertTrue(evaluator.details(key: "flag", defaultValue: false).value, "\(record)")
+        }
+    }
+
+    func testErrorRecordOfEncodedConfigurationUsesTheHashedKey() throws {
+        let evaluator = FlagsCoreEvaluator { _ in }
+        let attributes = encoding.merging(["flagEvaluationErrors": [digest: ["reason": "ERROR", "errorCode": "GENERAL"]]]) { _, new in new }
+        try evaluator.setConfiguration(wire(version: 2, flags: [:], attributes: attributes))
+        try evaluator.setContext(user)
+
+        XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false), .init(key: "flag", value: false, reason: "ERROR", error: .general))
+    }
+
     func testInvalidWireThrowsAndKeepsPreviousConfiguration() throws {
         var events: [FlagsCoreEvaluator.Event] = []
         let evaluator = FlagsCoreEvaluator { events.append($0) }
