@@ -123,8 +123,8 @@
       "payload_file": "payloads/ffe_precomputed.json",
       "envelope": {
         "cert_id_hex": "5f8927dcf9392530ea587be41dbe233c0287aa9a",
-        "signature_b64": "MEUCIEHNi9wct/EIfQE+wsWz0WOaFuqskkfBlO3nHeyJZXcwAiEAo31GRxmId9mPLxsK2x+veXvqfh6JykDCxB5OjV29878=",
-        "detached_signature_proto_b64": "ChRfiSfc+TklMOpYe+QdviM8AoeqmhJHMEUCIEHNi9wct/EIfQE+wsWz0WOaFuqskkfBlO3nHeyJZXcwAiEAo31GRxmId9mPLxsK2x+veXvqfh6JykDCxB5OjV29878="
+        "signature_b64": "MEYCIQCn7rjbKe0TC2AsP3246C5+gI6/WAxhYHeGjGrMqvxdFwIhAKa0Si+CjB0jeOAK8qCISDwocQ0rYcX+6vet4lDOEAZ1",
+        "detached_signature_proto_b64": "ChRfiSfc+TklMOpYe+QdviM8AoeqmhJIMEYCIQCn7rjbKe0TC2AsP3246C5+gI6/WAxhYHeGjGrMqvxdFwIhAKa0Si+CjB0jeOAK8qCISDwocQ0rYcX+6vet4lDOEAZ1"
       },
       "expected": "accept",
       "libdd_rc_error": null
@@ -140,8 +140,8 @@
       "payload_file": "payloads/empty.bin",
       "envelope": {
         "cert_id_hex": "5f8927dcf9392530ea587be41dbe233c0287aa9a",
-        "signature_b64": "MEYCIQDRi+w29SSA97zr4LZejd1vt4DyftdUiiZHqHK5USJV6wIhANK2szpGuJhDFf9rnGpk5bf2ImsXD1EUy6Ox4HGkWeFC",
-        "detached_signature_proto_b64": "ChRfiSfc+TklMOpYe+QdviM8AoeqmhJIMEYCIQDRi+w29SSA97zr4LZejd1vt4DyftdUiiZHqHK5USJV6wIhANK2szpGuJhDFf9rnGpk5bf2ImsXD1EUy6Ox4HGkWeFC"
+        "signature_b64": "MEYCIQDixUB3BSkohBoMReco7jzg3yb94n1K1v0IK3OEjWfKIAIhAN+sTeBI1/Rib6WvRnc311bMM+tEtFgNgrxcjRKwf9eM",
+        "detached_signature_proto_b64": "ChRfiSfc+TklMOpYe+QdviM8AoeqmhJIMEYCIQDixUB3BSkohBoMReco7jzg3yb94n1K1v0IK3OEjWfKIAIhAN+sTeBI1/Rib6WvRnc311bMM+tEtFgNgrxcjRKwf9eM"
       },
       "expected": "accept",
       "libdd_rc_error": null
@@ -160,8 +160,8 @@
       "payload_file": "payloads/ffe_precomputed.json",
       "envelope": {
         "cert_id_hex": "5f8927dcf9392530ea587be41dbe233c0287aa9a",
-        "signature_b64": "MEUCIGeZpr1JZJ70q4g7gJ8T5Bb1xELnLgwgx9s9eq0vOTTdAiEA4KQZB3geq7D6Azjp8ZpmQJfMvDN+F93CZMpYqXP527Y=",
-        "detached_signature_proto_b64": "ChRfiSfc+TklMOpYe+QdviM8AoeqmhJHMEUCIGeZpr1JZJ70q4g7gJ8T5Bb1xELnLgwgx9s9eq0vOTTdAiEA4KQZB3geq7D6Azjp8ZpmQJfMvDN+F93CZMpYqXP527Y="
+        "signature_b64": "MEYCIQCMhRaluYP9QoC8kTsVrfmLlTi69C0IJsfNc+4/Xy7fVwIhAMs1aFrMbiukgR0+iGOWQWgLgCvohytlerDmvKtRnJW6",
+        "detached_signature_proto_b64": "ChRfiSfc+TklMOpYe+QdviM8AoeqmhJIMEYCIQCMhRaluYP9QoC8kTsVrfmLlTi69C0IJsfNc+4/Xy7fVwIhAMs1aFrMbiukgR0+iGOWQWgLgCvohytlerDmvKtRnJW6"
       },
       "expected": "accept",
       "libdd_rc_error": null
@@ -177,8 +177,8 @@
       "payload_file": "payloads/ffe_precomputed.json",
       "envelope": {
         "cert_id_hex": "f328bf40a58ffa323fe2576762f73eb0e3eec681",
-        "signature_b64": "MEUCIAdKfAzf6mW9TAf46JiXBWVH/qD5Q/6+KM4ikn/8ADpxAiEAkz798y0F6Gh2jBhQ71gqjrE6TDbR2tHb9N33fLDiDx4=",
-        "detached_signature_proto_b64": "ChTzKL9ApY/6Mj/iV2di9z6w4+7GgRJHMEUCIAdKfAzf6mW9TAf46JiXBWVH/qD5Q/6+KM4ikn/8ADpxAiEAkz798y0F6Gh2jBhQ71gqjrE6TDbR2tHb9N33fLDiDx4="
+        "signature_b64": "MEYCIQCL28xjGsK1DHHDwLrn1LK0XxymKJIUpe3wkSYcsn+vCwIhAJj2HcIlYgSimBZwMae8INhux0cHnDlDUfuHzkNNeqYe",
+        "detached_signature_proto_b64": "ChTzKL9ApY/6Mj/iV2di9z6w4+7GgRJIMEYCIQCL28xjGsK1DHHDwLrn1LK0XxymKJIUpe3wkSYcsn+vCwIhAJj2HcIlYgSimBZwMae8INhux0cHnDlDUfuHzkNNeqYe"
       },
       "expected": "accept",
       "libdd_rc_error": null
@@ -194,15 +194,15 @@
       "payload_file": "payloads/ffe_precomputed.json",
       "envelope": {
         "cert_id_hex": "aa94077933058f37b81d8a9522aaa0d24bdbc0ea",
-        "signature_b64": "MEYCIQD72zFOKlf+uypynLpqtsLsgOLEzdCEWCKt4D8mCqfzhgIhAKB6yhsTC8wfcdpRmTP78HUDZyEl0L+cHL8R0DPkujeF",
-        "detached_signature_proto_b64": "ChSqlAd5MwWPN7gdipUiqqDSS9vA6hJIMEYCIQD72zFOKlf+uypynLpqtsLsgOLEzdCEWCKt4D8mCqfzhgIhAKB6yhsTC8wfcdpRmTP78HUDZyEl0L+cHL8R0DPkujeF"
+        "signature_b64": "MEQCIHsaOh+/ExP7axaj+dmt2zwqQWAAz313zx0Xh6NpXehLAiBvgk9aVfZl1dMwAA6ELmwlUi7hl1/UFbVmxxzqcN74Xg==",
+        "detached_signature_proto_b64": "ChSqlAd5MwWPN7gdipUiqqDSS9vA6hJGMEQCIHsaOh+/ExP7axaj+dmt2zwqQWAAz313zx0Xh6NpXehLAiBvgk9aVfZl1dMwAA6ELmwlUi7hl1/UFbVmxxzqcN74Xg=="
       },
       "expected": "accept",
       "libdd_rc_error": null
     },
     {
       "name": "tampered_payload",
-      "description": "Payload changed after signing.",
+      "description": "Payload changed after signing. It is still valid JSON.",
       "certs": [
         "certs/leaf_valid.der",
         "certs/intermediate_us1.der"
@@ -211,8 +211,8 @@
       "payload_file": "payloads/ffe_precomputed_tampered.json",
       "envelope": {
         "cert_id_hex": "5f8927dcf9392530ea587be41dbe233c0287aa9a",
-        "signature_b64": "MEUCIQDr44esxYEz1ES1UkUQ1CD8mZNa93cQdtURaX9tAveYOAIgJtv7lXYr5qnFWlh6WB+wr/NdDU1GBVjJKFWzeIJGKVE=",
-        "detached_signature_proto_b64": "ChRfiSfc+TklMOpYe+QdviM8AoeqmhJHMEUCIQDr44esxYEz1ES1UkUQ1CD8mZNa93cQdtURaX9tAveYOAIgJtv7lXYr5qnFWlh6WB+wr/NdDU1GBVjJKFWzeIJGKVE="
+        "signature_b64": "MEUCIQDxgWpOsd8ioS4ZCfVJhM8QFlfiKQUf/HKjvtd2Vbsi+gIgcD5vUHZg6uZR6A6zPiWPZEZYIJ6f0dCvwLare/d1LCg=",
+        "detached_signature_proto_b64": "ChRfiSfc+TklMOpYe+QdviM8AoeqmhJHMEUCIQDxgWpOsd8ioS4ZCfVJhM8QFlfiKQUf/HKjvtd2Vbsi+gIgcD5vUHZg6uZR6A6zPiWPZEZYIJ6f0dCvwLare/d1LCg="
       },
       "expected": "reject",
       "libdd_rc_error": "Signature"
@@ -228,8 +228,8 @@
       "payload_file": "payloads/ffe_precomputed.json",
       "envelope": {
         "cert_id_hex": "5f8927dcf9392530ea587be41dbe233c0287aa9a",
-        "signature_b64": "MEQCIH13tYKwOxvgksKxdWmS5710ipiays9e8DlfmnaC5CPpAiALaV9reNRXh22To4I+E7bv+B5VSWQ+OKcvuOZfR4LuGw==",
-        "detached_signature_proto_b64": "ChRfiSfc+TklMOpYe+QdviM8AoeqmhJGMEQCIH13tYKwOxvgksKxdWmS5710ipiays9e8DlfmnaC5CPpAiALaV9reNRXh22To4I+E7bv+B5VSWQ+OKcvuOZfR4LuGw=="
+        "signature_b64": "MEQCICHP7GKQCrOEutwvycxar2IvJlxVcJxZSgfRij0WdaYjAiBIrsrifgZzme9f2QAqF39/PqNr1yjzWmPZGMuUC8eqyA==",
+        "detached_signature_proto_b64": "ChRfiSfc+TklMOpYe+QdviM8AoeqmhJGMEQCICHP7GKQCrOEutwvycxar2IvJlxVcJxZSgfRij0WdaYjAiBIrsrifgZzme9f2QAqF39/PqNr1yjzWmPZGMuUC8eqyA=="
       },
       "expected": "reject",
       "libdd_rc_error": "Signature"
@@ -245,8 +245,8 @@
       "payload_file": "payloads/ffe_precomputed.json",
       "envelope": {
         "cert_id_hex": "5f8927dcf9392530ea587be41dbe233c0287aa9a",
-        "signature_b64": "MEUCIGVgAk8qUe7W4Y2jMsUjXk2lm1puCai36hSaow1oCTP6AiEAr9e0bfEs9NO3CGhjQ0d127GfzvWVWwHz1DNZuGqb6Nc=",
-        "detached_signature_proto_b64": "ChRfiSfc+TklMOpYe+QdviM8AoeqmhJHMEUCIGVgAk8qUe7W4Y2jMsUjXk2lm1puCai36hSaow1oCTP6AiEAr9e0bfEs9NO3CGhjQ0d127GfzvWVWwHz1DNZuGqb6Nc="
+        "signature_b64": "MEUCIHgXGGWqqpA6gN2Z+gSD2Nq3HloZPQ1czomCOZ+v5rMNAiEAr6342KliDWbMs+rK51oEQqfQhWPf0EtG74hRPP00BFQ=",
+        "detached_signature_proto_b64": "ChRfiSfc+TklMOpYe+QdviM8AoeqmhJHMEUCIHgXGGWqqpA6gN2Z+gSD2Nq3HloZPQ1czomCOZ+v5rMNAiEAr6342KliDWbMs+rK51oEQqfQhWPf0EtG74hRPP00BFQ="
       },
       "expected": "reject",
       "libdd_rc_error": "Signature"
@@ -279,8 +279,8 @@
       "payload_file": "payloads/ffe_precomputed.json",
       "envelope": {
         "cert_id_hex": "abababababababababababababababababababab",
-        "signature_b64": "MEUCIQD+kg8QgwR9EUK6taVHypn0PbbBcKM8k8G95cV1Y4t69QIgZFQ2h+Gw1rDUxazz3p6WGmoyzCyYbQK4O7DpdGMh3/w=",
-        "detached_signature_proto_b64": "ChSrq6urq6urq6urq6urq6urq6urqxJHMEUCIQD+kg8QgwR9EUK6taVHypn0PbbBcKM8k8G95cV1Y4t69QIgZFQ2h+Gw1rDUxazz3p6WGmoyzCyYbQK4O7DpdGMh3/w="
+        "signature_b64": "MEUCIBWPXq1F5aPJV5nxP9m5tL8LWNb6N+Ef2HEMSYbm69v3AiEA6SU3Zze69N4kzDBa/u9XcmCFhdYLmVefXU66sPEKXzU=",
+        "detached_signature_proto_b64": "ChSrq6urq6urq6urq6urq6urq6urqxJHMEUCIBWPXq1F5aPJV5nxP9m5tL8LWNb6N+Ef2HEMSYbm69v3AiEA6SU3Zze69N4kzDBa/u9XcmCFhdYLmVefXU66sPEKXzU="
       },
       "expected": "reject",
       "libdd_rc_error": "MissingLeafCert"
@@ -295,8 +295,8 @@
       "payload_file": "payloads/ffe_precomputed.json",
       "envelope": {
         "cert_id_hex": "5f8927dcf9392530ea587be41dbe233c0287aa9a",
-        "signature_b64": "MEQCIFh6+xLrTBs1qmEjzkqoZyhQVDh2yrqpw5OGCjP4JbKvAiBbwLNXwGMIKBMqdkkVt/HKmoIJRdMTTGKYnTATbb5Pvg==",
-        "detached_signature_proto_b64": "ChRfiSfc+TklMOpYe+QdviM8AoeqmhJGMEQCIFh6+xLrTBs1qmEjzkqoZyhQVDh2yrqpw5OGCjP4JbKvAiBbwLNXwGMIKBMqdkkVt/HKmoIJRdMTTGKYnTATbb5Pvg=="
+        "signature_b64": "MEQCIH6mvDMkhdAnjxeV9B3ObkbhWt+hiAzz8QGfI+sg5fxGAiBvfEDrrSINY3sqlS70I+PV6Efg17cxuVMKMO82T/bX9w==",
+        "detached_signature_proto_b64": "ChRfiSfc+TklMOpYe+QdviM8AoeqmhJGMEQCIH6mvDMkhdAnjxeV9B3ObkbhWt+hiAzz8QGfI+sg5fxGAiBvfEDrrSINY3sqlS70I+PV6Efg17cxuVMKMO82T/bX9w=="
       },
       "expected": "reject",
       "libdd_rc_error": "ChainBuild"
@@ -312,8 +312,8 @@
       "payload_file": "payloads/ffe_precomputed.json",
       "envelope": {
         "cert_id_hex": "8500ac43028c4d7bd7614d281c83a08b1fbb9064",
-        "signature_b64": "MEYCIQDZx3pb7Afdch0mvKwVdQMXwu2WK5+vJiKuyvLgbNyWHwIhAMiDb+9te4pT++T+cBlhg+zF2bfHjNx6GeRHhCrWZaHD",
-        "detached_signature_proto_b64": "ChSFAKxDAoxNe9dhTSgcg6CLH7uQZBJIMEYCIQDZx3pb7Afdch0mvKwVdQMXwu2WK5+vJiKuyvLgbNyWHwIhAMiDb+9te4pT++T+cBlhg+zF2bfHjNx6GeRHhCrWZaHD"
+        "signature_b64": "MEUCIQD4oDHgy1wSePpah+goiFbq2pzDgwh/WPdVQlh+UU2pJQIgAXqyyAxci8x7osLR5iMpWj3HfC88C1AQKsE080w2hbs=",
+        "detached_signature_proto_b64": "ChSFAKxDAoxNe9dhTSgcg6CLH7uQZBJHMEUCIQD4oDHgy1wSePpah+goiFbq2pzDgwh/WPdVQlh+UU2pJQIgAXqyyAxci8x7osLR5iMpWj3HfC88C1AQKsE080w2hbs="
       },
       "expected": "reject",
       "libdd_rc_error": "ChainVerify:CertExpired"
@@ -329,8 +329,8 @@
       "payload_file": "payloads/ffe_precomputed.json",
       "envelope": {
         "cert_id_hex": "f5a43da2226fe23db058555d925e5b8703eb072d",
-        "signature_b64": "MEYCIQC+JnTCdTGMopOBpqbUhiBh7Dx71mA2fsHEOr4vxztJ2QIhAIKF07kRinhCNuHQ/8RGywUkHD7H4Shi9ma3AE0aiDce",
-        "detached_signature_proto_b64": "ChT1pD2iIm/iPbBYVV2SXluHA+sHLRJIMEYCIQC+JnTCdTGMopOBpqbUhiBh7Dx71mA2fsHEOr4vxztJ2QIhAIKF07kRinhCNuHQ/8RGywUkHD7H4Shi9ma3AE0aiDce"
+        "signature_b64": "MEUCIHBAqqJAVF31akMnMRiaHNRQTDmolzJyjjKxydc91A2+AiEAyjBcDREPse31+nNp+rCPhSOdvXrhEcV9epf9VVRFR1E=",
+        "detached_signature_proto_b64": "ChT1pD2iIm/iPbBYVV2SXluHA+sHLRJHMEUCIHBAqqJAVF31akMnMRiaHNRQTDmolzJyjjKxydc91A2+AiEAyjBcDREPse31+nNp+rCPhSOdvXrhEcV9epf9VVRFR1E="
       },
       "expected": "reject",
       "libdd_rc_error": "ChainVerify:CertFutureValidity"
@@ -346,8 +346,8 @@
       "payload_file": "payloads/ffe_precomputed.json",
       "envelope": {
         "cert_id_hex": "dc37e7cc1902ef779ac6abcfe8a3cf18adc4c930",
-        "signature_b64": "MEUCIQCpbeY2NP7lUqB+VaziHyHFyz7i++1rzVYSBmKttTL4TQIgXgltDXxyAezPrszah9ayvzOPyqEHztg/fjhJoUZREeo=",
-        "detached_signature_proto_b64": "ChTcN+fMGQLvd5rGq8/oo88YrcTJMBJHMEUCIQCpbeY2NP7lUqB+VaziHyHFyz7i++1rzVYSBmKttTL4TQIgXgltDXxyAezPrszah9ayvzOPyqEHztg/fjhJoUZREeo="
+        "signature_b64": "MEYCIQDNrsstyuaDx6Rru1i3vt3LEvtbxmo+yk6IlZ0HybINLAIhALhoCr3IPFDC9d3cEqGBcIi+M8QOEHC4XPeBnbNjAbVn",
+        "detached_signature_proto_b64": "ChTcN+fMGQLvd5rGq8/oo88YrcTJMBJIMEYCIQDNrsstyuaDx6Rru1i3vt3LEvtbxmo+yk6IlZ0HybINLAIhALhoCr3IPFDC9d3cEqGBcIi+M8QOEHC4XPeBnbNjAbVn"
       },
       "expected": "reject",
       "libdd_rc_error": "ChainVerify:RequiredEKU"
@@ -363,8 +363,8 @@
       "payload_file": "payloads/ffe_precomputed.json",
       "envelope": {
         "cert_id_hex": "cd41996a30b7d5937f747dbeb1c84710311fb297",
-        "signature_b64": "MEQCICnwDdrnB5uEM5N6IREWtvETatNNSYDfUAiAVTzSgUxLAiBEn3ivSiF84hhbvBuEUnoqwyxPAwf73WgmvALnpvxiow==",
-        "detached_signature_proto_b64": "ChTNQZlqMLfVk390fb6xyEcQMR+ylxJGMEQCICnwDdrnB5uEM5N6IREWtvETatNNSYDfUAiAVTzSgUxLAiBEn3ivSiF84hhbvBuEUnoqwyxPAwf73WgmvALnpvxiow=="
+        "signature_b64": "MEQCID9oDIbQfZ0pyRNm5fsvAsSFySU9e1wNNDJ5DWuGYBHRAiB3ia+jqPkHZwpyfFdbbgnGoFXotaBTBl8hwDf7omDApA==",
+        "detached_signature_proto_b64": "ChTNQZlqMLfVk390fb6xyEcQMR+ylxJGMEQCID9oDIbQfZ0pyRNm5fsvAsSFySU9e1wNNDJ5DWuGYBHRAiB3ia+jqPkHZwpyfFdbbgnGoFXotaBTBl8hwDf7omDApA=="
       },
       "expected": "reject",
       "libdd_rc_error": "ChainVerify:SignerIsCa"
@@ -380,8 +380,8 @@
       "payload_file": "payloads/ffe_precomputed.json",
       "envelope": {
         "cert_id_hex": "aa94077933058f37b81d8a9522aaa0d24bdbc0ea",
-        "signature_b64": "MEUCIAWAId6mxRIMzPhE51S1wUXsXM/9PzEEPpSp9h7vxUz8AiEAxMOtoZz0FCUkJK5XK0ygGgtSxaZjxE6vGBh95Azdtog=",
-        "detached_signature_proto_b64": "ChSqlAd5MwWPN7gdipUiqqDSS9vA6hJHMEUCIAWAId6mxRIMzPhE51S1wUXsXM/9PzEEPpSp9h7vxUz8AiEAxMOtoZz0FCUkJK5XK0ygGgtSxaZjxE6vGBh95Azdtog="
+        "signature_b64": "MEYCIQC/WfvSZ6yoGVbg+nyIObzz0cfGL7a92pRb8qqxyABzBQIhAIda3tlpEaLtZ7X6ICqv/4uUA/yEovEs72MJhi+o/9UA",
+        "detached_signature_proto_b64": "ChSqlAd5MwWPN7gdipUiqqDSS9vA6hJIMEYCIQC/WfvSZ6yoGVbg+nyIObzz0cfGL7a92pRb8qqxyABzBQIhAIda3tlpEaLtZ7X6ICqv/4uUA/yEovEs72MJhi+o/9UA"
       },
       "expected": "reject",
       "libdd_rc_error": "ChainVerify:LeafNameMismatch"
@@ -397,8 +397,8 @@
       "payload_file": "payloads/ffe_precomputed.json",
       "envelope": {
         "cert_id_hex": "ef30aef792391def73bb455d23b583fc88221c6b",
-        "signature_b64": "MEUCIQDnHnzr5ETCnlRitpgb/FyuqmmYkYAvgnRJr9qra5XZtAIgVVUnaDcsCwwS1IAeQBFlbszZdy74I21c21OsxLKX+6I=",
-        "detached_signature_proto_b64": "ChTvMK73kjkd73O7RV0jtYP8iCIcaxJHMEUCIQDnHnzr5ETCnlRitpgb/FyuqmmYkYAvgnRJr9qra5XZtAIgVVUnaDcsCwwS1IAeQBFlbszZdy74I21c21OsxLKX+6I="
+        "signature_b64": "MEYCIQDl1ie5MA6kg++tQlVEOvbPoR8HqEpGHIWTpg6xOogJkgIhAMXko0m1KxJi5jDiqSbalV1FPhzcFvMKcoCg9Uv9QC19",
+        "detached_signature_proto_b64": "ChTvMK73kjkd73O7RV0jtYP8iCIcaxJIMEYCIQDl1ie5MA6kg++tQlVEOvbPoR8HqEpGHIWTpg6xOogJkgIhAMXko0m1KxJi5jDiqSbalV1FPhzcFvMKcoCg9Uv9QC19"
       },
       "expected": "reject",
       "libdd_rc_error": "ChainVerify:ChainNameConstraint"
@@ -414,8 +414,8 @@
       "payload_file": "payloads/ffe_precomputed.json",
       "envelope": {
         "cert_id_hex": "416bbd2da2c62527a976d2ed8d49be2a19602396",
-        "signature_b64": "MEQCIBt2F32UG3nRqxuswF3cE5KtuvaP2wCNSG2qJbSV3zbNAiAj83rqouncUdB8kYl5C7LnI8arBinRkKr5DHhQBbxmYQ==",
-        "detached_signature_proto_b64": "ChRBa70tosYlJ6l20u2NSb4qGWAjlhJGMEQCIBt2F32UG3nRqxuswF3cE5KtuvaP2wCNSG2qJbSV3zbNAiAj83rqouncUdB8kYl5C7LnI8arBinRkKr5DHhQBbxmYQ=="
+        "signature_b64": "MEUCIF40re+PTOvggRYikjcCu1h31kbBT5BH2JjtYpzo4S3mAiEAnC3/1RIEBb4uBov1oru7A/K2iW/kPnBDlBdV78n8TG4=",
+        "detached_signature_proto_b64": "ChRBa70tosYlJ6l20u2NSb4qGWAjlhJHMEUCIF40re+PTOvggRYikjcCu1h31kbBT5BH2JjtYpzo4S3mAiEAnC3/1RIEBb4uBov1oru7A/K2iW/kPnBDlBdV78n8TG4="
       },
       "expected": "reject",
       "libdd_rc_error": "ChainBuild"
@@ -431,8 +431,8 @@
       "payload_file": "payloads/ffe_precomputed.json",
       "envelope": {
         "cert_id_hex": "6bd8c9d9c1c0a0896bc650463ab991cc525f9e85",
-        "signature_b64": "MEUCIAO9A9ZYJ3ayXnkZN/MlroaRTaIvTstc3Ke6JyYOk+wdAiEA/4GZeqSv5QUdhoJ+HwaURenS74C92518a52+dl0WNlI=",
-        "detached_signature_proto_b64": "ChRr2MnZwcCgiWvGUEY6uZHMUl+ehRJHMEUCIAO9A9ZYJ3ayXnkZN/MlroaRTaIvTstc3Ke6JyYOk+wdAiEA/4GZeqSv5QUdhoJ+HwaURenS74C92518a52+dl0WNlI="
+        "signature_b64": "MEQCIH9jz190Xlvmf98j8pNQ3cSyTKjPWveEr2+nnfC9FkaHAiAMPHoh3t3+pphJVxpAImHYvc3W8jBKCg/Xp3zAelhqJQ==",
+        "detached_signature_proto_b64": "ChRr2MnZwcCgiWvGUEY6uZHMUl+ehRJGMEQCIH9jz190Xlvmf98j8pNQ3cSyTKjPWveEr2+nnfC9FkaHAiAMPHoh3t3+pphJVxpAImHYvc3W8jBKCg/Xp3zAelhqJQ=="
       },
       "expected": "reject",
       "libdd_rc_error": "ChainVerify:IntermediateNotCa"
@@ -448,8 +448,8 @@
       "payload_file": "payloads/ffe_precomputed.json",
       "envelope": {
         "cert_id_hex": "cbc88b538aacef9208e62ed4cadf9a5ed53ac0d4",
-        "signature_b64": "MEYCIQCgBFZWwtCpM7hRyTZHeGVF6ptXs+PcjReDVsofM99i0gIhAKS/5LH79NB1tyAavjOWFfDLtvIuC44pTu7SGkyHd02E",
-        "detached_signature_proto_b64": "ChTLyItTiqzvkgjmLtTK35pe1TrA1BJIMEYCIQCgBFZWwtCpM7hRyTZHeGVF6ptXs+PcjReDVsofM99i0gIhAKS/5LH79NB1tyAavjOWFfDLtvIuC44pTu7SGkyHd02E"
+        "signature_b64": "MEUCIBbwBSBJoU+727+SxNstlgIkt1DTqcfOcX+B4JRg78JOAiEAwqNomQIf+dN31Rh9OIBq4+POxwOosO2LrWrWCkqLZWY=",
+        "detached_signature_proto_b64": "ChTLyItTiqzvkgjmLtTK35pe1TrA1BJHMEUCIBbwBSBJoU+727+SxNstlgIkt1DTqcfOcX+B4JRg78JOAiEAwqNomQIf+dN31Rh9OIBq4+POxwOosO2LrWrWCkqLZWY="
       },
       "expected": "reject",
       "libdd_rc_error": "ChainVerify:CertSignatureInvalid"

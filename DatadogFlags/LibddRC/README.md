@@ -14,7 +14,7 @@ The vectors are the shared set in `ffe-system-test-data` (see [Shared vectors](#
 | `build-xcframework.sh` | Builds `aarch64-apple-ios`, `aarch64-apple-ios-sim` and `x86_64-apple-ios`, and makes `DDRCVerifyFFI.xcframework` in this folder. |
 | `Sources/SignedPayloadVerifier.swift` | Module `DatadogFlagsLibddRC`: the Swift API over the C API. |
 | `Tests/` | XCTest: the 20 shared vectors, and the vectors through the real `FlagAssignmentsFetcher`. |
-| `Tests/Fixtures/rc-detached/` | Shared vectors from `DataDog/ffe-system-test-data`, folder `response-signing/rc-detached/`, pinned at commit `b2dac16410b67cb4d286386109751ed4b3cdff3b`. `SOURCE.json` records the commit and the SHA-256 of each file. The `keys/` folder is not copied. |
+| `Tests/Fixtures/rc-detached/` | Shared vectors from `DataDog/ffe-system-test-data`, folder `response-signing/rc-detached/`, pinned at commit `44876adc6b41a57a267443b8c91925ff6c828513`. `SOURCE.json` records the commit and the SHA-256 of each file. The `keys/` folder is not copied. |
 | `sync-rc-detached-vectors.py` | Writes or verifies the snapshot. Change the vectors upstream, then move `COMMIT` in the script. |
 
 The seam in `DatadogFlags` is in `DatadogFlags/Sources/Client/FlagAssignmentsFetcher.swift`:
@@ -79,7 +79,7 @@ cargo test --manifest-path DatadogFlags/LibddRC/rust/Cargo.toml
 
 ## Shared vectors
 
-The vectors come from `DataDog/ffe-system-test-data` (branch `leo.romanovsky/rc-detached-signing-vectors`, commit `b2dac16`). This follows the response signing branches: a committed snapshot with a `SOURCE.json` provenance file. The `develop` sync script (`ci/sync-feature-flags-precomputed-fixtures.py`) cannot exclude `keys/`, so this prototype uses its own small script.
+The vectors come from `DataDog/ffe-system-test-data` (branch `leo.romanovsky/rc-detached-signing-vectors`, commit `44876ad`). This follows the response signing branches: a committed snapshot with a `SOURCE.json` provenance file. The `develop` sync script (`ci/sync-feature-flags-precomputed-fixtures.py`) cannot exclude `keys/`, so this prototype uses its own small script.
 
 ```bash
 python3 DatadogFlags/LibddRC/sync-rc-detached-vectors.py --verify

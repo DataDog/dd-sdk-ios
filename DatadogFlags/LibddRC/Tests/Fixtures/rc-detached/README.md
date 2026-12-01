@@ -16,7 +16,7 @@ make test signatures.
 | --- | --- |
 | `certs/` | Test PKI in DER and PEM. `root.der` is the only trusted root. |
 | `keys/` | Test private keys (PKCS #8 PEM). |
-| `payloads/` | Signed payloads. `ffe_assignments.json` is an FFE precomputed-assignments response. |
+| `payloads/` | Signed payloads. `ffe_precomputed.json` is an FFE precomputed-assignments response with lower-case `variationType` values. `ffe_precomputed_tampered.json` changes one value and is still valid JSON. |
 | `vectors.json` | 20 cases with the expected result and the libdd-rc error kind. |
 
 `ci/rc-detached-vectors/` holds the generator (`pki-gen`) and the checker
@@ -27,7 +27,8 @@ verifier at commit `15f78ce43f64ec0cd1e7582cdd3c29c0d8eaddfb`.
 cargo run --manifest-path ci/rc-detached-vectors/Cargo.toml --bin vector-check -- response-signing/rc-detached
 ```
 
-Regeneration makes new keys. Do not regenerate unless the contract changes.
+`pki-gen` reuses the keys in `keys/`, so the SKIs and `cert_id` values stay the same.
+The certificates and signatures change on each run, so consumers update their pin.
 Consumers pin an exact commit of this repository.
 
 ## Verification contract

@@ -23,7 +23,7 @@ import tempfile
 from pathlib import Path
 
 REPOSITORY = 'https://github.com/DataDog/ffe-system-test-data.git'
-COMMIT = 'b2dac16410b67cb4d286386109751ed4b3cdff3b'
+COMMIT = '44876adc6b41a57a267443b8c91925ff6c828513'
 PREFIX = 'response-signing/rc-detached/'
 EXTRA = {'LICENSE': 'LICENSE', 'NOTICE': 'NOTICE'}
 EXCLUDED = ('keys/',)

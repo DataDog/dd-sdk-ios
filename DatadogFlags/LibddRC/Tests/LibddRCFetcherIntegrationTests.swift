@@ -74,7 +74,9 @@ final class LibddRCFetcherIntegrationTests: XCTestCase {
             let result = try fetch(c, mode: .required)
             let ok: Bool
             switch (c.expected, result) {
-            case ("accept", .success): ok = c.name != "valid_empty_payload"
+            case ("accept", .success(let response)):
+                // The shared payload has 2 flags. All of them must decode.
+                ok = c.name != "valid_empty_payload" && response.flags.count == 2 && response.failedFlags.isEmpty
             case ("accept", .failure(.invalidResponse)): ok = c.name == "valid_empty_payload"
             case ("reject", .failure(.invalidResponse)): ok = true
             default: ok = false
@@ -85,10 +87,9 @@ final class LibddRCFetcherIntegrationTests: XCTestCase {
         print("FETCHER VECTOR SUMMARY pass=\(pass) total=\(SignedPayloadVerifierVectorTests.vectors.cases.count)")
     }
 
-    /// Observe mode: a bad signature does not block a payload that decodes.
-    /// (`tampered_payload` is not valid JSON, so this test uses `signature_bit_flip`.)
-    func testObserveModeKeepsPayloadWithBadSignature() throws {
-        let c = try XCTUnwrap(SignedPayloadVerifierVectorTests.vectors.cases.first { $0.name == "signature_bit_flip" })
+    /// Observe mode: a payload that fails verification (here, changed after signing) is still used.
+    func testObserveModeKeepsTamperedPayload() throws {
+        let c = try XCTUnwrap(SignedPayloadVerifierVectorTests.vectors.cases.first { $0.name == "tampered_payload" })
         guard case .success = try fetch(c, mode: .observe) else {
             return XCTFail("observe mode must not reject")
         }
