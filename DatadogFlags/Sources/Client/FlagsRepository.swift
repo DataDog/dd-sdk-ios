@@ -1000,9 +1000,9 @@ extension FlagsRepository: FlagsRepositoryProtocol {
                 let operationCompletion = takeCompletion()
                 let flagsData = FlagsData(
                     flags: response.flags,
+                    flagEvaluationErrors: response.flagEvaluationErrors,
                     context: context,
                     date: self.dateProvider.now,
-                    flagEvaluationErrors: response.flagEvaluationErrors,
                     obfuscation: response.obfuscation,
                     flagSelection: self.flagSelection,
                     experimentationOptOutPolicy: policy,

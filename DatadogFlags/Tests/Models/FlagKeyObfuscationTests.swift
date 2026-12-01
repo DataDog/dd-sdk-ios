@@ -660,9 +660,9 @@ final class FlagKeyObfuscationTests: XCTestCase {
         ]
         let cached = FlagsData(
             flags: ["ordinary": .mockAnyBoolean(), "dependent": dependent],
+            flagEvaluationErrors: ["failed": .init()],
             context: .mockAny(),
-            date: .mockAny(),
-            flagEvaluationErrors: ["failed": .init()]
+            date: .mockAny()
         )
 
         for source in ["ios", "react-native"] {
