@@ -68,29 +68,41 @@ internal final class FlagsCoreEvaluator {
         }
     }
 
-    /// Evaluates a flag synchronously. An error result has the default value and no variant or reason, as in `FlagsClient`.
+    /// Evaluates a flag synchronously. An error result has the default value and no variant, as in `FlagsClient`.
+    /// It has no reason either, except for a flag that the server could not evaluate: its reason is the server's `ERROR`.
     func details<T>(key: String, defaultValue: T) -> FlagDetails<T> where T: Equatable, T: FlagValue {
         let state = self.state
         guard let context = state.context else {
             return FlagDetails(key: key, value: defaultValue, error: .providerNotReady)
         }
-        let assignments: FlagAssignmentsResponse
+        let precomputed: PortableFlagsConfiguration.Precomputed
         switch Self.select(state.configuration, for: context) {
         case .success(let selected):
-            assignments = selected
+            precomputed = selected
         case .failure(let error):
             return FlagDetails(key: key, value: defaultValue, error: error)
         }
 
+        let assignments = precomputed.assignments
         // An encoded configuration keys its flags by salted hashes, as in `FlagsRepository`.
         let lookupKey = assignments.obfuscation?.lookupKey(for: key) ?? key
         if assignments.failedFlags[lookupKey] != nil {
             return FlagDetails(key: key, value: defaultValue, error: .parseError)
         }
+        // A flag that the server could not evaluate returns the server's reason and error code, as in the browser.
+        if let evaluationError = precomputed.evaluationErrors[lookupKey] {
+            return FlagDetails(key: key, value: defaultValue, reason: "ERROR", error: Self.flagEvaluationError(evaluationError.errorCode))
+        }
         guard let assignment = assignments.flags[lookupKey] else {
             return FlagDetails(key: key, value: defaultValue, error: .flagNotFound)
         }
         return FlagDetails<T>(key: key, assignment: assignment) ?? FlagDetails(key: key, value: defaultValue, error: .typeMismatch)
+    }
+
+    /// The error of a server error record. The browser accepts only `GENERAL` in a valid record, and the codec
+    /// rejects a record with another code as a parse error, so any other code is a parse error here too.
+    private static func flagEvaluationError(_ errorCode: String) -> FlagEvaluationError {
+        errorCode == "GENERAL" ? .general : .parseError
     }
 
     private static func configurationError(_ configuration: PortableFlagsConfiguration?, for context: FlagsEvaluationContext) -> FlagEvaluationError? {
@@ -104,7 +116,7 @@ internal final class FlagsCoreEvaluator {
     private static func select(
         _ configuration: PortableFlagsConfiguration?,
         for context: FlagsEvaluationContext
-    ) -> Result<FlagAssignmentsResponse, FlagEvaluationError> {
+    ) -> Result<PortableFlagsConfiguration.Precomputed, FlagEvaluationError> {
         guard let configuration else {
             return .failure(.providerNotReady)
         }
@@ -115,7 +127,7 @@ internal final class FlagsCoreEvaluator {
         guard matches(precomputed.context, context) else {
             return .failure(.invalidContext)
         }
-        return .success(precomputed.assignments)
+        return .success(precomputed)
     }
 
     /// The browser's `configMatchesContext`: a configuration saved without a context matches any context.
