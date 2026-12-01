@@ -74,6 +74,53 @@ Signing-enabled requests reject redirects, use a fresh 16-byte nonce and bind th
 
 At signing cutover, the staging edge can serve unsigned 200 responses until the credential rotator republishes the credential. `observe` accepts such a response unverified and reports a `missing-proof` outcome. `required` rejects it with `FlagsError.responseSigningFailed(reason: "missing-proof")` and does not retry unsigned. Disabling edge signing cannot weaken `required` in an installed SDK. A required client keeps its verified flags in memory only. At the signed expiry, it keeps serving them as `stale`, or returns defaults when `expireVerifiedFlags` is `true`. Restore valid signed delivery to recover. Mobile rotation and application lifecycle validation remain required before rollout beyond staging.
 
+## Response signing v2: RFC 9421 profile (prototype)
+
+PROTOTYPE: v2 is a draft. Nothing in production uses v1 or v2. The profile is `response-signing/v2/PROFILE.md` in ffe-system-test-data.
+
+v2 carries the v1 security properties in the standard format of RFC 9421 HTTP Message Signatures. The public `ResponseSigningConfiguration` initializer uses v2. An internal `protocolVersion` keeps v1 available, so the two protocols can be compared. The chain rules, the time rules, the Keychain high-water mark, the leaf floor, the modes and the reason codes do not change.
+
+Request:
+
+- The SDK sends `Accept-Signature` with label `ffe`, the required component list, a new 16-byte nonce from `SecRandomCopyBytes` (32 lowercase hex digits), `tag="datadog.feature-flags.precomputed-assignments.v2"` and `alg="ecdsa-p256-sha256"`.
+- The SDK sends `Content-Digest: sha-256=:<base64>:` over the exact request body bytes. It does not compress the body.
+- The profile fixes the required set (rule 1). The verifier rejects a request copy that asks for a different set (`accept-signature`), and it checks the covered list against the profile list.
+- The SDK does not send the v1 headers (`x-datadog-feature-flags-signature-version`, `x-datadog-feature-flags-request-nonce`, `x-datadog-feature-flags-signed-headers`) or the `response-signing-v1` capability.
+
+Response verification, in this order. Each step gives one rule code and one reason code:
+
+| Step | Rule codes | Reason code |
+| --- | --- | --- |
+| 1. The SDK's own request copy | `request-shape`, `accept-signature`, `request-digest`, `request-header-not-ascii`, `combined-semantic-header` | `unsupported-request` |
+| 2. Status 200 | `response-status` | `invalid-proof` |
+| 3. `Signature-Input`, `Signature` and the proof headers | `signature-input-syntax`, `signature-syntax`, `duplicate-proof` | `invalid-proof` |
+| 3. No `ffe` label, or no certificate, chain or digest header | `missing-proof` | `missing-proof` |
+| 4. Covered components (rules 1 to 3) | `component-not-allowed`, `component-duplicate`, `required-component-missing`, `request-header-not-covered` | `invalid-proof` |
+| 5. Parameters (rule 6) | `parameter-alg`, `parameter-tag`, `parameter-nonce`, `parameter-keyid`, `parameter-created`, `parameter-expires`, `parameter-unknown` | `invalid-proof` |
+| 6. Certificate headers | `certificate-base64`, `certificate-size`, `chain-count`, `chain-encoding`, `parameter-keyid` | `invalid-proof` |
+| 7. Component values (rule 5) | `covered-component-absent`, `multiple-field-lines`, `combined-response-header`, `header-value-not-ascii` | `invalid-proof` |
+| 8. Time (rule 9) | `response-time` | `expired-proof` |
+| 9. Chain (rule 8) | v1 chain rules | v1 reason code |
+| 10. Body (rule 12) | `response-digest-syntax` | `invalid-proof` |
+| 10. Body (rule 12) | `response-digest` | `invalid-signature` |
+| 11. Signature (rule 11) | `signature-length`, `signature-encoding` | `invalid-proof` |
+| 11. Signature (rule 11) | `signature-mismatch` | `invalid-signature` |
+| Client state (rule 10) | the v1 leaf floor | `revoked-certificate` |
+
+The rule codes are the `rejection_reason` codes of the shared v2 corpus. The user log adds `Rule: <code>.` to the v1 message. The `flags.response_signing` telemetry event adds a `rule` field, and the event id ends with `:<rule>`. The rule code never carries a header value. The reason codes stay the codes of the table in [Signing errors and reason codes](#signing-errors-and-reason-codes).
+
+Implementation notes:
+
+- `FlagsStructuredFields` is a strict RFC 8941 parser for dictionaries, inner lists, parameters, integers, decimals, strings, tokens, byte sequences and booleans. It rejects RFC 9651 dates and display strings, and non-canonical base64 in a byte sequence. It keeps duplicate keys, so the verifier can reject them.
+- The verifier builds the signature base from the SDK's own request copy and from the response. It serializes the parsed `ffe` member of `Signature-Input` again (RFC 8941 section 4.1) for the `@signature-params` line. It never copies the received bytes. `;req=?1` is the same parsed value as `;req`.
+- The verifier rejects a second `ffe` member (on the same or another field line), a repeated parameter key, a signature parameter that rule 6 does not name, a parameter on the `Signature` member, and a component parameter other than `req`.
+- Each digest header has exactly one `sha-256` member: a 32-byte byte sequence with no parameters.
+- `@authority` is the lowercase host, with IPv6 in brackets and without the default port. `@path` keeps the request escaping. `@query` is `?` and the raw query, or `?` alone.
+- The signature is raw `r || s`: exactly 64 bytes, `r` and `s` in `[1, n - 1]`. CryptoKit verifies it (`P256.Signing.ECDSASignature(rawRepresentation:)`). A high-S signature is valid.
+- `URLRequest` joins repeated request lines with `,`, and `HTTPURLResponse` joins repeated response lines with `, `. So the SDK reads a comma in a covered value as a repeated line, except in `x-dd-feature-flags-capabilities` and in the chain header. A repeated capabilities line is not detectable on iOS. For the corpus cases with repeated field lines (`rule_code_informative`), the SDK reports the same reason code, but it can report another rule code.
+- The SDK acts on `dd-flag-selection-ignored` and `x-datadog-feature-flags-minimum-leaf-not-before` only when the signature covers them (rule 4).
+- The SDK never logs the signature base. It contains the client token in clear text.
+
 ## Proof expiry (`expireVerifiedFlags`)
 
 `ResponseSigningConfiguration.expireVerifiedFlags` (default `false`) controls what `required` mode does at the `expires-at` time of the last verified proof. It has no effect in `observe` or `off` mode.
@@ -156,6 +203,8 @@ The leaf floor and the high-water mark are Keychain generic password items: serv
 Tests verify the shared fixtures at their own clock, which is before the build floor. The test-only configuration initializer turns the floor off unless a test sets it.
 
 ## Validation and shared fixtures
+
+The v2 corpus is the `response-signing-v2` source (`response-signing/v2/`), fetched into `DatadogFlags/Fixtures/response-signing-v2`. `FlagsResponseSigningV2CorpusTests` checks the manifest checksum and counts, and verifies all 192 response cases. For each accepted case, it compares the exact signature base and the verified act-on headers. For each rejected case, it compares the reason code, and the rule code when the case does not mark it informative. Two cases (`future-leaf`, `leaf-not-before-after-issued-at`) have times outside the root window, so the v1 chain code reports `invalid-certificate`. The test lists them as known divergences until the corpus moves their times.
 
 `ci/feature-flags-precomputed-fixtures.json` pins two signing sources from ffe-system-test-data, in the same pipeline as the precomputed corpus. `make feature-flags-fixtures-pull` fetches them into git-ignored folders outside every SwiftPM target:
 

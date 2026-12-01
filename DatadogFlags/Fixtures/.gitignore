@@ -3,5 +3,6 @@
 precomputed/
 response-signing-v1/
 response-signing-chain/
+response-signing-v2/
 # Staging folders that stay if the fetch script is interrupted
 .precompute-*/

@@ -358,7 +358,7 @@ final class FlagsResponseSigningTests: XCTestCase {
         for mode in [Flags.ResponseSigningMode.observe, .required] {
             let dd = DD.mockWith(logger: CoreLoggerMock())
             defer { dd.reset() }
-            let configuration = Flags.ResponseSigningConfiguration(mode: mode)
+            let configuration = Flags.ResponseSigningConfiguration.publicV1(mode: mode)
             XCTAssertEqual(configuration.effective(customFlagsEndpoint: staging).mode, mode)
             XCTAssertTrue(dd.logger.warnLogs.isEmpty)
             let feature = FlagsFeature(
@@ -374,7 +374,7 @@ final class FlagsResponseSigningTests: XCTestCase {
         request.httpBody = Data("{}".utf8)
         request.setValue("token", forHTTPHeaderField: "dd-client-token")
         request.setValue("application/json", forHTTPHeaderField: "content-type")
-        let verifier = FlagsResponseVerifier(configuration: .init(mode: .required))
+        let verifier = FlagsResponseVerifier(configuration: .publicV1(mode: .required))
         let first = try verifier.prepare(request)
         let second = try verifier.prepare(request)
         XCTAssertNil(first.value(forHTTPHeaderField: "X-stream"))
@@ -462,7 +462,7 @@ final class FlagsResponseSigningTests: XCTestCase {
                 customHeaders: nil,
                 flagSelection: nil,
                 featureScope: scope,
-                responseSigning: .init(mode: mode),
+                responseSigning: .publicV1(mode: mode),
                 dateProvider: DateProviderMock(now: Date(timeIntervalSince1970: SigningChainFixture.now)),
                 floorStore: InMemorySigningFloorStore(),
                 signingFetch: { request, complete in
@@ -711,8 +711,8 @@ final class FlagsResponseSigningTests: XCTestCase {
         request.httpBody = Data("{}".utf8)
         request.setValue("test", forHTTPHeaderField: "dd-client-token")
         request.setValue("application/json", forHTTPHeaderField: "content-type")
-        XCTAssertThrowsError(try FlagsResponseVerifier(configuration: .init(mode: .required)).prepare(request))
-        let observing = FlagsResponseVerifier(configuration: .init(mode: .observe))
+        XCTAssertThrowsError(try FlagsResponseVerifier(configuration: .publicV1(mode: .required)).prepare(request))
+        let observing = FlagsResponseVerifier(configuration: .publicV1(mode: .observe))
         let prepared = try observing.prepare(request)
         XCTAssertEqual(prepared.value(forHTTPHeaderField: FlagsResponseVerifier.prefix + "signature-version"), "1")
         XCTAssertNotEqual(
@@ -3426,7 +3426,16 @@ private final class MinimumNotBeforeStoreMock: FlagsSigningFloorStore {
 }
 
 /// Shared signing fixtures are git-ignored and fetched by `make feature-flags-fixtures-pull`, like the precomputed corpus.
-private enum SharedSigningFixtures {
+extension Flags.ResponseSigningConfiguration {
+    /// The public configuration on the v1 wire protocol. The public initializer uses v2.
+    static func publicV1(mode: Flags.ResponseSigningMode) -> Self {
+        var configuration = Self(mode: mode)
+        configuration.protocolVersion = .v1
+        return configuration
+    }
+}
+
+internal enum SharedSigningFixtures {
     static func url(_ folder: String, _ name: String, _ ext: String) throws -> URL {
         let url = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent() // Client
