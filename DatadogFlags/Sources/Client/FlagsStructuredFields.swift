@@ -6,12 +6,12 @@
 
 import Foundation
 
-/// A strict parser and serializer for the RFC 8941 Structured Fields that response signing v2 reads:
+/// A strict parser and serializer for the RFC 8941 Structured Fields that response signing reads:
 /// dictionaries, inner lists, parameters, and the bare item types integer, decimal, string, token, byte sequence
 /// and boolean. It rejects RFC 9651 dates and display strings.
 ///
 /// Unlike RFC 8941, the parser keeps every dictionary member and every parameter in order, also when a key occurs
-/// twice. The caller decides: the v2 verifier rejects a duplicate where the profile asks for it.
+/// twice. The caller decides: the verifier rejects a duplicate where the profile asks for it.
 internal enum FlagsStructuredFields {
     struct SyntaxError: Error {}
 

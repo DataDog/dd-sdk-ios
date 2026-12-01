@@ -7,7 +7,7 @@
 import Foundation
 import CryptoKit
 
-/// A v2 rejection. `reason` is the public reason code. `rule` is the rule code of the shared v2 corpus
+/// A signing rejection. `reason` is the public reason code. `rule` is the rule code of the shared corpus
 /// (`rejection_reason`), for the debug log and the tests.
 internal struct FlagsSigningRuleFailure: Error, Equatable {
     let reason: FlagsSigningError
@@ -26,14 +26,14 @@ extension FlagsSigningError {
     }
 }
 
-/// Response signing v2: the FFE profile of RFC 9421 HTTP Message Signatures. See `response-signing/v2/PROFILE.md`
-/// in ffe-system-test-data. The X.509 chain rules, the time rules and the client state are the v1 rules.
+/// Response signing: the FFE profile of RFC 9421 HTTP Message Signatures. The public name is v1, the internal name is
+/// v1s. See `PROFILE.md` in ffe-system-test-data. The chain rules, the time rules and the client state are shared code.
 extension FlagsResponseVerifier {
     typealias StructuredFields = FlagsStructuredFields
 
-    static let v2Label = "ffe"
-    static let v2Tag = "datadog.feature-flags.precomputed-assignments.v2"
-    static let v2Algorithm = "ecdsa-p256-sha256"
+    static let signatureLabel = "ffe"
+    static let signatureTag = "datadog.feature-flags.precomputed-assignments.v1"
+    static let signatureAlgorithm = "ecdsa-p256-sha256"
     static let acceptSignatureHeader = "accept-signature"
     static let requestDigestHeader = "content-digest"
     /// The digest of the response body after content decoding, in the RFC 9530 syntax.
@@ -63,38 +63,38 @@ extension FlagsResponseVerifier {
     }
 
     /// Rule 1: the required set. The profile fixes it, and the SDK asks for it in `Accept-Signature`.
-    static let v2RequiredComponents: [SignatureComponent] = [
+    static let requiredComponents: [SignatureComponent] = [
         .init("@status"), .init("content-type"), .init(responseDigestHeader), .init(certificateHeader), .init(chainHeader),
         .init("@method", request: true), .init("@authority", request: true), .init("@path", request: true),
         .init("@query", request: true), .init(requestDigestHeader, request: true), .init("dd-client-token", request: true)
     ]
 
     /// Rule 6: the only signature parameters.
-    static let v2SignatureParameters: Set<String> = ["created", "expires", "nonce", "keyid", "alg", "tag"]
+    static let signatureParameters: Set<String> = ["created", "expires", "nonce", "keyid", "alg", "tag"]
 
     /// Rule 2: the request components (`;req`).
-    static let v2RequestDerivedComponents: Set<String> = ["@method", "@authority", "@path", "@query"]
-    static let v2RequestHeaders: [String] = [
+    static let requestDerivedComponents: Set<String> = ["@method", "@authority", "@path", "@query"]
+    static let requestHeaders: [String] = [
         requestDigestHeader, "dd-client-token", "authorization", "content-type", "dd-application-id",
         "dd-assignment-token", "dd-service", "x-rkyv", "x-dd-feature-flags-capabilities"
     ]
     /// Rule 2: the response components.
-    static let v2ResponseComponents: Set<String> = [
+    static let responseComponents: Set<String> = [
         "@status", "content-type", responseDigestHeader, certificateHeader, chainHeader, minimumNotBeforeHeader,
         flagSelectionIgnoredHeader
     ]
 
     static func isAllowed(_ component: SignatureComponent) -> Bool {
         component.request
-            ? v2RequestDerivedComponents.contains(component.name) || v2RequestHeaders.contains(component.name)
-            : v2ResponseComponents.contains(component.name)
+            ? requestDerivedComponents.contains(component.name) || requestHeaders.contains(component.name)
+            : responseComponents.contains(component.name)
     }
 
     /// The `Accept-Signature` value of a signed request.
     static func acceptSignature(nonce: String) -> String {
-        v2Label + "=" + StructuredFields.serialize(
-            innerList: v2RequiredComponents.map(\.item),
-            parameters: [("nonce", .string(nonce)), ("tag", .string(v2Tag)), ("alg", .string(v2Algorithm))]
+        signatureLabel + "=" + StructuredFields.serialize(
+            innerList: requiredComponents.map(\.item),
+            parameters: [("nonce", .string(nonce)), ("tag", .string(signatureTag)), ("alg", .string(signatureAlgorithm))]
         )
     }
 
@@ -105,9 +105,9 @@ extension FlagsResponseVerifier {
 
     // MARK: - Request
 
-    func prepareV2(_ original: URLRequest) throws -> URLRequest {
+    func prepareSigned(_ original: URLRequest) throws -> URLRequest {
         var request = original
-        for name in Self.v2RequestHeaders where name != Self.requestDigestHeader {
+        for name in Self.requestHeaders where name != Self.requestDigestHeader {
             if let value = request.value(forHTTPHeaderField: name) {
                 request.setValue(Self.trimmed(value), forHTTPHeaderField: name)
             }
@@ -116,12 +116,12 @@ extension FlagsResponseVerifier {
         request.setValue(Self.acceptSignature(nonce: nonce), forHTTPHeaderField: "Accept-Signature")
         // The SDK does not compress the request body, so this is the digest of the bytes on the wire.
         request.setValue(Self.contentDigest(request.httpBody ?? Data()), forHTTPHeaderField: "Content-Digest")
-        _ = try Self.v2Request(request)
+        _ = try Self.signedRequest(request)
         return request
     }
 
     /// What the SDK asked for in its own request copy.
-    struct V2Request {
+    struct SignedRequest {
         let nonce: String
         /// The components of the SDK's `Accept-Signature` (rule 1).
         let required: [SignatureComponent]
@@ -130,7 +130,7 @@ extension FlagsResponseVerifier {
     }
 
     /// Step 1: checks the SDK's own request copy. Every failure is `unsupported-request`.
-    static func v2Request(_ request: URLRequest) throws -> V2Request {
+    static func signedRequest(_ request: URLRequest) throws -> SignedRequest {
         func fail(_ rule: String) -> FlagsSigningRuleFailure { FlagsSigningRuleFailure(.unsupportedRequest, rule) }
         guard request.httpMethod == "POST", let url = request.url,
             let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
@@ -142,7 +142,7 @@ extension FlagsResponseVerifier {
         }
         // Rule 5 for the request: `URLRequest` joins repeated lines with ",", so a comma is a repeated line.
         var sentHeaders: [String] = []
-        for name in v2RequestHeaders where name != requestDigestHeader {
+        for name in requestHeaders where name != requestDigestHeader {
             guard let value = request.value(forHTTPHeaderField: name) else {
                 continue
             }
@@ -159,14 +159,14 @@ extension FlagsResponseVerifier {
         }
         guard let accept = request.value(forHTTPHeaderField: acceptSignatureHeader),
             let dictionary = try? StructuredFields.parseDictionary(accept),
-            dictionary.count == 1, dictionary[0].key == v2Label,
+            dictionary.count == 1, dictionary[0].key == signatureLabel,
             case let .innerList(items, parameters) = dictionary[0].member,
             // Rule 1: the profile fixes the required set. The SDK sends exactly that set, each component once.
-            let required = try? components(items), required.count == v2RequiredComponents.count,
-            Set(required) == Set(v2RequiredComponents),
+            let required = try? components(items), required.count == requiredComponents.count,
+            Set(required) == Set(requiredComponents),
             Set(parameters.map(\.key)).count == parameters.count, parameters.count == 3,
             case .string(let nonce)? = parameter("nonce", parameters), isLowercaseHex(nonce, count: 32),
-            parameter("tag", parameters) == .string(v2Tag), parameter("alg", parameters) == .string(v2Algorithm)
+            parameter("tag", parameters) == .string(signatureTag), parameter("alg", parameters) == .string(signatureAlgorithm)
         else {
             throw fail("accept-signature")
         }
@@ -176,13 +176,13 @@ extension FlagsResponseVerifier {
             throw fail("request-digest")
         }
         sentHeaders.insert(requestDigestHeader, at: 0)
-        return V2Request(nonce: nonce, required: required, sentHeaders: sentHeaders)
+        return SignedRequest(nonce: nonce, required: required, sentHeaders: sentHeaders)
     }
 
     // MARK: - Response
 
     /// Steps 2 to 7: everything that the verifier reads from the response, and the signature base.
-    struct V2Proof {
+    struct SignedProof {
         let created: UInt64
         let expires: UInt64
         let leafDER: Data
@@ -196,9 +196,9 @@ extension FlagsResponseVerifier {
         let minimumNotBefore: UInt64?
     }
 
-    func verifyV2(request: URLRequest, response: HTTPURLResponse, body: Data, now: Date) throws
+    func verify(request: URLRequest, response: HTTPURLResponse, body: Data, now: Date) throws
         -> FlagsResponseVerification {
-        let sent = try Self.v2Request(request)
+        let sent = try Self.signedRequest(request)
         guard body.count <= Self.maximumResponseBytes else {
             throw FlagsSigningError.responseTooLarge
         }
@@ -206,7 +206,7 @@ extension FlagsResponseVerifier {
         guard !roots.isEmpty else {
             throw FlagsSigningError.missingAnchor
         }
-        let proof = try Self.v2Proof(request: request, sent: sent, response: response)
+        let proof = try Self.signedProof(request: request, sent: sent, response: response)
         // Step 8: rule 9, the v1 time rules.
         let clock = proofClock(roots: roots, now: now)
         do {
@@ -221,9 +221,7 @@ extension FlagsResponseVerifier {
             roots: roots,
             issuedAt: proof.created,
             expiresAt: proof.expires,
-            at: clock.seconds,
-            // A root that issued the chain but is outside its window is a time failure, as in the browser and Android.
-            rootWindowFailure: .expiredProof
+            at: clock.seconds
         )
         // Step 10: rule 12. The SDK parses the same bytes that it hashed, after every check.
         guard let responseDigest = try? Self.sha256Digest(proof.responseDigest) else {
@@ -246,7 +244,7 @@ extension FlagsResponseVerifier {
     }
 
     // swiftlint:disable:next function_body_length cyclomatic_complexity
-    static func v2Proof(request: URLRequest, sent: V2Request, response: HTTPURLResponse) throws -> V2Proof {
+    static func signedProof(request: URLRequest, sent: SignedRequest, response: HTTPURLResponse) throws -> SignedProof {
         func fail(_ rule: String, _ reason: FlagsSigningError = .invalidProof) -> FlagsSigningRuleFailure {
             FlagsSigningRuleFailure(reason, rule)
         }
@@ -318,7 +316,7 @@ extension FlagsResponseVerifier {
             throw fail("component-duplicate")
         }
         // Rule 1: check against the profile list, not only against the list that the SDK sent.
-        guard v2RequiredComponents.allSatisfy(covered.contains), sent.required.allSatisfy(covered.contains) else {
+        guard requiredComponents.allSatisfy(covered.contains), sent.required.allSatisfy(covered.contains) else {
             throw fail("required-component-missing")
         }
         guard sent.sentHeaders.allSatisfy({ covered.contains(SignatureComponent($0, request: true)) }) else {
@@ -326,10 +324,10 @@ extension FlagsResponseVerifier {
         }
         // Step 5: rule 6.
         let parameters = input.parameters
-        guard parameter("alg", parameters) == .string(v2Algorithm) else {
+        guard parameter("alg", parameters) == .string(signatureAlgorithm) else {
             throw fail("parameter-alg")
         }
-        guard parameter("tag", parameters) == .string(v2Tag) else {
+        guard parameter("tag", parameters) == .string(signatureTag) else {
             throw fail("parameter-tag")
         }
         guard parameter("nonce", parameters) == .string(sent.nonce) else {
@@ -344,12 +342,12 @@ extension FlagsResponseVerifier {
         guard case .integer(let expires)? = parameter("expires", parameters), expires >= 0 else {
             throw fail("parameter-expires")
         }
-        guard parameters.allSatisfy({ v2SignatureParameters.contains($0.key) }) else {
+        guard parameters.allSatisfy({ signatureParameters.contains($0.key) }) else {
             throw fail("parameter-unknown")
         }
         // Step 6: the certificate headers.
         let leafDER = try certificate(trimmed(certificateValue))
-        let intermediateDERs = try v2Chain(trimmed(chainValue))
+        let intermediateDERs = try signingChain(trimmed(chainValue))
         guard keyID == hex(digest(leafDER)) else {
             throw fail("parameter-keyid")
         }
@@ -394,7 +392,7 @@ extension FlagsResponseVerifier {
         lines.append(
             "\"@signature-params\": " + StructuredFields.serialize(innerList: input.items, parameters: parameters)
         )
-        return V2Proof(
+        return SignedProof(
             created: UInt64(created),
             expires: UInt64(expires),
             leafDER: leafDER,
@@ -436,7 +434,7 @@ extension FlagsResponseVerifier {
     /// The members with the label `ffe` of every line of a dictionary header. Throws a syntax error.
     private static func labelMembers(_ response: HTTPURLResponse, _ name: String) throws -> [StructuredFields.Member] {
         try headerValues(response, name).flatMap { value in
-            try StructuredFields.parseDictionary(value).filter { $0.key == v2Label }.map(\.member)
+            try StructuredFields.parseDictionary(value).filter { $0.key == signatureLabel }.map(\.member)
         }
     }
 
@@ -472,7 +470,7 @@ extension FlagsResponseVerifier {
     }
 
     /// The v1 chain header rules: 1 to 3 standard base64 DER entries joined by "," with no spaces.
-    private static func v2Chain(_ value: String) throws -> [Data] {
+    private static func signingChain(_ value: String) throws -> [Data] {
         let entries = value.split(separator: ",", omittingEmptySubsequences: false)
         guard value.utf8.count <= maximumIntermediates * 5_465 - 1, (1...maximumIntermediates).contains(entries.count) else {
             throw FlagsSigningRuleFailure(.invalidProof, "chain-count")
@@ -496,8 +494,15 @@ extension FlagsResponseVerifier {
         0xBC, 0xE6, 0xFA, 0xAD, 0xA7, 0x17, 0x9E, 0x84, 0xF3, 0xB9, 0xCA, 0xC2, 0xFC, 0x63, 0x25, 0x51
     ]
 
+    /// `(n - 1) / 2`. A signature with a larger `s` is a high-S signature.
+    private static let halfCurveOrder: [UInt8] = [
+        0x7F, 0xFF, 0xFF, 0xFF, 0x80, 0x00, 0x00, 0x00, 0x7F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+        0xDE, 0x73, 0x7D, 0x56, 0xD3, 0x8B, 0xCF, 0x42, 0x79, 0xDC, 0xE5, 0x61, 0x7E, 0x31, 0x92, 0xA8
+    ]
+
     /// Rule 11: `ecdsa-p256-sha256` with a raw `r || s` signature (RFC 9421 section 3.3.4). `r` and `s` are in
-    /// `[1, n - 1]`. A high-S signature is valid, as in v1.
+    /// `[1, n - 1]`, and `s` is at most `(n - 1) / 2` (low-S). A high-S signature is a second encoding of the same
+    /// signature, so the verifier rejects it.
     static func verifyRawSignature(_ signature: Data, base: String, key: Data) throws {
         guard signature.count == 64 else {
             throw FlagsSigningRuleFailure(.invalidProof, "signature-length")
@@ -507,6 +512,9 @@ extension FlagsResponseVerifier {
             guard half.contains(where: { $0 != 0 }), half.lexicographicallyPrecedes(curveOrder) else {
                 throw FlagsSigningRuleFailure(.invalidProof, "signature-encoding")
             }
+        }
+        guard !halfCurveOrder.lexicographicallyPrecedes(bytes[32..<64]) else {
+            throw FlagsSigningRuleFailure(.invalidProof, "signature-high-s")
         }
         guard let publicKey = try? P256.Signing.PublicKey(x963Representation: key),
             let parsed = try? P256.Signing.ECDSASignature(rawRepresentation: signature),

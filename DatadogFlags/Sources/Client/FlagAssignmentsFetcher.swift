@@ -10,9 +10,11 @@ import DatadogInternal
 internal protocol FlagAssignmentsFetching {
     var responseSigningMode: Flags.ResponseSigningMode { get }
     var responseSigningCacheScope: String? { get }
+    /// The time after proof expiry that an expired proof stays trusted. See `ResponseSigningConfiguration.maxStaleAge`.
+    var responseSigningStaleAge: TimeInterval { get }
     func resolveResponseSigningCacheScope(_ completion: @escaping (String?) -> Void)
     func isVerified(_ proof: FlagsResponseVerification?, at now: Date) -> Bool
-    /// Like `isVerified`, but in `required` mode an expired proof stays usable unless `expireVerifiedFlags` is set.
+    /// Like `isVerified`, but in `required` mode an expired proof stays usable for `responseSigningStaleAge`.
     func isTrusted(_ proof: FlagsResponseVerification?, at now: Date) -> Bool
     func flagAssignments(
         for evaluationContext: FlagsEvaluationContext,
@@ -26,6 +28,7 @@ internal protocol FlagAssignmentsFetching {
 internal extension FlagAssignmentsFetching {
     var responseSigningMode: Flags.ResponseSigningMode { .off }
     var responseSigningCacheScope: String? { nil }
+    var responseSigningStaleAge: TimeInterval { 0 }
     func resolveResponseSigningCacheScope(_ completion: @escaping (String?) -> Void) {
         completion(responseSigningCacheScope)
     }
@@ -88,6 +91,8 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
     private var signingState = SigningLifecycleState()
 
     var responseSigningMode: Flags.ResponseSigningMode { verifier?.configuration.mode ?? .off }
+
+    var responseSigningStaleAge: TimeInterval { verifier?.configuration.effectiveStaleAge ?? 0 }
 
     var responseSigningCacheScope: String? { signingState.cacheScope }
 
@@ -177,9 +182,8 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
         guard let current = responseSigningCacheScope, proof?.cacheScope == current else {
             return false
         }
-        // `expireVerifiedFlags` is a required-mode setting. Observe never trusts an expired proof.
-        let allowExpired = verifier.configuration.mode == .required && !verifier.configuration.expireVerifiedFlags
-        return proof?.isValid(at: now, scope: verifier.scope, allowExpired: allowExpired) == true
+        // `expireVerifiedFlags` and `maxStaleAge` are required-mode settings. Observe never trusts an expired proof.
+        return proof?.isValid(at: now, scope: verifier.scope, staleAge: responseSigningStaleAge) == true
     }
 
     convenience init(
@@ -435,6 +439,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
                             self.reportSigning(
                                 reason,
                                 rule: (error as? FlagsSigningRuleFailure)?.rule,
+                                signingSkipped: Self.signingSkippedReason(response),
                                 telemetry: telemetry
                             )
                             guard self.responseSigningMode == .observe else {
@@ -481,8 +486,17 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
         return isDatadog ? site : "custom"
     }
 
-    /// `rule` is the v2 rule code. It goes to the user log and telemetry, and never carries a header value.
-    private func reportSigning(_ error: FlagsSigningError?, rule: String? = nil, telemetry: SigningTelemetryContext) {
+    /// `rule` is the rule code of the shared corpus. It goes to the user log and telemetry, and never carries a header value.
+    /// `signingSkipped` is the edge reason for an unsigned response. It is unauthenticated: the SDK only reports it.
+    private func reportSigning(
+        _ error: FlagsSigningError?,
+        rule: String? = nil,
+        signingSkipped: String? = nil,
+        telemetry: SigningTelemetryContext
+    ) {
+        if let signingSkipped {
+            DD.logger.debug("Flag response signing: the edge did not sign the response. Signing skipped: \(signingSkipped).")
+        }
         if let error, reportedSigningOutcomes.insert(error.rawValue + (rule.map { ":" + $0 } ?? "")).inserted {
             // One user log for each code. `required` fails closed, so it logs an error; `observe` only warns.
             let message = error.logMessage + (rule.map { " Rule: \($0)." } ?? "")
@@ -503,10 +517,11 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
             return
         }
         let result = error == nil ? "verified" : "unverified"
-        // The event id carries (mode, result, reason) and the v2 rule. RUM telemetry deduplicates by id for each session and
+        // The event id carries (mode, result, reason) and the rule code. RUM telemetry deduplicates by id for each session and
         // samples the events, so the SDK keeps no dedupe set of its own: a sampled-out event can be sent again.
         let key = "\(mode):\(result):\(error?.rawValue ?? "")"
             + (rule.map { ":" + $0 } ?? "")
+            + (responseSigningMode == .observe ? signingSkipped.map { ":skipped=" + $0 } ?? "" : "")
         var attributes: [String: Encodable] = [
             "mode": mode,
             "result": result,
@@ -519,7 +534,30 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
         if let rule {
             attributes["rule"] = rule
         }
+        // Observe only: `required` mode sends no reason that a network attacker can choose.
+        if responseSigningMode == .observe, let signingSkipped {
+            attributes["signing_skipped"] = signingSkipped
+        }
         featureScope.telemetry.debug(id: "flags.response_signing:" + key, message: "flags.response_signing", attributes: attributes)
+    }
+
+    static let signingSkippedHeader = FlagsResponseVerifier.prefix + "signing-skipped"
+
+    /// The `x-datadog-feature-flags-signing-skipped` value of an unsigned response, for the debug log and observe
+    /// telemetry only. The header is not signed, so the SDK never acts on it. A value that is not one short lowercase
+    /// token is reported as `invalid`, so the log and telemetry never carry free text from the network.
+    static func signingSkippedReason(_ response: HTTPURLResponse) -> String? {
+        let values = response.allHeaderFields.compactMap { key, value -> String? in
+            (key as? String)?.lowercased() == signingSkippedHeader ? value as? String : nil
+        }
+        guard let value = values.first else {
+            return nil
+        }
+        let allowed = Set("abcdefghijklmnopqrstuvwxyz0123456789_-".utf8)
+        guard values.count == 1, (1...64).contains(value.utf8.count), value.utf8.allSatisfy(allowed.contains) else {
+            return "invalid"
+        }
+        return value
     }
 
     /// Returns the reason to report for a `DD-Flag-Selection-Ignored` value, or `nil` when the header is absent or empty.

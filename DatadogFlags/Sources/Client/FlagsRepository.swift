@@ -482,7 +482,8 @@ internal final class FlagsRepository {
     }
 
     /// Required mode only. When the installed proof expires, `ready` becomes `stale`, or `ready` and `stale`
-    /// become `error` when `expireVerifiedFlags` is set. Reads and an expiry timer call this.
+    /// become `error` when `expireVerifiedFlags` is set. After `maxStaleAge`, `stale` becomes `error`.
+    /// Reads and two expiry timers call this.
     ///
     /// It also applies while a refresh is reconciling, and keeps the pending request. When the clock returns into
     /// the proof window, the client gets back the state from before this rule changed it, if nothing else changed
@@ -584,6 +585,11 @@ internal final class FlagsRepository {
         }
         let delay = max(0, verification.expiresAt - verification.effectiveTime(at: dateProvider.now))
         scheduleExpiry(delay) { [weak self] in self?.applyVerifiedExpiry() }
+        // The end of the stale period. The effective time counts on the monotonic clock, so the delay is monotonic.
+        let staleAge = flagAssignmentsFetcher.responseSigningStaleAge
+        if staleAge > 0, staleAge.isFinite {
+            scheduleExpiry(delay + staleAge) { [weak self] in self?.applyVerifiedExpiry() }
+        }
     }
 
     private func readState() {

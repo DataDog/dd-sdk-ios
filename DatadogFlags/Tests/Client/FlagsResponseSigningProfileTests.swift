@@ -12,9 +12,9 @@ import DatadogInternal
 @_spi(Internal)
 @testable import DatadogFlags
 
-/// Response signing v2: the FFE profile of RFC 9421 (`response-signing/v2/PROFILE.md`). One test group for each
+/// Response signing (v1s): the FFE profile of RFC 9421 (`PROFILE.md` in ffe-system-test-data). One test group for each
 /// verifier rule. The test signer builds the signature base on its own, from the profile text.
-final class FlagsResponseSigningV2Tests: XCTestCase {
+final class FlagsResponseSigningProfileTests: XCTestCase {
     private typealias Verifier = FlagsResponseVerifier
     private let body = Data.mockAnyFlagAssignmentsResponse()
 
@@ -28,8 +28,7 @@ final class FlagsResponseSigningV2Tests: XCTestCase {
         Verifier(
             configuration: .init(
                 mode: mode,
-                trustedRootCertificates: [try SigningChainFixture.root(root)],
-                protocolVersion: .v2
+                trustedRootCertificates: [try SigningChainFixture.root(root)]
             ),
             floorStore: store
         )
@@ -132,7 +131,7 @@ final class FlagsResponseSigningV2Tests: XCTestCase {
             let requestNonce = parameters == nil ? try nonce(request) : ""
             let params = parameters ?? (
                 ";created=\(created);expires=\(created + 300);nonce=\"\(requestNonce)\";keyid=\"\(keyID)\""
-                    + ";alg=\"ecdsa-p256-sha256\";tag=\"datadog.feature-flags.precomputed-assignments.v2\""
+                    + ";alg=\"ecdsa-p256-sha256\";tag=\"datadog.feature-flags.precomputed-assignments.v1\""
             )
             let list = "(" + covered.joined(separator: " ") + ")" + params
             // The base has the canonical serialization: `;req=?1` is `;req`.
@@ -140,7 +139,7 @@ final class FlagsResponseSigningV2Tests: XCTestCase {
             var lines = try canonical.map { "\($0): " + (try Self.value($0, request: request, headers: headers)) }
             lines.append("\"@signature-params\": " + "(" + canonical.joined(separator: " ") + ")" + params)
             let base = lines.joined(separator: "\n")
-            var signature = try fixture.key.signature(for: Data(base.utf8)).rawRepresentation
+            var signature = SigningChainFixture.lowS(try fixture.key.signature(for: Data(base.utf8)).rawRepresentation)
             signature = signatureBytes?(signature) ?? signature
             headers["signature-input"] = "ffe=" + list
             headers["signature"] = "ffe=:" + signature.base64EncodedString() + ":"
@@ -148,7 +147,7 @@ final class FlagsResponseSigningV2Tests: XCTestCase {
             return (headers, base)
         }
 
-        private func nonce(_ request: URLRequest) throws -> String { try FlagsResponseSigningV2Tests.nonce(request) }
+        private func nonce(_ request: URLRequest) throws -> String { try FlagsResponseSigningProfileTests.nonce(request) }
     }
 
     private func response(_ request: URLRequest, _ headers: [String: String], status: Int = 200) throws -> HTTPURLResponse {
@@ -173,7 +172,7 @@ final class FlagsResponseSigningV2Tests: XCTestCase {
         )
     }
 
-    /// Asserts a v2 rejection with its rule code and its public reason code.
+    /// Asserts a rejection with its rule code and its public reason code.
     private func assertRejects(
         _ rule: String,
         _ reason: FlagsSigningError,
@@ -188,9 +187,17 @@ final class FlagsResponseSigningV2Tests: XCTestCase {
 
     // MARK: - Request
 
-    func testPublicConfigurationUsesV2AndTestConfigurationKeepsV1() {
-        XCTAssertEqual(Flags.ResponseSigningConfiguration(mode: .required).protocolVersion, .v2)
-        XCTAssertEqual(Flags.ResponseSigningConfiguration(mode: .required, trustedRootCertificates: []).protocolVersion, .v1)
+    func testMaxStaleAgeDefaultsToEightHoursAndAppliesOnlyInRequiredMode() {
+        let required = Flags.ResponseSigningConfiguration(mode: .required)
+        XCTAssertEqual(required.maxStaleAge, 8 * 60 * 60)
+        XCTAssertEqual(required.effectiveStaleAge, 8 * 60 * 60)
+        XCTAssertEqual(Flags.ResponseSigningConfiguration(mode: .required, maxStaleAge: 60).effectiveStaleAge, 60)
+        XCTAssertEqual(Flags.ResponseSigningConfiguration(mode: .required, expireVerifiedFlags: true).effectiveStaleAge, 0)
+        XCTAssertEqual(Flags.ResponseSigningConfiguration(mode: .observe).effectiveStaleAge, 0)
+        XCTAssertEqual(Flags.ResponseSigningConfiguration(mode: .off).effectiveStaleAge, 0)
+        XCTAssertEqual(Flags.ResponseSigningConfiguration(mode: .required, maxStaleAge: -1).effectiveStaleAge, 0)
+        XCTAssertEqual(Flags.ResponseSigningConfiguration(mode: .required, maxStaleAge: .nan).effectiveStaleAge, 0)
+        XCTAssertEqual(Flags.ResponseSigningConfiguration(mode: .required, maxStaleAge: .infinity).effectiveStaleAge, .infinity)
     }
 
     func testPrepareSendsAcceptSignatureAndContentDigestInPlaceOfTheV1Headers() throws {
@@ -202,7 +209,7 @@ final class FlagsResponseSigningV2Tests: XCTestCase {
             #"ffe=("@status" "content-type" "x-datadog-feature-flags-content-digest" "#
                 + #""x-datadog-feature-flags-signing-certificate" "x-datadog-feature-flags-signing-chain" "@method";req "#
                 + #""@authority";req "@path";req "@query";req "content-digest";req "dd-client-token";req);nonce=""#
-                + nonce + #"";tag="datadog.feature-flags.precomputed-assignments.v2";alg="ecdsa-p256-sha256""#
+                + nonce + #"";tag="datadog.feature-flags.precomputed-assignments.v1";alg="ecdsa-p256-sha256""#
         )
         XCTAssertTrue(nonce.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) })
         XCTAssertEqual(nonce.count, 32)
@@ -263,9 +270,9 @@ final class FlagsResponseSigningV2Tests: XCTestCase {
         let verifier = try makeVerifier()
         let request = try makeRequest(verifier, url: "https://Preview.FF-CDN.datad0g.com:443/precompute-assignments")
         let signed = try Signer().sign(request, body: body)
-        let proof = try Verifier.v2Proof(
+        let proof = try Verifier.signedProof(
             request: request,
-            sent: Verifier.v2Request(request),
+            sent: Verifier.signedRequest(request),
             response: response(request, signed.headers)
         )
         let lines = proof.signatureBase.split(separator: "\n").map(String.init)
@@ -288,17 +295,17 @@ final class FlagsResponseSigningV2Tests: XCTestCase {
             ("https://[::1]:8443/p%2Fq", "?")
         ] {
             let request = try makeRequest(verifier, url: url)
-            let proof = try Verifier.v2Proof(
+            let proof = try Verifier.signedProof(
                 request: request,
-                sent: Verifier.v2Request(request),
+                sent: Verifier.signedRequest(request),
                 response: response(request, Signer(components: Signer.minimal).sign(request, body: body).headers)
             )
             XCTAssertTrue(proof.signatureBase.contains("\"@query\";req: \(expected)\n"), url)
         }
         let ipv6 = try makeRequest(verifier, url: "https://[::1]:8443/p%2Fq")
-        let base = try Verifier.v2Proof(
+        let base = try Verifier.signedProof(
             request: ipv6,
-            sent: Verifier.v2Request(ipv6),
+            sent: Verifier.signedRequest(ipv6),
             response: response(ipv6, Signer(components: Signer.minimal).sign(ipv6, body: body).headers)
         ).signatureBase
         XCTAssertTrue(base.contains("\"@authority\";req: [::1]:8443\n"))
@@ -436,7 +443,7 @@ final class FlagsResponseSigningV2Tests: XCTestCase {
         let now = UInt64(SigningChainFixture.now)
         func params(
             created: String? = "\(now)", expires: String? = "\(now + 300)", nonce: String? = nil, keyid: String? = nil,
-            alg: String? = #""ecdsa-p256-sha256""#, tag: String? = #""datadog.feature-flags.precomputed-assignments.v2""#
+            alg: String? = #""ecdsa-p256-sha256""#, tag: String? = #""datadog.feature-flags.precomputed-assignments.v1""#
         ) -> String {
             [("created", created), ("expires", expires), ("nonce", nonce ?? "\"\(requestNonce)\""), ("keyid", keyid ?? "\"\(keyID)\""),
              ("alg", alg), ("tag", tag)]
@@ -447,7 +454,7 @@ final class FlagsResponseSigningV2Tests: XCTestCase {
             (params(alg: #""ecdsa-p256-sha512""#), "parameter-alg"),
             (params(alg: "ecdsa-p256-sha256"), "parameter-alg"),
             (params(tag: nil), "parameter-tag"),
-            (params(tag: #""datadog.feature-flags.precomputed-assignments.v1""#), "parameter-tag"),
+            (params(tag: #""datadog.feature-flags.precomputed-assignments.v2""#), "parameter-tag"),
             (params(nonce: #""00000000000000000000000000000000""#), "parameter-nonce"),
             (params(nonce: "1"), "parameter-nonce"),
             (params(keyid: "\"" + String(repeating: "0", count: 64) + "\""), "parameter-keyid"),
@@ -525,29 +532,13 @@ final class FlagsResponseSigningV2Tests: XCTestCase {
         XCTAssertNoThrow(try verify(verifier, request, Signer(credential: "backup-root")))
     }
 
-    func testRule8RootOutsideItsWindowIsAnExpiredProofInV2AndAnInvalidCertificateInV1() throws {
+    func testRule8RootOutsideItsWindowIsAnExpiredProof() throws {
         let rootNotBefore = try FlagsSigningCertificate(der: SigningChainFixture.root("root-a"), role: .anchor).notBefore
         let verifier = try makeVerifier()
         let request = try makeRequest(verifier)
         let early = rootNotBefore - 1
         XCTAssertThrowsError(try verify(verifier, request, Signer(now: early), at: early)) { error in
             XCTAssertEqual(FlagsSigningError.reason(of: error), .expiredProof)
-        }
-        let chain = try SigningChainFixture.credential("two-intermediates")
-        let v1 = FlagsResponseVerifier(
-            configuration: .init(mode: .required, trustedRootCertificates: [try SigningChainFixture.root("root-a")])
-        )
-        XCTAssertThrowsError(
-            try v1.checkChain(
-                leafDER: chain.leaf,
-                intermediateDERs: chain.intermediates,
-                roots: [try SigningChainFixture.root("root-a")],
-                issuedAt: UInt64(early),
-                expiresAt: UInt64(early + 300),
-                at: early
-            )
-        ) { error in
-            XCTAssertEqual(error as? FlagsSigningError, .invalidCertificate)
         }
     }
 
@@ -562,7 +553,7 @@ final class FlagsResponseSigningV2Tests: XCTestCase {
             .map { String(format: "%02x", $0) }.joined()
         let created = UInt64(now)
         let longLived = ";created=\(created);expires=\(created + 301);nonce=\"\(try Self.nonce(request))\";keyid=\"\(keyID)\""
-            + #";alg="ecdsa-p256-sha256";tag="datadog.feature-flags.precomputed-assignments.v2""#
+            + #";alg="ecdsa-p256-sha256";tag="datadog.feature-flags.precomputed-assignments.v1""#
         assertRejects("response-time", .expiredProof) { try verify(verifier, request, Signer(parameters: longLived)) }
     }
 
@@ -608,22 +599,28 @@ final class FlagsResponseSigningV2Tests: XCTestCase {
         assertRejects("signature-mismatch", .invalidSignature) {
             try verify(verifier, request, Signer(signatureBytes: { var data = $0; data[10] ^= 1; return data }))
         }
-        // A high-S signature (n - s) is valid, as in v1.
-        XCTAssertNoThrow(try verify(verifier, request, Signer(signatureBytes: { $0.prefix(32) + Self.subtract($0.suffix(32), from: order) })))
-    }
-
-    /// `order - value` for 32-byte big-endian numbers.
-    private static func subtract(_ value: Data, from order: Data) -> Data {
-        var result = [UInt8](repeating: 0, count: 32)
-        var borrow = 0
-        let a = [UInt8](order), b = [UInt8](value)
-        for index in (0..<32).reversed() {
-            var digit = Int(a[index]) - Int(b[index]) - borrow
-            borrow = digit < 0 ? 1 : 0
-            if digit < 0 { digit += 256 }
-            result[index] = UInt8(digit)
+        // A high-S signature (n - s) is a second encoding of the same signature. The profile requires low-S.
+        assertRejects("signature-high-s", .invalidProof) {
+            try verify(verifier, request, Signer(signatureBytes: SigningChainFixture.flipS))
         }
-        return Data(result)
+        // The high-S check runs before the signature check: a high-S value that does not verify is `signature-high-s`.
+        assertRejects("signature-high-s", .invalidProof) {
+            try verify(verifier, request, Signer(signatureBytes: { var data = SigningChainFixture.flipS($0); data[10] ^= 1; return data }))
+        }
+        // `s = (n - 1) / 2` is the largest low-S value: the check accepts it, and the signature check rejects it.
+        let half = Data([
+            0x7F, 0xFF, 0xFF, 0xFF, 0x80, 0x00, 0x00, 0x00, 0x7F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+            0xDE, 0x73, 0x7D, 0x56, 0xD3, 0x8B, 0xCF, 0x42, 0x79, 0xDC, 0xE5, 0x61, 0x7E, 0x31, 0x92, 0xA8
+        ])
+        assertRejects("signature-mismatch", .invalidSignature) {
+            try verify(verifier, request, Signer(signatureBytes: { $0.prefix(32) + half }))
+        }
+        var halfPlusOne = [UInt8](half)
+        halfPlusOne[31] += 1
+        assertRejects("signature-high-s", .invalidProof) {
+            try verify(verifier, request, Signer(signatureBytes: { $0.prefix(32) + halfPlusOne }))
+        }
+        XCTAssertNoThrow(try verify(verifier, request))
     }
 
     // MARK: - Rule 12: body
@@ -646,7 +643,7 @@ final class FlagsResponseSigningV2Tests: XCTestCase {
 
     // MARK: - Fetcher
 
-    func testFetcherSendsV2AndReportsTheRuleCode() throws {
+    func testFetcherSendsTheProfileRequestAndReportsTheRuleCode() throws {
         let scope = FeatureScopeMock(context: .mockWith(source: "ios", sdkVersion: "1.2.3"))
         var sent: URLRequest?
         let fetcher = FlagAssignmentsFetcher(
@@ -654,7 +651,7 @@ final class FlagsResponseSigningV2Tests: XCTestCase {
             customHeaders: nil,
             flagSelection: nil,
             featureScope: scope,
-            responseSigning: .init(mode: .observe, trustedRootCertificates: [try SigningChainFixture.root("root-a")], protocolVersion: .v2),
+            responseSigning: .init(mode: .observe, trustedRootCertificates: [try SigningChainFixture.root("root-a")]),
             dateProvider: DateProviderMock(now: Date(timeIntervalSince1970: SigningChainFixture.now)),
             floorStore: InMemorySigningFloorStore(),
             signingFetch: { [body] request, complete in
@@ -693,8 +690,8 @@ final class FlagsResponseSigningV2Tests: XCTestCase {
     }
 }
 
-/// Conformance with the shared v2 corpus (`response-signing/v2/corpus.json` in ffe-system-test-data).
-final class FlagsResponseSigningV2CorpusTests: XCTestCase {
+/// Conformance with the shared corpus (`corpus.json` in ffe-system-test-data).
+final class FlagsResponseSigningCorpusTests: XCTestCase {
     private struct Corpus: Decodable {
         let anchor_der_base64: String
         let cases: [Case]
@@ -723,7 +720,7 @@ final class FlagsResponseSigningV2CorpusTests: XCTestCase {
         let platform_dependent: Bool?
     }
 
-    /// The v1 chain rule codes (step 9). The SDK reports their v1 reason code and no v2 rule code.
+    /// The chain rule codes (step 9). The SDK reports their reason code and no rule code.
     private static let chainRuleCodes: Set<String> = [
         "certificate-time", "certificate-encoding", "chain-root", "chain-link", "leaf-eku", "root-eku", "root-path-length",
         "intermediate-path-length"
@@ -760,15 +757,22 @@ final class FlagsResponseSigningV2CorpusTests: XCTestCase {
         let entry = (manifest?["files"] as? [String: Any])?["corpus.json"] as? [String: Any]
         XCTAssertEqual(entry?["sha256"] as? String, SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
         let corpus = try JSONDecoder().decode(Corpus.self, from: data)
+        // Until the pin moves to the corpus of ffe-system-test-data PR #91 that uses the `.v1` tag and low-S
+        // signatures, the test is skipped. Remove the skip with that pin.
+        let accepted = try XCTUnwrap(corpus.cases.first(where: \.expected_accept))
+        let accept = accepted.request.headers.first { $0.first?.lowercased() == "accept-signature" }?.last ?? ""
+        if !accept.contains(#"tag="datadog.feature-flags.precomputed-assignments.v1""#) {
+            throw XCTSkip("The pinned corpus does not use the `.v1` tag yet. Pin the corpus with the `.v1` tag.")
+        }
         XCTAssertEqual(corpus.cases.count, entry?["response_cases"] as? Int)
         XCTAssertEqual(corpus.cases.filter(\.expected_accept).count, entry?["accepted"] as? Int)
 
-        var accepted = 0
+        var acceptedCount = 0
         var rejected = 0
         for vector in corpus.cases {
             let anchor = try XCTUnwrap(Data(base64Encoded: vector.anchor_der_base64 ?? corpus.anchor_der_base64))
             let verifier = FlagsResponseVerifier(
-                configuration: .init(mode: .required, trustedRootCertificates: [anchor], protocolVersion: .v2)
+                configuration: .init(mode: .required, trustedRootCertificates: [anchor])
             )
             let request = try request(vector.request)
             let response = try response(vector.response, url: try XCTUnwrap(request.url))
@@ -780,10 +784,10 @@ final class FlagsResponseSigningV2CorpusTests: XCTestCase {
                 guard vector.expected_accept else {
                     continue
                 }
-                accepted += 1
-                let proof = try FlagsResponseVerifier.v2Proof(
+                acceptedCount += 1
+                let proof = try FlagsResponseVerifier.signedProof(
                     request: request,
-                    sent: FlagsResponseVerifier.v2Request(request),
+                    sent: FlagsResponseVerifier.signedRequest(request),
                     response: response
                 )
                 XCTAssertEqual(proof.signatureBase, vector.signature_base, vector.id)
@@ -816,7 +820,7 @@ final class FlagsResponseSigningV2CorpusTests: XCTestCase {
                 }
             }
         }
-        XCTAssertEqual(accepted, 39)
+        XCTAssertEqual(acceptedCount, 39)
         XCTAssertEqual(rejected, 154)
     }
 }
