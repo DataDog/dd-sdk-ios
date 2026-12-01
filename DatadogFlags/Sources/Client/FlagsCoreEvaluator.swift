@@ -174,9 +174,9 @@ internal final class FlagsCoreEvaluator {
         guard let saved else {
             return true
         }
-        // The targeting key replaces an attribute with the same name.
-        let current = context.attributes.merging(["targetingKey": .string(context.targetingKey)]) { _, targetingKey in targetingKey }
+        // The saved shape: the targeting key replaces an attribute with the same name. Like the browser, leave out the
+        // `dd_assignment_token` credential, so that a context with a new token still matches.
         // C6: JavaScript number equality, where 30 equals 30.0, is an open question and is not handled yet.
-        return saved == current
+        return saved == context.portableContext
     }
 }

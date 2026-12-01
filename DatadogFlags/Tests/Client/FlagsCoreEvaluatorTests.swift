@@ -88,6 +88,22 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         XCTAssertNoThrow(try evaluator.setContext(.init(targetingKey: "user", attributes: ["targetingKey": .string("other")])))
     }
 
+    func testAssignmentTokenIsLeftOutOfTheContextComparison() throws {
+        // The browser's "evaluates portable assignments with the same token-bearing OpenFeature context" case.
+        let evaluator = FlagsCoreEvaluator { _ in }
+        try evaluator.setConfiguration(wire(context: savedUser))
+
+        for token in ["header.payload.signature", "replacement.jwt.signature"] {
+            let context = FlagsEvaluationContext(targetingKey: "user", attributes: ["plan": .string("pro"), "dd_assignment_token": .string(token)])
+            XCTAssertNoThrow(try evaluator.setContext(context))
+            XCTAssertTrue(evaluator.details(key: "flag", defaultValue: false).value)
+        }
+
+        // A saved context never contains the token: the codec removes it when it reads the string.
+        try evaluator.setConfiguration(wire(context: savedUser.merging(["dd_assignment_token": "saved.jwt.signature"]) { _, new in new }))
+        XCTAssertNoThrow(try evaluator.setContext(user))
+    }
+
     func testConfigurationWithoutContextMatchesAnyContext() throws {
         var events: [FlagsCoreEvaluator.Event] = []
         let evaluator = FlagsCoreEvaluator { events.append($0) }
