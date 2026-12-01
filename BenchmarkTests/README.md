@@ -14,6 +14,8 @@ make benchmark-tests-open
 
 Each scenario is independent and can be considered as an app within the runner.
 
+See the [scenario catalog](SCENARIOS.md) for all available workloads, controls, and baseline behavior.
+
 ### Create a scenario
 
 A scenario must comply with the [`Scenario`](Runner/Scenarios/Scenario.swift) protocol. Upon start, a scenario initializes the SDK, enables features, and returns a root view-controller.

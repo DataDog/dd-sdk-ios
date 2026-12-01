@@ -28,6 +28,8 @@ internal struct SyntheticScenario: Scenario {
         case rumManual
         case rumAuto
         case continuousProfiling
+        case profilingCPU
+        case profilingHeavyAllocations
         case timeseries
     }
     /// The scenario's name.
@@ -96,7 +98,11 @@ internal struct SyntheticScenario: Scenario {
         case .rumAuto:
             _scenario = RUMAutoScenario()
         case .continuousProfiling:
-            _scenario = ProfilingScenario()
+            _scenario = ProfilingScenario(workload: .continuous)
+        case .profilingCPU:
+            _scenario = ProfilingScenario(workload: .cpu)
+        case .profilingHeavyAllocations:
+            _scenario = ProfilingScenario(workload: .heavyAllocations)
         case .timeseries:
             _scenario = TimeseriesScenario()
         }
