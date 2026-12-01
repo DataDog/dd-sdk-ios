@@ -8,7 +8,15 @@
 
 /* Begin PBXBuildFile section */
 		FF3BE7A1000000000000001B /* RulesRegexTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF3BE7A1000000000000001A /* RulesRegexTests.swift */; };
+		FF3BE7A10000000000000002 /* RulesAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF3BE7A10000000000000001 /* RulesAttributes.swift */; };
+		FF3BE7A10000000000000004 /* RulesEvaluation.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF3BE7A10000000000000003 /* RulesEvaluation.swift */; };
+		FF3BE7A10000000000000006 /* RulesEvaluator.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF3BE7A10000000000000005 /* RulesEvaluator.swift */; };
+		FF3BE7A10000000000000008 /* RulesPreparation.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF3BE7A10000000000000007 /* RulesPreparation.swift */; };
 		FF3BE7A1000000000000000A /* RulesRegex.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF3BE7A10000000000000009 /* RulesRegex.swift */; };
+		FF3BE7A1000000000000000C /* RulesVersion.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF3BE7A1000000000000000B /* RulesVersion.swift */; };
+		FF3BE7A1000000000000000E /* RulesEvaluatorPlatformTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF3BE7A1000000000000000D /* RulesEvaluatorPlatformTests.swift */; };
+		FF3BE7A10000000000000010 /* RulesEvaluatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF3BE7A1000000000000000F /* RulesEvaluatorTests.swift */; };
+		FF3BE7A10000000000000014 /* RulesTestConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF3BE7A10000000000000013 /* RulesTestConfiguration.swift */; };
 		02421F8E41E4BAF26F46A7B7 /* quant_enc.c in Sources */ = {isa = PBXBuildFile; fileRef = C6D2D3B98BAE2DA102048FE8 /* quant_enc.c */; };
 		03E5AAE1DA9D09623B342041 /* RulesConfigurationDecoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1C6285EC06C4E653BDC6F52 /* RulesConfigurationDecoder.swift */; };
 		0474714B086BA0F36C4D3EBB /* DDSketch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B9DD22142B7F7F44A9BAC86 /* DDSketch.swift */; };
@@ -2115,7 +2123,15 @@
 
 /* Begin PBXFileReference section */
 		FF3BE7A1000000000000001A /* RulesRegexTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RulesRegexTests.swift; sourceTree = "<group>"; };
+		FF3BE7A10000000000000001 /* RulesAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RulesAttributes.swift; sourceTree = "<group>"; };
+		FF3BE7A10000000000000003 /* RulesEvaluation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RulesEvaluation.swift; sourceTree = "<group>"; };
+		FF3BE7A10000000000000005 /* RulesEvaluator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RulesEvaluator.swift; sourceTree = "<group>"; };
+		FF3BE7A10000000000000007 /* RulesPreparation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RulesPreparation.swift; sourceTree = "<group>"; };
 		FF3BE7A10000000000000009 /* RulesRegex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RulesRegex.swift; sourceTree = "<group>"; };
+		FF3BE7A1000000000000000B /* RulesVersion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RulesVersion.swift; sourceTree = "<group>"; };
+		FF3BE7A1000000000000000D /* RulesEvaluatorPlatformTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RulesEvaluatorPlatformTests.swift; sourceTree = "<group>"; };
+		FF3BE7A1000000000000000F /* RulesEvaluatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RulesEvaluatorTests.swift; sourceTree = "<group>"; };
+		FF3BE7A10000000000000013 /* RulesTestConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RulesTestConfiguration.swift; sourceTree = "<group>"; };
 		008B404A7E4C9A91B701C156 /* enc_sse41.c */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.c; path = enc_sse41.c; sourceTree = "<group>"; };
 		021E7D50031B06FE72D0D1A8 /* huffman_utils.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = huffman_utils.h; sourceTree = "<group>"; };
 		048E335C84F4B41E3ACA3B91 /* HeatmapIdentifierTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeatmapIdentifierTests.swift; sourceTree = "<group>"; };
@@ -6918,7 +6934,12 @@
 				D1C6285EC06C4E653BDC6F52 /* RulesConfigurationDecoder.swift */,
 				A65C14DA69DF297C2CED21D5 /* UFCModels.swift */,
 				05B4CCCAF87AEA46E7956F38 /* UFCReader.swift */,
+				FF3BE7A10000000000000001 /* RulesAttributes.swift */,
+				FF3BE7A10000000000000003 /* RulesEvaluation.swift */,
+				FF3BE7A10000000000000005 /* RulesEvaluator.swift */,
+				FF3BE7A10000000000000007 /* RulesPreparation.swift */,
 				FF3BE7A10000000000000009 /* RulesRegex.swift */,
+				FF3BE7A1000000000000000B /* RulesVersion.swift */,
 			);
 			name = Rules;
 			path = Rules;
@@ -8156,7 +8177,10 @@
 			children = (
 				B43BCA29BE82B01352C4DBCB /* RulesConfigurationDecoderTests.swift */,
 				8DCF4A03B0774AF1E820189F /* UFCReaderTests.swift */,
+				FF3BE7A1000000000000000D /* RulesEvaluatorPlatformTests.swift */,
+				FF3BE7A1000000000000000F /* RulesEvaluatorTests.swift */,
 				FF3BE7A1000000000000001A /* RulesRegexTests.swift */,
+				FF3BE7A10000000000000013 /* RulesTestConfiguration.swift */,
 			);
 			name = Rules;
 			path = Rules;
@@ -9305,7 +9329,12 @@
 				03E5AAE1DA9D09623B342041 /* RulesConfigurationDecoder.swift in Sources */,
 				BFA322BB524D5B01A416CDAB /* UFCModels.swift in Sources */,
 				0BD5363DB8174B5A52281FDD /* UFCReader.swift in Sources */,
+				FF3BE7A10000000000000002 /* RulesAttributes.swift in Sources */,
+				FF3BE7A10000000000000004 /* RulesEvaluation.swift in Sources */,
+				FF3BE7A10000000000000006 /* RulesEvaluator.swift in Sources */,
+				FF3BE7A10000000000000008 /* RulesPreparation.swift in Sources */,
 				FF3BE7A1000000000000000A /* RulesRegex.swift in Sources */,
+				FF3BE7A1000000000000000C /* RulesVersion.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -9338,7 +9367,10 @@
 				144CDB9AFBDFF0B7EB10B4A3 /* EvaluationAggregatorTests.swift in Sources */,
 				695131DA8165C473A8E46EC6 /* RulesConfigurationDecoderTests.swift in Sources */,
 				782C70B5CA4865F5E65FBB23 /* UFCReaderTests.swift in Sources */,
+				FF3BE7A1000000000000000E /* RulesEvaluatorPlatformTests.swift in Sources */,
+				FF3BE7A10000000000000010 /* RulesEvaluatorTests.swift in Sources */,
 				FF3BE7A1000000000000001B /* RulesRegexTests.swift in Sources */,
+				FF3BE7A10000000000000014 /* RulesTestConfiguration.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
