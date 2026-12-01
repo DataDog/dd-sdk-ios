@@ -1,0 +1,741 @@
+/*
+ * Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+ * This product includes software developed at Datadog (https://www.datadoghq.com/).
+ * Copyright 2019-Present Datadog, Inc.
+ */
+
+import XCTest
+
+@testable import DatadogFlags
+
+final class RulesEvaluatorTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_796_083_200.1234) // 2026-12-01T00:00:00.1234Z
+
+    /// Whether the condition that `build` returns matches the context.
+    // swiftlint:disable function_default_parameter_at_end
+    private func matches(
+        _ attributes: [String: AnyValue] = [:],
+        targetingKey: String? = "subject",
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        _ build: (inout RulesTestConfiguration) -> UFCCondition.Kind
+    ) -> Bool {
+        // swiftlint:enable function_default_parameter_at_end
+        var builder = RulesTestConfiguration()
+        let condition = builder.condition(build(&builder))
+        builder.conditionalFlag(targeting: condition)
+        let evaluation = RulesEvaluator(configuration: builder.configuration)
+            .evaluate(flagKey: "flag", defaultValue: "default", context: .init(targetingKey: targetingKey, attributes: attributes), now: now)
+        XCTAssertNil(evaluation.error, file: file, line: line)
+        return evaluation.value == "match"
+    }
+
+    // swiftlint:disable function_default_parameter_at_end
+    private func evaluate<T: FlagValue>(
+        _ builder: RulesTestConfiguration,
+        _ flagKey: String = "flag",
+        defaultValue: T,
+        targetingKey: String? = "subject",
+        _ attributes: [String: AnyValue] = [:],
+        now: Date? = nil
+    ) -> RulesEvaluation<T> {
+        // swiftlint:enable function_default_parameter_at_end
+        RulesEvaluator(configuration: builder.configuration)
+            .evaluate(flagKey: flagKey, defaultValue: defaultValue, context: .init(targetingKey: targetingKey, attributes: attributes), now: now ?? self.now)
+    }
+
+    // MARK: - Condition operators
+
+    func testNumericComparators() {
+        func numeric(_ comparator: UFCNumericComparator, _ comparand: Double, _ value: AnyValue) -> Bool {
+            matches(["age": value]) { builder in
+                var condition = UFCNumericCondition()
+                condition.attributeIndex = builder.attribute("age")
+                condition.comparator = comparator
+                condition.comparand = comparand
+                return .numeric(condition)
+            }
+        }
+        XCTAssertTrue(numeric(.lessThan, 18, .int(17)))
+        XCTAssertFalse(numeric(.lessThan, 18, .int(18)))
+        XCTAssertTrue(numeric(.lessThanOrEqual, 18, .double(18)))
+        XCTAssertTrue(numeric(.greaterThan, 18, .string("18.5")))
+        XCTAssertFalse(numeric(.greaterThan, 18, .double(18)))
+        XCTAssertTrue(numeric(.greaterThanOrEqual, 18, .int(18)))
+        XCTAssertFalse(numeric(.greaterThanOrEqual, 18, .bool(true)), "A boolean is not a number")
+        XCTAssertFalse(numeric(.greaterThanOrEqual, 18, .null))
+        XCTAssertFalse(numeric(.greaterThanOrEqual, .nan, .int(18)), "A NaN comparand never matches")
+    }
+
+    func testRegexConditionAndNegation() {
+        func regex(_ pattern: String, _ value: AnyValue?, negate: Bool = false) -> Bool {
+            matches(value.map { ["email": $0] } ?? [:]) { builder in
+                var condition = UFCRegexCondition()
+                condition.attributeIndex = builder.attribute("email")
+                condition.regexIndex = builder.regex(pattern)
+                condition.negate = negate
+                return .regex(condition)
+            }
+        }
+        XCTAssertTrue(regex("@example\\.com$", .string("a@example.com")))
+        XCTAssertFalse(regex("@example\\.com$", .string("a@example.org")))
+        XCTAssertTrue(regex("@example\\.com$", .string("a@example.org"), negate: true))
+        XCTAssertFalse(regex("@example\\.com$", nil, negate: true), "A missing attribute never matches")
+        XCTAssertTrue(regex("^4", .int(42)), "A number matches as its string")
+    }
+
+    func testStringMembershipAndNegation() {
+        func oneOf(_ values: [String], _ value: AnyValue?, negate: Bool = false) -> Bool {
+            matches(value.map { ["country": $0] } ?? [:]) { builder in
+                var condition = UFCStringMembershipCondition()
+                condition.attributeIndex = builder.attribute("country")
+                condition.stringIndexes = values.map { builder.string($0) }
+                condition.negate = negate
+                return .stringMembership(condition)
+            }
+        }
+        XCTAssertTrue(oneOf(["US", "CA"], .string("CA")))
+        XCTAssertFalse(oneOf(["US", "CA"], .string("us")))
+        XCTAssertTrue(oneOf(["US"], .string("FR"), negate: true))
+        XCTAssertFalse(oneOf(["US"], nil, negate: true), "NOT_ONE_OF does not match a missing attribute")
+        XCTAssertTrue(oneOf(["true"], .bool(true)))
+        XCTAssertFalse(oneOf(["1"], .bool(true)))
+    }
+
+    func testSHA256MembershipMatchesTheSaltedDigest() {
+        // sha256("salt" + "alice@example.com"), computed outside the SDK.
+        let alice = Data(hex: "109f0b7ded1d94140eda40c1286befd64aec56290dba9e6642f3d096e9fc3b05")
+        func hashedOneOf(_ value: AnyValue?, negate: Bool = false) -> Bool {
+            matches(value.map { ["email": $0] } ?? [:]) { builder in
+                var condition = UFCSHA256MembershipCondition()
+                condition.attributeIndex = builder.attribute("email")
+                condition.salt = Data("salt".utf8)
+                condition.sha256 = [alice]
+                condition.negate = negate
+                return .sha256Membership(condition)
+            }
+        }
+        XCTAssertTrue(hashedOneOf(.string("alice@example.com")))
+        XCTAssertFalse(hashedOneOf(.string("bob@example.com")))
+        XCTAssertTrue(hashedOneOf(.string("bob@example.com"), negate: true))
+        XCTAssertFalse(hashedOneOf(nil, negate: true))
+    }
+
+    func testSHA256StringComparisonExtractsWholeCodePoints() {
+        func hashed(_ comparator: UFCSHA256StringComparator, length: UInt32, digest: String, _ value: String, negate: Bool = false) -> Bool {
+            matches(["email": .string(value)]) { builder in
+                var condition = UFCSHA256StringComparisonCondition()
+                condition.attributeIndex = builder.attribute("email")
+                condition.salt = Data("s".utf8)
+                condition.comparator = comparator
+                condition.length = length
+                condition.sha256 = Data(hex: digest)
+                condition.negate = negate
+                return .sha256StringComparison(condition)
+            }
+        }
+        // sha256("s" + "user@"), sha256("s" + "example.com") and sha256("s" + "hé"), computed outside the SDK.
+        let userPrefix = "ce7535d21e42728b109082ba0ed3b143d49b952e974b674f61cef385e91f68c7"
+        let domainSuffix = "8ae9b3bd9f6f909507d9fe5cc01dcf71fb09d7f5e560ab9ccccb68abd090e70a"
+        let accentedPrefix = "ba7b6df659ba0acd1ba80b926ef96f22ca7f5fde2aad12adb34b0d1128e85e6c"
+        XCTAssertTrue(hashed(.startsWith, length: 5, digest: userPrefix, "user@example.com"))
+        XCTAssertFalse(hashed(.startsWith, length: 5, digest: userPrefix, "admin@example.com"))
+        XCTAssertTrue(hashed(.endsWith, length: 11, digest: domainSuffix, "user@example.com"))
+        XCTAssertTrue(hashed(.endsWith, length: 11, digest: domainSuffix, "user@example.org", negate: true))
+        XCTAssertFalse(hashed(.startsWith, length: 50, digest: userPrefix, "user@"), "The attribute is shorter than the length")
+        // "hé" is 3 UTF-8 bytes. A length of 2 would split "é".
+        XCTAssertTrue(hashed(.startsWith, length: 3, digest: accentedPrefix, "héllo"))
+        XCTAssertFalse(hashed(.startsWith, length: 2, digest: accentedPrefix, "héllo"))
+        XCTAssertTrue(hashed(.startsWith, length: 2, digest: accentedPrefix, "héllo", negate: true), "A split code point does not match, so the negated condition does")
+    }
+
+    func testAttributePresence() {
+        func isNull(_ expectNull: Bool, _ attributes: [String: AnyValue]) -> Bool {
+            matches(attributes) { builder in
+                var condition = UFCAttributePresenceCondition()
+                condition.attributeIndex = builder.attribute("deleted")
+                condition.expectNull = expectNull
+                return .attributePresence(condition)
+            }
+        }
+        XCTAssertTrue(isNull(true, [:]))
+        XCTAssertTrue(isNull(true, ["deleted": .null]))
+        XCTAssertFalse(isNull(true, ["deleted": .bool(false)]))
+        XCTAssertTrue(isNull(false, ["deleted": .string("")]))
+        XCTAssertFalse(isNull(false, ["deleted": .null]))
+    }
+
+    func testVersionComparators() {
+        func version(_ comparator: UFCVersionComparator, _ comparand: [String], _ value: AnyValue, prerelease: [String] = []) -> Bool {
+            matches(["app": value]) { builder in
+                var condition = UFCVersionCondition()
+                condition.attributeIndex = builder.attribute("app")
+                condition.comparator = comparator
+                condition.versionIndex = builder.version(comparand, prerelease: prerelease)
+                return .version(condition)
+            }
+        }
+        XCTAssertTrue(version(.equal, ["1", "2", "0"], .string("1.2")), "Missing components are zero")
+        XCTAssertTrue(version(.notEqual, ["1", "2", "0"], .string("1.2.1")))
+        XCTAssertTrue(version(.lessThan, ["2", "0", "0"], .string("2.0.0-rc.1")))
+        XCTAssertTrue(version(.lessThanOrEqual, ["2", "0", "0"], .string("2.0.0+build.7")), "Build metadata is ignored")
+        XCTAssertTrue(version(.greaterThan, ["1", "0", "0"], .string("1.0.0-beta.11"), prerelease: ["beta", "2"]))
+        XCTAssertTrue(version(.greaterThanOrEqual, ["1", "0", "0"], .string("1.0.0.1")), "Extra components are compared")
+        XCTAssertFalse(version(.equal, ["1", "0", "0"], .double(1)), "Only a string is a version")
+        XCTAssertFalse(version(.equal, ["1", "0", "0"], .string("v1.0.0")))
+    }
+
+    func testStringComparators() {
+        func compare(_ comparator: UFCStringComparator, _ expected: String, _ value: AnyValue?, negate: Bool = false) -> Bool {
+            matches(value.map { ["path": $0] } ?? [:]) { builder in
+                var condition = UFCStringComparisonCondition()
+                condition.attributeIndex = builder.attribute("path")
+                condition.comparator = comparator
+                condition.stringIndex = builder.string(expected)
+                condition.negate = negate
+                return .stringComparison(condition)
+            }
+        }
+        XCTAssertTrue(compare(.startsWith, "/api", .string("/api/v1")))
+        XCTAssertTrue(compare(.endsWith, "v1", .string("/api/v1")))
+        XCTAssertTrue(compare(.contains, "pi/v", .string("/api/v1")))
+        XCTAssertTrue(compare(.contains, "", .string("anything")))
+        XCTAssertTrue(compare(.startsWith, "/web", .string("/api/v1"), negate: true))
+        XCTAssertFalse(compare(.startsWith, "/web", nil, negate: true))
+        XCTAssertTrue(compare(.startsWith, "4", .int(42)))
+    }
+
+    func testAllAndAnyConditions() {
+        var builder = RulesTestConfiguration()
+        var us = UFCStringMembershipCondition()
+        us.attributeIndex = builder.attribute("country")
+        us.stringIndexes = [builder.string("US")]
+        var adult = UFCNumericCondition()
+        adult.attributeIndex = builder.attribute("age")
+        adult.comparator = .greaterThanOrEqual
+        adult.comparand = 18
+        let usIndex = builder.condition(.stringMembership(us))
+        let adultIndex = builder.condition(.numeric(adult))
+        var allOperands = UFCConditionOperands()
+        allOperands.conditionIndexes = [usIndex, adultIndex]
+        let all = builder.condition(.all(allOperands))
+        var emptyOperands = UFCConditionOperands()
+        emptyOperands.conditionIndexes = []
+        let emptyAll = builder.condition(.all(emptyOperands))
+        let emptyAny = builder.condition(.any(emptyOperands))
+        builder.conditionalFlag("all", targeting: all)
+        builder.conditionalFlag("empty-all", targeting: emptyAll)
+        builder.conditionalFlag("empty-any", targeting: emptyAny)
+
+        XCTAssertEqual(evaluate(builder, "all", defaultValue: "", ["country": .string("US"), "age": .int(20)]).value, "match")
+        XCTAssertEqual(evaluate(builder, "all", defaultValue: "", ["country": .string("US"), "age": .int(17)]).value, "fallback")
+        XCTAssertEqual(evaluate(builder, "empty-all", defaultValue: "").value, "match", "An empty ALL is true")
+        XCTAssertEqual(evaluate(builder, "empty-any", defaultValue: "").value, "fallback", "An empty ANY is false")
+    }
+
+    // MARK: - Attributes
+
+    func testAttributePathsReadDictionariesAndArrays() {
+        let attributes: [String: AnyValue] = ["user": .dictionary(["plans": .array([.string("free"), .string("pro")])])]
+        XCTAssertTrue(matches(attributes) { builder in
+            var condition = UFCStringMembershipCondition()
+            condition.attributeIndex = builder.attribute("user", "plans", 1)
+            condition.stringIndexes = [builder.string("pro")]
+            return .stringMembership(condition)
+        })
+        XCTAssertFalse(matches(attributes) { builder in
+            var condition = UFCAttributePresenceCondition()
+            condition.attributeIndex = builder.attribute("user", "plans", 2)
+            condition.expectNull = false
+            return .attributePresence(condition)
+        }, "An index past the end is missing")
+        XCTAssertFalse(matches(attributes) { builder in
+            var condition = UFCStringMembershipCondition()
+            condition.attributeIndex = builder.attribute("user")
+            condition.stringIndexes = [builder.string("user")]
+            return .stringMembership(condition)
+        }, "A dictionary has no string form")
+    }
+
+    func testIdAndTargetingKeyAttributesFallBackToTheTargetingKey() {
+        func oneOf(_ name: String, _ attributes: [String: AnyValue], targetingKey: String?) -> Bool {
+            matches(attributes, targetingKey: targetingKey) { builder in
+                var condition = UFCStringMembershipCondition()
+                condition.attributeIndex = builder.attribute(name)
+                condition.stringIndexes = [builder.string("alice")]
+                return .stringMembership(condition)
+            }
+        }
+        XCTAssertTrue(oneOf("targetingKey", [:], targetingKey: "alice"))
+        XCTAssertTrue(oneOf("id", [:], targetingKey: "alice"))
+        XCTAssertFalse(oneOf("id", ["id": .string("bob")], targetingKey: "alice"), "An explicit attribute wins")
+        XCTAssertFalse(oneOf("id", ["id": .null], targetingKey: "alice"), "An explicit null attribute wins")
+        XCTAssertFalse(oneOf("email", [:], targetingKey: "alice"))
+    }
+
+    func testContextFromFlagsEvaluationContext() {
+        var context = FlagsEvaluationContext(targetingKey: "user", attributes: ["a": .int(1)])
+        XCTAssertEqual(RulesEvaluationContext(context), RulesEvaluationContext(targetingKey: "user", attributes: ["a": .int(1)]))
+        context.hasTargetingKey = false
+        XCTAssertNil(RulesEvaluationContext(context).targetingKey)
+    }
+
+    // MARK: - Allocations, splits and shards
+
+    func testTimeWindowIncludesItsStartAndEnd() {
+        var builder = RulesTestConfiguration()
+        let on = builder.string("on")
+        let off = builder.string("off")
+        let start: UInt64 = 1_796_083_200_000
+        let end: UInt64 = 1_796_083_201_000
+        builder.flag(
+            "flag",
+            variations: [("on", .stringValueIndex(on)), ("off", .stringValueIndex(off))],
+            allocations: [
+                .make("window", partitionKeys: [.time], splits: [.make(variation: 0, ranges: [.range(start, end)])]),
+                .make("fallback", splits: [.make(variation: 1)]),
+            ]
+        )
+        func value(atMilliseconds milliseconds: Double) -> String {
+            evaluate(builder, defaultValue: "", now: Date(timeIntervalSince1970: milliseconds / 1_000)).value
+        }
+        XCTAssertEqual(value(atMilliseconds: Double(start) - 1), "off")
+        XCTAssertEqual(value(atMilliseconds: Double(start)), "on")
+        XCTAssertEqual(value(atMilliseconds: Double(end)), "on", "Like the server's evaluator, the end is included")
+        XCTAssertEqual(value(atMilliseconds: Double(end) + 0.5), "off")
+        XCTAssertEqual(evaluate(builder, defaultValue: "", now: Date(timeIntervalSince1970: 1_796_083_200.5)).reason, .default, "A bounded single split without shards reports DEFAULT")
+    }
+
+    func testShardsUseMD5OfTheSaltAndTheTargetingKey() {
+        var builder = RulesTestConfiguration()
+        let key = builder.targetingKey()
+        let control = builder.string("control")
+        let treatment = builder.string("treatment")
+        // md5("flag-salt-" + subject) % 10000, computed outside the SDK: alice 5075, bob 7762.
+        builder.flag(
+            "flag",
+            variations: [("control", .stringValueIndex(control)), ("treatment", .stringValueIndex(treatment))],
+            allocations: [
+                .make(
+                    "experiment",
+                    partitionKeys: [.shard(salt: "flag-salt-", attribute: key, totalShards: 10_000)],
+                    splits: [.make(variation: 0, ranges: [.range(0, 5_076)], serialID: 1), .make(variation: 1, ranges: [.range(5_076, 10_000)], serialID: 2)],
+                    doLog: true
+                ),
+            ]
+        )
+        let alice = evaluate(builder, defaultValue: "", targetingKey: "alice")
+        XCTAssertEqual(alice.value, "control")
+        XCTAssertEqual(alice.reason, .split)
+        XCTAssertEqual(alice.assignment?.serialID, 1)
+        let bob = evaluate(builder, defaultValue: "", targetingKey: "bob")
+        XCTAssertEqual(bob.value, "treatment")
+        XCTAssertEqual(bob.assignment?.serialID, 2)
+
+        let missing = evaluate(builder, defaultValue: "default", targetingKey: nil)
+        XCTAssertEqual(missing.value, "default")
+        XCTAssertEqual(missing.error?.code, .targetingKeyMissing)
+    }
+
+    func testASplitWithoutShardRangesNeedsNoTargetingKey() {
+        var builder = RulesTestConfiguration()
+        let key = builder.targetingKey()
+        let on = builder.string("on")
+        builder.flag(
+            "flag",
+            variations: [("on", .stringValueIndex(on))],
+            allocations: [
+                .make("rollout", partitionKeys: [.shard(salt: "s-", attribute: key, totalShards: 100)], splits: [.make(variation: 0, ranges: [.range(nil, nil)])]),
+            ]
+        )
+        XCTAssertEqual(evaluate(builder, defaultValue: "", targetingKey: nil).value, "on")
+    }
+
+    func testShardOnAnAttributeReportsInvalidContextWhenItIsMissing() {
+        var builder = RulesTestConfiguration()
+        let device = builder.attribute("device_id")
+        let on = builder.string("on")
+        builder.flag(
+            "flag",
+            variations: [("on", .stringValueIndex(on))],
+            allocations: [
+                .make("rollout", partitionKeys: [.shard(salt: "s-", attribute: device, totalShards: 100)], splits: [.make(variation: 0, ranges: [.range(0, 100)])]),
+            ]
+        )
+        XCTAssertEqual(evaluate(builder, defaultValue: "", ["device_id": .string("d-1")]).value, "on")
+        XCTAssertEqual(evaluate(builder, defaultValue: "", [:]).error?.code, .invalidContext)
+        XCTAssertEqual(evaluate(builder, defaultValue: "", ["device_id": .array([])]).error?.code, .invalidContext)
+    }
+
+    func testExplicitReasonsAndTheServersReasonForAnUnspecifiedReason() {
+        var builder = RulesTestConfiguration()
+        let on = builder.string("on")
+        builder.flag("explicit", variations: [("on", .stringValueIndex(on))], allocations: [.make("a", splits: [.make(variation: 0, reason: .split)])])
+        builder.flag("static", variations: [("on", .stringValueIndex(on))], allocations: [.make("a", splits: [.make(variation: 0)])])
+        var presence = UFCAttributePresenceCondition()
+        presence.attributeIndex = builder.attribute("anything")
+        presence.expectNull = true
+        let targeting = builder.condition(.attributePresence(presence))
+        builder.flag("targeted", variations: [("on", .stringValueIndex(on))], allocations: [.make("a", targeting: targeting, splits: [.make(variation: 0)])])
+        let key = builder.targetingKey()
+        builder.flag(
+            "split",
+            variations: [("on", .stringValueIndex(on))],
+            allocations: [.make("a", partitionKeys: [.shard(salt: "s-", attribute: key, totalShards: 10)], splits: [.make(variation: 0, ranges: [.range(0, 10)])])]
+        )
+        XCTAssertEqual(evaluate(builder, "explicit", defaultValue: "").reason, .split)
+        XCTAssertEqual(evaluate(builder, "static", defaultValue: "").reason, .static)
+        XCTAssertEqual(evaluate(builder, "targeted", defaultValue: "").reason, .targetingMatch)
+        XCTAssertEqual(evaluate(builder, "split", defaultValue: "").reason, .split)
+    }
+
+    func testNoMatchingAllocationReturnsTheDefaultValue() {
+        var builder = RulesTestConfiguration()
+        builder.flag("flag", variations: [], allocations: [])
+        let evaluation = evaluate(builder, defaultValue: "default")
+        XCTAssertEqual(evaluation.value, "default")
+        XCTAssertEqual(evaluation.reason, .default)
+        XCTAssertNil(evaluation.variant)
+        XCTAssertNil(evaluation.error)
+    }
+
+    // MARK: - Variation types
+
+    func testEveryVariationType() {
+        var builder = RulesTestConfiguration()
+        let text = builder.string("text")
+        let json = builder.json("{\"a\":[1,2.5,true,null,\"x\"]}")
+        builder.flag("string", type: .string, variations: [("v", .stringValueIndex(text))], allocations: [.make("a", splits: [.make(variation: 0)])])
+        builder.flag("boolean", type: .boolean, variations: [("v", .booleanValue(true))], allocations: [.make("a", splits: [.make(variation: 0)])])
+        builder.flag("integer", type: .integer, variations: [("v", .integerValue(42))], allocations: [.make("a", splits: [.make(variation: 0)])])
+        builder.flag("numeric", type: .numeric, variations: [("v", .numericValue(4.5))], allocations: [.make("a", splits: [.make(variation: 0)])])
+        builder.flag("json", type: .json, variations: [("v", .jsonStringIndex(json))], allocations: [.make("a", splits: [.make(variation: 0)])])
+
+        XCTAssertEqual(evaluate(builder, "string", defaultValue: "").value, "text")
+        XCTAssertTrue(evaluate(builder, "boolean", defaultValue: false).value)
+        XCTAssertEqual(evaluate(builder, "integer", defaultValue: 0).value, 42)
+        XCTAssertEqual(evaluate(builder, "integer", defaultValue: 0.0).value, 42)
+        XCTAssertEqual(evaluate(builder, "numeric", defaultValue: 0.0).value, 4.5)
+        XCTAssertEqual(
+            evaluate(builder, "json", defaultValue: AnyValue.null).value,
+            .dictionary(["a": .array([.int(1), .double(2.5), .bool(true), .null, .string("x")])])
+        )
+    }
+
+    func testTypeMismatchReturnsTheDefaultValueWithoutEvaluating() {
+        var builder = RulesTestConfiguration()
+        var prerequisite = UFCFlagEvaluationStringMembershipCondition()
+        prerequisite.flagKeyStringIndex = builder.string("missing")
+        prerequisite.variantKeyStringIndexes = [builder.string("on")]
+        builder.conditionalFlag(targeting: builder.condition(.flagEvaluationStringMembership(prerequisite)))
+
+        for evaluation in [
+            evaluate(builder, defaultValue: false).error,
+            evaluate(builder, defaultValue: 0).error,
+            evaluate(builder, defaultValue: 0.0).error,
+            evaluate(builder, defaultValue: AnyValue.null).error,
+        ] {
+            XCTAssertEqual(evaluation?.code, .typeMismatch)
+        }
+        XCTAssertTrue(evaluate(builder, defaultValue: false).dependencies.isEmpty, "A type mismatch evaluates no prerequisite")
+    }
+
+    // MARK: - Errors
+
+    func testFlagNotFound() {
+        let evaluation = evaluate(RulesTestConfiguration(), "missing", defaultValue: "default")
+        XCTAssertEqual(evaluation.value, "default")
+        XCTAssertEqual(evaluation.reason, .error)
+        XCTAssertEqual(evaluation.error?.code, .flagNotFound)
+    }
+
+    func testFlagKeysCompareByUnicodeScalars() {
+        var builder = RulesTestConfiguration()
+        let on = builder.string("on")
+        builder.flag("caf\u{00E9}", variations: [("on", .stringValueIndex(on))], allocations: [.make("a", splits: [.make(variation: 0)])])
+        XCTAssertEqual(evaluate(builder, "caf\u{00E9}", defaultValue: "").value, "on")
+        XCTAssertEqual(evaluate(builder, "cafe\u{0301}", defaultValue: "").error?.code, .flagNotFound, "Swift strings would be equal")
+    }
+
+    func testAnInvalidPartRejectsTheWholeFlag() {
+        func parseError(_ message: String, file: StaticString = #filePath, line: UInt = #line, _ build: (inout RulesTestConfiguration) -> Void) {
+            var builder = RulesTestConfiguration()
+            build(&builder)
+            let evaluation = evaluate(builder, defaultValue: "default")
+            XCTAssertEqual(evaluation.value, "default", file: file, line: line)
+            XCTAssertEqual(evaluation.error?.code, .parseError, file: file, line: line)
+            XCTAssertEqual(evaluation.error?.message, message, file: file, line: line)
+        }
+        // The invalid regex is in the second allocation, which the subject never reaches.
+        parseError("Invalid regular expression") { builder in
+            let on = builder.string("on")
+            var regex = UFCRegexCondition()
+            regex.attributeIndex = builder.attribute("email")
+            regex.regexIndex = builder.regex("(?=lookahead)")
+            builder.flag("flag", variations: [("on", .stringValueIndex(on))], allocations: [
+                .make("first", splits: [.make(variation: 0)]),
+                .make("second", targeting: builder.condition(.regex(regex)), splits: [.make(variation: 0)]),
+            ])
+        }
+        parseError("Flag requires an unsupported feature level") { builder in
+            builder.flag("flag", variations: [], allocations: [])
+            builder.configuration.flags["flag"]?.minimumFeatureLevel = 1
+        }
+        parseError("Unsupported variation type") { builder in
+            builder.flag("flag", type: UFCVariationType(rawValue: 42), variations: [], allocations: [])
+        }
+        parseError("Variation value does not match flag variation type") { builder in
+            builder.flag("flag", type: .string, variations: [("on", .booleanValue(true))], allocations: [.make("a", splits: [.make(variation: 0)])])
+        }
+        parseError("Numeric variation value is not finite") { builder in
+            builder.flag("flag", type: .numeric, variations: [("on", .numericValue(.infinity))], allocations: [.make("a", splits: [.make(variation: 0)])])
+        }
+        parseError("JSON variation value is invalid") { builder in
+            let json = builder.json("{not json")
+            builder.flag("flag", type: .json, variations: [("on", .jsonStringIndex(json))], allocations: [.make("a", splits: [.make(variation: 0)])])
+        }
+        parseError("Invalid split variation index") { builder in
+            builder.flag("flag", variations: [], allocations: [.make("a", splits: [.make(variation: 3)])])
+        }
+        parseError("Split ranges do not match the partition keys") { builder in
+            let on = builder.string("on")
+            builder.flag("flag", variations: [("on", .stringValueIndex(on))], allocations: [.make("a", partitionKeys: [.time], splits: [.make(variation: 0)])])
+        }
+        parseError("Total shards must be between 1 and 4294967295") { builder in
+            let on = builder.string("on")
+            let key = builder.targetingKey()
+            builder.flag("flag", variations: [("on", .stringValueIndex(on))], allocations: [
+                .make("a", partitionKeys: [.shard(salt: "s-", attribute: key, totalShards: 0)], splits: [.make(variation: 0, ranges: [.range(nil, nil)])]),
+            ])
+        }
+        parseError("Split serial ID must not be negative") { builder in
+            let on = builder.string("on")
+            builder.flag("flag", variations: [("on", .stringValueIndex(on))], allocations: [.make("a", splits: [.make(variation: 0, serialID: -1)])])
+        }
+        parseError("Condition must only reference preceding conditions") { builder in
+            var operands = UFCConditionOperands()
+            operands.conditionIndexes = [0]
+            builder.conditionalFlag(targeting: builder.condition(.all(operands)))
+        }
+        parseError("Invalid attribute index") { builder in
+            var presence = UFCAttributePresenceCondition()
+            presence.attributeIndex = 9
+            builder.conditionalFlag(targeting: builder.condition(.attributePresence(presence)))
+        }
+        parseError("Unsupported numeric comparator") { builder in
+            var numeric = UFCNumericCondition()
+            numeric.attributeIndex = builder.attribute("age")
+            builder.conditionalFlag(targeting: builder.condition(.numeric(numeric)))
+        }
+        parseError("Invalid version comparator") { builder in
+            var version = UFCVersionCondition()
+            version.attributeIndex = builder.attribute("app")
+            version.comparator = .equal
+            version.versionIndex = builder.version(["01", "0"])
+            builder.conditionalFlag(targeting: builder.condition(.version(version)))
+        }
+        parseError("Unsupported condition") { builder in
+            builder.conditionalFlag(targeting: builder.condition(.all(UFCConditionOperands())))
+            builder.configuration.conditions[0].kind = nil
+        }
+    }
+
+    func testDeeplyNestedConditionsAreRejected() {
+        var builder = RulesTestConfiguration()
+        var presence = UFCAttributePresenceCondition()
+        presence.attributeIndex = builder.attribute("a")
+        var index = builder.condition(.attributePresence(presence))
+        for _ in 0..<70 {
+            var operands = UFCConditionOperands()
+            operands.conditionIndexes = [index]
+            index = builder.condition(.all(operands))
+        }
+        builder.conditionalFlag(targeting: index)
+        XCTAssertEqual(evaluate(builder, defaultValue: "").error?.code, .parseError)
+    }
+
+    // MARK: - Metadata
+
+    func testMetadataOfAServedVariation() {
+        var builder = RulesTestConfiguration()
+        let on = builder.string("on")
+        builder.configuration.observeFullEvaluationData = true
+        let features: [UFCFeature] = [
+            .make("holdout", .stringValue("q3"), destinations: ["HOOK", "EXPOSURE"]),
+            .make("weight", .numberValue(0.5), destinations: ["EVALUATION", "TELEMETRY"]),
+            .make("holdout", .boolValue(true), destinations: ["HOOK"]),
+            .make("", .boolValue(true), destinations: ["HOOK"]),
+            .make("nowhere", .boolValue(true), destinations: [""]),
+            .make("valueless", nil, destinations: ["HOOK"]),
+        ]
+        let split = UFCSplit.make(variation: 0, serialID: 7, reason: .static, features: features)
+        builder.flag("flag", variations: [("on", .stringValueIndex(on))], allocations: [.make("allocation", splits: [split], doLog: true)])
+        let evaluation = evaluate(builder, defaultValue: "")
+        XCTAssertEqual(evaluation.variant, "on")
+        XCTAssertEqual(evaluation.assignment?.allocationKey, "allocation")
+        XCTAssertEqual(evaluation.evaluationTimestampMs, 1_796_083_200_123)
+        XCTAssertEqual(evaluation.flagMetadata, [
+            "__dd_eval_timestamp_ms": .integer(1_796_083_200_123),
+            "__dd_observe_full_evaluation_data": .boolean(true),
+            "__dd_allocation_key": .string("allocation"),
+            "__dd_do_log": .boolean(true),
+            "__dd_split_serial_id": .integer(7),
+            "__dd_feature.holdout": .string("q3"),
+            "__dd_exposure_feature.holdout": .string("q3"),
+            "__dd_evaluation_feature.weight": .double(0.5),
+            "__dd_has_evaluation_features": .boolean(true),
+            "allocationKey": .string("allocation"),
+            "variationType": .string("string"),
+            "doLog": .boolean(true),
+        ])
+    }
+
+    func testMetadataOfADefaultOrErrorResult() {
+        let evaluation = evaluate(RulesTestConfiguration(), "missing", defaultValue: 0)
+        XCTAssertEqual(evaluation.flagMetadata, [
+            "__dd_eval_timestamp_ms": .integer(1_796_083_200_123),
+            "__dd_observe_full_evaluation_data": .boolean(false),
+        ])
+    }
+
+    // MARK: - Dependent flags
+
+    /// `root` serves `match` when `prerequisite` serves one of `variants`, otherwise `fallback`.
+    private func dependentFlag(_ builder: inout RulesTestConfiguration, _ key: String, on prerequisite: String, variants: [String], negate: Bool = false) {
+        var condition = UFCFlagEvaluationStringMembershipCondition()
+        condition.flagKeyStringIndex = builder.string(prerequisite)
+        condition.variantKeyStringIndexes = variants.map { builder.string($0) }
+        condition.negate = negate
+        builder.conditionalFlag(key, targeting: builder.condition(.flagEvaluationStringMembership(condition)))
+    }
+
+    private func staticFlag(_ builder: inout RulesTestConfiguration, _ key: String, variant: String = "on", doLog: Bool = true) {
+        let value = builder.string(variant)
+        builder.flag(key, variations: [(variant, .stringValueIndex(value))], allocations: [.make("static", splits: [.make(variation: 0)], doLog: doLog)])
+    }
+
+    func testDependentFlagTraceMarksTheSelectedPrerequisites() {
+        var builder = RulesTestConfiguration()
+        staticFlag(&builder, "leaf")
+        dependentFlag(&builder, "middle", on: "leaf", variants: ["on"])
+        dependentFlag(&builder, "root", on: "middle", variants: ["match"])
+        dependentFlag(&builder, "rejected", on: "leaf", variants: ["off"])
+
+        let root = evaluate(builder, "root", defaultValue: "")
+        XCTAssertEqual(root.value, "match")
+        XCTAssertEqual(root.dependencies.map(\.flagKey), ["leaf", "middle"])
+        XCTAssertEqual(root.dependencies.map(\.isPresentInAssignment), [true, true])
+
+        let rejected = evaluate(builder, "rejected", defaultValue: "")
+        XCTAssertEqual(rejected.value, "fallback")
+        XCTAssertEqual(rejected.dependencies.map(\.isPresentInAssignment), [false])
+    }
+
+    func testDependentFlagFailures() {
+        var builder = RulesTestConfiguration()
+        dependentFlag(&builder, "missing-root", on: "missing", variants: ["on"])
+        dependentFlag(&builder, "cycle-a", on: "cycle-b", variants: ["match"])
+        dependentFlag(&builder, "cycle-b", on: "cycle-a", variants: ["match"])
+        builder.flag("unassigned", variations: [], allocations: [])
+        dependentFlag(&builder, "unassigned-root", on: "unassigned", variants: ["on"])
+        let key = builder.targetingKey()
+        let on = builder.string("on")
+        builder.flag("sharded", variations: [("on", .stringValueIndex(on))], allocations: [
+            .make("a", partitionKeys: [.shard(salt: "s-", attribute: key, totalShards: 2)], splits: [.make(variation: 0, ranges: [.range(0, 2)])]),
+        ])
+        dependentFlag(&builder, "sharded-root", on: "sharded", variants: ["on"])
+
+        let missing = evaluate(builder, "missing-root", defaultValue: "default")
+        XCTAssertEqual(missing.value, "default")
+        XCTAssertEqual(missing.error, RulesEvaluationError(code: .general, message: "prerequisite flag \"missing\" failed: prerequisite flag is missing"))
+        XCTAssertEqual(missing.dependencies, [
+            RulesDependencyEvaluation(flagKey: "missing", outcome: .failed(.init(code: .flagNotFound, message: "prerequisite flag is missing")), isPresentInAssignment: false),
+        ])
+
+        let cycle = evaluate(builder, "cycle-a", defaultValue: "default")
+        XCTAssertEqual(cycle.error?.code, .general)
+        XCTAssertEqual(cycle.dependencies.map(\.flagKey), ["cycle-b"])
+
+        XCTAssertEqual(evaluate(builder, "unassigned-root", defaultValue: "").error?.code, .general)
+
+        // Like the server's evaluator, a prerequisite reports a missing targeting key as GENERAL.
+        let sharded = evaluate(builder, "sharded-root", defaultValue: "", targetingKey: nil)
+        XCTAssertEqual(sharded.error?.code, .general)
+        XCTAssertEqual(sharded.dependencies.first?.outcome, .failed(.init(code: .general, message: "Targeting key is required for split evaluation")))
+    }
+
+    func testMaxDependencyDepth() {
+        func rootValue(maxDepth: UInt64?) -> RulesEvaluation<String> {
+            var builder = RulesTestConfiguration()
+            staticFlag(&builder, "leaf")
+            dependentFlag(&builder, "middle", on: "leaf", variants: ["on"])
+            dependentFlag(&builder, "root", on: "middle", variants: ["match"])
+            if let maxDepth {
+                var parameters = UFCEvaluatorParams()
+                parameters.maxDependencyDepth = maxDepth
+                builder.configuration.evaluatorParams = parameters
+            }
+            return evaluate(builder, "root", defaultValue: "default")
+        }
+        XCTAssertEqual(rootValue(maxDepth: nil).value, "match", "The default depth is 10")
+        XCTAssertEqual(rootValue(maxDepth: 2).value, "match")
+        XCTAssertEqual(rootValue(maxDepth: 1).error?.code, .general)
+        XCTAssertEqual(rootValue(maxDepth: 0).error?.code, .general)
+        XCTAssertEqual(rootValue(maxDepth: 256).error?.code, .general, "Like the server's evaluator, a depth above 255 rejects every dependency")
+        XCTAssertEqual(RulesEvaluator(configuration: UFCFlagsConfiguration()).maxDependencyDepth, 10)
+    }
+
+    func testAPrerequisiteIsEvaluatedOncePerEvaluation() {
+        var builder = RulesTestConfiguration()
+        staticFlag(&builder, "leaf")
+        var first = UFCFlagEvaluationStringMembershipCondition()
+        first.flagKeyStringIndex = builder.string("leaf")
+        first.variantKeyStringIndexes = [builder.string("on")]
+        var second = first
+        second.variantKeyStringIndexes = [builder.string("off")]
+        second.negate = true
+        var operands = UFCConditionOperands()
+        operands.conditionIndexes = [builder.condition(.flagEvaluationStringMembership(first)), builder.condition(.flagEvaluationStringMembership(second))]
+        builder.conditionalFlag("root", targeting: builder.condition(.all(operands)))
+
+        let root = evaluate(builder, "root", defaultValue: "")
+        XCTAssertEqual(root.value, "match")
+        XCTAssertEqual(root.dependencies.count, 1)
+    }
+
+    // MARK: - Concurrency
+
+    func testConcurrentEvaluations() {
+        var builder = RulesTestConfiguration()
+        var regex = UFCRegexCondition()
+        regex.attributeIndex = builder.attribute("email")
+        regex.regexIndex = builder.regex("@example\\.com$")
+        builder.conditionalFlag(targeting: builder.condition(.regex(regex)))
+        let evaluator = RulesEvaluator(configuration: builder.configuration)
+        let results = ReadWriteLockedArray()
+        DispatchQueue.concurrentPerform(iterations: 200) { iteration in
+            let email = iteration.isMultiple(of: 2) ? "user\(iteration)@example.com" : "user\(iteration)@example.org"
+            let value = evaluator.evaluate(flagKey: "flag", defaultValue: "", context: .init(targetingKey: "s", attributes: ["email": .string(email)]), now: now).value
+            results.append(value == (iteration.isMultiple(of: 2) ? "match" : "fallback"))
+        }
+        XCTAssertEqual(results.values.count, 200)
+        XCTAssertTrue(results.values.allSatisfy { $0 })
+    }
+}
+
+private final class ReadWriteLockedArray {
+    private let lock = NSLock()
+    private var storage: [Bool] = []
+
+    var values: [Bool] {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage
+    }
+
+    func append(_ value: Bool) {
+        lock.lock()
+        storage.append(value)
+        lock.unlock()
+    }
+}
