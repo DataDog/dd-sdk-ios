@@ -156,6 +156,45 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
         if authorization.shouldWarn || (suppliedToken?.isEmpty == false && assignmentToken == nil) {
             DD.logger.warn(AssignmentAuthorization.unusableTokenWarning)
         }
+        withContext(completion: completion) { fetcher, context, completion in
+            fetcher.fetchAssignments(
+                for: evaluationContext,
+                experimentationOptOut: experimentationOptOut,
+                diagnostics: diagnostics,
+                assignmentToken: assignmentToken,
+                attributeValues: attributeValues,
+                reader: reader,
+                context: context,
+                completion: completion
+            )
+        }
+    }
+
+    /// Fetches the rules-based configuration, as the browser's `fetchRulesConfiguration` does, and reads an OK body with
+    /// `read`. The request is the rules `GET` of `URLRequest.rulesConfigurationRequest`, to the URL that `rulesURL` builds,
+    /// with `flagSelection` in the query. `self.flagSelection` is the selection of `FlagsClient`'s precomputed body, so this
+    /// fetch takes its own with each call, as the browser's does. A selection that is not sent is reported with each call.
+    func fetchedRulesConfiguration<Entry>(
+        flagSelection: Flags.FlagSelection?,
+        read: @escaping (_ body: Data, _ etag: String?) throws -> Entry,
+        completion: @escaping (Result<Entry, FlagsError>) -> Void
+    ) {
+        let selection = CanonicalFlagSelection.resolve(
+            flagSelection,
+            telemetry: featureScope.telemetry,
+            option: CanonicalFlagSelection.fetchOption
+        )
+        withContext(completion: completion) { fetcher, context, completion in
+            fetcher.fetchRules(flagSelection: selection, read: read, context: context, completion: completion)
+        }
+    }
+
+    /// Runs `send` on the fetch queue with the SDK context, or completes with `.clientNotInitialized` when the fetcher is
+    /// released before the context arrives.
+    private func withContext<Entry>(
+        completion: @escaping (Result<Entry, FlagsError>) -> Void,
+        send: @escaping (FlagAssignmentsFetcher, DatadogContext, @escaping (Result<Entry, FlagsError>) -> Void) -> Void
+    ) {
         // Repository callbacks can invoke application code; keep them off shared SDK work queues.
         let completion: (Result<Entry, FlagsError>) -> Void = { result in
             DispatchQueue.global(qos: .utility).async {
@@ -169,14 +208,45 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
             }
 
             self.assignmentFetchQueue.async {
-                self.fetchAssignments(
-                    for: evaluationContext,
-                    experimentationOptOut: experimentationOptOut,
-                    diagnostics: diagnostics,
-                    assignmentToken: assignmentToken,
-                    attributeValues: attributeValues,
-                    reader: reader,
-                    context: context,
+                send(self, context, completion)
+            }
+        }
+    }
+
+    private func fetchRules<Entry>(
+        flagSelection: CanonicalFlagSelection?,
+        read: @escaping (Data, String?) throws -> Entry,
+        context: DatadogContext,
+        completion: @escaping (Result<Entry, FlagsError>) -> Void
+    ) {
+        var url = rulesURL(with: context)
+        var requestCarriedFlagSelection = false
+        if let flagSelection {
+            if let selectedURL = flagSelection.appended(toRulesURL: url) {
+                url = selectedURL
+                requestCarriedFlagSelection = true
+            } else {
+                CanonicalFlagSelection.reportDropped(
+                    .tooManyValues,
+                    limit: "the request URL is at most \(CanonicalFlagSelection.maxRulesURLBytes) bytes",
+                    option: CanonicalFlagSelection.fetchOption,
+                    telemetry: featureScope.telemetry
+                )
+            }
+        }
+        let request = URLRequest.rulesConfigurationRequest(
+            url: url,
+            context: context,
+            // Custom headers can carry proxy credentials, so only the custom endpoint receives them.
+            customHeaders: customEndpoint != nil ? customHeaders : nil
+        )
+        fetch(request) { [assignmentFetchQueue, featureScope] result in
+            assignmentFetchQueue.async {
+                Self.handleRulesResult(
+                    result,
+                    requestCarriedFlagSelection: requestCarriedFlagSelection,
+                    featureScope: featureScope,
+                    read: read,
                     completion: completion
                 )
             }
@@ -279,8 +349,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
                 return
             }
             do {
-                let etag = httpResponse.value(forHTTPHeaderField: etagHeader).flatMap { $0.isEmpty ? nil : $0 }
-                let entry = try reader.read(data, etag)
+                let entry = try reader.read(data, etag(of: httpResponse))
                 let response = reader.assignments(entry)
                 guard response.obfuscation == nil || supportsObfuscation else {
                     throw FlagsError.invalidResponse
@@ -292,13 +361,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
 
                 // Report an ignored selection only once the full configuration is accepted.
                 if let ignoredReason {
-                    DD.logger.error("`Flags.Configuration.flagSelection` was ignored by the server (\(ignoredReason)). Loaded the full flag configuration.")
-                    // One id per reason: telemetry drops a repeated id within a session, so a shared id would hide later reasons.
-                    featureScope.telemetry.debug(
-                        id: "flags:selection-ignored:\(ignoredReason)",
-                        message: "Flag selection ignored",
-                        attributes: ["reason": ignoredReason]
-                    )
+                    reportIgnoredFlagSelection(ignoredReason, option: CanonicalFlagSelection.configurationOption, telemetry: featureScope.telemetry)
                 }
 
                 // Log any flags that failed to decode to telemetry
@@ -348,6 +411,85 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
         }
     }
 
+    /// Handles a rules response as the browser's `fetchRulesConfiguration` does: a status that is not OK fails with the
+    /// browser's message, and an OK body is read with `read`, which fails when the body does not decode.
+    private static func handleRulesResult<Entry>(
+        _ result: Result<(Data, HTTPURLResponse), Error>,
+        requestCarriedFlagSelection: Bool,
+        featureScope: any FeatureScope,
+        read: (Data, String?) throws -> Entry,
+        completion: @escaping (Result<Entry, FlagsError>) -> Void
+    ) {
+        switch result {
+        case let .success((data, httpResponse)):
+            guard 200..<300 ~= httpResponse.statusCode else {
+                let error = FlagsConfigurationRequestError(
+                    statusCode: httpResponse.statusCode,
+                    message: "Failed to fetch flag configuration: \(configurationErrorMessage(body: data, response: httpResponse))"
+                )
+                DD.logger.warn("Failed to fetch the rules-based configuration from the server.", error: error)
+                completion(.failure(.networkError(error)))
+                return
+            }
+            let entry: Entry
+            do {
+                entry = try read(data, etag(of: httpResponse))
+            } catch {
+                featureScope.telemetry.error("Failed to decode the rules-based configuration response", error: error)
+                completion(.failure(.invalidResponse))
+                return
+            }
+            // As for `FlagsClient`, report an ignored selection only once the configuration is accepted. No credential is
+            // sent to this endpoint, so the reason is never redacted.
+            if requestCarriedFlagSelection,
+               let ignoredReason = reportedFlagSelectionIgnoredReason(
+                httpResponse.value(forHTTPHeaderField: flagSelectionIgnoredHeader),
+                redact: false
+               ) {
+                reportIgnoredFlagSelection(ignoredReason, option: CanonicalFlagSelection.fetchOption, telemetry: featureScope.telemetry)
+            }
+            completion(.success(entry))
+        case .failure(let error):
+            DD.logger.warn("Failed to fetch the rules-based configuration from the server.", error: error)
+            completion(.failure(.networkError(error)))
+        }
+    }
+
+    /// The browser's `getErrorMessage`: for a body of type `application/vnd.api+json` or `application/json`, the `detail`
+    /// of its first JSON:API error, or "Unknown error" when it has no `errors`. For another type, the status text, or
+    /// "Unknown error" when there is none.
+    ///
+    /// `HTTPURLResponse` has no status text, so the message is always "Unknown error" there. The browser has none either
+    /// over HTTP/2, which the Datadog CDN serves. A JSON body that has no string `detail` is also an "Unknown error". There,
+    /// the browser fails with the error of reading the body, or writes the JavaScript text of the value, such as "undefined".
+    static func configurationErrorMessage(body: Data, response: HTTPURLResponse) -> String {
+        let unknownError = "Unknown error"
+        let contentType = response.value(forHTTPHeaderField: "Content-Type")
+        guard contentType == "application/vnd.api+json" || contentType == "application/json",
+              let document = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
+              let errors = document["errors"] as? [Any],
+              let detail = (errors.first as? [String: Any])?["detail"] as? String else {
+            return unknownError
+        }
+        return detail
+    }
+
+    /// The `ETag` response header, or `nil` when it is absent or empty.
+    private static func etag(of response: HTTPURLResponse) -> String? {
+        response.value(forHTTPHeaderField: etagHeader).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// Logs and reports a selection that the server ignored, as the browser's `reportIgnoredFlagSelection` does.
+    private static func reportIgnoredFlagSelection(_ reason: String, option: String, telemetry: Telemetry) {
+        DD.logger.error("\(option) was ignored by the server (\(reason)). Loaded the full flag configuration.")
+        // One id per reason: telemetry drops a repeated id within a session, so a shared id would hide later reasons.
+        telemetry.debug(
+            id: "flags:selection-ignored:\(reason)",
+            message: "Flag selection ignored",
+            attributes: ["reason": reason]
+        )
+    }
+
     private static func isAssignmentAuthorizationRejection(_ data: Data) -> Bool {
         guard let document = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let errors = document["errors"] as? [Any] else {
@@ -370,6 +512,24 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
     private func url(with context: DatadogContext) -> URL {
         customEndpoint ?? context.site.flagsEndpoint().appendingPathComponent("precompute-assignments")
     }
+
+    /// The rules URL, as the browser's `buildConfigurationUrl(options, 'rules')`: the custom endpoint as it is, as the
+    /// browser uses its `flaggingProxy` for both endpoints, or the site's `ufc-client` host. Then `dd_env` is set.
+    private func rulesURL(with context: DatadogContext) -> URL {
+        let url = customEndpoint ?? context.site.flagsEndpoint(subdomain: "ufc-client")
+            .appendingPathComponent("api/v2/feature-flagging/config/rules-based/client")
+        return url.settingDatadogEnvironment(context.env)
+    }
+}
+
+/// A configuration request that the server answered with a status that is not OK.
+/// `message` is the browser's error message: "Failed to fetch flag configuration: ", then the server's error detail.
+internal struct FlagsConfigurationRequestError: Error, Equatable, CustomStringConvertible, LocalizedError {
+    let statusCode: Int
+    let message: String
+
+    var description: String { message }
+    var errorDescription: String? { message }
 }
 
 extension DatadogSite {
