@@ -52,6 +52,7 @@ final class ExtendedEvaluationDetailsTests: XCTestCase {
                 serialId: 7.5,
                 sanitizedErrorMessage: "parent message",
                 targetingRuleKey: "parent rule",
+                exposureCacheHit: true,
                 features: RoutedFeaturesWire(
                     values: [FeatureEntry("x", .bool(true))],
                     publicHook: [0],
@@ -59,7 +60,8 @@ final class ExtendedEvaluationDetailsTests: XCTestCase {
                     evaluationEvent: [0]
                 )
             ),
-            parent(flagKey: "second")
+            parent(flagKey: "second", exposureCacheHit: false),
+            parent(flagKey: "third")
         ])))
         let rootDetails = details(
             flagKey: "root",
@@ -80,9 +82,10 @@ final class ExtendedEvaluationDetailsTests: XCTestCase {
         let result = ExtendedEvaluationDetailsCodec.rehydrate(root)
 
         XCTAssertEqual(result.root, rootDetails)
-        XCTAssertEqual(result.parentEvaluations.map(\.flagKey), ["first", "second"])
-        XCTAssertEqual(result.parentEvaluations.map(\.evaluatedAtMs), [42, 42])
-        XCTAssertEqual(result.parentEvaluations.map(\.observeFullEvaluationData), [true, true])
+        XCTAssertEqual(result.parentEvaluations.map(\.flagKey), ["first", "second", "third"])
+        XCTAssertEqual(result.parentEvaluations.map(\.evaluatedAtMs), [42, 42, 42])
+        XCTAssertEqual(result.parentEvaluations.map(\.observeFullEvaluationData), [true, true, true])
+        XCTAssertEqual(result.parentEvaluations.map(\.exposureCacheHit), [true, false, nil])
         XCTAssertEqual(result.parentEvaluations.first?.errorMessage, "parent message")
         XCTAssertEqual(result.parentEvaluations.first?.targetingRuleKey, "parent rule")
         XCTAssertEqual(result.parentEvaluations.first?.serialId, 7.5)
@@ -94,6 +97,21 @@ final class ExtendedEvaluationDetailsTests: XCTestCase {
         XCTAssertEqual(result.root.serialId, 8.5)
         XCTAssertEqual(result.root.features?.publicHook, ["root": .string("hook")])
         XCTAssertTrue(result.root.isPresentInAssignment)
+    }
+
+    func testFlattenedNestedDiamondTracePreservesUniqueEvaluationOrderAsLeafRecords() throws {
+        // UFC resolves the graph and sends one flat reached-parent trace. A nested diamond
+        // therefore has one record for the shared dependency and no recursively nested envelope.
+        let encoded = try XCTUnwrap(ExtendedEvaluationDetailsCodec.encode(envelope([
+            parent(flagKey: "left"),
+            parent(flagKey: "shared"),
+            parent(flagKey: "right"),
+        ])))
+
+        let decoded = try XCTUnwrap(ExtendedEvaluationDetailsCodec.decode(encoded))
+
+        XCTAssertEqual(decoded.parentEvaluations.map(\.flagKey), ["left", "shared", "right"])
+        XCTAssertEqual(encoded.components(separatedBy: "parentEvaluations").count - 1, 1)
     }
 
     func testAbsentMalformedAndUnknownVersionPreserveRoot() {
@@ -249,6 +267,7 @@ final class ExtendedEvaluationDetailsTests: XCTestCase {
         serialId: Double? = nil,
         sanitizedErrorMessage: String? = nil,
         targetingRuleKey: String? = nil,
+        exposureCacheHit: Bool? = nil,
         features: RoutedFeaturesWire? = nil
     ) -> ParentEvaluationDetailsWire {
         ParentEvaluationDetailsWire(
@@ -264,7 +283,7 @@ final class ExtendedEvaluationDetailsTests: XCTestCase {
             serialId: serialId,
             doLog: true,
             isPresentInAssignment: true,
-            exposureCacheHit: nil,
+            exposureCacheHit: exposureCacheHit,
             features: features
         )
     }
