@@ -300,6 +300,82 @@ final class FlagAssignmentsRequestTests: XCTestCase {
         XCTAssertNotNil(attributes["subject"])
     }
 
+    // MARK: - Attribute values
+
+    func testBrowserRequestTextIsTheTextOfJSONStringify() {
+        // `typeof value === 'string' ? value : JSON.stringify(value)`, with the values that the browser writes.
+        let cases: [(AnyValue, String)] = [
+            (.string("pro"), "pro"), (.string(""), ""), (.string(#"say "hi" \ bye"#), #"say "hi" \ bye"#),
+            (.bool(true), "true"), (.bool(false), "false"), (.null, "null"),
+            (.int(30), "30"), (.int(-7), "-7"), (.int(Int.max), "9223372036854775807"),
+            (.double(30), "30"), (.double(-30), "-30"), (.double(-0.0), "0"), (.double(1.5), "1.5"),
+            (.double(0.1), "0.1"), (.double(0.1 + 0.2), "0.30000000000000004"), (.double(123_456.789), "123456.789"),
+            (.double(0.000001), "0.000001"), (.double(1e-7), "1e-7"), (.double(1.5e-7), "1.5e-7"),
+            (.double(1e16), "10000000000000000"), (.double(1e20), "100000000000000000000"), (.double(1e21), "1e+21"),
+            (.double(1.5e21), "1.5e+21"), (.double(18_446_744_073_709_551_616), "18446744073709552000"),
+            (.double(5e-324), "5e-324"), (.double(.greatestFiniteMagnitude), "1.7976931348623157e+308"),
+            (.double(.nan), "null"), (.double(.infinity), "null"), (.double(-.infinity), "null"),
+            (.array([]), "[]"), (.array([.int(1), .string("a"), .null, .bool(true), .double(2.0)]), #"[1,"a",null,true,2]"#),
+            (.array([.array([.double(.nan)])]), "[[null]]"),
+            (.dictionary([:]), "{}"), (.dictionary(["b": .int(1), "a": .dictionary(["c": .double(30)])]), #"{"a":{"c":30},"b":1}"#),
+            (.array([.string("quote\" back\\ /")]), #"["quote\" back\\ /"]"#),
+            (.array([.string("\u{8}\u{C}\n\r\t\u{1}\u{1F}é")]), #"["\b\f\n\r\t\u0001\u001fé"]"#),
+        ]
+        for (value, expected) in cases {
+            XCTAssertEqual(value.browserRequestText, expected, "\(value)")
+        }
+    }
+
+    func testStringAttributeValuesSendTheWholeContextAsTheBrowserDoes() throws {
+        // Given
+        let evaluationContext = FlagsEvaluationContext(
+            targetingKey: "user-1",
+            attributes: [
+                "plan": .string("pro"), "age": .double(30), "beta": .bool(true), "nothing": .null,
+                "tags": .array([.string("a"), .string("b")]), "address": .dictionary(["city": .string("Paris")]),
+                AssignmentAuthorization.contextAttribute: .string("header.payload.signature"),
+            ]
+        )
+
+        // When
+        let request = try URLRequest.flagAssignmentsRequest(
+            url: testURL,
+            evaluationContext: evaluationContext,
+            context: .mockAny(),
+            customHeaders: nil,
+            flagSelection: nil,
+            attributeValues: .strings
+        )
+
+        // Then: every value is a string, `targetingKey` is one of them, and the assignment token is left out.
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        let subject = ((body["data"] as? [String: Any])?["attributes"] as? [String: Any])?["subject"] as? [String: Any]
+        XCTAssertEqual(subject?["targeting_key"] as? String, "user-1")
+        XCTAssertEqual(subject?["targeting_attributes"] as? [String: String], [
+            "targetingKey": "user-1", "plan": "pro", "age": "30", "beta": "true", "nothing": "null",
+            "tags": #"["a","b"]"#, "address": #"{"city":"Paris"}"#,
+        ])
+        XCTAssertEqual(request.value(forHTTPHeaderField: AssignmentAuthorization.header), "header.payload.signature")
+    }
+
+    func testTypedAttributeValuesStayTheDefault() throws {
+        // FlagsClient keeps sending typed values.
+        let request = try URLRequest.flagAssignmentsRequest(
+            url: testURL,
+            evaluationContext: .init(targetingKey: "user-1", attributes: ["age": .double(30), "beta": .bool(true)]),
+            context: .mockAny(),
+            customHeaders: nil,
+            flagSelection: nil
+        )
+
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        let subject = ((body["data"] as? [String: Any])?["attributes"] as? [String: Any])?["subject"] as? [String: Any]
+        let attributes = try XCTUnwrap(subject?["targeting_attributes"] as? [String: Any])
+        XCTAssertEqual(attributes.count, 2)
+        XCTAssertEqual(attributes["age"] as? Double, 30)
+        XCTAssertEqual(attributes["beta"] as? Bool, true)
+    }
+
     // MARK: - Flag Selection Canonicalization
 
     func testNoSelectionOrEmptySelectionIsNotSent() {

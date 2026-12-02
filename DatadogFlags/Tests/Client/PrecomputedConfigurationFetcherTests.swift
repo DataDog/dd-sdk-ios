@@ -159,26 +159,26 @@ final class PrecomputedConfigurationFetcherTests: XCTestCase {
         XCTAssertEqual(fetched.assignments, decoded.assignments)
     }
 
-    func testFetchWritesNumbersInTheRequestAsJSONStringifyDoes() throws {
-        // Like FlagsClient, the request sends typed attribute values. A number is written the way the browser's
-        // `JSON.stringify` writes it, so a whole Double has no fraction: 30.0 is written as 30.
+    func testFetchSendsEveryContextValueAsAStringAsTheBrowserDoes() throws {
+        // The browser sends `typeof value === 'string' ? value : JSON.stringify(value)` for each value of the context.
+        // So a number is written as `JSON.stringify` writes it: 30.0 is "30".
         let cases: [(AnyValue, String)] = [
             (.double(30), "30"), (.double(-30), "-30"), (.int(30), "30"), (.double(1.5), "1.5"),
             (.double(0.1), "0.1"), (.double(123_456.789), "123456.789"), (.double(2.5e15), "2500000000000000"),
+            (.bool(false), "false"), (.null, "null"), (.array([.double(1), .string("a")]), #"[1,"a"]"#),
         ]
         for (value, expected) in cases {
             // Given
-            var body: String?
-            let fetcher = makeFetcher(onRequest: { request in body = request.httpBody.map { String(decoding: $0, as: UTF8.self) } })
+            var body: Data?
+            let fetcher = makeFetcher(onRequest: { body = $0.httpBody })
 
             // When
-            _ = fetch(fetcher, context: FlagsEvaluationContext(targetingKey: "user-1", attributes: ["number": value]))
+            _ = fetch(fetcher, context: FlagsEvaluationContext(targetingKey: "user-1", attributes: ["value": value]))
 
             // Then
-            XCTAssertTrue(
-                try XCTUnwrap(body).contains(#""targeting_attributes":{"number":\#(expected)}"#),
-                "\(value): \(String(describing: body))"
-            )
+            let document = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(body)) as? [String: Any])
+            let subject = ((document["data"] as? [String: Any])?["attributes"] as? [String: Any])?["subject"] as? [String: Any]
+            XCTAssertEqual(subject?["targeting_attributes"] as? [String: String], ["targetingKey": "user-1", "value": expected], "\(value)")
         }
     }
 

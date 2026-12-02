@@ -119,11 +119,13 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
     }
 
     /// Same request and validation as `flagAssignments`, but the result also keeps the raw body and the `ETag`.
+    /// `attributeValues` sets how the request writes the context.
     func fetchedFlagAssignments(
         for evaluationContext: FlagsEvaluationContext,
         experimentationOptOut: ExperimentationOptOut?,
         diagnostics: FlagsRequestDiagnostics.Snapshot? = nil,
         assignmentToken: String? = nil,
+        attributeValues: FlagAssignmentsRequestBody.AttributeValues = .typed,
         completion: @escaping (Result<FetchedFlagAssignments, FlagsError>) -> Void
     ) {
         let authorization = evaluationContext.extractingAssignmentAuthorization()
@@ -151,6 +153,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
                     experimentationOptOut: experimentationOptOut,
                     diagnostics: diagnostics,
                     assignmentToken: assignmentToken,
+                    attributeValues: attributeValues,
                     context: context,
                     completion: completion
                 )
@@ -163,6 +166,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
         experimentationOptOut: ExperimentationOptOut?,
         diagnostics: FlagsRequestDiagnostics.Snapshot?,
         assignmentToken: String?,
+        attributeValues: FlagAssignmentsRequestBody.AttributeValues,
         context: DatadogContext,
         completion: @escaping (Result<FetchedFlagAssignments, FlagsError>) -> Void
     ) {
@@ -176,7 +180,8 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
                 flagSelection: flagSelection,
                 experimentationOptOut: experimentationOptOut,
                 diagnostics: diagnostics,
-                assignmentToken: assignmentToken
+                assignmentToken: assignmentToken,
+                attributeValues: attributeValues
             )
             fetch(request) { [assignmentFetchQueue, featureScope, flagSelection] result in
                 assignmentFetchQueue.async {

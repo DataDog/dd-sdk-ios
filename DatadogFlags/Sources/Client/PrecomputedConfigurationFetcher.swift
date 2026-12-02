@@ -61,7 +61,9 @@ internal final class PrecomputedConfigurationFetcher {
             for: targetingContext,
             experimentationOptOut: policy,
             diagnostics: diagnostics,
-            assignmentToken: authorization.token
+            assignmentToken: authorization.token,
+            // As the browser's fetch does, send every context value as a string.
+            attributeValues: .strings
         ) { [fetcher] result in
             // A caller can release this object before the SDK context arrives. `FlagAssignmentsFetcher` holds itself
             // weakly while it waits for the context, so this completion keeps it alive until the fetch completes.
