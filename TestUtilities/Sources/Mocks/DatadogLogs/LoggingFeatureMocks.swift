@@ -109,8 +109,7 @@ extension LogEvent: AnyMockable, RandomMockable {
         os: OperatingSystem = .mockAny(),
         userInfo: UserInfo = .mockAny(),
         accountInfo: AccountInfo = .mockAny(),
-        networkConnectionInfo: NetworkConnectionInfo = .mockAny(),
-        mobileCarrierInfo: CarrierInfo? = .mockAny(),
+        network: LogEvent.Network? = .mockAny(),
         attributes: LogEvent.Attributes = .mockAny(),
         ddTags: String = .mockRandomDDTags(),
         tags: [String]? = nil
@@ -136,8 +135,7 @@ extension LogEvent: AnyMockable, RandomMockable {
             os: os,
             userInfo: userInfo,
             accountInfo: accountInfo,
-            networkConnectionInfo: networkConnectionInfo,
-            mobileCarrierInfo: mobileCarrierInfo,
+            network: network,
             attributes: attributes,
             ddTags: ddTags,
             tags: tags
@@ -166,8 +164,7 @@ extension LogEvent: AnyMockable, RandomMockable {
             os: .mockRandom(),
             userInfo: .mockRandom(),
             accountInfo: .mockRandom(),
-            networkConnectionInfo: .mockRandom(),
-            mobileCarrierInfo: .mockRandom(),
+            network: .mockRandom(),
             attributes: .mockRandom(),
             ddTags: .mockRandomDDTags(),
             tags: .mockRandom()
@@ -191,6 +188,19 @@ extension LogEvent.Error: RandomMockable {
             kind: .mockRandom(),
             message: .mockRandom(),
             stack: .mockRandom()
+        )
+    }
+}
+
+extension LogEvent.Network: AnyMockable, RandomMockable {
+    public static func mockAny() -> LogEvent.Network {
+        return LogEvent.Network(networkConnectionInfo: .mockAny(), carrierInfo: .mockAny())
+    }
+
+    public static func mockRandom() -> LogEvent.Network {
+        return LogEvent.Network(
+            networkConnectionInfo: .mockRandom(),
+            carrierInfo: .random() ? .mockRandom() : nil
         )
     }
 }

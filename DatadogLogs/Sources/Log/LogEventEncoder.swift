@@ -117,6 +117,49 @@ public struct LogEvent: Encodable {
         public let device: Device
     }
 
+    /// Network details attached to a log event, derived from `NetworkConnectionInfo` and `CarrierInfo`.
+    /// It mirrors the `network.client` payload reported by the Android SDK for Logs.
+    public struct Network: Equatable {
+        /// The type of network connectivity. Raw values match the ones reported by the Android SDK.
+        public enum Connectivity: String, CaseIterable {
+            case notConnected = "network_not_connected"
+            case ethernet = "network_ethernet"
+            case wifi = "network_wifi"
+            case cellular2G = "network_2G"
+            case cellular3G = "network_3G"
+            case cellular4G = "network_4G"
+            case cellular = "network_cellular"
+            case other = "network_other"
+        }
+
+        /// SIM carrier details.
+        public struct SimCarrier: Equatable {
+            /// The name of the user's home cellular service provider.
+            public let name: String?
+            /// The ISO country code for the user's cellular service provider. iOS only.
+            public let isoCountry: String?
+            /// The radio access technology used for the cellular connection. iOS only.
+            public let technology: CarrierInfo.RadioAccessTechnology
+            /// Indicates if the carrier allows making VoIP calls on its network. iOS only.
+            public let allowsVoIP: Bool
+        }
+
+        /// The type of network connectivity.
+        public let connectivity: Connectivity
+        /// The SIM carrier, if available.
+        public let simCarrier: SimCarrier?
+        /// A Boolean indicating if the connection uses an interface that is considered expensive.
+        public let isExpensive: Bool?
+        /// A Boolean indicating if the connection uses an interface in Low Data Mode.
+        public let isConstrained: Bool?
+        /// The link quality measurement of the link layer network attachment.
+        public let linkQuality: NetworkConnectionInfo.LinkQuality?
+        /// A Boolean indicating whether the connection supports IPv4 traffic.
+        public let supportsIPv4: Bool?
+        /// A Boolean indicating whether the connection supports IPv6 traffic.
+        public let supportsIPv6: Bool?
+    }
+
     /// The log's timestamp
     public let date: Date
     /// The log status
@@ -153,10 +196,8 @@ public struct LogEvent: Encodable {
     public var userInfo: UserInfo
     /// Custom account information configured globally for the SDK.
     public var accountInfo: AccountInfo?
-    /// The network connection information from the moment the log was sent.
-    public let networkConnectionInfo: NetworkConnectionInfo?
-    /// The mobile carrier information from the moment the log was sent.
-    public let mobileCarrierInfo: CarrierInfo?
+    /// The network information from the moment the log was sent.
+    public let network: LogEvent.Network?
     /// The attributes associated with this log.
     public var attributes: LogEvent.Attributes
     /// Datadog tags to send with logs, in addition to ``tags``.
@@ -224,8 +265,7 @@ internal struct LogEventEncoder {
 
         // MARK: - Network connection info
 
-        case networkReachability = "network.client.reachability"
-        case networkAvailableInterfaces = "network.client.available_interfaces"
+        case networkConnectivity = "network.client.connectivity"
         case networkConnectionSupportsIPv4 = "network.client.supports_ipv4"
         case networkConnectionSupportsIPv6 = "network.client.supports_ipv6"
         case networkConnectionIsExpensive = "network.client.is_expensive"
@@ -297,30 +337,17 @@ internal struct LogEventEncoder {
         }
 
         // Encode network info
-        if let networkConnectionInfo = log.networkConnectionInfo {
-            try container.encode(networkConnectionInfo.reachability, forKey: .networkReachability)
-            try container.encode(networkConnectionInfo.availableInterfaces, forKey: .networkAvailableInterfaces)
-            try container.encode(networkConnectionInfo.supportsIPv4, forKey: .networkConnectionSupportsIPv4)
-            try container.encode(networkConnectionInfo.supportsIPv6, forKey: .networkConnectionSupportsIPv6)
-            try container.encode(networkConnectionInfo.isExpensive, forKey: .networkConnectionIsExpensive)
-            try networkConnectionInfo.isConstrained.dd.ifNotNil {
-                try container.encode($0, forKey: .networkConnectionIsConstrained)
-            }
-            try networkConnectionInfo.linkQuality.dd.ifNotNil {
-                try container.encode($0, forKey: .networkConnectionLinkQuality)
-            }
-        }
-
-        // Encode mobile carrier info
-        if let carrierInfo = log.mobileCarrierInfo {
-            try carrierInfo.carrierName.dd.ifNotNil {
-                try container.encode($0, forKey: .mobileNetworkCarrierName)
-            }
-            try carrierInfo.carrierISOCountryCode.dd.ifNotNil {
-                try container.encode($0, forKey: .mobileNetworkCarrierISOCountryCode)
-            }
-            try container.encode(carrierInfo.radioAccessTechnology, forKey: .mobileNetworkCarrierRadioTechnology)
-            try container.encode(carrierInfo.carrierAllowsVOIP, forKey: .mobileNetworkCarrierAllowsVoIP)
+        if let network = log.network {
+            try container.encode(network.connectivity.rawValue, forKey: .networkConnectivity)
+            try container.encodeIfPresent(network.simCarrier?.name, forKey: .mobileNetworkCarrierName)
+            try container.encodeIfPresent(network.simCarrier?.isoCountry, forKey: .mobileNetworkCarrierISOCountryCode)
+            try container.encodeIfPresent(network.simCarrier?.technology, forKey: .mobileNetworkCarrierRadioTechnology)
+            try container.encodeIfPresent(network.simCarrier?.allowsVoIP, forKey: .mobileNetworkCarrierAllowsVoIP)
+            try container.encodeIfPresent(network.supportsIPv4, forKey: .networkConnectionSupportsIPv4)
+            try container.encodeIfPresent(network.supportsIPv6, forKey: .networkConnectionSupportsIPv6)
+            try container.encodeIfPresent(network.isExpensive, forKey: .networkConnectionIsExpensive)
+            try container.encodeIfPresent(network.isConstrained, forKey: .networkConnectionIsConstrained)
+            try container.encodeIfPresent(network.linkQuality?.rawValue, forKey: .networkConnectionLinkQuality)
         }
 
         // Encode attributes...

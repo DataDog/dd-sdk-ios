@@ -26,8 +26,9 @@ public struct Logger {
 
         /// Enriches logs with network connection info.
         ///
-        /// This means: reachability status, connection type, mobile carrier name and many more will be added to each log.
-        /// For full list of network info attributes see `NetworkConnectionInfo` and `CarrierInfo`.
+        /// This means: connectivity type (e.g. `network_wifi`), carrier name (iOS below 16 only) and other network details
+        /// (expensive, constrained, IPv4/IPv6 support, link quality) will be added to each log.
+        /// For full list of network info attributes see `LogEvent.Network`.
         ///
         /// `false` by default.
         public var networkInfoEnabled: Bool

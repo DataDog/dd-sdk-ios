@@ -105,6 +105,28 @@ public struct LogEvent: Encodable
         public struct Device: Codable
             public let architecture: String
         public let device: Device
+    public struct Network: Equatable
+        public enum Connectivity: String, CaseIterable
+            case notConnected = "network_not_connected"
+            case ethernet = "network_ethernet"
+            case wifi = "network_wifi"
+            case cellular2G = "network_2G"
+            case cellular3G = "network_3G"
+            case cellular4G = "network_4G"
+            case cellular = "network_cellular"
+            case other = "network_other"
+        public struct SimCarrier: Equatable
+            public let name: String?
+            public let isoCountry: String?
+            public let technology: CarrierInfo.RadioAccessTechnology
+            public let allowsVoIP: Bool
+        public let connectivity: Connectivity
+        public let simCarrier: SimCarrier?
+        public let isExpensive: Bool?
+        public let isConstrained: Bool?
+        public let linkQuality: NetworkConnectionInfo.LinkQuality?
+        public let supportsIPv4: Bool?
+        public let supportsIPv6: Bool?
     public let date: Date
     public let status: Status
     public var message: String
@@ -123,8 +145,7 @@ public struct LogEvent: Encodable
     public let os: OperatingSystem
     public var userInfo: UserInfo
     public var accountInfo: AccountInfo?
-    public let networkConnectionInfo: NetworkConnectionInfo?
-    public let mobileCarrierInfo: CarrierInfo?
+    public let network: LogEvent.Network?
     public var attributes: LogEvent.Attributes
     public let ddTags: String
     public var tags: [String]?

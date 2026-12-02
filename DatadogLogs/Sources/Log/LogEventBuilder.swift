@@ -55,6 +55,10 @@ internal struct LogEventBuilder {
         threadName: String,
         callback: @escaping (LogEvent) -> Void
     ) {
+        let network = networkInfoEnabled
+            ? context.networkConnectionInfo.map { LogEvent.Network(networkConnectionInfo: $0, carrierInfo: context.carrierInfo) }
+            : nil
+
         let log = LogEvent(
             date: date.addingTimeInterval(context.serverTimeOffset),
             status: level.asLogStatus,
@@ -85,8 +89,7 @@ internal struct LogEventBuilder {
             os: context.os,
             userInfo: context.userInfo ?? .empty,
             accountInfo: context.accountInfo,
-            networkConnectionInfo: networkInfoEnabled ? context.networkConnectionInfo : nil,
-            mobileCarrierInfo: networkInfoEnabled ? context.carrierInfo : nil,
+            network: network,
             attributes: attributes,
             ddTags: context.ddTags,
             tags: !tags.isEmpty ? Array(tags) : nil
