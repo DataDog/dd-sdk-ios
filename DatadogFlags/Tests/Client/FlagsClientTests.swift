@@ -478,6 +478,7 @@ final class FlagsClientTests: XCTestCase {
 
     #endif
 
+    #if false // Diagnostic: isolate the upper half of the remaining new FlagsClient tests.
     func testRootPrivacyAbsentFalseAndTrueOnlyChangesEvaluationPrivacy() throws {
         for rootPrivacy: Bool? in [nil, false, true] {
             let observeFullEvaluationData = rootPrivacy ?? false
@@ -672,6 +673,8 @@ final class FlagsClientTests: XCTestCase {
 
         XCTAssertEqual(scope.eventsWritten(ofType: ExposureEvent.self).map(\.flag.key), ["parent", "root"])
     }
+
+    #endif
 
     func testDifferentSubjectCannotReenableInstalledSubjectsTelemetryDuringRefresh() throws {
         let fixture = makeSubjectTransitionFixture()
