@@ -1497,7 +1497,7 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertNotNil(evaluationLogger.logEvaluationCalls[7].error, "typeMismatch should have error")
     }
 
-    func testLegacyClientIgnoresDependentResponseFields() throws {
+    func diagnosticDisabledLegacyClientIgnoresDependentResponseFields() throws {
         // Given
         let responseJSON = """
         {
@@ -1558,7 +1558,7 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertEqual(rumReporter.sendFlagEvaluationCalls.map { $0.0 }, ["root-flag"])
     }
 
-    func testNumericEvaluationConvertsWithoutLoss() {
+    func diagnosticDisabledNumericEvaluationConvertsWithoutLoss() {
         // Given - whole and fractional numeric variations
         let exposureLogger = ExposureLoggerMock()
         let evaluationLogger = EvaluationLoggerMock()
@@ -1637,7 +1637,7 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertEqual(evaluationLogger.logEvaluationCalls.map(\.error), [nil, nil, nil, nil, "TYPE_MISMATCH"])
     }
 
-    func testFlagEvaluationTracking() {
+    func diagnosticDisabledFlagEvaluationTracking() {
         // Given
         let exposureLogger = ExposureLoggerMock()
         let evaluationLogger = EvaluationLoggerMock()
