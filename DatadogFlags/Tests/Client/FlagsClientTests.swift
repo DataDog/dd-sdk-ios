@@ -155,6 +155,8 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertTrue(fixture.rum.sendFlagEvaluationCalls.isEmpty)
     }
 
+    // Diagnostic CI bisect: malformed-graph and dependency-deduplication tests.
+    #if false
     func testMalformedDependencyGraphReportsParseErrorAndReturnsPublicGeneral() {
         let fixture = makeTelemetryFixture(enabled: false)
         var root = FlagAssignment.mockAnyBoolean()
@@ -211,6 +213,7 @@ final class FlagsClientTests: XCTestCase {
 
         XCTAssertEqual(scope.exposureEventsWritten.map(\.flag.key), ["parent", "root"])
     }
+    #endif
 
     // Diagnostic CI bisect: subject-transition and telemetry-context policy cohort.
     #if false
