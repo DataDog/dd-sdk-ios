@@ -110,24 +110,32 @@ final class RulesEvaluatorPlatformTests: XCTestCase {
 
     // MARK: - Numeric strings
 
-    /// A string attribute is a number only if it is a finite decimal number, as in Rust's `parse` followed by the server's
-    /// `is_finite` check. Swift's `Double(_:)` alone would also accept `"nan"`, `"inf"` and hexadecimal `"0x10"`.
+    /// A string attribute converts as the server's evaluator in production reads it, with Rust's `f64` `parse`: a decimal
+    /// number, or `inf`, `infinity` or `nan` in any case, and an out-of-range decimal is an infinity or zero. Swift's
+    /// `Double(_:)` alone would also accept hexadecimal `"0x10"`. The server's newer evaluator rejects non-finite values,
+    /// and this test follows the one in production.
     func testNumericStrings() {
         let rustParse: [(String, Double?)] = [
             ("5", 5), ("+5", 5), ("-5", -5), (".5", 0.5), ("5.", 5), ("5e1", 50), ("5E+1", 50), ("1.e5", 100_000), ("-.5", -0.5),
             ("00012", 12), ("1e-400", 0), ("9007199254740993", 9_007_199_254_740_992),
-            ("1e400", nil), ("NaN", nil), ("nan", nil), ("Infinity", nil), ("-Infinity", nil), ("inf", nil), ("infinity", nil),
+            ("1e400", .infinity), ("-1e400", -.infinity), ("Infinity", .infinity), ("-Infinity", -.infinity), ("+inf", .infinity),
+            ("inf", .infinity), ("INFINITY", .infinity), ("inF", .infinity),
+            ("infinit", nil), ("infinityy", nil), ("+-inf", nil), ("in f", nil),
             ("0x10", nil), ("0b1", nil), (" 5", nil), ("5 ", nil), ("1_000", nil), ("\u{0663}", nil), ("", nil),
             ("1e", nil), ("e5", nil), (".", nil), ("+", nil), ("1e+", nil),
         ]
         for (text, expected) in rustParse {
             XCTAssertEqual(RulesCoercion.number(from: .string(text)), expected, text)
         }
+        for text in ["NaN", "nan", "nAn", "-NaN", "+nan"] {
+            XCTAssertEqual(RulesCoercion.number(from: .string(text))?.isNaN, true, text)
+        }
         XCTAssertTrue(isGreater(.string("10"), than: 5))
-        XCTAssertFalse(isGreater(.string("Infinity"), than: 5), "JavaScript's Number(\"Infinity\") would be greater")
-        XCTAssertFalse(isGreater(.string("1e400"), than: 5), "JavaScript reads 1e400 as Infinity")
+        XCTAssertTrue(isGreater(.string("Infinity"), than: 5))
+        XCTAssertTrue(isGreater(.string("1e400"), than: .greatestFiniteMagnitude))
+        XCTAssertFalse(isGreater(.string("-Infinity"), than: -.greatestFiniteMagnitude))
         XCTAssertFalse(isGreater(.string("0x10"), than: 5), "Swift's Double(\"0x10\") is 16")
-        XCTAssertFalse(isGreater(.string("NaN"), than: -.greatestFiniteMagnitude))
+        XCTAssertFalse(isGreater(.string("NaN"), than: -.infinity), "A NaN never matches")
     }
 
     // MARK: - Integer and double reads

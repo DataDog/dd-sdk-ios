@@ -538,10 +538,6 @@ final class RulesEvaluatorTests: XCTestCase {
                 .make("a", partitionKeys: [.shard(salt: "s-", attribute: key, totalShards: 0)], splits: [.make(variation: 0, ranges: [.range(nil, nil)])]),
             ])
         }
-        parseError("Split serial ID must not be negative") { builder in
-            let on = builder.string("on")
-            builder.flag("flag", variations: [("on", .stringValueIndex(on))], allocations: [.make("a", splits: [.make(variation: 0, serialID: -1)])])
-        }
         parseError("Condition must only reference preceding conditions") { builder in
             var operands = UFCConditionOperands()
             operands.conditionIndexes = [0]
@@ -670,6 +666,18 @@ final class RulesEvaluatorTests: XCTestCase {
     }
 
     // MARK: - Metadata
+
+    /// The server's evaluator in production accepts any 32-bit serial ID. Its newer evaluator rejects a negative one, and
+    /// this test follows the one in production.
+    func testANegativeSerialIDIsServed() {
+        var builder = RulesTestConfiguration()
+        let on = builder.string("on")
+        builder.flag("flag", variations: [("on", .stringValueIndex(on))], allocations: [.make("a", splits: [.make(variation: 0, serialID: .min)])])
+        let evaluation = evaluate(builder, defaultValue: "")
+        XCTAssertEqual(evaluation.value, "on")
+        XCTAssertEqual(evaluation.assignment?.serialID, Int(Int32.min))
+        XCTAssertEqual(evaluation.flagMetadata["__dd_split_serial_id"], .integer(Int64(Int32.min)))
+    }
 
     func testMetadataOfAServedVariation() {
         var builder = RulesTestConfiguration()

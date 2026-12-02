@@ -218,7 +218,7 @@ internal final class RulesPreparation {
             let ranges = try zip(partitionKeys, split.ranges).map { partitionKey, range in
                 try prepare(range, for: partitionKey)
             }
-            return try prepare(split, ranges: ranges, variations: variations)
+            return prepare(split, ranges: ranges, variations: variations)
         }
         return RulesPreparedAllocation(
             key: allocation.key,
@@ -254,15 +254,9 @@ internal final class RulesPreparation {
         return RulesPreparedRange(from: range.from, to: range.to)
     }
 
-    private func prepare(_ split: UFCSplit, ranges: [RulesPreparedRange], variations: [Result<RulesPreparedVariation, Invalid>]) throws -> RulesPreparedSplit {
-        var serialID: Int?
-        if let id = split.serialID {
-            // The server's evaluator rejects a negative serial ID.
-            guard id >= 0 else {
-                throw Invalid(message: "Split serial ID must not be negative")
-            }
-            serialID = Int(id)
-        }
+    private func prepare(_ split: UFCSplit, ranges: [RulesPreparedRange], variations: [Result<RulesPreparedVariation, Invalid>]) -> RulesPreparedSplit {
+        // Any 32-bit serial ID is valid, a negative one included, as in the server's evaluator in production.
+        let serialID = split.serialID.map { Int($0) }
         // The converter writes the reason of every split. Like the browser SDK and Android, a split without a reason, or
         // with a reason that this SDK does not know, reports UNKNOWN.
         let reason: RulesEvaluationReason
