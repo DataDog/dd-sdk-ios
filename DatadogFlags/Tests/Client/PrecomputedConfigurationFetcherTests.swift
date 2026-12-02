@@ -389,6 +389,80 @@ final class PrecomputedConfigurationFetcherTests: XCTestCase {
             }
         }
     }
+
+    func testFetchChecksTheOptOutAcknowledgementAsTheBrowserDoes() throws {
+        // The browser's `acknowledgesExperimentationOptOut`, which accepts more responses than FlagsClient's check.
+        let cutoff = "2026-10-19T12:00:00Z"
+        let optedOut = FlagsEvaluationContext(targetingKey: "user-1", attributes: ["dd_experimentation_opt_out_at": .string(cutoff)])
+        let cases: [(FlagsClient.ExperimentationOptOutMode, Any?, Bool)] = [
+            // Opt-out disabled: only an acknowledged opt-out is rejected. FlagsClient also rejects a cutoff or another mode.
+            (.disabled, nil, true),
+            (.disabled, ["experimentation_opt_out_mode": "unknown"], true),
+            (.disabled, ["dd_experimentation_opt_out_at": cutoff], true),
+            (.disabled, "not an object", true),
+            (.disabled, ["experimentation_opt_out": true], false),
+            (.disabled, ["experimentation_opt_out_mode": "immediate"], false),
+            (.disabled, ["experimentation_opt_out_mode": "future_experiments_only"], false),
+            // Immediate: only the literal `true`, with no mode or the immediate mode. The cutoff is not read.
+            (.immediate, ["experimentation_opt_out": true], true),
+            (.immediate, ["experimentation_opt_out": true, "experimentation_opt_out_mode": "immediate"], true),
+            (.immediate, ["experimentation_opt_out": true, "dd_experimentation_opt_out_at": "2000-01-01T00:00:00Z"], true),
+            // The browser's "rejects acknowledgement %j" cases.
+            (.immediate, nil, false),
+            (.immediate, ["experimentation_opt_out": false], false),
+            (.immediate, ["experimentation_opt_out": "true"], false),
+            (.immediate, ["experimentation_opt_out": 1], false),
+            (.immediate, ["experimentation_opt_out": NSNull()], false),
+        ]
+        for (mode, acknowledgement, accepted) in cases {
+            // Given
+            var attributes: [String: Any] = ["createdAt": "2026-01-01T00:00:00Z", "flags": [String: Any]()]
+            attributes["evaluation_options"] = acknowledgement
+            let body = try JSONSerialization.data(withJSONObject: ["data": ["attributes": attributes]])
+            var request: URLRequest?
+            let fetcher = makeFetcher(mode: mode, body: body, onRequest: { request = $0 })
+            let label = "\(mode) \(String(describing: acknowledgement))"
+
+            // When
+            let result = fetch(fetcher, context: optedOut)
+
+            // Then: an opted-out context sends its mode, as in the browser.
+            let document = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request?.httpBody)) as? [String: Any], label)
+            let options = ((document["data"] as? [String: Any])?["attributes"] as? [String: Any])?["evaluation_options"] as? [String: Any]
+            XCTAssertEqual(options?["experimentation_opt_out_mode"] as? String, mode == .immediate ? "immediate" : nil, label)
+            switch result {
+            case .success?: XCTAssertTrue(accepted, label)
+            case .failure(.invalidResponse)?: XCTAssertFalse(accepted, label)
+            default: XCTFail("Unexpected result \(String(describing: result)), \(label)")
+            }
+        }
+    }
+
+    func testFetchRejectsInvalidOptOutInputWithoutARequestAsTheBrowserDoes() {
+        // The browser's "rejects invalid opt-out input %j before fetching or evaluation" cases, in both opt-out modes.
+        let invalid: [AnyValue] = [
+            .null, .bool(true), .bool(false), .int(42), .dictionary([:]), .array([]),
+            .string(""), .string("garbage"), .string("2026-01-01 00:00:00Z"),
+        ]
+        for mode in [FlagsClient.ExperimentationOptOutMode.immediate, .futureExperimentsOnly] {
+            for value in invalid {
+                // Given
+                var requestCount = 0
+                let fetcher = makeFetcher(mode: mode, onRequest: { _ in requestCount += 1 })
+                let context = FlagsEvaluationContext(targetingKey: "user-1", attributes: ["dd_experimentation_opt_out_at": value])
+
+                // When
+                let result = fetch(fetcher, context: context)
+
+                // Then
+                guard case .failure(.invalidContext) = result else {
+                    XCTFail("Expected invalidContext, got \(String(describing: result)), \(mode) \(value)")
+                    continue
+                }
+                XCTAssertEqual(requestCount, 0, "\(mode) \(value)")
+            }
+        }
+    }
 }
 
 /// A feature scope that delivers the SDK context only when the test calls `completeContext()`.

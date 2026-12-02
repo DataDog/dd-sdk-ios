@@ -41,6 +41,8 @@ internal struct FlagAssignmentsReader<Entry> {
     let read: (_ body: Data, _ etag: String?) throws -> Entry
     /// The assignments of an entry, which the response checks use.
     let assignments: (Entry) -> FlagAssignmentsResponse
+    /// Whether the assignments acknowledge the requested opt-out policy.
+    let acknowledgesOptOut: (FlagAssignmentsResponse, ExperimentationOptOut?) -> Bool
     /// Whether to log the flags that failed to decode. `FlagsClient` drops them, so it logs them.
     let logsFailedFlags: Bool
 }
@@ -125,11 +127,13 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
         )
     }
 
-    /// `FlagsClient`'s reader: the network parser. A flag that does not decode fails the whole response.
+    /// `FlagsClient`'s reader: the network parser, and `FlagsClient`'s opt-out check. A flag that does not decode fails
+    /// the whole response.
     private static var networkReader: FlagAssignmentsReader<FlagAssignmentsResponse> {
         FlagAssignmentsReader(
             read: { body, _ in try Self.decoder.decode(FlagAssignmentsResponse.self, from: body) },
             assignments: { $0 },
+            acknowledgesOptOut: ExperimentationOptOut.accepts,
             logsFailedFlags: true
         )
     }
@@ -280,7 +284,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
                     throw FlagsError.invalidResponse
                 }
 
-                guard ExperimentationOptOut.accepts(response, for: experimentationOptOut) else {
+                guard reader.acknowledgesOptOut(response, experimentationOptOut) else {
                     throw FlagsError.invalidResponse
                 }
 

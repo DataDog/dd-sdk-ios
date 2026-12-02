@@ -89,6 +89,8 @@ internal final class PrecomputedConfigurationFetcher {
                 return try PortableFlagsConfiguration.Precomputed(response: response, context: context, fetchedAt: fetchedAt, etag: etag)
             },
             assignments: { $0.assignments },
+            // The browser's fetch checks the acknowledgement with `acknowledgesExperimentationOptOut`, as the core does.
+            acknowledgesOptOut: ExperimentationOptOut.browserAccepts,
             // A failed flag stays in the entry, and reads as a parse error.
             logsFailedFlags: false
         )
