@@ -197,7 +197,7 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         try evaluator.setContext(user)
 
         XCTAssertEqual(
-            evaluator.details(key: "text", defaultValue: "off"),
+            withoutConfigurationID(evaluator.details(key: "text", defaultValue: "off")),
             .init(key: "text", value: "on", variant: "variant", reason: "TARGETING_MATCH", allocationKey: "allocation")
         )
         XCTAssertEqual(evaluator.details(key: "number", defaultValue: 0).value, 2)
@@ -558,7 +558,7 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         let evaluator = try evaluator(flags: ["root": flag(dependencies: [dependency]), "parent": flag()])
 
         XCTAssertEqual(
-            evaluator.details(key: "root", defaultValue: false),
+            withoutConfigurationID(evaluator.details(key: "root", defaultValue: false)),
             .init(key: "root", value: true, variant: "variant", reason: "TARGETING_MATCH", allocationKey: "allocation")
         )
     }
@@ -722,6 +722,314 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false).value, true)
     }
 
+    // MARK: - Rules (the browser's DatadogCoreProvider cases)
+
+    func testEvaluatesRulesWithTheCurrentContext() throws {
+        let evaluator = FlagsCoreEvaluator { _ in }
+        evaluator.setConfiguration(try rulesWire())
+        try evaluator.setContext(.init(targetingKey: "user-1", attributes: ["country": .string("CA")]))
+
+        let fallback = evaluator.evaluate(key: "test-flag", defaultValue: false)
+        XCTAssertEqual(fallback.details, .init(key: "test-flag", value: true, variant: "on", reason: "SPLIT", allocationKey: "fallback"))
+        XCTAssertEqual(fallback.assignment?.doLog, false)
+        XCTAssertNil(fallback.errorCode)
+
+        try evaluator.setContext(usSubject)
+
+        let targeted = evaluator.evaluate(key: "test-flag", defaultValue: false)
+        XCTAssertEqual(
+            withoutConfigurationID(targeted.details),
+            .init(key: "test-flag", value: true, variant: "on", reason: "TARGETING_MATCH", allocationKey: "allocation")
+        )
+        XCTAssertEqual(targeted.assignment?.doLog, true)
+        XCTAssertEqual(targeted.assignment?.serialID, 7)
+        XCTAssertEqual(targeted.assignment?.variation, .boolean(true))
+    }
+
+    func testRulesLeaveTheAssignmentTokenOutOfTargeting() throws {
+        // The browser's case: a rule on `dd_assignment_token` never matches, because the token is a credential.
+        let body = try XCTUnwrap(Data(base64Encoded: rulesResponse))
+        let range = try XCTUnwrap(body.range(of: Data(Protobuf.field(5, "country"))))
+        var renamed = body
+        renamed.replaceSubrange(range, with: Protobuf.field(5, "dd_assignment_token"))
+        let evaluator = FlagsCoreEvaluator { _ in }
+        evaluator.setConfiguration(try rulesWire(renamed.base64EncodedString()))
+        try evaluator.setContext(.init(targetingKey: "user-1", attributes: ["dd_assignment_token": .string("US")]))
+
+        XCTAssertEqual(evaluator.details(key: "test-flag", defaultValue: false).allocationKey, "fallback")
+    }
+
+    func testRulesServeWhenThePrecomputedEntryIsInvalid() throws {
+        let evaluator = FlagsCoreEvaluator { _ in }
+        evaluator.setConfiguration(try rulesWire(precomputed: ["response": "{"]))
+
+        XCTAssertNoThrow(try evaluator.setContext(usSubject))
+        XCTAssertEqual(evaluator.details(key: "test-flag", defaultValue: false).reason, "TARGETING_MATCH")
+    }
+
+    func testMatchingPrecomputedEntryServesWhenTheRulesEntryIsInvalid() throws {
+        let evaluator = FlagsCoreEvaluator { _ in }
+        evaluator.setConfiguration(try rulesWire("not base64", precomputed: precomputedEntry(context: savedUser)))
+
+        XCTAssertNoThrow(try evaluator.setContext(user))
+        XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false).value, true)
+    }
+
+    func testRulesParseErrorComesBeforeTheContextMismatch() throws {
+        // The browser's "uses a rules parse error when mismatched precomputed data cannot fall back to rules" case.
+        let evaluator = FlagsCoreEvaluator { _ in }
+        evaluator.setConfiguration(try rulesWire("not base64", precomputed: precomputedEntry(context: savedUser)))
+
+        XCTAssertThrowsError(try evaluator.setContext(.init(targetingKey: "other-user"))) { XCTAssertEqual($0 as? FlagEvaluationError, .parseError) }
+        let evaluation = evaluator.evaluate(key: "flag", defaultValue: false)
+        XCTAssertEqual(evaluation.details, .init(key: "flag", value: false, error: .parseError))
+        XCTAssertEqual(evaluation.errorCode, "PARSE_ERROR")
+        XCTAssertNil(evaluation.assignment)
+    }
+
+    func testRulesServeTheContextsThatThePrecomputedEntryDoesNotMatch() throws {
+        let evaluator = FlagsCoreEvaluator { _ in }
+        evaluator.setConfiguration(try rulesWire(precomputed: precomputedEntry(context: savedUser)))
+
+        try evaluator.setContext(.init(targetingKey: "other-user", attributes: ["country": .string("US")]))
+        XCTAssertEqual(evaluator.details(key: "test-flag", defaultValue: false).reason, "TARGETING_MATCH")
+        XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false).error, .flagNotFound)
+
+        try evaluator.setContext(user)
+        XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false).value, true)
+        XCTAssertEqual(evaluator.details(key: "test-flag", defaultValue: false).error, .flagNotFound)
+    }
+
+    func testRulesEmitTheBrowsersEvents() throws {
+        var events: [FlagsCoreEvaluator.Event] = []
+        let evaluator = FlagsCoreEvaluator { events.append($0) }
+        XCTAssertThrowsError(try evaluator.setContext(.init(targetingKey: ""))) { XCTAssertEqual($0 as? FlagEvaluationError, .providerNotReady) }
+
+        // "emits Ready when setConfiguration recovers from an invalid configuration"
+        evaluator.setConfiguration(try rulesWire())
+        XCTAssertEqual(events, [.ready, .configurationChanged])
+        // "emits ConfigurationChanged for replacement configuration"
+        evaluator.setConfiguration(try rulesWire(entry: ["etag": "new-rules-etag"]))
+        XCTAssertEqual(events, [.ready, .configurationChanged, .configurationChanged])
+        // "emits Error when setConfiguration receives an invalid configuration"
+        evaluator.setConfiguration(#"{"version":1}"#)
+        XCTAssertEqual(events.last, .error(.parseError))
+        XCTAssertEqual(evaluator.details(key: "missing-flag", defaultValue: true).error, .parseError)
+    }
+
+    func testUnreadableRulesEntryIsAParseErrorThatComesWithTheContext() throws {
+        // The browser's "uses parse errors for malformed configured capabilities" case.
+        var events: [FlagsCoreEvaluator.Event] = []
+        let evaluator = FlagsCoreEvaluator { events.append($0) }
+        evaluator.setConfiguration(try rulesWire("not base64"))
+
+        XCTAssertEqual(events, [])
+        XCTAssertThrowsError(try evaluator.setContext(.init(targetingKey: ""))) { XCTAssertEqual($0 as? FlagEvaluationError, .parseError) }
+        XCTAssertEqual(evaluator.details(key: "missing-flag", defaultValue: true), .init(key: "missing-flag", value: true, error: .parseError))
+    }
+
+    func testOptedOutSubjectUsesTheRulesBeforeTheOptOutError() throws {
+        // Steps 3 to 6 of the browser's selection. A precomputed entry without a context cannot serve an opted-out subject.
+        // The rules serve the subject if they can be read. If not, the opt-out error comes before the parse error.
+        let optedOut = FlagsEvaluationContext(targetingKey: "user", attributes: ["country": .string("US"), "dd_experimentation_opt_out_at": .string(optOutAt)])
+        let withoutContext = try precomputedEntry(context: nil)
+
+        let withRules = FlagsCoreEvaluator(experimentationOptOutMode: .immediate) { _ in }
+        withRules.setConfiguration(try rulesWire(precomputed: withoutContext))
+        XCTAssertNoThrow(try withRules.setContext(optedOut))
+        XCTAssertEqual(withRules.details(key: "test-flag", defaultValue: false).allocationKey, "fallback")
+
+        let withUnreadableRules = FlagsCoreEvaluator(experimentationOptOutMode: .immediate) { _ in }
+        withUnreadableRules.setConfiguration(try rulesWire("not base64", precomputed: withoutContext))
+        XCTAssertThrowsError(try withUnreadableRules.setContext(optedOut)) { XCTAssertEqual($0 as? FlagEvaluationError, .invalidContext) }
+    }
+
+    func testRulesGetTheSubjectsOptOutPolicy() throws {
+        // The opt-out skips the allocation that logs exposures, so a US subject gets the fallback allocation.
+        // The fixture's allocation has no activation, so a future-experiments-only opt-out skips it too.
+        let optedOut = FlagsEvaluationContext(targetingKey: "user", attributes: ["country": .string("US"), "dd_experimentation_opt_out_at": .string(optOutAt)])
+        let expected: [(FlagsClient.ExperimentationOptOutMode, String)] = [(.disabled, "allocation"), (.immediate, "fallback"), (.futureExperimentsOnly, "fallback")]
+        for (mode, allocationKey) in expected {
+            let evaluator = FlagsCoreEvaluator(experimentationOptOutMode: mode) { _ in }
+            evaluator.setConfiguration(try rulesWire())
+            try evaluator.setContext(optedOut)
+            XCTAssertEqual(evaluator.details(key: "test-flag", defaultValue: false).allocationKey, allocationKey, "\(mode)")
+        }
+
+        let evaluator = FlagsCoreEvaluator(experimentationOptOutMode: .immediate) { _ in }
+        evaluator.setConfiguration(try rulesWire())
+        let invalid = FlagsEvaluationContext(targetingKey: "user", attributes: ["dd_experimentation_opt_out_at": .string("garbage")])
+        XCTAssertThrowsError(try evaluator.setContext(invalid)) { XCTAssertEqual($0 as? FlagEvaluationError, .invalidContext) }
+        XCTAssertEqual(evaluator.evaluate(key: "test-flag", defaultValue: false).errorCode, "INVALID_CONTEXT")
+    }
+
+    func testRulesReturnTheEvaluatorsErrorCodes() throws {
+        let evaluator = FlagsCoreEvaluator { _ in }
+        evaluator.setConfiguration(try rulesWire())
+        try evaluator.setContext(usSubject)
+
+        let missing = evaluator.evaluate(key: "missing-flag", defaultValue: false)
+        XCTAssertEqual(missing.details, .init(key: "missing-flag", value: false, error: .flagNotFound))
+        XCTAssertEqual(missing.errorCode, "FLAG_NOT_FOUND")
+        let wrongType = evaluator.evaluate(key: "test-flag", defaultValue: "default")
+        XCTAssertEqual(wrongType.details, .init(key: "test-flag", value: "default", error: .typeMismatch))
+        XCTAssertEqual(wrongType.errorCode, "TYPE_MISMATCH")
+
+        // Both allocations shard on the targeting key. `FlagEvaluationError` has no case for this code.
+        try evaluator.setContext(.empty)
+        let noKey = evaluator.evaluate(key: "test-flag", defaultValue: false)
+        XCTAssertEqual(noKey.details, .init(key: "test-flag", value: false, error: .invalidContext))
+        XCTAssertEqual(noKey.errorCode, "TARGETING_KEY_MISSING")
+    }
+
+    func testRulesReturnTheDefaultReasonAndTheSplitFeatures() throws {
+        let evaluator = FlagsCoreEvaluator { _ in }
+        evaluator.setConfiguration(try rulesWire(featureRules.base64EncodedString()))
+        try evaluator.setContext(user)
+
+        let served = evaluator.evaluate(key: "feature-flag", defaultValue: false)
+        XCTAssertEqual(served.details.value, true)
+        XCTAssertEqual(served.details.reason, "STATIC")
+        XCTAssertEqual(served.details.flagMetadata["__dd_feature.color"], .string("blue"))
+        XCTAssertEqual(served.assignment?.features, [SplitFeature(key: "color", value: .string("blue"), destinations: ["HOOK", "EXPOSURE"])])
+
+        let unserved = evaluator.evaluate(key: "unallocated-flag", defaultValue: false)
+        XCTAssertEqual(unserved.details, .init(key: "unallocated-flag", value: false, reason: "DEFAULT"))
+        XCTAssertNil(unserved.assignment)
+        XCTAssertNil(unserved.errorCode)
+    }
+
+    func testRulesAssignmentBecomesAFlagAssignment() {
+        var features = RulesSplitFeatures()
+        features.hook = ["shared": .number(1), "hook": .boolean(true)]
+        features.exposure = ["shared": .number(1)]
+        features.evaluation = ["evaluation": .string("value")]
+        let rules = RulesAssignment(
+            value: .integer(42),
+            variationKey: "variant",
+            variationType: .integer,
+            allocationKey: "allocation",
+            reason: .split,
+            doLog: true,
+            serialID: 7,
+            features: features
+        )
+
+        let assignment = FlagAssignment(rules, observeFullEvaluationData: true)
+
+        var expected = FlagAssignment(allocationKey: "allocation", variationKey: "variant", variation: .integer(42), reason: "SPLIT", doLog: true, serialID: 7)
+        expected.observeFullEvaluationData = true
+        expected.features = [
+            SplitFeature(key: "evaluation", value: .string("value"), destinations: ["EVALUATION"]),
+            SplitFeature(key: "hook", value: .bool(true), destinations: ["HOOK"]),
+            SplitFeature(key: "shared", value: .double(1), destinations: ["HOOK", "EXPOSURE"]),
+        ]
+        XCTAssertEqual(assignment, expected)
+    }
+
+    // MARK: - Configuration ID (the browser's core provider tracking cases)
+
+    func testConfigurationIDIsTheMD5DigestOfTheIdentity() {
+        XCTAssertEqual(FlagsCoreEvaluator.configurationID(identity: "abc"), "900150983cd24fb0d6963f7d28e17f72")
+        XCTAssertNil(FlagsCoreEvaluator.configurationID(identity: nil))
+    }
+
+    func testConfigurationIDIgnoresRetrievalMetadata() throws {
+        // "keeps precomputed and rules exposures deduplicated when only retrieval metadata changes"
+        let precomputed = FlagsCoreEvaluator { _ in }
+        precomputed.setConfiguration(try string(["version": 1, "precomputed": precomputedEntry(context: savedUser, fetchedAt: 1, etag: "first")]))
+        try precomputed.setContext(user)
+        let precomputedID = try XCTUnwrap(configurationID(precomputed, flag: "flag"))
+        precomputed.setConfiguration(try string(["version": 1, "precomputed": precomputedEntry(context: savedUser, fetchedAt: 2, etag: "second")]))
+        XCTAssertEqual(configurationID(precomputed, flag: "flag"), precomputedID)
+
+        let rules = FlagsCoreEvaluator { _ in }
+        rules.setConfiguration(try rulesWire(entry: ["fetchedAt": 1, "etag": "first"]))
+        try rules.setContext(usSubject)
+        let rulesID = try XCTUnwrap(configurationID(rules))
+        rules.setConfiguration(try rulesWire(entry: ["fetchedAt": 2, "etag": "second"]))
+        XCTAssertEqual(configurationID(rules), rulesID)
+        XCTAssertNotEqual(rulesID, precomputedID)
+    }
+
+    func testConfigurationIDIgnoresTheRulesCreatedAtButNotOtherChanges() throws {
+        // "deduplicates rebuilt rules while still detecting content changes"
+        let body = try XCTUnwrap(Data(base64Encoded: rulesResponse))
+        let createdAt = Protobuf.field(1, Protobuf.field(1, varint: 0) + Protobuf.field(2, varint: 0))
+        XCTAssertEqual(Array(body.prefix(createdAt.count)), createdAt)
+        let rebuilt = Protobuf.field(1, Protobuf.field(1, varint: 0) + Protobuf.field(2, varint: 1)) + body.dropFirst(createdAt.count)
+        let evaluator = FlagsCoreEvaluator { _ in }
+        evaluator.setConfiguration(try rulesWire())
+        try evaluator.setContext(usSubject)
+        let first = evaluator.details(key: "test-flag", defaultValue: false)
+        let firstID = try XCTUnwrap(configurationID(evaluator))
+
+        evaluator.setConfiguration(try rulesWire(Data(rebuilt).base64EncodedString()))
+        XCTAssertEqual(evaluator.details(key: "test-flag", defaultValue: false), first)
+
+        evaluator.setConfiguration(try rulesWire((body + Self.flagEntry("another-flag")).base64EncodedString()))
+        XCTAssertEqual(evaluator.details(key: "test-flag", defaultValue: false).variant, first.variant)
+        XCTAssertNotEqual(configurationID(evaluator), firstID)
+    }
+
+    func testConfigurationIDChangesWithThePrecomputedResponse() throws {
+        // "emits another exposure when the precomputed configuration timestamp changes", and "keeps exposure
+        // deduplication when the core provider configuration identity is unchanged"
+        let evaluator = FlagsCoreEvaluator { _ in }
+        evaluator.setConfiguration(try wire(context: savedUser))
+        try evaluator.setContext(user)
+        let firstID = try XCTUnwrap(configurationID(evaluator, flag: "flag"))
+
+        evaluator.setConfiguration(try wire(context: savedUser))
+        XCTAssertEqual(configurationID(evaluator, flag: "flag"), firstID)
+        evaluator.setConfiguration(try wire(context: savedUser, attributes: ["createdAt": "2026-07-07T00:00:00.000Z"]))
+        XCTAssertNotEqual(configurationID(evaluator, flag: "flag"), firstID)
+    }
+
+    func testMixedConfigurationIDChangesWithItsRules() throws {
+        // "keeps rules identities for contexts outside a mixed precomputed snapshot"
+        let body = try XCTUnwrap(Data(base64Encoded: rulesResponse))
+        let evaluator = FlagsCoreEvaluator { _ in }
+        evaluator.setConfiguration(try rulesWire(precomputed: precomputedEntry(context: savedUser)))
+        try evaluator.setContext(.init(targetingKey: "rules-user", attributes: ["country": .string("US")]))
+        let first = evaluator.details(key: "test-flag", defaultValue: false)
+        let firstID = try XCTUnwrap(configurationID(evaluator))
+
+        evaluator.setConfiguration(try rulesWire((body + Self.flagEntry("another-flag")).base64EncodedString(), precomputed: precomputedEntry(context: savedUser)))
+
+        XCTAssertEqual(evaluator.details(key: "test-flag", defaultValue: false).variant, first.variant)
+        XCTAssertNotEqual(configurationID(evaluator), firstID)
+    }
+
+    func testConfigurationIDIsOnlyOnServedValuesThatLogExposures() throws {
+        // The browser's `withCoreConfigurationId`: a served value with `doLog`, a variant and an allocation key.
+        let evaluator = FlagsCoreEvaluator { _ in }
+        evaluator.setConfiguration(try rulesWire())
+        try evaluator.setContext(usSubject)
+        XCTAssertNotNil(configurationID(evaluator))
+        XCTAssertEqual(evaluator.details(key: "missing-flag", defaultValue: false).flagMetadata, [:])
+
+        try evaluator.setContext(.init(targetingKey: "user-1", attributes: ["country": .string("CA")]))
+        XCTAssertEqual(evaluator.details(key: "test-flag", defaultValue: false).flagMetadata, [:])
+    }
+
+    func testConfigurationIDDoesNotDependOnTheOrderOfKeys() throws {
+        // The identity has sorted keys, so the same configuration has the same ID in every process.
+        let response = try string(["data": ["attributes": ["createdAt": "2026-01-01T00:00:00Z", "flags": ["flag": flag()]]]])
+        let quoted = String(String(decoding: try JSONSerialization.data(withJSONObject: [response]), as: UTF8.self).dropFirst().dropLast())
+        let first = #"{"version":1,"precomputed":{"context":{"plan":"pro","targetingKey":"user"},"response":"# + quoted + "}}"
+        let second = #"{"precomputed":{"response":"# + quoted + #","context":{"targetingKey":"user","plan":"pro"}},"version":1}"#
+        var ids: [String?] = []
+        for wire in [first, second] {
+            let evaluator = FlagsCoreEvaluator { _ in }
+            evaluator.setConfiguration(wire)
+            try evaluator.setContext(user)
+            ids.append(configurationID(evaluator, flag: "flag"))
+        }
+        XCTAssertNotNil(ids[0])
+        XCTAssertEqual(ids[0], ids[1])
+    }
+
     // MARK: - Helpers
 
     private let digest = "9817872c144b018abd77e3915bd77e2c27f4f534dccff8ffaca27361e3a5e1ee"
@@ -769,5 +1077,83 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
 
     private func string(_ object: [String: Any]) throws -> String {
         String(decoding: try JSONSerialization.data(withJSONObject: object, options: .sortedKeys), as: UTF8.self)
+    }
+
+    /// The details without the configuration ID, for tests of the other fields.
+    private func withoutConfigurationID<T>(_ details: FlagDetails<T>) -> FlagDetails<T> {
+        var details = details
+        details.flagMetadata.removeValue(forKey: FlagsCoreEvaluator.configurationIDKey)
+        return details
+    }
+
+    /// The configuration ID of a served Boolean flag, or `nil` when the result has none.
+    private func configurationID(_ evaluator: FlagsCoreEvaluator, flag: String = "test-flag") -> String? {
+        guard case .string(let id)? = evaluator.details(key: flag, defaultValue: false).flagMetadata[FlagsCoreEvaluator.configurationIDKey] else {
+            return nil
+        }
+        return id
+    }
+
+    /// The browser's rules fixture (`rules-v1-wire.json`). `test-flag` serves `on` (true) from the allocation `allocation`,
+    /// which logs exposures, to a subject in `US`, and from `fallback`, which does not, to any other subject.
+    /// Both allocations shard on the targeting key.
+    private let rulesResponse = "CgQIABAAEgRwcm9kGm0KCXRlc3QtZmxhZxJgCAAQBBoECAAoASIsCgphbGxvY2F0aW9uEAAaDBIKCgRzYWx0EAEYZCIMCgQIABBkEAAYByABKAEiJgoIZmFsbGJhY2saDBIKCgRzYWx0EAEYZCIMCgQIABBkEAAYByACIgYSBAoCCAMiAgoAKgJvbioDb2ZmKgJVUyoHY291bnRyeTIEXlVTJDoJCgExCgEyCgEzSgYqBAgAEAJQAA=="
+    private let usSubject = FlagsEvaluationContext(targetingKey: "user-1", attributes: ["country": .string("US")])
+
+    /// `feature-flag` serves `on` (true) with the reason STATIC from an allocation that logs exposures, with the feature
+    /// `color` for the hook and exposures. `unallocated-flag` has no allocation.
+    private var featureRules: Data {
+        let feature = Protobuf.field(1, "color") + Protobuf.field(2, "blue") + Protobuf.field(5, "HOOK") + Protobuf.field(5, "EXPOSURE")
+        let split = Protobuf.field(4, varint: 3) + Protobuf.field(5, feature)
+        let allocation = Protobuf.field(1, "static") + Protobuf.field(4, split) + Protobuf.field(5, varint: 1)
+        return Data(Self.flagEntry("feature-flag", allocations: Protobuf.field(4, allocation)) + Self.flagEntry("unallocated-flag") + Protobuf.field(5, "on"))
+    }
+
+    /// A `flags` entry: a Boolean flag whose only variation is `true`, with the key `strings[0]`.
+    private static func flagEntry(_ key: String, allocations: [UInt8] = []) -> [UInt8] {
+        let flag = Protobuf.field(2, varint: 4) + Protobuf.field(3, Protobuf.field(5, varint: 1)) + allocations
+        return Protobuf.field(3, Protobuf.field(1, key) + Protobuf.field(2, flag))
+    }
+
+    /// A string with a rules entry, and a precomputed entry when `precomputed` is not `nil`.
+    private func rulesWire(_ response: String? = nil, precomputed: [String: Any]? = nil, entry: [String: Any] = [:]) throws -> String {
+        let rules = (["response": response ?? rulesResponse] as [String: Any]).merging(entry) { _, new in new }
+        var envelope: [String: Any] = ["version": 1, "rules": rules]
+        envelope["precomputed"] = precomputed
+        return try string(envelope)
+    }
+
+    private func precomputedEntry(context: [String: Any]?, fetchedAt: Double? = nil, etag: String? = nil) throws -> [String: Any] {
+        let attributes: [String: Any] = ["createdAt": "2026-01-01T00:00:00Z", "flags": ["flag": flag()]]
+        var entry: [String: Any] = ["response": try string(["data": ["attributes": attributes]])]
+        entry["context"] = context
+        entry["fetchedAt"] = fetchedAt
+        entry["etag"] = etag
+        return entry
+    }
+}
+
+/// Writes protobuf fields, for small rules configurations. The SDK has no protobuf encoder.
+private enum Protobuf {
+    static func varint(_ value: UInt64) -> [UInt8] {
+        var value = value
+        var bytes: [UInt8] = []
+        while value >= 0x80 {
+            bytes.append(UInt8(value & 0x7F) | 0x80)
+            value >>= 7
+        }
+        return bytes + [UInt8(value)]
+    }
+
+    static func field(_ number: UInt64, varint value: UInt64) -> [UInt8] {
+        varint(number << 3) + varint(value)
+    }
+
+    static func field(_ number: UInt64, _ bytes: [UInt8]) -> [UInt8] {
+        varint(number << 3 | 2) + varint(UInt64(bytes.count)) + bytes
+    }
+
+    static func field(_ number: UInt64, _ string: String) -> [UInt8] {
+        field(number, Array(string.utf8))
     }
 }
