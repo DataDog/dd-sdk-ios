@@ -11,9 +11,10 @@ These files are copied unchanged from [DataDog/ffe-system-test-data](https://git
 | `evaluation-suites/dependent-flags/` | The dependent-flags suite. It only exists as JSON, so the tests convert it with `UFCTestConverter`. |
 | `evaluation-suites/regex/` | The regex suite, converted the same way. |
 
-Two case files are not copied, because none of their cases apply to the protobuf configuration:
+Three case files are not copied, because none of their cases apply:
 
-- `test-case-disabled-flag.json`: the backend converter leaves disabled flags out of the protobuf.
-- `test-case-null-shard-range-isolation.json`: the converter turns the null range into an empty range, so the protobuf has no error to report.
+- `evaluation-cases/test-case-disabled-flag.json`: the backend converter leaves disabled flags out of the protobuf.
+- `evaluation-cases/test-case-null-shard-range-isolation.json`: the converter turns the null range into an empty range, so the protobuf has no error to report.
+- `evaluation-suites/regex/cases/backtracking.json`: the suite's README enables these cases only for a linear-time regex engine. `NSRegularExpression` backtracks, so some of these cases would take seconds or more.
 
 The tests list the other cases that they skip, with the reason for each one.

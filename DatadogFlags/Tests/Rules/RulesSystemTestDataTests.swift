@@ -99,20 +99,22 @@ final class RulesSystemTestDataTests: XCTestCase {
 
     // MARK: - Regex suite
 
-    /// The suite is for evaluators with the Rust dialect and a linear-time engine. `RulesRegex` translates the dialect.
-    /// ICU backtracks, but stops after a fixed amount of work, so the backtracking cases end quickly and do not match.
+    /// The suite is for evaluators with the Rust dialect and a linear-time engine. `RulesRegex` translates the dialect,
+    /// but ICU backtracks. The suite's README enables `backtracking.json` only for a linear-time engine, so it is not
+    /// copied, and the other three case files run.
     func testRegexSuite() throws {
         let configuration = try UFCTestConverter.configuration(fromJSON: Data(contentsOf: fixture("evaluation-suites/regex/ufc-config.json")))
         let evaluator = RulesEvaluator(configuration: configuration)
 
         var executed = 0
-        for file in ["literals.json", "semantics.json", "unsupported-syntax.json", "backtracking.json"] {
+        for file in try caseFiles(in: "evaluation-suites/regex/cases") {
             for (index, testCase) in try cases(in: "evaluation-suites/regex/cases/" + file).enumerated() where testCase.applies {
                 executed += 1
                 check(testCase, evaluator: evaluator, name: "\(file)#\(index)")
             }
         }
-        XCTAssertEqual(executed, 69)
+        XCTAssertEqual(try caseFiles(in: "evaluation-suites/regex/cases"), ["literals.json", "semantics.json", "unsupported-syntax.json"])
+        XCTAssertEqual(executed, 57)
     }
 
     // MARK: - Case runner

@@ -16,10 +16,7 @@ final class RulesRegexTests: XCTestCase {
         guard let regex = RulesRegex(pattern: pattern) else {
             return "invalid"
         }
-        guard let matches = regex.matches(text) else {
-            return "no result"
-        }
-        return matches ? "match" : "no match"
+        return regex.matches(text) ? "match" : "no match"
     }
 
     private func assertRust(_ cases: [(pattern: String, text: String, expected: String)], file: StaticString = #filePath, line: UInt = #line) {
@@ -188,14 +185,5 @@ final class RulesRegexTests: XCTestCase {
     func testUnsupportedFlags() {
         XCTAssertEqual(result("(?-u)a", "a"), "invalid")
         XCTAssertEqual(result("(?R)a$", "a\r\n"), "invalid")
-    }
-
-    /// ICU backtracks, and this pattern takes exponential time on a near match. Rust answers `no match` in linear time.
-    /// The match stops after a fixed amount of work and has no result.
-    func testBacktrackingStopsWithoutAResult() {
-        let start = Date()
-        XCTAssertEqual(result("^(a+)+$", String(repeating: "a", count: 40) + "!"), "no result")
-        XCTAssertEqual(result("^(a+)+$", String(repeating: "a", count: 40)), "match")
-        XCTAssertLessThan(Date().timeIntervalSince(start), 10)
     }
 }

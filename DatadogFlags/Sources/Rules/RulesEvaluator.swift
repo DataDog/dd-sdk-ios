@@ -348,11 +348,10 @@ private struct RulesEvaluationSession {
             case .greaterThanOrEqual: return number >= comparand
             }
         case let .regex(attribute, regex, negate):
-            // A match that runs out of work has no result, and never matches.
-            guard let text = string(attribute), let matches = regex.matches(text) else {
+            guard let text = string(attribute) else {
                 return false
             }
-            return matches != negate
+            return regex.matches(text) != negate
         case let .stringMembership(attribute, values, negate):
             guard let text = string(attribute) else {
                 return false
