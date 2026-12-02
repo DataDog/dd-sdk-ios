@@ -20,12 +20,15 @@ internal struct FlagsFeature: DatadogRemoteFeature {
     let initializationTimeout: TimeInterval?
     let requestBuilder: any FeatureRequestBuilder
     let messageReceiver: any FeatureMessageReceiver
+    let trackingConsentObserver: TrackingConsentObserver
     let clientRegistry: FlagsClientRegistry
     let makeExposureLogger: (any FeatureScope) -> any ExposureLogging
     let makeEvaluationLogger: (any FeatureScope) -> any EvaluationLogging
     let makeRUMFlagEvaluationReporter: (any FeatureScope) -> any RUMFlagEvaluationReporting
     let performanceOverride: PerformancePresetOverride?
     let issueReporter: IssueReporter
+    /// Sends events for evaluations made without a `FlagsClient`. Its exposure cache loads on first use.
+    let tracker: FlagsTracker
     private let evaluationAggregator: EvaluationAggregator?
 
     init(
@@ -46,15 +49,14 @@ internal struct FlagsFeature: DatadogRemoteFeature {
             customIntakeURL: configuration.customExposureEndpoint,
             telemetry: featureScope.telemetry
         )
-        messageReceiver = NOPFeatureMessageReceiver()
+        trackingConsentObserver = TrackingConsentObserver()
+        messageReceiver = trackingConsentObserver
         clientRegistry = FlagsClientRegistry()
         makeExposureLogger = { featureScope in
-            guard configuration.trackExposures else {
-                return NOPExposureLogger()
-            }
-            return ExposureLogger(
+            ExposureLogger(
                 dateProvider: SystemDateProvider(),
-                featureScope: featureScope
+                featureScope: featureScope,
+                sendsExposures: configuration.trackExposures
             )
         }
 
@@ -91,6 +93,17 @@ internal struct FlagsFeature: DatadogRemoteFeature {
         performanceOverride = PerformancePresetOverride(maxObjectsInFile: 50)
 
         issueReporter = IssueReporter.default(isGracefulModeEnabled: configuration.gracefulModeEnabled)
+
+        tracker = FlagsTracker(
+            featureScope: featureScope,
+            exposureCache: PersistentExposureCache(
+                featureScope: featureScope,
+                exposureEndpoint: configuration.customExposureEndpoint
+            ),
+            sendsExposures: configuration.trackExposures,
+            evaluationAggregator: evaluationAggregator,
+            rumFlagEvaluationReporter: makeRUMFlagEvaluationReporter(featureScope)
+        )
     }
 }
 
@@ -98,5 +111,21 @@ extension FlagsFeature: Flushable {
     func flush() {
         evaluationAggregator?.sendEvaluations()
         clientRegistry.flushClients()
+        tracker.flush()
+    }
+}
+
+/// Keeps the tracking consent of the latest core context, so a bridge call reads it without waiting on the core.
+internal final class TrackingConsentObserver: FeatureMessageReceiver {
+    /// `nil` until the core publishes a context.
+    @ReadWriteLock
+    private(set) var trackingConsent: TrackingConsent?
+
+    func receive(message: FeatureMessage, from core: DatadogCoreProtocol) -> Bool {
+        guard case .context(let context) = message else {
+            return false
+        }
+        trackingConsent = context.trackingConsent
+        return true
     }
 }
