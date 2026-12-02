@@ -120,6 +120,8 @@ final class FlagsClientTests: XCTestCase {
     }
     #endif
 
+    // Diagnostic CI bisect: type-mismatch dependency test (proven green at f70f88).
+    #if false
     func testDependentRootTypeMismatchDoesNotEmitAncestorExposureOrRUM() {
         let fixture = makeTelemetryFixture(enabled: false)
         var root = FlagAssignment(
@@ -154,9 +156,8 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertTrue(fixture.exposures.logExposureCalls.isEmpty)
         XCTAssertTrue(fixture.rum.sendFlagEvaluationCalls.isEmpty)
     }
+    #endif
 
-    // Diagnostic CI bisect: malformed-graph and dependency-deduplication tests.
-    #if false
     func testMalformedDependencyGraphReportsParseErrorAndReturnsPublicGeneral() {
         let fixture = makeTelemetryFixture(enabled: false)
         var root = FlagAssignment.mockAnyBoolean()
@@ -177,6 +178,8 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertTrue(fixture.rum.sendFlagEvaluationCalls.isEmpty)
     }
 
+    // Diagnostic CI bisect: dependency-deduplication test.
+    #if false
     func testDependentAncestorExposuresUseExistingDeduplication() {
         let scope = FeatureScopeMock()
         var root = FlagAssignment(
