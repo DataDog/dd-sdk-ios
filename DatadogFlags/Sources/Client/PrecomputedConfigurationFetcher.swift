@@ -57,30 +57,42 @@ internal final class PrecomputedConfigurationFetcher {
         // Taken before the request, like the browser SDK, so the value never overstates freshness.
         let fetchedAt = dateProvider.now.timeIntervalSince1970 * 1_000
 
+        let savedContext = targetingContext.portableContext
         fetcher.fetchedFlagAssignments(
             for: targetingContext,
             experimentationOptOut: policy,
             diagnostics: diagnostics,
-            assignmentToken: authorization.token
+            assignmentToken: authorization.token,
+            // As the browser's fetch does, send every context value as a string.
+            attributeValues: .strings,
+            reader: Self.portableReader(context: savedContext, fetchedAt: fetchedAt)
         ) { [fetcher] result in
             // A caller can release this object before the SDK context arrives. `FlagAssignmentsFetcher` holds itself
             // weakly while it waits for the context, so this completion keeps it alive until the fetch completes.
             withExtendedLifetime(fetcher) {
-                completion(result.flatMap { fetched in
-                    // The codec decodes the body again with the rules of a saved string, as the browser does, so a fetched
-                    // entry and the same entry loaded from a string behave the same.
-                    guard let body = String(data: fetched.body, encoding: .utf8),
-                          let precomputed = try? PortableFlagsConfiguration.Precomputed(
-                              response: body,
-                              context: targetingContext.portableContext,
-                              fetchedAt: fetchedAt,
-                              etag: fetched.etag
-                          ) else {
-                        return .failure(.invalidResponse)
-                    }
-                    return .success(precomputed)
-                })
+                completion(result)
             }
         }
+    }
+
+    /// Reads the body with the codec only, as the browser's fetch reads it with the parser of a saved string. So a fetched
+    /// entry and the same entry loaded from a string behave the same, and a malformed flag fails only that flag.
+    private static func portableReader(
+        context: [String: AnyValue],
+        fetchedAt: Double
+    ) -> FlagAssignmentsReader<PortableFlagsConfiguration.Precomputed> {
+        FlagAssignmentsReader(
+            read: { body, etag in
+                guard let response = String(data: body, encoding: .utf8) else {
+                    throw FlagsError.invalidResponse
+                }
+                return try PortableFlagsConfiguration.Precomputed(response: response, context: context, fetchedAt: fetchedAt, etag: etag)
+            },
+            assignments: { $0.assignments },
+            // The browser's fetch checks the acknowledgement with `acknowledgesExperimentationOptOut`, as the core does.
+            acknowledgesOptOut: ExperimentationOptOut.browserAccepts,
+            // A failed flag stays in the entry, and reads as a parse error.
+            logsFailedFlags: false
+        )
     }
 }

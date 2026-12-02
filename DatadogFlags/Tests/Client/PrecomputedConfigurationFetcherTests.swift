@@ -159,26 +159,26 @@ final class PrecomputedConfigurationFetcherTests: XCTestCase {
         XCTAssertEqual(fetched.assignments, decoded.assignments)
     }
 
-    func testFetchWritesNumbersInTheRequestAsJSONStringifyDoes() throws {
-        // Like FlagsClient, the request sends typed attribute values. A number is written the way the browser's
-        // `JSON.stringify` writes it, so a whole Double has no fraction: 30.0 is written as 30.
+    func testFetchSendsEveryContextValueAsAStringAsTheBrowserDoes() throws {
+        // The browser sends `typeof value === 'string' ? value : JSON.stringify(value)` for each value of the context.
+        // So a number is written as `JSON.stringify` writes it: 30.0 is "30".
         let cases: [(AnyValue, String)] = [
             (.double(30), "30"), (.double(-30), "-30"), (.int(30), "30"), (.double(1.5), "1.5"),
             (.double(0.1), "0.1"), (.double(123_456.789), "123456.789"), (.double(2.5e15), "2500000000000000"),
+            (.bool(false), "false"), (.null, "null"), (.array([.double(1), .string("a")]), #"[1,"a"]"#),
         ]
         for (value, expected) in cases {
             // Given
-            var body: String?
-            let fetcher = makeFetcher(onRequest: { request in body = request.httpBody.map { String(decoding: $0, as: UTF8.self) } })
+            var body: Data?
+            let fetcher = makeFetcher(onRequest: { body = $0.httpBody })
 
             // When
-            _ = fetch(fetcher, context: FlagsEvaluationContext(targetingKey: "user-1", attributes: ["number": value]))
+            _ = fetch(fetcher, context: FlagsEvaluationContext(targetingKey: "user-1", attributes: ["value": value]))
 
             // Then
-            XCTAssertTrue(
-                try XCTUnwrap(body).contains(#""targeting_attributes":{"number":\#(expected)}"#),
-                "\(value): \(String(describing: body))"
-            )
+            let document = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(body)) as? [String: Any])
+            let subject = ((document["data"] as? [String: Any])?["attributes"] as? [String: Any])?["subject"] as? [String: Any]
+            XCTAssertEqual(subject?["targeting_attributes"] as? [String: String], ["targetingKey": "user-1", "value": expected], "\(value)")
         }
     }
 
@@ -189,6 +189,33 @@ final class PrecomputedConfigurationFetcherTests: XCTestCase {
         guard case .failure(.invalidResponse) = result else {
             return XCTFail("Expected invalidResponse, got \(String(describing: result))")
         }
+    }
+
+    func testMalformedFlagFailsOnlyThatFlagAsInTheBrowser() throws {
+        // Given: a valid flag, a flag with a value of the wrong type, and a flag without most fields.
+        let valid: [String: Any] = [
+            "allocationKey": "allocation", "variationKey": "on", "variationType": "boolean",
+            "variationValue": true, "reason": "TARGETING_MATCH", "doLog": true,
+        ]
+        var wrongType = valid
+        wrongType["variationValue"] = "not-a-boolean"
+        let attributes: [String: Any] = [
+            "createdAt": "2026-01-01T00:00:00Z",
+            "flags": ["valid": valid, "wrong-type": wrongType, "missing-fields": ["variationType": "boolean"]],
+        ]
+        let body = try JSONSerialization.data(withJSONObject: ["data": ["attributes": attributes]])
+        // FlagsClient's parser rejects the whole body for one malformed flag.
+        XCTAssertThrowsError(try JSONDecoder().decode(FlagAssignmentsResponse.self, from: body))
+
+        // When
+        let fetched = try XCTUnwrap(fetch(makeFetcher(body: body))?.get())
+
+        // Then: as in the browser and in a saved string, only the malformed flags fail.
+        XCTAssertEqual(Array(fetched.assignments.flags.keys), ["valid"])
+        XCTAssertEqual(fetched.assignments.failedFlags, [
+            "wrong-type": PortableFlagsConfiguration.invalidFlagMessage,
+            "missing-fields": PortableFlagsConfiguration.invalidFlagMessage,
+        ])
     }
 
     func testFetchKeepsNilEtagWhenHeaderIsAbsentOrEmpty() throws {
@@ -359,6 +386,80 @@ final class PrecomputedConfigurationFetcherTests: XCTestCase {
             case .success?: XCTAssertTrue(accepted, acknowledged)
             case .failure(.invalidResponse)?: XCTAssertFalse(accepted, acknowledged)
             default: XCTFail("Unexpected result \(String(describing: result))")
+            }
+        }
+    }
+
+    func testFetchChecksTheOptOutAcknowledgementAsTheBrowserDoes() throws {
+        // The browser's `acknowledgesExperimentationOptOut`, which accepts more responses than FlagsClient's check.
+        let cutoff = "2026-10-19T12:00:00Z"
+        let optedOut = FlagsEvaluationContext(targetingKey: "user-1", attributes: ["dd_experimentation_opt_out_at": .string(cutoff)])
+        let cases: [(FlagsClient.ExperimentationOptOutMode, Any?, Bool)] = [
+            // Opt-out disabled: only an acknowledged opt-out is rejected. FlagsClient also rejects a cutoff or another mode.
+            (.disabled, nil, true),
+            (.disabled, ["experimentation_opt_out_mode": "unknown"], true),
+            (.disabled, ["dd_experimentation_opt_out_at": cutoff], true),
+            (.disabled, "not an object", true),
+            (.disabled, ["experimentation_opt_out": true], false),
+            (.disabled, ["experimentation_opt_out_mode": "immediate"], false),
+            (.disabled, ["experimentation_opt_out_mode": "future_experiments_only"], false),
+            // Immediate: only the literal `true`, with no mode or the immediate mode. The cutoff is not read.
+            (.immediate, ["experimentation_opt_out": true], true),
+            (.immediate, ["experimentation_opt_out": true, "experimentation_opt_out_mode": "immediate"], true),
+            (.immediate, ["experimentation_opt_out": true, "dd_experimentation_opt_out_at": "2000-01-01T00:00:00Z"], true),
+            // The browser's "rejects acknowledgement %j" cases.
+            (.immediate, nil, false),
+            (.immediate, ["experimentation_opt_out": false], false),
+            (.immediate, ["experimentation_opt_out": "true"], false),
+            (.immediate, ["experimentation_opt_out": 1], false),
+            (.immediate, ["experimentation_opt_out": NSNull()], false),
+        ]
+        for (mode, acknowledgement, accepted) in cases {
+            // Given
+            var attributes: [String: Any] = ["createdAt": "2026-01-01T00:00:00Z", "flags": [String: Any]()]
+            attributes["evaluation_options"] = acknowledgement
+            let body = try JSONSerialization.data(withJSONObject: ["data": ["attributes": attributes]])
+            var request: URLRequest?
+            let fetcher = makeFetcher(mode: mode, body: body, onRequest: { request = $0 })
+            let label = "\(mode) \(String(describing: acknowledgement))"
+
+            // When
+            let result = fetch(fetcher, context: optedOut)
+
+            // Then: an opted-out context sends its mode, as in the browser.
+            let document = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request?.httpBody)) as? [String: Any], label)
+            let options = ((document["data"] as? [String: Any])?["attributes"] as? [String: Any])?["evaluation_options"] as? [String: Any]
+            XCTAssertEqual(options?["experimentation_opt_out_mode"] as? String, mode == .immediate ? "immediate" : nil, label)
+            switch result {
+            case .success?: XCTAssertTrue(accepted, label)
+            case .failure(.invalidResponse)?: XCTAssertFalse(accepted, label)
+            default: XCTFail("Unexpected result \(String(describing: result)), \(label)")
+            }
+        }
+    }
+
+    func testFetchRejectsInvalidOptOutInputWithoutARequestAsTheBrowserDoes() {
+        // The browser's "rejects invalid opt-out input %j before fetching or evaluation" cases, in both opt-out modes.
+        let invalid: [AnyValue] = [
+            .null, .bool(true), .bool(false), .int(42), .dictionary([:]), .array([]),
+            .string(""), .string("garbage"), .string("2026-01-01 00:00:00Z"),
+        ]
+        for mode in [FlagsClient.ExperimentationOptOutMode.immediate, .futureExperimentsOnly] {
+            for value in invalid {
+                // Given
+                var requestCount = 0
+                let fetcher = makeFetcher(mode: mode, onRequest: { _ in requestCount += 1 })
+                let context = FlagsEvaluationContext(targetingKey: "user-1", attributes: ["dd_experimentation_opt_out_at": value])
+
+                // When
+                let result = fetch(fetcher, context: context)
+
+                // Then
+                guard case .failure(.invalidContext) = result else {
+                    XCTFail("Expected invalidContext, got \(String(describing: result)), \(mode) \(value)")
+                    continue
+                }
+                XCTAssertEqual(requestCount, 0, "\(mode) \(value)")
             }
         }
     }
