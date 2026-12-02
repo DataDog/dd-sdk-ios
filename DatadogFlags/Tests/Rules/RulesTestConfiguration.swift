@@ -116,7 +116,8 @@ internal extension UFCAllocation {
         targeting: UInt32? = nil,
         partitionKeys: [UFCPartitionKey] = [],
         splits: [UFCSplit],
-        doLog: Bool = false
+        doLog: Bool = false,
+        activation: UFCTimestamp? = nil
     ) -> UFCAllocation {
         // swiftlint:enable function_default_parameter_at_end
         var allocation = UFCAllocation()
@@ -125,7 +126,17 @@ internal extension UFCAllocation {
         allocation.partitionKey = partitionKeys
         allocation.splits = splits
         allocation.logExposureEvent = doLog
+        allocation.randomizationActivatedAt = activation
         return allocation
+    }
+}
+
+internal extension UFCTimestamp {
+    static func make(seconds: Int64, nanos: Int32 = 0) -> UFCTimestamp {
+        var timestamp = UFCTimestamp()
+        timestamp.seconds = seconds
+        timestamp.nanos = nanos
+        return timestamp
     }
 }
 
