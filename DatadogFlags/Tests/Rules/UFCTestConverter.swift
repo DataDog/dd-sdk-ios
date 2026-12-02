@@ -13,7 +13,9 @@ import Foundation
 /// - an allocation's rules become `any(all(leaf...))`, or a single `all(leaf...)`;
 /// - a condition on `id` becomes `any(all(is_null(id), C(targeting key)), all(is_not_null(id), C(id)))`;
 /// - shards become MD5 partition keys on the targeting key, with the `-` separator in the salt;
-/// - `startAt` and `endAt` become a leading time partition key, and splits get the Cartesian product of their ranges.
+/// - `startAt` and `endAt` become a leading time partition key, and splits get the Cartesian product of their ranges;
+/// - every split gets a reason: its JSON `reason`, or the reason that the backend's compiler derives from the
+///   allocation list (see `reason(ofAllocationAt:in:)`).
 ///
 /// The shared fixtures publish only the main configuration as protobuf. The tests use this converter for the
 /// feature suites, which only exist as JSON. Disabled flags are left out, as the backend leaves them out.
@@ -96,16 +98,21 @@ internal struct UFCTestConverter {
             variationIndexes[key] = UInt32(flag.variations.count)
             flag.variations.append(converted)
         }
-        flag.allocations = try allocations.map { allocation in
+        let allocationObjects = try allocations.map { allocation -> [String: AnyValue] in
             guard case .dictionary(let allocation) = allocation else {
                 throw Unsupported(reason: "Invalid allocation")
             }
-            return try convertAllocation(allocation, variationIndexes: variationIndexes)
+            return allocation
+        }
+        flag.allocations = try allocationObjects.indices.map { index in
+            let reason = Self.reason(ofAllocationAt: index, in: allocationObjects)
+            return try convertAllocation(allocationObjects[index], variationIndexes: variationIndexes, reason: reason)
         }
         return flag
     }
 
-    private mutating func convertAllocation(_ json: [String: AnyValue], variationIndexes: [String: UInt32]) throws -> UFCAllocation {
+    /// `reason` is the reason of a split without a `reason` in the JSON.
+    private mutating func convertAllocation(_ json: [String: AnyValue], variationIndexes: [String: UInt32], reason: UFCReason) throws -> UFCAllocation {
         var allocation = UFCAllocation()
         allocation.key = json["key"]?.stringValue ?? ""
         allocation.logExposureEvent = json["doLog"] == .bool(true)
@@ -192,7 +199,7 @@ internal struct UFCTestConverter {
                 converted.ranges = hasTimeWindow ? [timeRange] + ranges : ranges
                 converted.variationIndex = variationIndex
                 converted.serialID = split["serialId"]?.integer.map { Int32(truncatingIfNeeded: $0) }
-                converted.reason = Self.reason(split["reason"]?.stringValue)
+                converted.reason = split["reason"]?.stringValue.map(Self.reason(named:)) ?? reason
                 converted.features = Self.features(split["features"])
                 allocation.splits.append(converted)
             }
@@ -390,7 +397,7 @@ internal struct UFCTestConverter {
         return UInt64((date.timeIntervalSince1970 * 1_000).rounded(.down))
     }
 
-    private static func reason(_ name: String?) -> UFCReason {
+    private static func reason(named name: String) -> UFCReason {
         switch name {
         case "TARGETING_MATCH": return .targetingMatch
         case "SPLIT": return .split
@@ -398,6 +405,43 @@ internal struct UFCTestConverter {
         case "DEFAULT": return .default
         default: return .unspecified
         }
+    }
+
+    /// The reason that the backend's compiler gives the splits of the allocation at `index`. It derives the reason from
+    /// the final allocation list:
+    /// - `SPLIT` when the allocation has more than one split, or a split with shards;
+    /// - `TARGETING_MATCH` when the allocation has rules;
+    /// - `STATIC` for the first allocation, when it has no time window and no later allocation is reachable;
+    /// - `DEFAULT` otherwise, for example the last allocation of a list, or an allocation with a time window.
+    private static func reason(ofAllocationAt index: Int, in allocations: [[String: AnyValue]]) -> UFCReason {
+        let allocation = allocations[index]
+        let splits = allocation["splits"]?.arrayValue ?? []
+        let hasShards = splits.contains { !($0.dictionaryValue?["shards"]?.arrayValue ?? []).isEmpty }
+        if splits.count > 1 || hasShards {
+            return .split
+        }
+        if !(allocation["rules"]?.arrayValue ?? []).isEmpty {
+            return .targetingMatch
+        }
+        // The allocations after the first one that serves every subject are unreachable.
+        let reachableCount = allocations.firstIndex(where: servesEverySubject).map { $0 + 1 } ?? allocations.count
+        if index == 0, reachableCount == 1, !hasTimeWindow(allocation) {
+            return .static
+        }
+        return .default
+    }
+
+    /// Whether an allocation serves every subject: it has no rules and no time window, and a split without shards. The
+    /// backend also checks whether sharded splits cover every shard. The shared suites do not need that check.
+    private static func servesEverySubject(_ allocation: [String: AnyValue]) -> Bool {
+        let splits = allocation["splits"]?.arrayValue ?? []
+        return (allocation["rules"]?.arrayValue ?? []).isEmpty
+            && !hasTimeWindow(allocation)
+            && splits.contains { ($0.dictionaryValue?["shards"]?.arrayValue ?? []).isEmpty }
+    }
+
+    private static func hasTimeWindow(_ allocation: [String: AnyValue]) -> Bool {
+        allocation["startAt"]?.stringValue != nil || allocation["endAt"]?.stringValue != nil
     }
 
     private static func features(_ json: AnyValue?) -> [UFCFeature] {
@@ -439,6 +483,13 @@ internal extension AnyValue {
 
     var arrayValue: [AnyValue]? {
         guard case .array(let value) = self else {
+            return nil
+        }
+        return value
+    }
+
+    var dictionaryValue: [String: AnyValue]? {
+        guard case .dictionary(let value) = self else {
             return nil
         }
         return value

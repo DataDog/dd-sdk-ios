@@ -12,6 +12,8 @@ internal enum RulesEvaluationReason: String, Equatable {
     case split = "SPLIT"
     case `static` = "STATIC"
     case `default` = "DEFAULT"
+    /// The selected split has no reason, or a reason that this SDK version does not know.
+    case unknown = "UNKNOWN"
     case error = "ERROR"
 }
 
