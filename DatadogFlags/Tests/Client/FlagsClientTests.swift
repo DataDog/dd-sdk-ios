@@ -1235,7 +1235,7 @@ final class FlagsClientTests: XCTestCase {
 
         // Then
         XCTAssertEqual(core.events(ofType: ExposureEvent.self).count, 0, "No exposure events should be written")
-        XCTAssertEqual(messageReceiver.messages.filter(\.isRUMMessage).count, 1, "RUM integration should still work")
+        XCTAssertEqual(messageReceiver.messages.filter(isRUMMessage).count, 1, "RUM integration should still work")
     }
 
     func testRUMIntegrationDisabled() throws {
@@ -1264,7 +1264,7 @@ final class FlagsClientTests: XCTestCase {
 
         // Then
         XCTAssertEqual(core.events(ofType: ExposureEvent.self).count, 1, "Exposure should still be logged")
-        XCTAssertEqual(messageReceiver.messages.filter(\.isRUMMessage).count, 0, "No RUM messages should be sent")
+        XCTAssertEqual(messageReceiver.messages.filter(isRUMMessage).count, 0, "No RUM messages should be sent")
     }
 
     func testClientsCreatedAfterEnableUseTheConfiguredFlagSelectionForTheirCache() throws {
@@ -1873,7 +1873,7 @@ final class FlagsClientTests: XCTestCase {
 
             client.sendFlagRUMEvaluation(key: "flag", variant: "variant", context: .mockAny())
 
-            XCTAssertEqual(messageReceiver.messages.filter(\.isRUMMessage).count, enabled ? 1 : 0)
+            XCTAssertEqual(messageReceiver.messages.filter(isRUMMessage).count, enabled ? 1 : 0)
             XCTAssertTrue(core.events(ofType: ExposureEvent.self).isEmpty)
             XCTAssertTrue(core.events(ofType: FlagEvaluationEvent.self).isEmpty)
         }
@@ -2150,6 +2150,13 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertEqual(evaluationLogger.logEvaluationCalls[0].context.targetingKey, "user-123")
         XCTAssertNil(evaluationLogger.logEvaluationCalls[0].error)
     }
+}
+
+private func isRUMMessage(_ message: FeatureMessage) -> Bool {
+    if case .payload(let payload) = message, payload is RUMFlagEvaluationMessage {
+        return true
+    }
+    return false
 }
 
 // Diagnostic CI bisect: isolate the test-only FeatureMessage extension.
