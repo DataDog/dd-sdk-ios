@@ -331,6 +331,36 @@ final class PrecomputedConfigurationFetcherTests: XCTestCase {
         XCTAssertEqual(requestCount, 1)
         XCTAssertNoThrow(try XCTUnwrap(result).get())
     }
+
+    func testFetchForwardsTheOptOutPolicyAndChecksTheAcknowledgement() throws {
+        // The fetch sends the requested opt-out mode, accepts a response that acknowledges the same cutoff, and rejects
+        // one that acknowledges another cutoff.
+        let cutoff = "2026-10-21T12:00:00Z"
+        let context = FlagsEvaluationContext(targetingKey: "user-1", attributes: ["dd_experimentation_opt_out_at": .string(cutoff)])
+        for (acknowledged, accepted) in [(cutoff, true), ("2026-10-22T12:00:00Z", false)] {
+            // Given
+            let attributes: [String: Any] = [
+                "createdAt": "2026-01-01T00:00:00Z", "flags": [String: Any](),
+                "evaluation_options": ["experimentation_opt_out_mode": "future_experiments_only", "dd_experimentation_opt_out_at": acknowledged],
+            ]
+            let body = try JSONSerialization.data(withJSONObject: ["data": ["attributes": attributes]])
+            var request: URLRequest?
+            let fetcher = makeFetcher(mode: .futureExperimentsOnly, body: body, onRequest: { request = $0 })
+
+            // When
+            let result = fetch(fetcher, context: context)
+
+            // Then
+            let document = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request?.httpBody)) as? [String: Any])
+            let options = ((document["data"] as? [String: Any])?["attributes"] as? [String: Any])?["evaluation_options"] as? [String: Any]
+            XCTAssertEqual(options?["experimentation_opt_out_mode"] as? String, "future_experiments_only")
+            switch result {
+            case .success?: XCTAssertTrue(accepted, acknowledged)
+            case .failure(.invalidResponse)?: XCTAssertFalse(accepted, acknowledged)
+            default: XCTFail("Unexpected result \(String(describing: result))")
+            }
+        }
+    }
 }
 
 /// A feature scope that delivers the SDK context only when the test calls `completeContext()`.
