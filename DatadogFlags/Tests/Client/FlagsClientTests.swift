@@ -1325,7 +1325,7 @@ final class FlagsClientTests: XCTestCase {
         )
     }
 
-    func diagnosticDisabledSharedInstanceWhenFlagsNotEnabled() {
+    func testSharedInstanceWhenFlagsNotEnabled() {
         // Given
         let printFunction = PrintFunctionSpy()
         consolePrint = printFunction.print
@@ -1344,7 +1344,7 @@ final class FlagsClientTests: XCTestCase {
         )
     }
 
-    func diagnosticDisabledSetEvaluationContext() {
+    func testSetEvaluationContext() {
         // Given
         var capturedContext: FlagsEvaluationContext?
         let client = FlagsClient(
@@ -1374,7 +1374,7 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertEqual(capturedContext?.targetingKey, "test")
     }
 
-    func diagnosticDisabledFlagEvaluation() {
+    func testFlagEvaluation() {
         // Given
         let exposureLogger = ExposureLoggerMock()
         let evaluationLogger = EvaluationLoggerMock()
@@ -1497,7 +1497,7 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertNotNil(evaluationLogger.logEvaluationCalls[7].error, "typeMismatch should have error")
     }
 
-    func diagnosticDisabledLegacyClientIgnoresDependentResponseFields() throws {
+    func testLegacyClientIgnoresDependentResponseFields() throws {
         // Given
         let responseJSON = """
         {
@@ -1558,7 +1558,7 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertEqual(rumReporter.sendFlagEvaluationCalls.map { $0.0 }, ["root-flag"])
     }
 
-    func diagnosticDisabledNumericEvaluationConvertsWithoutLoss() {
+    func testNumericEvaluationConvertsWithoutLoss() {
         // Given - whole and fractional numeric variations
         let exposureLogger = ExposureLoggerMock()
         let evaluationLogger = EvaluationLoggerMock()
@@ -1637,7 +1637,7 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertEqual(evaluationLogger.logEvaluationCalls.map(\.error), [nil, nil, nil, nil, "TYPE_MISMATCH"])
     }
 
-    func diagnosticDisabledFlagEvaluationTracking() {
+    func testFlagEvaluationTracking() {
         // Given
         let exposureLogger = ExposureLoggerMock()
         let evaluationLogger = EvaluationLoggerMock()
