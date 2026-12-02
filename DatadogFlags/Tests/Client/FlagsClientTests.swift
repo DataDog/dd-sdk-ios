@@ -622,6 +622,23 @@ final class FlagsClientTests: XCTestCase {
         )
     }
 
+    func testExistingNamedClientReportsIgnoredEvaluationTrackingOption() {
+        let printFunction = PrintFunctionSpy()
+        consolePrint = printFunction.print
+        defer { consolePrint = { message, _ in print(message) } }
+        let core = FeatureRegistrationCoreMock()
+        Flags.enable(in: core)
+        let original = FlagsClient.create(name: "existing", in: core)
+        let duplicate = FlagsClient.create(configuration: .init(trackEvaluations: false), name: "existing", in: core)
+        XCTAssertIdentical(original, duplicate)
+        XCTAssertEqual(
+            printFunction.printedMessages,
+            [
+                "🔥 Datadog SDK usage error: Attempted to create a `FlagsClient` named 'existing' with `trackExposures: true` and `trackEvaluations: false`, but one already exists with `trackExposures: true` and `trackEvaluations: true`. The existing client will be used, and new configuration will be ignored."
+            ]
+        )
+    }
+
     func testCreate() {
         // Given
         let printFunction = PrintFunctionSpy()
@@ -1268,6 +1285,34 @@ final class FlagsClientTests: XCTestCase {
         }
     }
 
+    func testClientTrackingOptionsControlBridgeExposureAndRUMMethods() throws {
+        for trackExposures in [false, true] {
+            for trackEvaluations in [false, true] {
+                // Given
+                let messageReceiver = FeatureMessageReceiverMock()
+                let core = try coreWithCachedFlags(forClientsNamed: ["client"], messageReceiver: messageReceiver)
+                Flags.enable(in: core)
+                let client = try XCTUnwrap(
+                    FlagsClient.create(
+                        configuration: .init(trackExposures: trackExposures, trackEvaluations: trackEvaluations),
+                        name: "client",
+                        in: core
+                    ) as? FlagsClientInternal
+                )
+                let context = FlagsEvaluationContext(targetingKey: "subject")
+
+                // When
+                client.sendFlagExposure(key: "test", assignment: Self.cachedAssignment, context: context)
+                client.sendFlagRUMEvaluation(key: "test", variant: "variant", context: context)
+
+                // Then
+                let configuration = "trackExposures=\(trackExposures), trackEvaluations=\(trackEvaluations)"
+                XCTAssertEqual(core.events(ofType: ExposureEvent.self).count, trackExposures ? 1 : 0, configuration)
+                XCTAssertEqual(messageReceiver.messages.filter(\.isRUMMessage).count, trackEvaluations ? 1 : 0, configuration)
+            }
+        }
+    }
+
     func testClientTrackingOptionsCannotReenableSDKWideEvaluations() throws {
         // Given
         let core = DatadogCoreProxy(context: .mockWith(trackingConsent: .granted))
@@ -1292,7 +1337,9 @@ final class FlagsClientTests: XCTestCase {
         let exposures = core.waitAndReturnEvents(ofFeature: FlagsFeature.name, ofType: ExposureEvent.self)
         let evaluations = core.waitAndReturnEvents(ofFeature: FlagsEvaluationFeature.name, ofType: FlagEvaluationEvent.self)
         XCTAssertEqual(exposures.count, 1, "Exposure logging stays enabled")
-        XCTAssertTrue(evaluations.isEmpty, "The client must not send evaluations disabled for the SDK")
+        // The SDK-wide setting registers no evaluation feature, so this holds whatever the client asks for.
+        XCTAssertNil(core.get(feature: FlagsEvaluationFeature.self))
+        XCTAssertTrue(evaluations.isEmpty)
     }
 
     func testClientsCreatedAfterEnableUseTheConfiguredFlagSelectionForTheirCache() throws {

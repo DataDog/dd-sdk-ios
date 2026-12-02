@@ -35,6 +35,7 @@ This option controls evaluation telemetry only. Exposure events can still contai
 Create a separate client with tracking turned off to read a flag without recording it, for example to choose notification content when the notification is sent. Record the exposure later by evaluating the flag through a client that tracks it:
 
 ```swift
+// In an async throwing context.
 Flags.enable()
 let peekClient = FlagsClient.create(
     configuration: .init(trackExposures: false, trackEvaluations: false),
@@ -42,18 +43,21 @@ let peekClient = FlagsClient.create(
 )
 let client = FlagsClient.create()
 
-// Same context as the default client.
-peekClient.setEvaluationContext(FlagsEvaluationContext(targetingKey: "user-123"))
+// Give both clients the same context, and wait for each fetch before reading flags.
+let context = FlagsEvaluationContext(targetingKey: "user-123")
+try await peekClient.setEvaluationContext(context)
+try await client.setEvaluationContext(context)
+
 let variant = peekClient.getStringValue(key: "notification-copy", defaultValue: "control")
 
 // Later, when the user opens the notification:
 _ = client.getStringValue(key: "notification-copy", defaultValue: "control")
 ```
 
-- `trackExposures: false`: the client's evaluations are not exposures. It sends no exposure events, gives the OpenFeature provider's `ExposureHook` no exposure, and records nothing in its exposure cache, so a later evaluation of the same flag and subject through another client still counts as a new exposure.
+- `trackExposures: false`: the client's evaluations are not exposures. It sends no exposure events, gives the OpenFeature provider's `ExposureHook` no exposure, and records nothing in its exposure cache, so a later evaluation of the same flag and subject through another client still counts as a new exposure, if the allocation logs exposures.
 - `trackEvaluations: false`: the client sends no evaluation events and adds no feature flag evaluations to RUM.
 
-Both default to `true` and can only narrow the SDK-wide `Flags.Configuration` settings `trackExposures`, `trackEvaluations` and `rumIntegrationEnabled`; they never re-enable tracking turned off there. Flag values and assignments are unchanged. Each client fetches its own assignments, so give both clients the same evaluation context. If a client name already exists, `create` returns that client and keeps its original configuration.
+Both default to `true` and can only narrow the SDK-wide `Flags.Configuration` settings `trackExposures`, `trackEvaluations` and `rumIntegrationEnabled`; they never re-enable tracking turned off there. Flag values and assignments are unchanged. Each client fetches its own assignments, so give both clients the same evaluation context. The second client makes one more request, and its variant can differ if the flag changes between the two fetches. If a client name already exists, `create` returns that client and keeps its original configuration.
 
 ## Subject authorization for assignment downloads
 
