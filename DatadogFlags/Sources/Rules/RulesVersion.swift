@@ -41,9 +41,22 @@ internal struct RulesVersion: Equatable {
             coreText = withoutBuild[..<dash]
             prereleaseText = prerelease
         }
+        self.init(
+            core: coreText.split(separator: ".", omittingEmptySubsequences: false),
+            prerelease: prereleaseText?.split(separator: ".", omittingEmptySubsequences: false)
+        )
+    }
 
+    /// Validates a version that the configuration carries already split. Each core component and each prerelease
+    /// identifier must be valid on its own, as Android and the browser SDK check them, so a part that holds a
+    /// separator, such as the component `"1.2"`, is invalid. An empty `prerelease` means no prerelease.
+    init?(components: [String], prerelease: [String]) {
+        self.init(core: components.map { Substring($0) }, prerelease: prerelease.isEmpty ? nil : prerelease.map { Substring($0) })
+    }
+
+    private init?(core components: [Substring], prerelease identifiers: [Substring]?) {
         var core: [UInt64] = []
-        for component in coreText.split(separator: ".", omittingEmptySubsequences: false) {
+        for component in components {
             guard !component.isEmpty,
                   component.utf8.allSatisfy({ (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) }),
                   component == "0" || component.first != "0",
@@ -57,9 +70,9 @@ internal struct RulesVersion: Equatable {
         }
         self.core = core
 
-        if let prereleaseText {
-            var identifiers: [Identifier] = []
-            for identifier in prereleaseText.split(separator: ".", omittingEmptySubsequences: false) {
+        if let identifiers {
+            var prerelease: [Identifier] = []
+            for identifier in identifiers {
                 guard Self.isValidIdentifier(identifier) else {
                     return nil
                 }
@@ -67,25 +80,15 @@ internal struct RulesVersion: Equatable {
                     guard identifier.count == 1 || identifier.first != "0" else {
                         return nil
                     }
-                    identifiers.append(.numeric(String(identifier)))
+                    prerelease.append(.numeric(String(identifier)))
                 } else {
-                    identifiers.append(.alphanumeric(String(identifier)))
+                    prerelease.append(.alphanumeric(String(identifier)))
                 }
             }
-            self.prerelease = identifiers
+            self.prerelease = prerelease
         } else {
             self.prerelease = nil
         }
-    }
-
-    /// Parses a pre-split version from the configuration. The server's evaluator joins the parts and parses
-    /// the text, so this does the same.
-    init?(components: [String], prerelease: [String]) {
-        var text = components.joined(separator: ".")
-        if !prerelease.isEmpty {
-            text += "-" + prerelease.joined(separator: ".")
-        }
-        self.init(text)
     }
 
     /// Compares SemVer precedence, extended to any number of core components. Build metadata is ignored.

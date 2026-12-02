@@ -64,7 +64,7 @@ final class RulesEvaluatorTests: XCTestCase {
         XCTAssertTrue(numeric(.greaterThanOrEqual, 18, .int(18)))
         XCTAssertFalse(numeric(.greaterThanOrEqual, 18, .bool(true)), "A boolean is not a number")
         XCTAssertFalse(numeric(.greaterThanOrEqual, 18, .null))
-        XCTAssertFalse(numeric(.greaterThanOrEqual, .nan, .int(18)), "A NaN comparand never matches")
+        XCTAssertTrue(numeric(.lessThan, .infinity, .int(18)), "An infinite comparand is valid")
     }
 
     func testRegexConditionAndNegation() {
@@ -183,6 +183,8 @@ final class RulesEvaluatorTests: XCTestCase {
         XCTAssertTrue(version(.greaterThanOrEqual, ["1", "0", "0"], .string("1.0.0.1")), "Extra components are compared")
         XCTAssertFalse(version(.equal, ["1", "0", "0"], .double(1)), "Only a string is a version")
         XCTAssertFalse(version(.equal, ["1", "0", "0"], .string("v1.0.0")))
+        XCTAssertTrue(version(.equal, ["18446744073709551615"], .string("18446744073709551615")), "A component can be 2^64 - 1")
+        XCTAssertTrue(version(.lessThan, ["1", "0", "0"], .string("1.0.0-rc-1.1"), prerelease: ["rc-1", "2"]), "An identifier can hold a hyphen")
     }
 
     func testStringComparators() {
@@ -488,19 +490,6 @@ final class RulesEvaluatorTests: XCTestCase {
         parseError("Unsupported variation type") { builder in
             builder.flag("flag", type: UFCVariationType(rawValue: 42), variations: [], allocations: [])
         }
-        parseError("Variation value does not match flag variation type") { builder in
-            builder.flag("flag", type: .string, variations: [("on", .booleanValue(true))], allocations: [.make("a", splits: [.make(variation: 0)])])
-        }
-        parseError("Numeric variation value is not finite") { builder in
-            builder.flag("flag", type: .numeric, variations: [("on", .numericValue(.infinity))], allocations: [.make("a", splits: [.make(variation: 0)])])
-        }
-        parseError("JSON variation value is invalid") { builder in
-            let json = builder.json("{not json")
-            builder.flag("flag", type: .json, variations: [("on", .jsonStringIndex(json))], allocations: [.make("a", splits: [.make(variation: 0)])])
-        }
-        parseError("Invalid split variation index") { builder in
-            builder.flag("flag", variations: [], allocations: [.make("a", splits: [.make(variation: 3)])])
-        }
         parseError("Split ranges do not match the partition keys") { builder in
             let on = builder.string("on")
             builder.flag("flag", variations: [("on", .stringValueIndex(on))], allocations: [.make("a", partitionKeys: [.time], splits: [.make(variation: 0)])])
@@ -531,12 +520,37 @@ final class RulesEvaluatorTests: XCTestCase {
             numeric.attributeIndex = builder.attribute("age")
             builder.conditionalFlag(targeting: builder.condition(.numeric(numeric)))
         }
-        parseError("Invalid version comparator") { builder in
-            var version = UFCVersionCondition()
-            version.attributeIndex = builder.attribute("app")
-            version.comparator = .equal
-            version.versionIndex = builder.version(["01", "0"])
-            builder.conditionalFlag(targeting: builder.condition(.version(version)))
+        parseError("Invalid numeric comparand") { builder in
+            var numeric = UFCNumericCondition()
+            numeric.attributeIndex = builder.attribute("age")
+            numeric.comparator = .greaterThan
+            numeric.comparand = .nan
+            builder.conditionalFlag(targeting: builder.condition(.numeric(numeric)))
+        }
+        // Each part of a configured version must be valid on its own. Joined, the middle three would be valid versions.
+        let invalidVersions: [(components: [String], prerelease: [String])] = [
+            (["01", "0"], []), (["1.2", "0"], []), (["1", "0", "0-rc"], []), (["1", "0", "0"], ["alpha+build"]), (["18446744073709551616"], []),
+        ]
+        for (components, prerelease) in invalidVersions {
+            parseError("Invalid version comparator") { builder in
+                var version = UFCVersionCondition()
+                version.attributeIndex = builder.attribute("app")
+                version.comparator = .equal
+                version.versionIndex = builder.version(components, prerelease: prerelease)
+                builder.conditionalFlag(targeting: builder.condition(.version(version)))
+            }
+        }
+        parseError("Flag evaluation key must not be empty") { builder in
+            var prerequisite = UFCFlagEvaluationStringMembershipCondition()
+            prerequisite.flagKeyStringIndex = builder.string("")
+            prerequisite.variantKeyStringIndexes = [builder.string("on")]
+            builder.conditionalFlag(targeting: builder.condition(.flagEvaluationStringMembership(prerequisite)))
+        }
+        parseError("Flag evaluation condition must list variant keys") { builder in
+            var prerequisite = UFCFlagEvaluationStringMembershipCondition()
+            prerequisite.flagKeyStringIndex = builder.string("other")
+            prerequisite.negate = true
+            builder.conditionalFlag(targeting: builder.condition(.flagEvaluationStringMembership(prerequisite)))
         }
         parseError("Unsupported condition") { builder in
             builder.conditionalFlag(targeting: builder.condition(.all(UFCConditionOperands())))
@@ -544,18 +558,78 @@ final class RulesEvaluatorTests: XCTestCase {
         }
     }
 
-    func testDeeplyNestedConditionsAreRejected() {
+    /// Like the server's evaluator and Android, an invalid variation fails only the evaluations that select it.
+    func testAnInvalidVariationFailsOnlyTheEvaluationsThatSelectIt() {
         var builder = RulesTestConfiguration()
-        var presence = UFCAttributePresenceCondition()
-        presence.attributeIndex = builder.attribute("a")
-        var index = builder.condition(.attributePresence(presence))
-        for _ in 0..<70 {
-            var operands = UFCConditionOperands()
-            operands.conditionIndexes = [index]
-            index = builder.condition(.all(operands))
+        var vip = UFCAttributePresenceCondition()
+        vip.attributeIndex = builder.attribute("vip")
+        vip.expectNull = false
+        let isVIP = builder.condition(.attributePresence(vip))
+        // A VIP subject gets variation 0. Other subjects get the variation of `split`.
+        func flag(_ key: String, type: UFCVariationType, variations: [(key: String, value: UFCVariation.Value)], split: UFCSplit = .make(variation: 1)) {
+            builder.flag(key, type: type, variations: variations, allocations: [
+                .make("vip", targeting: isVIP, splits: [.make(variation: 0)]),
+                .make("others", splits: [split]),
+            ])
         }
-        builder.conditionalFlag(targeting: index)
-        XCTAssertEqual(evaluate(builder, defaultValue: "").error?.code, .parseError)
+        let on = builder.string("on")
+        flag("mismatch", type: .string, variations: [("on", .stringValueIndex(on)), ("bad", .booleanValue(true))])
+        flag("index", type: .string, variations: [("on", .stringValueIndex(on))], split: .make(variation: 3))
+        flag("key", type: .string, variations: [("on", .stringValueIndex(on)), ("bad", .stringValueIndex(on))])
+        builder.configuration.flags["key"]?.variations[1].keyStringIndex = 999
+        flag("infinite", type: .numeric, variations: [("on", .numericValue(1.5)), ("bad", .numericValue(.infinity))])
+        flag("json", type: .json, variations: [("on", .jsonStringIndex(builder.json("{\"a\":1}"))), ("bad", .jsonStringIndex(builder.json("{not json")))])
+
+        func check<T: FlagValue & Equatable>(_ key: String, defaultValue: T, served: T, message: String, file: StaticString = #filePath, line: UInt = #line) {
+            let selectsValid = evaluate(builder, key, defaultValue: defaultValue, ["vip": .bool(true)])
+            XCTAssertEqual(selectsValid.value, served, file: file, line: line)
+            XCTAssertNil(selectsValid.error, file: file, line: line)
+            let selectsInvalid = evaluate(builder, key, defaultValue: defaultValue)
+            XCTAssertEqual(selectsInvalid.value, defaultValue, file: file, line: line)
+            XCTAssertEqual(selectsInvalid.error, RulesEvaluationError(code: .parseError, message: message), file: file, line: line)
+        }
+        check("mismatch", defaultValue: "default", served: "on", message: "Variation value does not match flag variation type")
+        check("index", defaultValue: "default", served: "on", message: "Invalid split variation index")
+        check("key", defaultValue: "default", served: "on", message: "Invalid variation key index")
+        check("infinite", defaultValue: 0.0, served: 1.5, message: "Numeric variation value is not finite")
+        check("json", defaultValue: AnyValue.null, served: .dictionary(["a": .int(1)]), message: "JSON variation value is invalid")
+    }
+
+    /// Conditions nest up to 64 levels under an allocation, counting the leaf conditions, as on Android.
+    func testConditionsNestUpTo64Levels() {
+        func evaluation(levels: Int, emptyBottom: Bool = false) -> RulesEvaluation<String> {
+            var builder = RulesTestConfiguration()
+            var presence = UFCAttributePresenceCondition()
+            presence.attributeIndex = builder.attribute("a")
+            var index = emptyBottom ? builder.condition(.any(UFCConditionOperands())) : builder.condition(.attributePresence(presence))
+            for _ in 1..<levels {
+                var operands = UFCConditionOperands()
+                operands.conditionIndexes = [index]
+                index = builder.condition(.all(operands))
+            }
+            builder.conditionalFlag(targeting: index)
+            return evaluate(builder, defaultValue: "")
+        }
+        XCTAssertEqual(evaluation(levels: 64).value, "fallback")
+        XCTAssertNil(evaluation(levels: 64).error)
+        XCTAssertNil(evaluation(levels: 64, emptyBottom: true).error, "An empty ANY is one level, like a leaf")
+        XCTAssertEqual(evaluation(levels: 65).error, RulesEvaluationError(code: .parseError, message: "Conditions are nested too deeply"))
+        XCTAssertEqual(evaluation(levels: 65, emptyBottom: true).error?.code, .parseError)
+        XCTAssertEqual(evaluation(levels: 200).error?.code, .parseError)
+    }
+
+    /// Like Android, a time range can hold any 64-bit bound. A start that is never reached is not an error.
+    func testATimeRangeAcceptsAny64BitBound() {
+        var builder = RulesTestConfiguration()
+        let on = builder.string("on")
+        let off = builder.string("off")
+        builder.flag("flag", variations: [("on", .stringValueIndex(on)), ("off", .stringValueIndex(off))], allocations: [
+            .make("never", partitionKeys: [.time], splits: [.make(variation: 0, ranges: [.range(.max, nil)])]),
+            .make("always", partitionKeys: [.time], splits: [.make(variation: 1, ranges: [.range(0, .max)])]),
+        ])
+        let evaluation = evaluate(builder, defaultValue: "")
+        XCTAssertNil(evaluation.error)
+        XCTAssertEqual(evaluation.value, "off")
     }
 
     // MARK: - Metadata
