@@ -90,7 +90,7 @@ final class PrecomputedConfigurationFetcherTests: XCTestCase {
         let configuration = try XCTUnwrap(fetch(makeFetcher(headers: ["ETag": "v1"]), context: context)?.get())
 
         // When
-        let saved = try PortableFlagsConfiguration(precomputed: configuration, failure: nil).toString()
+        let saved = try PortableFlagsConfiguration(precomputed: configuration).toString()
         let loaded = try XCTUnwrap(PortableFlagsConfiguration.fromString(saved).precomputed)
 
         // Then
