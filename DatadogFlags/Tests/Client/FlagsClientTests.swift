@@ -39,8 +39,6 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertEqual(evaluations.logEvaluationCalls.first?.context.targetingKey, "subject")
         XCTAssertEqual(evaluations.logEvaluationCalls.first?.context.attributes, ["plan": .string("premium")])
     }
-    // Diagnostic CI bisect: dependent-evaluation tests.
-    #if false
     func testDependentAssignmentsEmitOrderedTelemetryAndOnlySelectedAncestorSideEffects() {
         let fixture = makeTelemetryFixture(enabled: false)
         var root = FlagAssignment(
@@ -119,6 +117,8 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertTrue(fixture.rum.sendFlagEvaluationCalls.isEmpty)
     }
 
+    // Diagnostic CI bisect: latter three dependent-evaluation tests.
+    #if false
     func testDependentRootTypeMismatchDoesNotEmitAncestorExposureOrRUM() {
         let fixture = makeTelemetryFixture(enabled: false)
         var root = FlagAssignment(
