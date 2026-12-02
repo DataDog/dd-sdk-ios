@@ -27,7 +27,6 @@ extension URLRequest {
 
         request.setValue("application/vnd.api+json", forHTTPHeaderField: "Content-Type")
         request.setValue("gzip, deflate, br", forHTTPHeaderField: "Accept-Encoding")
-        request.setValue(context.clientToken, forHTTPHeaderField: "dd-client-token")
         // Bridge SDKs that consume raw snapshots cannot resolve encoded keys yet.
         if FlagKeyObfuscation.isSupported(source: context.source) {
             request.setValue(
@@ -35,25 +34,7 @@ extension URLRequest {
                 forHTTPHeaderField: "X-DD-FEATURE-FLAGS-CAPABILITIES"
             )
         }
-
-        if let applicationId = context.additionalContext(ofType: RUMCoreContext.self)?.applicationID {
-            request.setValue(applicationId, forHTTPHeaderField: "dd-application-id")
-        }
-
-        // Same value RUM puts on its events: the configured service, or core's default
-        // (the bundle identifier, or "ios" without one).
-        if !context.service.isEmpty {
-            request.setValue(context.service, forHTTPHeaderField: "dd-service")
-        }
-
-        if let customHeaders {
-            for (key, value) in customHeaders {
-                // The evaluation context is the sole source of the reserved credential.
-                if key.caseInsensitiveCompare(AssignmentAuthorization.header) != .orderedSame {
-                    request.setValue(value, forHTTPHeaderField: key)
-                }
-            }
-        }
+        request.setConfigurationHeaders(context: context, customHeaders: customHeaders)
         request.setValue(assignmentToken, forHTTPHeaderField: AssignmentAuthorization.header)
 
         let requestBody = FlagAssignmentsRequestBody(
@@ -61,10 +42,7 @@ extension URLRequest {
                 name: context.env,
                 datadogEnvironment: context.env
             ),
-            source: FlagAssignmentsRequestBody.Source(
-                sdkName: context.source == "ios" ? "dd-sdk-ios" : context.source,
-                sdkVersion: context.sdkVersion
-            ),
+            source: FlagAssignmentsRequestBody.Source(context: context),
             subject: FlagAssignmentsRequestBody.Subject(
                 targetingKey: evaluationContext.targetingKey,
                 targetingAttributes: attributeValues.targetingAttributes(of: evaluationContext)
@@ -78,6 +56,49 @@ extension URLRequest {
         request.httpBody = try encoder.encode(requestBody)
 
         return request
+    }
+
+    /// The `GET` of the rules endpoint, as the browser's `fetchRulesConfiguration` sends it: `Accept: application/protobuf`,
+    /// the headers that the precomputed request also sends, and the SDK name and version, which the browser sends only to
+    /// this endpoint. It has no body, so it sends no request diagnostics, as in the browser.
+    internal static func rulesConfigurationRequest(
+        url: URL,
+        context: DatadogContext,
+        customHeaders: [String: String]?
+    ) -> URLRequest {
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.setValue("application/protobuf", forHTTPHeaderField: "Accept")
+        // The values of the precomputed body's `source`, as the browser writes its `sourcePayload` in both places.
+        let source = FlagAssignmentsRequestBody.Source(context: context)
+        request.setValue(source.sdkName, forHTTPHeaderField: "DD-Client-Library-Language")
+        request.setValue(source.sdkVersion, forHTTPHeaderField: "DD-Client-Library-Version")
+        request.setConfigurationHeaders(context: context, customHeaders: customHeaders)
+        return request
+    }
+
+    /// The headers of both configuration requests. The custom headers come last, so they replace an SDK header of the same name.
+    private mutating func setConfigurationHeaders(context: DatadogContext, customHeaders: [String: String]?) {
+        setValue(context.clientToken, forHTTPHeaderField: "dd-client-token")
+
+        if let applicationId = context.additionalContext(ofType: RUMCoreContext.self)?.applicationID {
+            setValue(applicationId, forHTTPHeaderField: "dd-application-id")
+        }
+
+        // Same value RUM puts on its events: the configured service, or core's default
+        // (the bundle identifier, or "ios" without one).
+        if !context.service.isEmpty {
+            setValue(context.service, forHTTPHeaderField: "dd-service")
+        }
+
+        if let customHeaders {
+            for (key, value) in customHeaders {
+                // The evaluation context is the sole source of the reserved credential.
+                if key.caseInsensitiveCompare(AssignmentAuthorization.header) != .orderedSame {
+                    setValue(value, forHTTPHeaderField: key)
+                }
+            }
+        }
     }
 }
 
@@ -128,6 +149,12 @@ internal struct FlagAssignmentsRequestBody {
 
         let sdkName: String
         let sdkVersion: String
+
+        /// The SDK that sends the request: `dd-sdk-ios`, or the source of a bridge SDK, and its version.
+        init(context: DatadogContext) {
+            self.sdkName = context.source == "ios" ? "dd-sdk-ios" : context.source
+            self.sdkVersion = context.sdkVersion
+        }
     }
 
     let environment: Environment
@@ -231,18 +258,58 @@ internal struct CanonicalFlagSelection: Codable {
         return .success(CanonicalFlagSelection(tags: tags, keyPatterns: keyPatterns))
     }
 
+    /// How the logs name the selection of `FlagsClient`.
+    static let configurationOption = "`Flags.Configuration.flagSelection`"
+    /// How the logs name the selection that a standalone fetch takes with each call, as the browser's `flagSelection` option.
+    static let fetchOption = "`flagSelection`"
+
     /// Canonicalizes the selection, or logs and reports why it is dropped and returns `nil`.
-    static func resolve(_ selection: Flags.FlagSelection?, telemetry: Telemetry) -> CanonicalFlagSelection? {
+    static func resolve(
+        _ selection: Flags.FlagSelection?,
+        telemetry: Telemetry,
+        option: String = configurationOption
+    ) -> CanonicalFlagSelection? {
         switch make(from: selection) {
         case .success(let canonical):
             return canonical
         case .failure(let reason):
-            DD.logger.error(
-                "`Flags.Configuration.flagSelection` was not sent (\(reason.rawValue): \(reason.limit)). Loading the full flag configuration."
-            )
-            telemetry.debug("Flag selection dropped", attributes: ["reason": reason.rawValue])
+            reportDropped(reason, limit: reason.limit, option: option, telemetry: telemetry)
             return nil
         }
+    }
+
+    /// Logs and reports a selection that is not sent, as the browser's `reportDroppedFlagSelection` does.
+    static func reportDropped(_ reason: FlagSelectionDropReason, limit: String, option: String, telemetry: Telemetry) {
+        DD.logger.error("\(option) was not sent (\(reason.rawValue): \(limit)). Loading the full flag configuration.")
+        telemetry.debug("Flag selection dropped", attributes: ["reason": reason.rawValue])
+    }
+
+    /// The longest URL of a rules request with a selection. The CDN answers a URL over 8 KB with 414 URI Too Long.
+    static let maxRulesURLBytes = 8_192
+
+    /// The rules URL with the selection as query parameters, as the browser's `appendFlagSelectionToUrl` writes them:
+    /// one `selected_flag_tags` per tag, then one `selected_flag_key_patterns` per key pattern, in canonical order.
+    /// Returns `nil` when the URL would be longer than `maxRulesURLBytes`.
+    func appended(toRulesURL url: URL) -> URL? {
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return nil
+        }
+        let parameters = tags.map { "selected_flag_tags=" + Self.encodeQueryValue($0) }
+            + keyPatterns.map { "selected_flag_key_patterns=" + Self.encodeQueryValue($0) }
+        components.percentEncodedQuery = ([components.percentEncodedQuery ?? ""] + parameters)
+            .filter { !$0.isEmpty }
+            .joined(separator: "&")
+        // Every character is ASCII after percent-encoding, so the length of the string is its length in bytes.
+        guard let selected = components.url, selected.absoluteString.utf8.count <= Self.maxRulesURLBytes else {
+            return nil
+        }
+        return selected
+    }
+
+    /// The browser's `encodeQueryValue`: `encodeURIComponent`, which also encodes `!'()*`. So every UTF-8 byte is
+    /// percent-encoded, except the unreserved characters of RFC 3986: letters, digits, `-`, `.`, `_` and `~`.
+    private static func encodeQueryValue(_ value: String) -> String {
+        percentEncoded(value, spaceAsPlus: false) { $0.isASCIILetterOrDigit || "-._~".utf8.contains($0) }
     }
 
     private static func canonicalize(_ values: [String]) -> [String] {
@@ -265,6 +332,63 @@ internal struct CanonicalFlagSelection: Codable {
             return ""
         }
         return String(scalars[first...last])
+    }
+}
+
+extension URL {
+    /// The URL with its `dd_env` query parameter set to `environment`, as the browser's `url.searchParams.set('dd_env', …)`
+    /// does: the first `dd_env` parameter takes the value and the others are removed, or the parameter is added at the end.
+    /// The value is written as `URLSearchParams` writes it: a space is `+`, and every byte but letters, digits and `*-._`
+    /// is percent-encoded. The other parameters keep their encoding, where the browser writes them again in its own.
+    func settingDatadogEnvironment(_ environment: String) -> URL {
+        guard var components = URLComponents(url: self, resolvingAgainstBaseURL: false) else {
+            return self
+        }
+        let parameter = "dd_env=" + percentEncoded(environment, spaceAsPlus: true) {
+            $0.isASCIILetterOrDigit || "*-._".utf8.contains($0)
+        }
+        var parameters: [String] = []
+        var isSet = false
+        for existing in (components.percentEncodedQuery ?? "").split(separator: "&") {
+            guard existing.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).first == "dd_env" else {
+                parameters.append(String(existing))
+                continue
+            }
+            if !isSet {
+                parameters.append(parameter)
+                isSet = true
+            }
+        }
+        if !isSet {
+            parameters.append(parameter)
+        }
+        components.percentEncodedQuery = parameters.joined(separator: "&")
+        return components.url ?? self
+    }
+}
+
+/// Percent-encodes the UTF-8 bytes of `value` that `keeps` rejects, with uppercase hexadecimal digits.
+private func percentEncoded(_ value: String, spaceAsPlus: Bool, keeps: (UInt8) -> Bool) -> String {
+    let hexDigits = Array("0123456789ABCDEF".utf8)
+    var encoded: [UInt8] = []
+    encoded.reserveCapacity(value.utf8.count)
+    for byte in value.utf8 {
+        if keeps(byte) {
+            encoded.append(byte)
+        } else if spaceAsPlus && byte == UInt8(ascii: " ") {
+            encoded.append(UInt8(ascii: "+"))
+        } else {
+            encoded += [UInt8(ascii: "%"), hexDigits[Int(byte >> 4)], hexDigits[Int(byte & 0x0F)]]
+        }
+    }
+    return String(decoding: encoded, as: UTF8.self)
+}
+
+private extension UInt8 {
+    var isASCIILetterOrDigit: Bool {
+        (UInt8(ascii: "a")...UInt8(ascii: "z")).contains(self)
+            || (UInt8(ascii: "A")...UInt8(ascii: "Z")).contains(self)
+            || (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(self)
     }
 }
 
