@@ -306,7 +306,6 @@ final class RulesEvaluatorTests: XCTestCase {
         XCTAssertEqual(value(atMilliseconds: Double(end) + 0.5), "on", "The clock reading is compared in whole milliseconds")
         XCTAssertEqual(value(atMilliseconds: Double(end) + 1), "off")
         XCTAssertEqual(value(atMilliseconds: -1), "off", "A clock reading before 1970 is before the start")
-        XCTAssertEqual(evaluate(builder, defaultValue: "", now: Date(timeIntervalSince1970: 1_796_083_200.5)).reason, .default, "A bounded single split without shards reports DEFAULT")
     }
 
     func testShardsUseMD5OfTheSaltAndTheTargetingKey() {
@@ -322,7 +321,10 @@ final class RulesEvaluatorTests: XCTestCase {
                 .make(
                     "experiment",
                     partitionKeys: [.shard(salt: "flag-salt-", attribute: key, totalShards: 10_000)],
-                    splits: [.make(variation: 0, ranges: [.range(0, 5_076)], serialID: 1), .make(variation: 1, ranges: [.range(5_076, 10_000)], serialID: 2)],
+                    splits: [
+                        .make(variation: 0, ranges: [.range(0, 5_076)], serialID: 1, reason: .split),
+                        .make(variation: 1, ranges: [.range(5_076, 10_000)], serialID: 2, reason: .split),
+                    ],
                     doLog: true
                 ),
             ]
@@ -370,26 +372,25 @@ final class RulesEvaluatorTests: XCTestCase {
         XCTAssertEqual(evaluate(builder, defaultValue: "", ["device_id": .array([])]).error?.code, .invalidContext)
     }
 
-    func testExplicitReasonsAndTheServersReasonForAnUnspecifiedReason() {
+    func testTheReasonComesFromTheSplit() {
         var builder = RulesTestConfiguration()
         let on = builder.string("on")
-        builder.flag("explicit", variations: [("on", .stringValueIndex(on))], allocations: [.make("a", splits: [.make(variation: 0, reason: .split)])])
-        builder.flag("static", variations: [("on", .stringValueIndex(on))], allocations: [.make("a", splits: [.make(variation: 0)])])
-        var presence = UFCAttributePresenceCondition()
-        presence.attributeIndex = builder.attribute("anything")
-        presence.expectNull = true
-        let targeting = builder.condition(.attributePresence(presence))
-        builder.flag("targeted", variations: [("on", .stringValueIndex(on))], allocations: [.make("a", targeting: targeting, splits: [.make(variation: 0)])])
-        let key = builder.targetingKey()
-        builder.flag(
-            "split",
-            variations: [("on", .stringValueIndex(on))],
-            allocations: [.make("a", partitionKeys: [.shard(salt: "s-", attribute: key, totalShards: 10)], splits: [.make(variation: 0, ranges: [.range(0, 10)])])]
-        )
-        XCTAssertEqual(evaluate(builder, "explicit", defaultValue: "").reason, .split)
-        XCTAssertEqual(evaluate(builder, "static", defaultValue: "").reason, .static)
-        XCTAssertEqual(evaluate(builder, "targeted", defaultValue: "").reason, .targetingMatch)
+        for (key, reason) in [("targeting", UFCReason.targetingMatch), ("split", .split), ("static", .static), ("default", .default)] {
+            builder.flag(key, variations: [("on", .stringValueIndex(on))], allocations: [.make("a", splits: [.make(variation: 0, reason: reason)])])
+        }
+        builder.flag("unspecified", variations: [("on", .stringValueIndex(on))], allocations: [.make("a", splits: [.make(variation: 0)])])
+        builder.flag("future", variations: [("on", .stringValueIndex(on))], allocations: [.make("a", splits: [.make(variation: 0, reason: UFCReason(rawValue: 42))])])
+
+        XCTAssertEqual(evaluate(builder, "targeting", defaultValue: "").reason, .targetingMatch)
         XCTAssertEqual(evaluate(builder, "split", defaultValue: "").reason, .split)
+        XCTAssertEqual(evaluate(builder, "static", defaultValue: "").reason, .static)
+        XCTAssertEqual(evaluate(builder, "default", defaultValue: "").reason, .default)
+        // The converter writes every reason. Like the browser SDK and Android, a missing or unknown one is UNKNOWN.
+        let unspecified = evaluate(builder, "unspecified", defaultValue: "")
+        XCTAssertEqual(unspecified.reason, .unknown)
+        XCTAssertEqual(unspecified.value, "on")
+        XCTAssertNil(unspecified.error)
+        XCTAssertEqual(evaluate(builder, "future", defaultValue: "").reason, .unknown)
     }
 
     func testNoMatchingAllocationReturnsTheDefaultValue() {

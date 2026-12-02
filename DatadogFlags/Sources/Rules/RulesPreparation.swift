@@ -197,20 +197,14 @@ internal final class RulesPreparation {
         }
         let partitionKeys = try allocation.partitionKey.map(partitionKey)
 
-        var splits: [(split: UFCSplit, ranges: [RulesPreparedRange])] = []
-        for split in allocation.splits {
+        let preparedSplits = try allocation.splits.map { split in
             guard split.ranges.count == partitionKeys.count else {
                 throw Invalid(message: "Split ranges do not match the partition keys")
             }
             let ranges = try zip(partitionKeys, split.ranges).map { partitionKey, range in
                 try prepare(range, for: partitionKey)
             }
-            splits.append((split, ranges))
-        }
-
-        let reason = Self.structuralReason(hasTargeting: targeting != nil, partitionKeys: partitionKeys, splits: splits.map(\.ranges))
-        let preparedSplits = try splits.map { split, ranges in
-            try prepare(split, ranges: ranges, of: flag, variationType: variationType, structuralReason: reason)
+            return try prepare(split, ranges: ranges, of: flag, variationType: variationType)
         }
         return RulesPreparedAllocation(
             key: allocation.key,
@@ -250,13 +244,7 @@ internal final class RulesPreparation {
         return RulesPreparedRange(from: range.from, to: range.to)
     }
 
-    private func prepare(
-        _ split: UFCSplit,
-        ranges: [RulesPreparedRange],
-        of flag: UFCFlag,
-        variationType: RulesVariationType,
-        structuralReason: RulesEvaluationReason
-    ) throws -> RulesPreparedSplit {
+    private func prepare(_ split: UFCSplit, ranges: [RulesPreparedRange], of flag: UFCFlag, variationType: RulesVariationType) throws -> RulesPreparedSplit {
         guard split.variationIndex < flag.variations.count else {
             throw Invalid(message: "Invalid split variation index")
         }
@@ -269,13 +257,15 @@ internal final class RulesPreparation {
             }
             serialID = Int(id)
         }
+        // The converter writes the reason of every split. Like the browser SDK and Android, a split without a reason, or
+        // with a reason that this SDK does not know, reports UNKNOWN.
         let reason: RulesEvaluationReason
         switch split.reason {
         case .targetingMatch: reason = .targetingMatch
         case .split: reason = .split
         case .static: reason = .static
         case .default: reason = .default
-        default: reason = structuralReason
+        default: reason = .unknown
         }
         return RulesPreparedSplit(
             ranges: ranges,
@@ -305,29 +295,6 @@ internal final class RulesPreparation {
         default:
             throw Invalid(message: "Variation value does not match flag variation type")
         }
-    }
-
-    /// The reason of a split without one: the server's evaluator derives every reason from the allocation's shape.
-    private static func structuralReason(hasTargeting: Bool, partitionKeys: [RulesPreparedPartitionKey], splits: [[RulesPreparedRange]]) -> RulesEvaluationReason {
-        if hasTargeting {
-            return .targetingMatch
-        }
-        guard splits.count == 1, let ranges = splits.first else {
-            return .split
-        }
-        var hasTimeWindow = false
-        for (partitionKey, range) in zip(partitionKeys, ranges) {
-            switch partitionKey {
-            case .time:
-                // An end past the server's timestamp range never closes, so it is no window.
-                hasTimeWindow = hasTimeWindow || range.from != nil || (range.to.map { $0 <= maxStartMilliseconds } ?? false)
-            case .shard:
-                if range.from != nil || range.to != nil {
-                    return .split
-                }
-            }
-        }
-        return hasTimeWindow ? .default : .static
     }
 
     /// Reads split features leniently, as the server's evaluator and the browser SDK do: an invalid feature is skipped
