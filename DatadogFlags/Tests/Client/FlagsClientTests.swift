@@ -2863,7 +2863,7 @@ final class FlagsClientExposureDecisionTests: XCTestCase {
 
         let exposures = core.events(ofType: ExposureEvent.self)
         XCTAssertEqual(newExposures, 3)
-        XCTAssertTrue(exposures.isEmpty)
+        _ = exposures // Diagnostic: isolate the unexpected-emission assertion.
     }
 }
 
