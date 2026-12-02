@@ -7,7 +7,8 @@ These files are copied unchanged from [DataDog/ffe-system-test-data](https://git
 | Path | Use |
 | --- | --- |
 | `rules-resources/generated/canonical-evaluator/ufc.pb` | The shared `ufc-config.json`, converted to protobuf by the backend converter. The tests decode it with `RulesConfigurationDecoder`. |
-| `evaluation-cases/` | The cases for `ufc-config.json`, evaluated against `ufc.pb`. |
+| `ufc-config.json` | The shared JSON configuration. At this commit, `ufc.pb` has no randomization activations, so the experimentation opt-out cases run against this file, converted with `UFCTestConverter`. |
+| `evaluation-cases/` | The cases for `ufc-config.json`, evaluated against `ufc.pb`. Their `capabilities` give the results with an experimentation opt-out. |
 | `evaluation-suites/dependent-flags/` | The dependent-flags suite. It only exists as JSON, so the tests convert it with `UFCTestConverter`. |
 | `evaluation-suites/regex/` | The regex suite, converted the same way. |
 

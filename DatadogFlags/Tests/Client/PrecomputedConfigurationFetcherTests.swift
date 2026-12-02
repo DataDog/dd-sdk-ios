@@ -161,10 +161,11 @@ final class PrecomputedConfigurationFetcherTests: XCTestCase {
 
     func testFetchSendsEveryContextValueAsAStringAsTheBrowserDoes() throws {
         // The browser sends `typeof value === 'string' ? value : JSON.stringify(value)` for each value of the context.
-        // So a number is written as `JSON.stringify` writes it: 30.0 is "30".
+        // So a number is written as `JSON.stringify` writes it: 30.0 is "30", and an integer above 2^53 is its nearest Double.
         let cases: [(AnyValue, String)] = [
             (.double(30), "30"), (.double(-30), "-30"), (.int(30), "30"), (.double(1.5), "1.5"),
             (.double(0.1), "0.1"), (.double(123_456.789), "123456.789"), (.double(2.5e15), "2500000000000000"),
+            (.int(9_007_199_254_740_993), "9007199254740992"),
             (.bool(false), "false"), (.null, "null"), (.array([.double(1), .string("a")]), #"[1,"a"]"#),
         ]
         for (value, expected) in cases {

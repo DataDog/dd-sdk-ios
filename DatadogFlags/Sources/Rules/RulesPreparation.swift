@@ -11,6 +11,9 @@ internal struct RulesPreparedFlag {
     let key: String
     let variationType: RulesVariationType
     let allocations: [RulesPreparedAllocation]
+    /// Whether an allocation has an invalid randomization activation. Only a future-experiments-only opt-out reads the
+    /// activations, so only that policy fails the flag, as in the browser SDK.
+    let hasInvalidActivation: Bool
 }
 
 internal struct RulesPreparedAllocation {
@@ -18,7 +21,32 @@ internal struct RulesPreparedAllocation {
     let targeting: RulesPreparedCondition?
     let partitionKeys: [RulesPreparedPartitionKey]
     let splits: [RulesPreparedSplit]
+    /// Whether the allocation logs exposures. Experimentation opt-out skips only these allocations, the experiments.
     let doLog: Bool
+    let activation: RulesRandomizationActivation
+}
+
+/// When the experiment of an allocation started to randomize subjects, for a future-experiments-only opt-out.
+internal enum RulesRandomizationActivation: Equatable {
+    case missing
+    /// A `google.protobuf.Timestamp` from 0001-01-01T00:00:00Z to 9999-12-31T23:59:59.999999999Z.
+    case valid(seconds: Int64, nanoseconds: Int32)
+    case invalid
+
+    /// The browser SDK's range for a protobuf activation.
+    static let validSeconds: ClosedRange<Int64> = -62_135_596_800...253_402_300_799
+
+    init(_ timestamp: UFCTimestamp?) {
+        guard let timestamp else {
+            self = .missing
+            return
+        }
+        guard Self.validSeconds.contains(timestamp.seconds), (0..<1_000_000_000).contains(timestamp.nanos) else {
+            self = .invalid
+            return
+        }
+        self = .valid(seconds: timestamp.seconds, nanoseconds: timestamp.nanos)
+    }
 }
 
 internal enum RulesPreparedPartitionKey {
@@ -202,7 +230,12 @@ internal final class RulesPreparation {
         let allocations = try flag.allocations.map { allocation in
             try prepare(allocation, variations: variations)
         }
-        return RulesPreparedFlag(key: key, variationType: variationType, allocations: allocations)
+        return RulesPreparedFlag(
+            key: key,
+            variationType: variationType,
+            allocations: allocations,
+            hasInvalidActivation: allocations.contains { $0.activation == .invalid }
+        )
     }
 
     private func prepare(_ allocation: UFCAllocation, variations: [Result<RulesPreparedVariation, Invalid>]) throws -> RulesPreparedAllocation {
@@ -225,7 +258,8 @@ internal final class RulesPreparation {
             targeting: targeting,
             partitionKeys: partitionKeys,
             splits: preparedSplits,
-            doLog: allocation.logExposureEvent
+            doLog: allocation.logExposureEvent,
+            activation: RulesRandomizationActivation(allocation.randomizationActivatedAt)
         )
     }
 

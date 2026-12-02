@@ -307,7 +307,11 @@ final class FlagAssignmentsRequestTests: XCTestCase {
         let cases: [(AnyValue, String)] = [
             (.string("pro"), "pro"), (.string(""), ""), (.string(#"say "hi" \ bye"#), #"say "hi" \ bye"#),
             (.bool(true), "true"), (.bool(false), "false"), (.null, "null"),
-            (.int(30), "30"), (.int(-7), "-7"), (.int(Int.max), "9223372036854775807"),
+            (.int(30), "30"), (.int(-7), "-7"), (.int(9_007_199_254_740_992), "9007199254740992"),
+            // An integer above 2^53 is written as its nearest Double, as JavaScript holds it and the server stores it.
+            (.int(9_007_199_254_740_993), "9007199254740992"), (.int(-9_007_199_254_740_993), "-9007199254740992"),
+            (.int(Int.max), "9223372036854776000"), (.int(Int.min), "-9223372036854776000"),
+            (.array([.int(9_007_199_254_740_993)]), "[9007199254740992]"),
             (.double(30), "30"), (.double(-30), "-30"), (.double(-0.0), "0"), (.double(1.5), "1.5"),
             (.double(0.1), "0.1"), (.double(0.1 + 0.2), "0.30000000000000004"), (.double(123_456.789), "123456.789"),
             (.double(0.000001), "0.000001"), (.double(1e-7), "1e-7"), (.double(1.5e-7), "1.5e-7"),

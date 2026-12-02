@@ -285,9 +285,8 @@ extension AnyValue {
         return javaScriptJSON
     }
 
-    /// The text that `JSON.stringify` writes for this value, with two differences that keep SDK results consistent:
-    /// - A dictionary has no order, so its keys are sorted by their UTF-8 bytes. The browser keeps the object's own order.
-    /// - An `.int` keeps all its digits. JavaScript rounds an integer above 2^53 to the nearest Double.
+    /// The text that `JSON.stringify` writes for this value. A dictionary has no order, so its keys are sorted by their
+    /// UTF-8 bytes, where the browser keeps the object's own order.
     private var javaScriptJSON: String {
         switch self {
         case .string(let string):
@@ -295,7 +294,9 @@ extension AnyValue {
         case .bool(let bool):
             return bool ? "true" : "false"
         case .int(let int):
-            return String(int)
+            // A JavaScript number is a Double, and the server stores every numeric attribute as a Double too. So an
+            // integer above 2^53 is written as its nearest Double: 9007199254740993 is "9007199254740992".
+            return Self.javaScriptNumber(Double(int))
         case .double(let double):
             return Self.javaScriptNumber(double)
         case .dictionary(let dictionary):
