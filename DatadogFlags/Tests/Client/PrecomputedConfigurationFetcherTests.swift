@@ -63,7 +63,8 @@ final class PrecomputedConfigurationFetcherTests: XCTestCase {
             captured = result
             completed.fulfill()
         }
-        wait(for: [completed], timeout: 1)
+        // The fetch completes on utility queues, which a busy machine can delay by more than a second.
+        wait(for: [completed], timeout: 5)
         return captured
     }
 
@@ -326,7 +327,7 @@ final class PrecomputedConfigurationFetcherTests: XCTestCase {
         fetcher = nil
         scope.completeContext()
 
-        // Then: the whole request runs after the context arrives, so allow for a slow first run.
+        // Then: as in `fetch(_:context:)`, allow for utility queues that a busy machine delays.
         wait(for: [completed], timeout: 5)
         XCTAssertEqual(requestCount, 1)
         XCTAssertNoThrow(try XCTUnwrap(result).get())
