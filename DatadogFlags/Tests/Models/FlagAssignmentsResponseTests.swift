@@ -11,8 +11,6 @@ import DatadogInternal
 @_spi(Internal)
 @testable import DatadogFlags
 
-// Diagnostic CI partition. Restore after this run.
-#if false
 final class FlagAssignmentsResponseTests: XCTestCase {
     func testOriginalNumericTokensSurviveGettersAndCache() throws {
         let cases: [(String, Int?, Double?)] = [
@@ -44,6 +42,17 @@ final class FlagAssignmentsResponseTests: XCTestCase {
         let stringValue = json.replacingOccurrences(of: #""variationValue":5"#, with: #""variationValue":"5""#)
         XCTAssertThrowsError(try FlagsNumericJSON.decode(FlagAssignment.self, from: Data(stringValue.utf8)))
     }
+
+    func testTargetingRuleKeyDecodesFromMixedExtraLoggingAndSurvivesCache() throws {
+        let json = #"{"allocationKey":"a","variationKey":"v","variationType":"boolean","variationValue":true,"reason":"TARGETING_MATCH","doLog":true,"extraLogging":{"experiment":true,"targetingRuleKey":"rule-1"}}"#
+
+        let assignment = try JSONDecoder().decode(FlagAssignment.self, from: Data(json.utf8))
+        let restored = try JSONDecoder().decode(FlagAssignment.self, from: JSONEncoder().encode(assignment))
+
+        XCTAssertEqual(assignment.targetingRuleKey, "rule-1")
+        XCTAssertEqual(restored.targetingRuleKey, "rule-1")
+    }
+
     func testCachedAssignmentEqualityAndSerialization() throws {
         let cached = FlagAssignment(
             allocationKey: "allocation",
@@ -1413,4 +1422,3 @@ final class SnapshotFeatureBridgeTests: XCTestCase {
         XCTAssertFalse(assignment.observeFullEvaluationData)
     }
 }
-#endif

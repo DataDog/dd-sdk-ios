@@ -12,8 +12,26 @@ internal protocol EvaluationLogging {
         for flagKey: String,
         assignment: FlagAssignment,
         evaluationContext: FlagsEvaluationContext,
-        flagError: String?
+        flagError: String?,
+        evaluatedAtMs: Int64?
     )
+}
+
+extension EvaluationLogging {
+    func logEvaluation(
+        for flagKey: String,
+        assignment: FlagAssignment,
+        evaluationContext: FlagsEvaluationContext,
+        flagError: String?
+    ) {
+        logEvaluation(
+            for: flagKey,
+            assignment: assignment,
+            evaluationContext: evaluationContext,
+            flagError: flagError,
+            evaluatedAtMs: nil
+        )
+    }
 }
 
 internal final class EvaluationLogger: EvaluationLogging {
@@ -27,13 +45,15 @@ internal final class EvaluationLogger: EvaluationLogging {
         for flagKey: String,
         assignment: FlagAssignment,
         evaluationContext: FlagsEvaluationContext,
-        flagError: String?
+        flagError: String?,
+        evaluatedAtMs: Int64?
     ) {
         aggregator.recordEvaluation(
             for: flagKey,
             assignment: assignment,
             evaluationContext: evaluationContext,
-            flagError: flagError
+            flagError: flagError,
+            evaluatedAtMs: evaluatedAtMs
         )
     }
 }
@@ -43,7 +63,8 @@ internal final class NOPEvaluationLogger: EvaluationLogging {
         for flagKey: String,
         assignment: FlagAssignment,
         evaluationContext: FlagsEvaluationContext,
-        flagError: String?
+        flagError: String?,
+        evaluatedAtMs: Int64?
     ) {
         // No-op
     }

@@ -14,6 +14,37 @@ import TestUtilities
 class EvaluationAggregatorTests: XCTestCase {
     private let featureScope = FeatureScopeMock()
 
+    func testExplicitEvaluationTimestampSurvivesDelayedAggregation() throws {
+        let scope = FeatureScopeMock()
+        let aggregator = EvaluationAggregator(
+            dateProvider: DateProviderMock(now: Date(timeIntervalSince1970: 9_999)),
+            featureScope: scope,
+            flushInterval: 100
+        )
+
+        aggregator.recordEvaluation(
+            for: "flag",
+            assignment: .mockAnyBoolean(),
+            evaluationContext: .mockAny(),
+            flagError: nil,
+            evaluatedAtMs: 2_345
+        )
+        aggregator.recordEvaluation(
+            for: "flag",
+            assignment: .mockAnyBoolean(),
+            evaluationContext: .mockAny(),
+            flagError: nil,
+            evaluatedAtMs: 1_234
+        )
+        aggregator.sendEvaluations()
+
+        let event = try XCTUnwrap(scope.eventsWritten(ofType: FlagEvaluationEvent.self).first)
+        XCTAssertEqual(event.timestamp, 1_234)
+        XCTAssertEqual(event.firstEvaluation, 1_234)
+        XCTAssertEqual(event.lastEvaluation, 2_345)
+        XCTAssertEqual(event.evaluationCount, 2)
+    }
+
     func testTelemetryUsesEffectiveReasonAndPreservesErrorClassification() throws {
         for originalReason in ["DEFAULT", "TARGETING_MATCH"] {
             for cached in [false, true] {

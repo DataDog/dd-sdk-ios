@@ -22,6 +22,7 @@ public struct FlagAssignment: Equatable {
     public var reason: String
     public var doLog: Bool
     public var serialID: Int?
+    internal var targetingRuleKey: String?
     internal var numericConversion: FlagNumericConversion?
     internal var dependencyEvaluations: [PrecomputedDependencyEvaluation] = []
 
@@ -86,6 +87,7 @@ public struct FlagAssignment: Equatable {
         self.reason = reason
         self.doLog = doLog
         self.serialID = serialID
+        self.targetingRuleKey = nil
     }
 
     /// Rebuilds a bridged assignment. Features are normalized like a decoded response: the first valid
@@ -171,6 +173,7 @@ extension FlagAssignment: Codable {
         case reason
         case doLog
         case serialID = "serialId"
+        case extraLogging
         case numericLiteral = "_numericLiteral"
         case observeFullEvaluationData
         case dependencyEvaluations
@@ -186,6 +189,13 @@ extension FlagAssignment: Codable {
         self.doLog = try container.decode(Bool.self, forKey: .doLog)
         // A malformed serial id decodes as absent so it cannot fail the whole response.
         self.serialID = try? container.decodeIfPresent(Int.self, forKey: .serialID)
+        self.targetingRuleKey = nil
+        if case .string(let targetingRuleKey) = (try? container.decodeIfPresent(
+            [String: AnyValue].self,
+            forKey: .extraLogging
+        ))?["targetingRuleKey"] {
+            self.targetingRuleKey = targetingRuleKey
+        }
         self.observeFullEvaluationData = (try? container.decode(Bool.self, forKey: .observeFullEvaluationData)) == true
         self.dependencyEvaluations = try container.decodeIfPresent(
             [PrecomputedDependencyEvaluation].self,
@@ -257,6 +267,9 @@ extension FlagAssignment: Codable {
         try container.encode(reason, forKey: .reason)
         try container.encode(doLog, forKey: .doLog)
         try container.encodeIfPresent(serialID, forKey: .serialID)
+        if let targetingRuleKey {
+            try container.encode(["targetingRuleKey": targetingRuleKey], forKey: .extraLogging)
+        }
         try container.encodeIfPresent(numericConversion?.literal, forKey: .numericLiteral)
         try container.encode(observeFullEvaluationData, forKey: .observeFullEvaluationData)
         if !dependencyEvaluations.isEmpty {
