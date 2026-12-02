@@ -312,8 +312,10 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         for acknowledgement in accepted {
             XCTAssertNil(try optOutError(mode: .immediate, context: optedOut, acknowledgement: acknowledgement), "\(acknowledgement)")
         }
+        // As in the browser's "rejects acknowledgement %j" cases, only the literal `true` acknowledges the opt-out.
         let rejected: [Any?] = [
-            nil, ["experimentation_opt_out": false], ["experimentation_opt_out_mode": "immediate"],
+            nil, ["experimentation_opt_out": false], ["experimentation_opt_out": "true"], ["experimentation_opt_out": 1],
+            ["experimentation_opt_out": NSNull()], ["experimentation_opt_out_mode": "immediate"],
             ["experimentation_opt_out": true, "experimentation_opt_out_mode": "future_experiments_only"],
             ["experimentation_opt_out": true, "experimentation_opt_out_mode": NSNull()],
         ]
@@ -330,14 +332,22 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
     func testFutureOptOutNeedsTheSameCutoff() throws {
         let optedOut = FlagsEvaluationContext(targetingKey: "user", attributes: ["dd_experimentation_opt_out_at": .string(optOutAt)])
         let future = "future_experiments_only"
-        // The same instant in another offset, with digits past nanoseconds that are dropped without rounding.
-        for cutoff in [optOutAt, "2026-10-19t08:00:00.123456789999-04:00"] {
+        // The browser's "accepts equivalent acknowledgement %s" cases: the same instant in another offset or case,
+        // with digits past nanoseconds that are dropped without rounding.
+        let equivalent = [
+            optOutAt, "2026-10-19T08:00:00.123456789-04:00", "2026-10-19T14:00:00.123456789+02:00", "2026-10-19t12:00:00.123456789z",
+            "2026-10-19T12:00:00.1234567890Z", "2026-10-19T12:00:00.1234567899Z", "2026-10-19t08:00:00.123456789999-04:00",
+        ]
+        for cutoff in equivalent {
             let acknowledgement = ["experimentation_opt_out_mode": future, "dd_experimentation_opt_out_at": cutoff]
             XCTAssertNil(try optOutError(mode: .futureExperimentsOnly, context: optedOut, acknowledgement: acknowledgement), cutoff)
         }
+        // With the browser's "rejects wrong cutoff %s or mode %s" cases, which include an empty cutoff.
         let rejected: [Any?] = [
             nil, ["experimentation_opt_out_mode": future],
+            ["experimentation_opt_out_mode": future, "dd_experimentation_opt_out_at": "2026-10-19T12:00:00.123456788Z"],
             ["experimentation_opt_out_mode": future, "dd_experimentation_opt_out_at": "2026-10-19T12:00:00.12345679Z"],
+            ["experimentation_opt_out_mode": future, "dd_experimentation_opt_out_at": ""],
             ["experimentation_opt_out_mode": "immediate", "dd_experimentation_opt_out_at": optOutAt],
             ["experimentation_opt_out": true, "dd_experimentation_opt_out_at": optOutAt],
         ]
@@ -392,6 +402,56 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
 
         XCTAssertThrowsError(try evaluator.setContext(context)) { XCTAssertEqual($0 as? FlagEvaluationError, .invalidContext) }
         XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false).error, .invalidContext)
+    }
+
+    func testInvalidOptOutInputIsInvalidContextEvenWithAUsableConfiguration() throws {
+        // The browser's "rejects invalid opt-out input %j before fetching or evaluation" cases. The entry has no context,
+        // so it would serve any valid context.
+        let invalid: [AnyValue] = [
+            .null, .bool(true), .bool(false), .int(42), .dictionary([:]), .array([]),
+            .string(""), .string("garbage"), .string("2026-01-01 00:00:00Z"),
+        ]
+        for mode in [FlagsClient.ExperimentationOptOutMode.immediate, .futureExperimentsOnly] {
+            for value in invalid {
+                let evaluator = FlagsCoreEvaluator(experimentationOptOutMode: mode) { _ in }
+                try evaluator.setConfiguration(wire())
+                let context = FlagsEvaluationContext(
+                    targetingKey: "subject",
+                    attributes: ["country": .string("US"), "dd_experimentation_opt_out_at": value]
+                )
+
+                XCTAssertThrowsError(try evaluator.setContext(context), "\(mode) \(value)") {
+                    XCTAssertEqual($0 as? FlagEvaluationError, .invalidContext, "\(mode) \(value)")
+                }
+                XCTAssertEqual(
+                    evaluator.details(key: "flag", defaultValue: false),
+                    .init(key: "flag", value: false, error: .invalidContext),
+                    "\(mode) \(value)"
+                )
+            }
+        }
+    }
+
+    func testFilteredEntryIsRejectedWithoutAnEffectiveExclusion() throws {
+        // The browser's "rejects it without effective exclusion" matrix: an entry filtered by either opt-out mode, and saved
+        // for the subject, cannot serve a subject that the current mode does not exclude.
+        let cutoff = "2026-10-19T12:00:00Z"
+        let optedOut = FlagsEvaluationContext(
+            targetingKey: "subject",
+            attributes: ["country": .string("US"), "dd_experimentation_opt_out_at": .string(cutoff)]
+        )
+        let eligible = FlagsEvaluationContext(targetingKey: "subject", attributes: ["country": .string("US")])
+        let subjects: [(FlagsClient.ExperimentationOptOutMode, FlagsEvaluationContext)] = [
+            (.disabled, optedOut), (.immediate, eligible), (.futureExperimentsOnly, eligible),
+        ]
+        for wireMode in ["immediate", "future_experiments_only"] {
+            let acknowledgement: [String: Any] = [
+                "experimentation_opt_out": true, "experimentation_opt_out_mode": wireMode, "dd_experimentation_opt_out_at": cutoff,
+            ]
+            for (mode, subject) in subjects {
+                XCTAssertEqual(try optOutError(mode: mode, context: subject, acknowledgement: acknowledgement), .invalidContext, "\(wireMode) \(mode)")
+            }
+        }
     }
 
     // MARK: - Dependency evaluations (the browser's precomputed-dependencies cases)
