@@ -94,7 +94,7 @@ client.setEvaluationContext(
 // Evaluate anywhere, synchronously. A failed evaluation returns `defaultValue`.
 let enabled = FlagsClient.shared().getBooleanValue(key: "new-checkout", defaultValue: false)
 let details = client.getStringDetails(key: "button-text", defaultValue: "Buy")
-// details.value, details.variant, details.reason, details.allocationKey, details.error
+// details.value, details.variant, details.reason, details.allocationKey, details.error, details.flagMetadata
 ```
 
 ### Evaluation API
@@ -104,12 +104,12 @@ All methods are on `FlagsClientProtocol`:
 | Method | Returns |
 |---|---|
 | `getBooleanValue` / `getStringValue` / `getIntegerValue` / `getDoubleValue` / `getObjectValue` | The value, or `defaultValue` on any error |
-| `getBooleanDetails` / `getStringDetails` / `getIntegerDetails` / `getDoubleDetails` / `getObjectDetails` | `FlagDetails<T>` with value, variant, reason, allocation key, error |
+| `getBooleanDetails` / `getStringDetails` / `getIntegerDetails` / `getDoubleDetails` / `getObjectDetails` | `FlagDetails<T>` with value, variant, reason, allocation key, error, and `flagMetadata` (split features as `__dd_feature.<key>`) |
 | `getValue(key:defaultValue:)` / `getDetails(key:defaultValue:)` | Generic over `FlagValue` (`Bool`, `String`, `Int`, `Double`, `AnyValue`) |
 | `setEvaluationContext(_:)` / `setEvaluationContext(_:completion:)` / `try await setEvaluationContext(_:)` | Fire-and-forget, callback, or async throwing |
 | `state` | `FlagsStateObservable`: `currentState`, `addListener(_:)`, `removeListener(_:)` |
 | `onFirstFlags(_:)` | One-shot listener for the first accepted configuration; returns a `FlagsSubscription` to `cancel()` |
-| `snapshot()` | **Preview API**: side-effect-free `FlagsSnapshot` of cached assignments; records no exposure, evaluation or RUM annotation. Returns `nil` when no assignments are readable (no context or cache, `.error` state, fallback client) or when assignments use obfuscated flag keys |
+| `snapshot()` | **Preview API**: side-effect-free `FlagsSnapshot` of cached assignments; records no exposure, evaluation or RUM annotation. Returns `nil` when no assignments are readable (no context or cache, `.error` state, fallback client) or when assignments use obfuscated flag keys. Numeric assignments with no valid `Int` or `Double` value are left out, so a readable snapshot can have no assignments; it is still not `nil`. |
 
 Object flags use `AnyValue` (`.string`, `.bool`, `.int`, `.double`, `.dictionary`, `.array`, `.null`). Context attributes use the same type.
 
@@ -151,7 +151,7 @@ flowchart LR
 - `DatadogFlags/Sources/Models/FlagsClientEvent.swift` — `onFirstFlags` event, listener and subscription types.
 - `DatadogFlags/Sources/Models/FlagValue.swift`, `DatadogFlags/Sources/Models/AnyValue.swift` — Supported value types.
 - `DatadogFlags/Sources/Client/FlagsClientInternal.swift` — `@_spi(Internal)` methods for cross-platform bridges.
-- `DatadogFlags/Sources/Models/FlagAssignment.swift` — `FlagAssignment`, the assignment type exposed by the bridge methods.
+- `DatadogFlags/Sources/Models/FlagAssignment.swift` — `FlagAssignment`, the assignment type exposed by the bridge methods, and the lenient parser for split `features`.
 
 ### Implementation
 - `DatadogFlags/Sources/Client/FlagsRepository.swift` — Context requests, subject isolation, cache restore, state transitions, initialization timeout.
@@ -165,7 +165,7 @@ flowchart LR
 - `DatadogFlags/Sources/Feature/FlagsFeature.swift` — Feature wiring and flush interval clamping.
 - `DatadogFlags/Sources/Feature/IssueReporter.swift` — Graceful mode behavior.
 - `DatadogRUM/Sources/Integrations/FlagEvaluationReceiver.swift` — RUM side of the integration.
-- `DatadogFlags/README.md` — Detailed rules for subject authorization, evaluation telemetry opt-out, and experimentation opt-out.
+- `DatadogFlags/README.md` — Detailed rules for subject authorization, the evaluation telemetry opt-out, experimentation opt-out, evaluation telemetry privacy, and split features and exposures.
 
 ## Configuration Categories
 
@@ -230,10 +230,12 @@ See [the README](README.md#subject-authorization-for-assignment-downloads) for t
 ### Exposures and Evaluation Telemetry
 - **Exposures** are written only for allocations whose assignment has `doLog` set (experiments). They are deduplicated in memory per client by targeting key and flag key, and logged again when the allocation, variant or serial ID changes. They include the targeting key and context attributes after removal of `dd_assignment_token`.
 - **Evaluations** are aggregated and flushed every `evaluationFlushInterval` seconds, or when 1,000 aggregations accumulate. Failed evaluations are also counted, with an error code.
-- Evaluation telemetry is protected by default: the targeting key is sent as `sha256_` plus its lowercase SHA-256 digest, and context attributes are omitted. An empty targeting key remains empty; an evaluation made without a context omits the key.
-- A flags response can enable full evaluation data for its configuration. Only then does telemetry send the raw targeting key and evaluation context. The SDK captures this consent with the assignments, including disk-restored assignments and bridge snapshots, so a later refresh does not change telemetry that was already recorded.
+- Evaluation telemetry is protected by default: the targeting key is sent as `sha256_` plus its lowercase SHA-256 digest, and context attributes are omitted. An empty targeting key remains empty; an evaluation made without a context omits the key. A key that fails strict UTF-8 encoding is omitted in both modes.
+- A flags response can enable full evaluation data for its configuration. Only then does telemetry send the raw targeting key and evaluation context. The SDK captures this consent with the assignments, including disk-restored assignments and bridge snapshots, so a later refresh does not change telemetry that was already recorded. The consent splits evaluation buckets.
 - Evaluation errors are limited to stable OpenFeature codes. Any other string becomes `GENERAL`, so customer data from an error cannot enter telemetry.
 - Both are written through the SDK's storage, so they follow tracking consent like other events.
+- **Split features:** each assignment can carry `features` with `HOOK`, `EXPOSURE` or `EVALUATION` destinations. `HOOK` features appear in `FlagDetails.flagMetadata` and reach the OpenFeature provider's exposure hook, `EXPOSURE` features in a `features` object on exposure events, and `EVALUATION` features in the evaluation bucket key and rows.
+- **Exposure decisions:** the SDK makes one decision per evaluation and gives it to the Datadog OpenFeature provider through `@_spi(Internal)` `getDetailsWithExposure(key:defaultValue:)`. The provider's `ExposureHook` passes it to customer code. With `trackExposures` set to `false`, the SDK stops sending exposures and keeps deduplicating them.
 - With `enableEvaluationTelemetryOptOutParameter`, a context attribute `dd_evaluation_telemetry_opt_out: .bool(true)` suppresses evaluation events and RUM annotations for that subject, but not exposures. See `DatadogFlags/README.md`.
 
 ### Experimentation Opt-Out
@@ -252,12 +254,14 @@ See [the README](README.md#subject-authorization-for-assignment-downloads) for t
 ## Common Troubleshooting Patterns
 
 ### "Every flag returns its default value"
-**Causes:** Check `details.error` and `client.state.currentState` to find which of these applies:
+**Causes:** Check `details.error` and `client.state.currentState` to find which of these applies. Every error result has `details.reason` set to `"ERROR"`:
 - `.providerNotReady`: no context set yet and no cache, or no subject-authorization boundary is active and either the fetch is still running without readable assignments or an ordinary fetch failure has no eligible fallback.
 - `.general`: an active subject-authorization boundary has no readable assignments for the requested subject.
 - `.flagNotFound`: the key is not in the assignments. The flag is missing in this environment, not targeted at this subject, excluded by `flagSelection`, or the key is misspelled.
-- `.typeMismatch`: the value cannot convert to the requested type without loss. For example, `getIntegerValue` rejects a fractional `Double`, and `getDoubleValue` rejects an `Int` that `Double` cannot represent exactly.
+- `.typeMismatch`: the getter type differs from the flag's type, or the numeric value has no valid read for the getter. `getIntegerValue` needs a whole value within `Int` range. `getDoubleValue` needs a fractional value or a whole value that `Double` represents exactly. Values that overflow `Double`, and nonzero values that round to zero, fail both. The served `integer`, `number`, or `float` label does not change the result.
+- Known limitation: with older `JSONDecoder` implementations (seen with Swift 5.4 corelibs Foundation; expected on iOS and tvOS 15–16 and macOS 12–13, not verified there), a number outside `Double` range such as `1e400` can make the whole response invalid instead of only that flag. Newer OS versions return `.typeMismatch` for that flag only.
 - `.invalidContext`: `dd_experimentation_opt_out_at` is malformed while an opt-out mode is enabled.
+- `.parseError`: the response served the key, but the SDK cannot parse its assignment, for example because its variation type is not supported. Other flags in the response stay usable. The error survives the cache.
 - The client came from `FlagsClient.shared(named:)` before it was created, or `create` ran before `Flags.enable()`: this returns a no-op client that always returns defaults with `.providerNotReady`. Look for the SDK usage error message.
 
 **Solutions:** Call `Flags.enable()`, then `FlagsClient.create()`, then `setEvaluationContext` and wait for its completion (or `.ready` state) before relying on values.
@@ -293,7 +297,7 @@ See [the README](README.md#subject-authorization-for-assignment-downloads) for t
 - The same subject already saw that variant in this process (deduplication).
 - Tracking consent is not `.granted`.
 
-**Solutions:** Confirm `trackExposures`, that the flag runs an experiment allocation, and the tracking consent value.
+**Solutions:** Confirm `trackExposures`, that the flag runs an experiment allocation, and the tracking consent value. The OpenFeature provider's `ExposureHook` shows the decision for each evaluation: `isExposure` and `isCacheHit`.
 
 ### "No RUM annotations or evaluation data for some users"
 **Causes:** `enableEvaluationTelemetryOptOutParameter` is `true` and the context has `dd_evaluation_telemetry_opt_out: .bool(true)`. Until the cached policy loads at startup, evaluation telemetry is also suppressed.
@@ -309,8 +313,8 @@ See [the README](README.md#subject-authorization-for-assignment-downloads) for t
 
 - **RUM**: optional. With `rumIntegrationEnabled`, each successful evaluation adds `feature_flags.<key> = <variant key>` to the active view. RUM must be enabled for this; without it, messages are ignored. When RUM is enabled before the fetch, the request also carries the RUM application ID.
 - **Tracking consent**: exposures and evaluation events are stored and uploaded like other events, following the SDK's tracking consent. Assignment fetching does not depend on consent.
-- **Cross-platform SDKs**: React Native and other bridges use `@_spi(Internal)` methods (`getFlagAssignments`, `getFlagAssignmentsWithConsent`, `sendFlagEvaluation`, `sendFlagExposure`, `sendFlagEvaluationEvent`, `sendFlagRUMEvaluation`). Bridges that replay evaluations use the consent-aware snapshot and evaluation overload so each event keeps the privacy policy captured with its assignments. Obfuscated flag keys are supported only when the SDK source is `ios`.
-- **OpenFeature**: `dd-openfeature-provider-swift` wraps `FlagsClient` and reads `state` to map provider status.
+- **Cross-platform SDKs**: React Native and other bridges use `@_spi(Internal)` methods (`getFlagAssignments`, `getFlagAssignmentsWithConsent`, `sendFlagEvaluation`, `sendFlagExposure`, `sendFlagEvaluationEvent`, `sendFlagRUMEvaluation`, `admitSnapshotExposure`). Bridges that replay evaluations use the consent-aware snapshot and evaluation overload so each event keeps the privacy policy captured with its assignments. `FlagAssignment.snapshotFeatures` and the matching initializer carry split features across the bridge with the same normalization as a decoded response. `admitSnapshotExposure` records the exposure of an assignment that the bridge evaluated, in the cache that native evaluations use, and returns `admitted`, `duplicate`, `ineligible` or `unavailable`. It requires a subject, `doLog`, non-blank allocation and variant keys, granted tracking consent, and a context that the native opt-out and subject-authorization policy accepts. A call with `sendToDatadog: false` records in the cache and writes no event. Obfuscated flag keys are supported only when the SDK source is `ios`. `getFlagAssignments` and `getFlagAssignmentsWithConsent` omit numeric assignments with no valid `Int` or `Double` value.
+- **OpenFeature**: `dd-openfeature-provider-swift` wraps `FlagsClient` and reads `state` to map provider status. Exposures are recorded when the native client resolves the flag, so an OpenFeature `MultiProvider` records exposures for every evaluation of the Datadog provider. The provider's `ExposureHook` reads the decision through `getDetailsWithExposure(key:defaultValue:)`.
 
 ## Additional Context
 
@@ -319,4 +323,4 @@ See [the README](README.md#subject-authorization-for-assignment-downloads) for t
 - `FlagsClientState` documentation mentions `reset()`, but reset is internal and not available to apps.
 - `onFirstFlags` listeners run on a background queue, or on the calling thread if the first configuration was already published. `flagsChanged` lists configuration keys, which may be obfuscated rather than plaintext names. The no-op fallback client calls the listener immediately with an empty list.
 - Exposure deduplication is in memory, per client, for up to 5,000 subject and flag pairs, so a new process logs exposures again.
-- Disk caches filtered by flag selection or an opt-out policy use cache version 3, which SDK versions without these features skip.
+- Disk caches that need original numeric tokens use cache version 4. Otherwise, caches filtered by flag selection or an opt-out policy use cache version 3. SDK versions skip cache versions they do not support.
