@@ -232,9 +232,17 @@ private struct RulesEvaluationSession {
                 guard try matchesShards(split, of: allocation, shards: &shards) else {
                     continue
                 }
+                // Like the server's evaluator, an invalid variation fails only the evaluations that select it.
+                let variation: RulesPreparedVariation
+                switch split.variation {
+                case .success(let valid):
+                    variation = valid
+                case .failure(let invalid):
+                    throw Failure(code: .parseError, message: invalid.message)
+                }
                 let assignment = RulesAssignment(
-                    value: split.value,
-                    variationKey: split.variationKey,
+                    value: variation.value,
+                    variationKey: variation.key,
                     variationType: flag.variationType,
                     allocationKey: allocation.key,
                     reason: split.reason,
@@ -340,7 +348,7 @@ private struct RulesEvaluationSession {
             guard let value = resolve(attribute), let number = RulesCoercion.number(from: value) else {
                 return false
             }
-            // A NaN comparand or attribute never matches, as in the server's evaluator.
+            // A NaN attribute never matches, as in the server's evaluator. A NaN comparand fails preparation.
             switch comparator {
             case .lessThan: return number < comparand
             case .lessThanOrEqual: return number <= comparand

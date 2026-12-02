@@ -49,11 +49,17 @@ internal struct RulesPreparedRange {
 internal struct RulesPreparedSplit {
     /// One range per partition key of the allocation.
     let ranges: [RulesPreparedRange]
-    let variationKey: String
-    let value: RulesValue
+    /// The variation that the split serves, or why it is invalid. Like the server's evaluator and Android, an invalid
+    /// variation fails only an evaluation that selects the split, with `PARSE_ERROR`.
+    let variation: Result<RulesPreparedVariation, RulesPreparation.Invalid>
     let serialID: Int?
     let reason: RulesEvaluationReason
     let features: RulesSplitFeatures
+}
+
+internal struct RulesPreparedVariation {
+    let key: String
+    let value: RulesValue
 }
 
 internal struct RulesPreparedAttribute {
@@ -104,15 +110,17 @@ internal struct RulesPreparedCondition {
     /// The index in the configuration's condition table. One evaluation caches results by index.
     let index: UInt32
     let kind: Kind
-    /// 0 for a leaf condition, otherwise one more than the highest operand.
+    /// The number of levels below this condition: 0 for a leaf or an empty `all` or `any`, otherwise one more than the
+    /// highest operand.
     let height: Int
 }
 
 /// Validates the flags of one configuration when they are first evaluated, and keeps the results.
 ///
-/// A flag is invalid, and evaluates to `PARSE_ERROR`, if any of its allocations has an invalid part, even an
-/// allocation that a subject never reaches. This matches the server's evaluator, which rejects such a flag when it
-/// loads the configuration. Conditions, regular expressions and attributes are shared by flags, so each one is
+/// A flag is invalid, and evaluates to `PARSE_ERROR`, if any of its allocations has an invalid condition, partition
+/// key or range, even an allocation that a subject never reaches. This matches the server's evaluator, which rejects
+/// such a flag when it loads the configuration. An invalid variation is different: as on the server, it fails only an
+/// evaluation that selects it. Conditions, regular expressions and attributes are shared by flags, so each one is
 /// prepared once. The class is thread-safe.
 internal final class RulesPreparation {
     enum FlagLookup {
@@ -131,10 +139,9 @@ internal final class RulesPreparation {
 
     /// The highest flag feature level this evaluator supports.
     static let supportedFeatureLevel: UInt32 = 0
-    /// The deepest nesting of `all` and `any` conditions. The backend nests at most four levels.
-    static let maxConditionHeight = 64
-    /// The latest allocation start, in Unix milliseconds, that the server's evaluator accepts.
-    static let maxStartMilliseconds = UInt64(Int64.max / 1_000_000)
+    /// The most levels of conditions under an allocation, counting the leaf conditions, as on Android. The backend
+    /// nests at most four levels. The limit also bounds the recursion of preparation and evaluation.
+    static let maxConditionDepth = 64
 
     let configuration: RulesConfiguration
     private let lock = NSLock()
@@ -185,13 +192,20 @@ internal final class RulesPreparation {
         case .json: variationType = .json
         default: throw Invalid(message: "Unsupported variation type")
         }
+        // Each variation is read once. A split that serves an invalid variation fails only when it is selected.
+        let variations = flag.variations.map { variation in
+            Result {
+                RulesPreparedVariation(key: try string(at: variation.keyStringIndex, "variation key"), value: try value(of: variation, variationType: variationType))
+            }
+            .mapError { ($0 as? Invalid) ?? Invalid(message: "Invalid variation") }
+        }
         let allocations = try flag.allocations.map { allocation in
-            try prepare(allocation, of: flag, variationType: variationType)
+            try prepare(allocation, variations: variations)
         }
         return RulesPreparedFlag(key: key, variationType: variationType, allocations: allocations)
     }
 
-    private func prepare(_ allocation: UFCAllocation, of flag: UFCFlag, variationType: RulesVariationType) throws -> RulesPreparedAllocation {
+    private func prepare(_ allocation: UFCAllocation, variations: [Result<RulesPreparedVariation, Invalid>]) throws -> RulesPreparedAllocation {
         let targeting = try allocation.targetingConditionIndex.map { index in
             try condition(at: index, depth: 0)
         }
@@ -204,7 +218,7 @@ internal final class RulesPreparation {
             let ranges = try zip(partitionKeys, split.ranges).map { partitionKey, range in
                 try prepare(range, for: partitionKey)
             }
-            return try prepare(split, ranges: ranges, of: flag, variationType: variationType)
+            return try prepare(split, ranges: ranges, variations: variations)
         }
         return RulesPreparedAllocation(
             key: allocation.key,
@@ -230,13 +244,9 @@ internal final class RulesPreparation {
         }
     }
 
+    /// A time range can hold any 64-bit bound. A shard range must fit in 32 bits, as in the server's evaluator.
     private func prepare(_ range: UFCPartitionRange, for partitionKey: RulesPreparedPartitionKey) throws -> RulesPreparedRange {
-        switch partitionKey {
-        case .time:
-            if let from = range.from, from > Self.maxStartMilliseconds {
-                throw Invalid(message: "Allocation start is out of range")
-            }
-        case .shard:
+        if case .shard = partitionKey {
             guard (range.from ?? 0) <= UInt64(UInt32.max), (range.to ?? 0) <= UInt64(UInt32.max) else {
                 throw Invalid(message: "Shard range is out of range")
             }
@@ -244,11 +254,7 @@ internal final class RulesPreparation {
         return RulesPreparedRange(from: range.from, to: range.to)
     }
 
-    private func prepare(_ split: UFCSplit, ranges: [RulesPreparedRange], of flag: UFCFlag, variationType: RulesVariationType) throws -> RulesPreparedSplit {
-        guard split.variationIndex < flag.variations.count else {
-            throw Invalid(message: "Invalid split variation index")
-        }
-        let variation = flag.variations[Int(split.variationIndex)]
+    private func prepare(_ split: UFCSplit, ranges: [RulesPreparedRange], variations: [Result<RulesPreparedVariation, Invalid>]) throws -> RulesPreparedSplit {
         var serialID: Int?
         if let id = split.serialID {
             // The server's evaluator rejects a negative serial ID.
@@ -269,8 +275,7 @@ internal final class RulesPreparation {
         }
         return RulesPreparedSplit(
             ranges: ranges,
-            variationKey: try string(at: variation.keyStringIndex, "variation key"),
-            value: try value(of: variation, variationType: variationType),
+            variation: split.variationIndex < variations.count ? variations[Int(split.variationIndex)] : .failure(Invalid(message: "Invalid split variation index")),
             serialID: serialID,
             reason: reason,
             features: Self.features(split.features)
@@ -329,17 +334,18 @@ internal final class RulesPreparation {
 
     // MARK: - Conditions
 
-    /// Prepares a condition and its operands. `depth` is the nesting depth from the allocation's root condition.
+    /// Prepares a condition and its operands. `depth` is the number of levels above the condition: 0 for the
+    /// allocation's root condition. The condition and the levels below it must fit in `maxConditionDepth`.
     private func condition(at index: UInt32, depth: Int) throws -> RulesPreparedCondition {
         if let cached = conditions[index] {
             let condition = try cached.get()
-            guard depth + condition.height <= Self.maxConditionHeight else {
+            guard depth + 1 + condition.height <= Self.maxConditionDepth else {
                 throw Invalid.nestedTooDeeply
             }
             return condition
         }
         // Checking the depth before preparing the operands also bounds the recursion.
-        guard depth <= Self.maxConditionHeight else {
+        guard depth + 1 <= Self.maxConditionDepth else {
             throw Invalid.nestedTooDeeply
         }
         let result = Result { try prepareCondition(at: index, depth: depth) }.mapError { error in
@@ -372,7 +378,13 @@ internal final class RulesPreparation {
         case .any(let any):
             kind = .any(try operands(any))
         case .numeric(let condition):
-            kind = .numeric(try attribute(at: condition.attributeIndex), try Self.comparator(condition.comparator), comparand: condition.comparand)
+            let attribute = try attribute(at: condition.attributeIndex)
+            let comparator = try Self.comparator(condition.comparator)
+            // As in the browser SDK and Android. The server's JSON configuration cannot hold a NaN comparand.
+            guard !condition.comparand.isNaN else {
+                throw Invalid(message: "Invalid numeric comparand")
+            }
+            kind = .numeric(attribute, comparator, comparand: condition.comparand)
         case .regex(let condition):
             kind = .regex(try attribute(at: condition.attributeIndex), try regex(at: condition.regexIndex), negate: condition.negate)
         case .stringMembership(let condition):
@@ -400,18 +412,22 @@ internal final class RulesPreparation {
                 negate: condition.negate
             )
         case .flagEvaluationStringMembership(let condition):
-            kind = .flagEvaluation(
-                flagKey: try string(at: condition.flagKeyStringIndex, "flag key"),
-                variantKeys: try exactStrings(at: condition.variantKeyStringIndexes),
-                negate: condition.negate
-            )
+            let flagKey = try string(at: condition.flagKeyStringIndex, "flag key")
+            // The server's evaluator rejects these conditions when it loads the configuration, and so does Android.
+            guard !flagKey.isEmpty else {
+                throw Invalid(message: "Flag evaluation key must not be empty")
+            }
+            guard !condition.variantKeyStringIndexes.isEmpty else {
+                throw Invalid(message: "Flag evaluation condition must list variant keys")
+            }
+            kind = .flagEvaluation(flagKey: flagKey, variantKeys: try exactStrings(at: condition.variantKeyStringIndexes), negate: condition.negate)
         case nil:
             throw Invalid(message: "Unsupported condition")
         }
         let height: Int
         switch kind {
         case .all(let operands), .any(let operands):
-            height = 1 + (operands.map(\.height).max() ?? 0)
+            height = operands.map { $0.height + 1 }.max() ?? 0
         default:
             height = 0
         }
