@@ -63,6 +63,7 @@ internal final class ExposureTracker {
 
     private let assignmentsByExposureKey = NSCache<ExposureKey, Assignment>()
     private let lock: NSLocking
+    private var isRecordingEnabled = true
 
     init(
         countLimit: Int = defaultCountLimit,
@@ -70,6 +71,16 @@ internal final class ExposureTracker {
     ) {
         self.lock = lock
         self.assignmentsByExposureKey.countLimit = countLimit
+    }
+
+    func setRecordingEnabled(_ enabled: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+
+        isRecordingEnabled = enabled
+        if !enabled {
+            assignmentsByExposureKey.removeAllObjects()
+        }
     }
 
     func track(_ exposure: Exposure) -> Bool {
@@ -82,7 +93,9 @@ internal final class ExposureTracker {
             return false
         }
 
-        assignmentsByExposureKey.setObject(assignment, forKey: key)
+        if isRecordingEnabled {
+            assignmentsByExposureKey.setObject(assignment, forKey: key)
+        }
         return true
     }
 }

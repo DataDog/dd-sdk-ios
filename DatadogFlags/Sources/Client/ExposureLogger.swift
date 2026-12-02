@@ -48,13 +48,19 @@ internal final class ExposureLogger: ExposureLogging {
     private let dateProvider: any DateProvider
     private let featureScope: any FeatureScope
     private let sendsExposures: Bool
-    private let loggedExposures = ExposureTracker()
+    private let loggedExposures: ExposureTracker
 
     /// - Parameter sendsExposures: `true` writes new exposures to Datadog. The cache records in both modes, which keeps verdicts correct.
-    init(dateProvider: any DateProvider, featureScope: any FeatureScope, sendsExposures: Bool = true) {
+    init(
+        dateProvider: any DateProvider,
+        featureScope: any FeatureScope,
+        sendsExposures: Bool = true,
+        loggedExposures: ExposureTracker = ExposureTracker()
+    ) {
         self.dateProvider = dateProvider
         self.featureScope = featureScope
         self.sendsExposures = sendsExposures
+        self.loggedExposures = loggedExposures
     }
 
     @discardableResult

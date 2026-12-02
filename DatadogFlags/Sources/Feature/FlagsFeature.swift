@@ -46,13 +46,15 @@ internal struct FlagsFeature: DatadogRemoteFeature {
             customIntakeURL: configuration.customExposureEndpoint,
             telemetry: featureScope.telemetry
         )
-        messageReceiver = NOPFeatureMessageReceiver()
+        let consent = ExposureTrackingConsent()
+        messageReceiver = consent
         clientRegistry = FlagsClientRegistry()
         makeExposureLogger = { featureScope in
             ExposureLogger(
                 dateProvider: SystemDateProvider(),
                 featureScope: featureScope,
-                sendsExposures: configuration.trackExposures
+                sendsExposures: configuration.trackExposures,
+                loggedExposures: consent.makeTracker()
             )
         }
 
@@ -89,6 +91,39 @@ internal struct FlagsFeature: DatadogRemoteFeature {
         performanceOverride = PerformancePresetOverride(maxObjectsInFile: 50)
 
         issueReporter = IssueReporter.default(isGracefulModeEnabled: configuration.gracefulModeEnabled)
+    }
+}
+
+private final class ExposureTrackingConsent: FeatureMessageReceiver {
+    private let lock = NSLock()
+    private let trackers = NSHashTable<ExposureTracker>.weakObjects()
+    // Evaluations can briefly see the previous consent while the core context update is in transit.
+    private var consent: TrackingConsent = .pending
+
+    func makeTracker() -> ExposureTracker {
+        lock.lock()
+        defer { lock.unlock() }
+
+        let tracker = ExposureTracker()
+        tracker.setRecordingEnabled(consent != .notGranted)
+        trackers.add(tracker)
+        return tracker
+    }
+
+    func receive(message: FeatureMessage, from core: DatadogCoreProtocol) -> Bool {
+        guard case .context(let context) = message else {
+            return false
+        }
+        lock.lock()
+        defer { lock.unlock() }
+
+        if consent != context.trackingConsent {
+            consent = context.trackingConsent
+            for tracker in trackers.allObjects {
+                tracker.setRecordingEnabled(consent != .notGranted)
+            }
+        }
+        return true
     }
 }
 
