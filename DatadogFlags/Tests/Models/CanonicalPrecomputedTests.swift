@@ -11,6 +11,7 @@ import DatadogInternal
 
 @_spi(Internal)
 @testable import DatadogFlags
+@testable import DatadogFlagsSigning
 
 #if targetEnvironment(simulator) || targetEnvironment(macCatalyst) || os(macOS)
 private let canReadTheBuildCheckout = true

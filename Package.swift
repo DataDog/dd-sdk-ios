@@ -55,6 +55,10 @@ let package = Package(
             targets: ["DatadogFlags"]
         ),
         .library(
+            name: "DatadogFlagsSigning",
+            targets: ["DatadogFlagsSigning"]
+        ),
+        .library(
             name: "DatadogProfiling",
             targets: ["DatadogProfiling"]
         ),
@@ -267,10 +271,19 @@ let package = Package(
             ],
             path: "DatadogFlags/Sources"
         ),
+        .target(
+            name: "DatadogFlagsSigning",
+            dependencies: [
+                .target(name: "DatadogInternal"),
+                .target(name: "DatadogFlags"),
+            ],
+            path: "DatadogFlagsSigning/Sources"
+        ),
         .testTarget(
             name: "DatadogFlagsTests",
             dependencies: [
                 .target(name: "DatadogFlags"),
+                .target(name: "DatadogFlagsSigning"),
                 .target(name: "TestUtilities"),
             ],
             path: "DatadogFlags/Tests"

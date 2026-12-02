@@ -11,6 +11,7 @@ import DatadogInternal
 
 @_spi(Internal)
 @testable import DatadogFlags
+@testable import DatadogFlagsSigning
 
 /// Response signing v1: the FFE profile of RFC 9421 (`PROFILE.md` in ffe-system-test-data). One test group for each
 /// verifier rule. The test signer builds the signature base on its own, from the profile text.

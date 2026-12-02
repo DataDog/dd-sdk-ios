@@ -1671,11 +1671,60 @@ public enum FlagsClientState: Sendable
         case observe
         case required
     public struct ResponseSigningConfiguration
-        public var mode: ResponseSigningMode
+        public private(set) var mode: ResponseSigningMode
         public var expireVerifiedFlags: Bool
         public var maxStaleAge: TimeInterval
         public static let defaultMaxStaleAge: TimeInterval = 8 * 60 * 60
-        public init(mode: ResponseSigningMode = .off,expireVerifiedFlags: Bool = false,maxStaleAge: TimeInterval = defaultMaxStaleAge)
+        public var trustedRootCertificates: [Data]
+        public var buildFloor: UInt64
+        public var makeEngine: ((ResponseSigningConfiguration, any DataStore) -> any FlagsResponseSigningEngine)?
+        public init()
+        public init(mode: ResponseSigningMode,expireVerifiedFlags: Bool,maxStaleAge: TimeInterval,trustedRootCertificates: [Data],buildFloor: UInt64,makeEngine: @escaping (ResponseSigningConfiguration, any DataStore) -> any FlagsResponseSigningEngine)
+        public static func isStagingEndpoint(_ endpoint: URL?) -> Bool
+        public var effectiveStaleAge: TimeInterval
+public protocol FlagsResponseSigningEngine: AnyObject
+    var scope: UUID
+    func cacheScope(request: URLRequest,environment: String,customHeaderNames: [String],flagSelection: (tags: [String], keyPatterns: [String])?) -> String
+    func prepare(_ request: URLRequest) throws -> URLRequest
+    func verify(request: URLRequest, response: HTTPURLResponse, body: Data, now: Date) throws -> FlagsResponseVerification
+public enum FlagsSigningError: String, Error
+    case unsupportedRequest = "unsupported-request"
+    case unavailableCrypto = "unavailable-crypto"
+    case missingAnchor = "missing-anchor"
+    case missingProof = "missing-proof"
+    case invalidProof = "invalid-proof"
+    case responseTooLarge = "response-too-large"
+    case invalidCertificate = "invalid-certificate"
+    case invalidSignature = "invalid-signature"
+    case expiredProof = "expired-proof"
+    case unsupportedSite = "unsupported-site"
+    case revokedCertificate = "revoked-certificate"
+    public var failure: String
+    public var hint: String
+    public var logMessage: String
+public struct FlagsSigningRuleFailure: Error, Equatable
+    public let reason: FlagsSigningError
+    public let rule: String
+    public init(_ reason: FlagsSigningError, _ rule: String)
+[?] extension FlagsSigningError
+    public static func reason(of error: Error) -> FlagsSigningError?
+public struct FlagsResponseVerification: Equatable
+    public let scope: UUID
+    public let verifiedAt: TimeInterval
+    public let expiresAt: TimeInterval
+    public var cacheScope: String? = nil
+    public var ignoredMinimumNotBefore = false
+    public var verifiedResponseHeaders: [String: String?] = [:]
+    public var monotonicBaseline: TimeInterval? = nil
+    public var verifiedUptime: TimeInterval = 0
+    public var timeFloor: TimeInterval = 0
+    public init(scope: UUID, verifiedAt: TimeInterval, expiresAt: TimeInterval, cacheScope: String? = nil)
+    public func verifiedResponseHeader(_ name: String) -> String?
+    public static let backwardClockTolerance: TimeInterval = 30
+    public func effectiveTime(at now: Date, uptime: TimeInterval = FlagsMonotonicClock.now()) -> TimeInterval
+    public func isValid(at now: Date,scope: UUID,staleAge: TimeInterval = 0,uptime: TimeInterval = FlagsMonotonicClock.now()) -> Bool
+public enum FlagsMonotonicClock
+    public static func now() -> TimeInterval
 public protocol FlagsStateListener: AnyObject
     func flagsStateDidChange(_ newState: FlagsClientState)
 public protocol FlagsStateObservable: AnyObject
@@ -1782,6 +1831,13 @@ public struct FlagsEvaluationContext: Equatable, Codable
     public let targetingKey: String
     public let attributes: [String: AnyValue]
     public init(targetingKey: String, attributes: [String: AnyValue] = [:])
+
+# ----------------------------------
+# API surface for DatadogFlagsSigning:
+# ----------------------------------
+
+[?] extension Flags.ResponseSigningConfiguration
+    public init(mode: Flags.ResponseSigningMode,expireVerifiedFlags: Bool = false,maxStaleAge: TimeInterval = Flags.ResponseSigningConfiguration.defaultMaxStaleAge)
 
 # ----------------------------------
 # API surface for DatadogProfiling:

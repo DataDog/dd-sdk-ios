@@ -68,7 +68,9 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
     // The longest known reason is 19 bytes, so a longer value is reported as `unknown` without a lookup.
     private static let maxFlagSelectionIgnoredReasonBytes = 32
 
-    private let verifier: FlagsResponseVerifier?
+    /// `nil` when signing is off. See `ResponseSigningConfiguration.makeEngine`.
+    private let verifier: (any FlagsResponseSigningEngine)?
+    private let signingConfiguration: Flags.ResponseSigningConfiguration
     private let dateProvider: any DateProvider
     private let signingFetch: ((URLRequest, @escaping (Result<(Data, HTTPURLResponse), Error>) -> Void) -> Void)?
     private var reportedSigningOutcomes = Set<String>()
@@ -90,9 +92,9 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
     @ReadWriteLock
     private var signingState = SigningLifecycleState()
 
-    var responseSigningMode: Flags.ResponseSigningMode { verifier?.configuration.mode ?? .off }
+    var responseSigningMode: Flags.ResponseSigningMode { verifier == nil ? .off : signingConfiguration.mode }
 
-    var responseSigningStaleAge: TimeInterval { verifier?.configuration.effectiveStaleAge ?? 0 }
+    var responseSigningStaleAge: TimeInterval { verifier == nil ? 0 : signingConfiguration.effectiveStaleAge }
 
     var responseSigningCacheScope: String? { signingState.cacheScope }
 
@@ -140,7 +142,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
                 request: $0,
                 environment: context.env,
                 customHeaderNames: customEndpoint != nil ? customHeaders.map { Array($0.keys) } ?? [] : [],
-                flagSelection: flagSelection
+                flagSelection: flagSelection.map { (tags: $0.tags, keyPatterns: $0.keyPatterns) }
             )
         }
         var activeScope: String?
@@ -196,7 +198,8 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
 
-        let delegate = responseSigning.mode == .off ? nil : FlagsSigningRedirectDelegate()
+        let signing = responseSigning.mode != .off
+        let delegate = signing ? FlagsSigningRedirectDelegate() : nil
         let urlSession = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
 
         self.init(
@@ -205,7 +208,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
             flagSelection: flagSelection,
             featureScope: featureScope,
             responseSigning: responseSigning,
-            signingSession: responseSigning.mode == .off ? nil : urlSession,
+            signingSession: signing ? urlSession : nil,
             signingFetch: urlSession.fetchSigning,
             fetch: urlSession.fetch
         )
@@ -223,7 +226,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
         ),
         responseSigning: Flags.ResponseSigningConfiguration = .init(),
         dateProvider: any DateProvider = SystemDateProvider(),
-        floorStore: (any FlagsSigningFloorStore)? = nil,
+        signingEngine: (any FlagsResponseSigningEngine)? = nil,
         signingSession: URLSession? = nil,
         signingFetch: ((URLRequest, @escaping (Result<(Data, HTTPURLResponse), Error>) -> Void) -> Void)? = nil,
         fetch: @escaping (URLRequest, @escaping (Result<(Data, HTTPURLResponse), Error>) -> Void) -> Void
@@ -235,13 +238,12 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
         self.assignmentFetchQueue = assignmentFetchQueue
         self.fetch = fetch
         self.dateProvider = dateProvider
+        self.signingConfiguration = responseSigning
         self.verifier = responseSigning.mode == .off
             ? nil
-            : FlagsResponseVerifier(
-                configuration: responseSigning,
-                floorStore: floorStore
-                    ?? KeychainSigningFloorStore(legacy: DataStoreSigningFloorStore(dataStore: featureScope.dataStore))
-            )
+            : signingEngine
+                ?? responseSigning.makeEngine?(responseSigning, featureScope.dataStore)
+                ?? UnavailableResponseSigningEngine()
         self.signingSession = signingSession
         self.signingFetch = signingFetch
     }
@@ -351,7 +353,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
 
     private func fetchSigned(
         _ request: URLRequest,
-        verifier: FlagsResponseVerifier,
+        verifier: any FlagsResponseSigningEngine,
         experimentationOptOut: ExperimentationOptOut?,
         cacheScope: String?,
         supportsObfuscation: Bool,
@@ -541,7 +543,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
         featureScope.telemetry.debug(id: "flags.response_signing:" + key, message: "flags.response_signing", attributes: attributes)
     }
 
-    static let signingSkippedHeader = FlagsResponseVerifier.prefix + "signing-skipped"
+    static let signingSkippedHeader = flagsSigningHeaderPrefix + "signing-skipped"
 
     /// The `x-datadog-feature-flags-signing-skipped` value of an unsigned response, for the debug log and observe
     /// telemetry only. The header is not signed, so the SDK never acts on it. A value that is not one short lowercase
@@ -593,7 +595,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
             // A signed response binds `DD-Flag-Selection-Ignored` in its response list. The SDK then uses only the
             // verified value: a proxy cannot add or remove it. An unverified signed response reports nothing.
             let ignoredValue = signedRequest
-                ? verification?.verifiedResponseHeader(FlagsResponseVerifier.flagSelectionIgnoredHeader)
+                ? verification?.verifiedResponseHeader(flagSelectionIgnoredHeader.lowercased())
                 : httpResponse.value(forHTTPHeaderField: flagSelectionIgnoredHeader)
             let ignoredReason = requestCarriedFlagSelection
                 ? reportedFlagSelectionIgnoredReason(ignoredValue, redact: requestCarriedAssignmentToken)

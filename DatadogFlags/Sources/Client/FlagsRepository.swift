@@ -640,7 +640,7 @@ internal final class FlagsRepository {
                     finish(nil)
                     return
                 }
-                let key = FlagsResponseVerifier.cacheKey(clientName: clientName)
+                let key = flagsSigningCacheKey(clientName: clientName)
                 store.flagsData(forClientNamed: key) { data in
                     guard data?.responseSigningCacheScope == scope, scope == fetcher.responseSigningCacheScope else {
                         finish(nil)
@@ -712,7 +712,7 @@ internal final class FlagsRepository {
             else {
                 return
             }
-            clientName = FlagsResponseVerifier.cacheKey(clientName: self.clientName)
+            clientName = flagsSigningCacheKey(clientName: self.clientName)
         }
 
         cachePersistenceQueue.async { [weak self] in
@@ -1177,7 +1177,7 @@ extension FlagsRepository: FlagsRepositoryProtocol {
         case .off: cacheKey = clientName
         case .required: cacheKey = nil
         case .observe:
-            cacheKey = FlagsResponseVerifier.cacheKey(clientName: clientName)
+            cacheKey = flagsSigningCacheKey(clientName: clientName)
         }
         var callbacks: [PendingCacheReadCallback] = []
         var notifyListeners: (() -> Void)?

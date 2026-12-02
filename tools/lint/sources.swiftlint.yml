@@ -164,6 +164,7 @@ included:
   - ../../DatadogCrashReporting/Sources
   - ../../DatadogWebViewTracking/Sources
   - ../../DatadogFlags/Sources
+  - ../../DatadogFlagsSigning/Sources
   - ../../DatadogProfiling/Sources
   - ../../Datadog/E2E
   - ../../tools/http-server-mock/Sources

@@ -450,7 +450,7 @@ ifeq ($(ENV),ci)
 endif
 
 # Define the list of Datadog modules for API surface generation
-DATADOG_MODULES := DatadogCore DatadogLogs DatadogTrace DatadogRUM DatadogCrashReporting DatadogWebViewTracking DatadogSessionReplay DatadogFlags DatadogProfiling
+DATADOG_MODULES := DatadogCore DatadogLogs DatadogTrace DatadogRUM DatadogCrashReporting DatadogWebViewTracking DatadogSessionReplay DatadogFlags DatadogFlagsSigning DatadogProfiling
 
 # Generate api-surface files for Datadog APIs.
 # Builds and parses each module once, emitting both the Swift and ObjC surfaces in a single run.
@@ -547,6 +547,7 @@ release-publish-dependent-podspecs:
 	@$(MAKE) release-publish-podspec PODSPEC_NAME="DatadogCrashReporting.podspec"
 	@$(MAKE) release-publish-podspec PODSPEC_NAME="DatadogWebViewTracking.podspec"
 	@$(MAKE) release-publish-podspec PODSPEC_NAME="DatadogFlags.podspec"
+	@$(MAKE) release-publish-podspec PODSPEC_NAME="DatadogFlagsSigning.podspec"
 	@$(MAKE) release-publish-podspec PODSPEC_NAME="DatadogProfiling.podspec"
 
 # Set ot update CI secrets

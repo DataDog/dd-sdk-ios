@@ -8,6 +8,7 @@ import XCTest
 import TestUtilities
 import DatadogInternal
 @testable import DatadogFlags
+@testable import DatadogFlagsSigning
 
 final class FlagsTests: XCTestCase {
     func testDefaultConfiguration() {

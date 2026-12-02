@@ -5,7 +5,9 @@
  */
 
 import XCTest
+@_spi(Internal)
 @testable import DatadogFlags
+@testable import DatadogFlagsSigning
 
 /// The chain-only ffe-v1 cases of ffe-system-test-data (`response-signing/rc-detached/ffe-v1/`), pinned in
 /// `ci/feature-flags-precomputed-fixtures.json`. Each case runs the v1 header limits (1 to 3 intermediates,

@@ -8,221 +8,85 @@ import Foundation
 import CryptoKit
 import Security
 import DatadogInternal
+@_spi(Internal)
+import DatadogFlags
 
-extension Flags {
-    /// Experimental. Response signing is in preview and works only on the Datadog staging endpoint. The API can change or be removed in a minor release, based on customer feedback.
+extension Flags.ResponseSigningConfiguration {
+    /// Experimental. Response signing with the verifier of this module. Staging only; production is not supported yet.
     ///
-    /// Controls optional verification of assignment responses.
-    public enum ResponseSigningMode {
-        /// Preserve ordinary request and cache behavior without signing work.
-        case off
-        /// Accept otherwise-valid assignments when verification fails. Intended for initial rollout.
-        case observe
-        /// Require verification. Verified flags stay in memory only; see expireVerifiedFlags for proof expiry.
-        case required
+    /// `DatadogFlags` alone can only make the `off` configuration. This initializer is the opt-in: an app that
+    /// calls it links the verifier, and an app that does not call it carries no signing code.
+    ///
+    /// ```swift
+    /// import DatadogFlags
+    /// import DatadogFlagsSigning
+    ///
+    /// Flags.enable(with: Flags.Configuration(
+    ///     customFlagsEndpoint: URL(string: "https://preview.ff-cdn.datad0g.com/precompute-assignments"),
+    ///     experimentalResponseSigning: .init(mode: .required)
+    /// ))
+    /// ```
+    public init(
+        mode: Flags.ResponseSigningMode,
+        expireVerifiedFlags: Bool = false,
+        maxStaleAge: TimeInterval = Flags.ResponseSigningConfiguration.defaultMaxStaleAge
+    ) {
+        self.init(
+            mode: mode,
+            trustedRootCertificates: [],
+            expireVerifiedFlags: expireVerifiedFlags,
+            maxStaleAge: maxStaleAge,
+            buildFloor: FlagsResponseVerifier.buildFloor
+        )
     }
 
-    /// Experimental. Response signing is in preview and works only on the Datadog staging endpoint. The API can change or be removed in a minor release, based on customer feedback.
-    ///
-    /// Optional response signing. Staging only; production is not supported yet.
-    ///
-    /// The SDK pins one built-in root: the staging root. Production support comes in a later release.
-    /// For any other endpoint, `observe` has no effect: the SDK logs a warning and sends the ordinary request.
-    /// For any other endpoint, `required` fails closed: the SDK logs an error, sends no assignment request,
-    /// and returns `FlagsError.responseSigningFailed(reason: "unsupported-site")` on every fetch.
-    public struct ResponseSigningConfiguration {
-        public var mode: ResponseSigningMode
-        /// Experimental. Controls what `required` mode does when the proof of the last verified response expires.
-        ///
-        /// - `false` (default): the client keeps serving the last verified flags for at most `maxStaleAge`, and its
-        ///   state changes to `stale`. A network attacker can block refreshes and keep the flags at their last verified
-        ///   values for that time. The attacker cannot forge values. The guarantee is "verified once", not "fresh".
-        ///   After `maxStaleAge`, the state changes to `error`, and evaluations return defaults.
-        /// - `true`: the client state changes to `error`, and evaluations return defaults. This is the strict guarantee.
-        ///   It is the same as a `maxStaleAge` of 0.
-        ///
-        /// A new verified response returns the state to `ready` in both settings. `required` mode persists no flag data,
-        /// so after a restart evaluations return defaults until the first verified response. No effect in `observe` or `off`.
-        public var expireVerifiedFlags: Bool
-        /// Experimental. In `required` mode, the longest time after proof expiry that the client serves the last
-        /// verified flags as `stale`. The default is 8 hours. The SDK measures it on the monotonic clock, so a change
-        /// of the device clock cannot extend it. `.infinity` removes the limit. A negative value or NaN is 0.
-        /// No effect when `expireVerifiedFlags` is `true`, or in `observe` or `off`.
-        public var maxStaleAge: TimeInterval
-        /// The default `maxStaleAge`: 8 hours.
-        public static let defaultMaxStaleAge: TimeInterval = 8 * 60 * 60
-        /// Test-only trust anchors in DER form. Production code never sets them, and a response never supplies them.
-        internal var trustedRootCertificates: [Data]
-        /// The lowest time, in Unix seconds, that the verifier uses as the device clock. See `FlagsResponseVerifier.buildFloor`.
-        internal var buildFloor: UInt64
-
-        public init(
-            mode: ResponseSigningMode = .off,
-            expireVerifiedFlags: Bool = false,
-            maxStaleAge: TimeInterval = defaultMaxStaleAge
-        ) {
-            self.init(
-                mode: mode,
-                trustedRootCertificates: [],
-                expireVerifiedFlags: expireVerifiedFlags,
-                maxStaleAge: maxStaleAge,
-                buildFloor: FlagsResponseVerifier.buildFloor
-            )
-        }
-
-        /// Tests verify fixtures at their own clock, which is before the build floor. So this initializer
-        /// turns the floor off unless a test sets it.
-        internal init(
-            mode: ResponseSigningMode,
-            trustedRootCertificates: [Data],
-            expireVerifiedFlags: Bool = false,
-            maxStaleAge: TimeInterval = defaultMaxStaleAge,
-            buildFloor: UInt64 = 0
-        ) {
-            self.mode = mode
-            self.expireVerifiedFlags = expireVerifiedFlags
-            self.maxStaleAge = maxStaleAge
-            self.trustedRootCertificates = trustedRootCertificates
-            self.buildFloor = buildFloor
-        }
-
-        /// The only endpoint that serves signed assignments: the staging (`datad0g.com`) assignment edge.
-        /// `DatadogSite` has no staging case, so staging is selected with `customFlagsEndpoint`.
-        internal static func isStagingEndpoint(_ endpoint: URL?) -> Bool {
-            guard let endpoint = endpoint,
-                let parts = URLComponents(url: endpoint, resolvingAgainstBaseURL: false),
-                parts.scheme?.lowercased() == "https", parts.host?.lowercased() == "preview.ff-cdn.datad0g.com",
-                parts.port == nil || parts.port == 443, parts.user == nil, parts.password == nil
-            else {
-                return false
-            }
-            return true
-        }
-
-        /// Returns the configuration that the feature applies to `customFlagsEndpoint`.
-        /// Outside staging, `observe` is a no-op: the result is `off`, so requests and responses stay unchanged.
-        /// Outside staging, `required` stays `required`. No root applies, so every fetch fails closed before a request.
-        internal func effective(customFlagsEndpoint: URL?) -> ResponseSigningConfiguration {
-            guard mode != .off, !Self.isStagingEndpoint(customFlagsEndpoint) else {
-                return self
-            }
-            if mode == .required {
-                DD.logger.error(
-                    """
-                    Flags response signing is supported only on the Datadog staging endpoint \
-                    `https://preview.ff-cdn.datad0g.com` in this SDK version. Production support comes in a later release. \
-                    The `required` mode fails closed: the SDK sends no assignment request and evaluations return defaults. \
-                    Remove `required`, or use `observe`.
-                    """
+    /// Tests verify fixtures at their own clock, which is before the build floor. So this initializer
+    /// turns the floor off unless a test sets it.
+    internal init(
+        mode: Flags.ResponseSigningMode,
+        trustedRootCertificates: [Data],
+        expireVerifiedFlags: Bool = false,
+        maxStaleAge: TimeInterval = Flags.ResponseSigningConfiguration.defaultMaxStaleAge,
+        buildFloor: UInt64 = 0
+    ) {
+        self.init(
+            mode: mode,
+            expireVerifiedFlags: expireVerifiedFlags,
+            maxStaleAge: maxStaleAge,
+            trustedRootCertificates: trustedRootCertificates,
+            buildFloor: buildFloor,
+            makeEngine: { configuration, dataStore in
+                FlagsResponseVerifier(
+                    configuration: configuration,
+                    floorStore: KeychainSigningFloorStore(legacy: DataStoreSigningFloorStore(dataStore: dataStore))
                 )
-                return self
             }
-            DD.logger.warn(
-                """
-                Flags response signing is supported only on the Datadog staging endpoint \
-                `https://preview.ff-cdn.datad0g.com` in this SDK version. Production support comes in a later release. \
-                Response signing is disabled for this configuration, and flags are not verified.
-                """
-            )
-            return ResponseSigningConfiguration()
+        )
+    }
+
+    internal func roots(for endpoint: URL?) -> [Data] {
+        if !trustedRootCertificates.isEmpty {
+            return trustedRootCertificates
         }
-
-        /// The time after proof expiry that `required` mode serves the last verified flags: 0 in `observe` and `off`,
-        /// and 0 when `expireVerifiedFlags` is set.
-        internal var effectiveStaleAge: TimeInterval {
-            guard mode == .required, !expireVerifiedFlags, maxStaleAge > 0 else {
-                return 0
-            }
-            return maxStaleAge
-        }
-
-        internal func roots(for endpoint: URL?) -> [Data] {
-            if !trustedRootCertificates.isEmpty {
-                return trustedRootCertificates
-            }
-            return Self.isStagingEndpoint(endpoint) ? [Self.stagingRoot] : []
-        }
-
-        /// `CN=Datadog Customer Signing Root CA - staging`, the only built-in anchor.
-        /// SHA-256 of the DER: `0e469f3cecc9cd51fd64373879636540512d56e99eecd70361c78b98c47ea934`.
-        /// Subject key identifier: `aa5e91e52cdb130d175eed1010a501c0ef45d60d`. Valid until 2036-11-16.
-        /// Leaf and intermediate certificates rotate on the server and are never pinned.
-        internal static let stagingRoot: Data = {
-            let base64 =
-                "MIIB0TCCAXigAwIBAgIUeuKLTmp+6/G7at2Gdr8kEvQXr+MwCgYIKoZIzj0EAwIwNTEzMDEGA1UEAxMqRGF0YWRvZyBDdXN0b21l" +
-                "ciBTaWduaW5nIFJvb3QgQ0EgLSBzdGFnaW5nMB4XDTI2MTExOTIzNTYzOVoXDTM2MTExNjIzNTcwOVowNTEzMDEGA1UEAxMqRGF0" +
-                "YWRvZyBDdXN0b21lciBTaWduaW5nIFJvb3QgQ0EgLSBzdGFnaW5nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEnqgqgmas0ot4" +
-                "6nCUq418zkd+SCG5EzGmtxKAFSAT4rGTtmylNee/9Asw5nKeV5eLN5Ki7zZ/3wBgIBL/owvov6NmMGQwDgYDVR0PAQH/BAQDAgEG" +
-                "MBIGA1UdEwEB/wQIMAYBAf8CAQIwHQYDVR0OBBYEFKpekeUs2xMNF17tEBClAcDvRdYNMB8GA1UdIwQYMBaAFKpekeUs2xMNF17t" +
-                "EBClAcDvRdYNMAoGCCqGSM49BAMCA0cAMEQCIC6R3Cx6TgUbrKOr+jG2wvrbmNLt97tVUqEOne3nKrdtAiAXfSsjQefOVfiEFg+5" +
-                "G3ksGZzZTkfOPxf0Zl1WOqmrgA=="
-            // swiftlint:disable:next force_unwrapping
-            return Data(base64Encoded: base64)!
-        }()
-    }
-}
-
-/// Created by verification in this fetcher only. Deliberately never serialized to disk.
-internal struct FlagsResponseVerification: Equatable {
-    let scope: UUID
-    let verifiedAt: TimeInterval
-    let expiresAt: TimeInterval
-    var cacheScope: String? = nil
-    /// The verified response carried a minimum leaf not-before value that the SDK ignored.
-    var ignoredMinimumNotBefore = false
-    /// The response headers that the signed response list names, with their verified values. `nil` is an absent header.
-    /// The SDK acts on these values only, never on a second read of the raw response headers.
-    var verifiedResponseHeaders: [String: String?] = [:]
-
-    /// The effective time at the verification (`max(now, timeFloor)`), and the monotonic time of the verification.
-    /// A wall clock step back during the process cannot extend the proof: its time is at least `monotonicBaseline`
-    /// plus the monotonic time since. The baseline keeps the age that the proof had at the verification.
-    var monotonicBaseline: TimeInterval? = nil
-    var verifiedUptime: TimeInterval = 0
-    /// The build floor and the high-water mark at the verification. The time of the proof is never lower.
-    var timeFloor: TimeInterval = 0
-
-    func verifiedResponseHeader(_ name: String) -> String? {
-        verifiedResponseHeaders[name] ?? nil
+        return Self.isStagingEndpoint(endpoint) ? [Self.stagingRoot] : []
     }
 
-    /// The largest backward clock step after verification that keeps the proof fresh, like the `issued-at` allowance.
-    static let backwardClockTolerance: TimeInterval = 30
-
-    /// The time for the expiry of this proof: `max(now, timeFloor, monotonicBaseline + monotonic time since)`.
-    func effectiveTime(at now: Date, uptime: TimeInterval = FlagsMonotonicClock.now()) -> TimeInterval {
-        var seconds = max(now.timeIntervalSince1970, timeFloor)
-        if let monotonicBaseline {
-            seconds = max(seconds, monotonicBaseline + max(0, uptime - verifiedUptime))
-        }
-        return seconds
-    }
-
-    /// A proof is fresh from `verifiedAt` (less a 30 s backward clock step) until `expiresAt` at its effective time.
-    /// A larger backward step is handled as expiry. The 30 s allowance applies to the device clock only. It never
-    /// lowers the effective time.
-    ///
-    /// `staleAge` keeps a proof that is not fresh usable until `expiresAt + staleAge` at its effective time: it was
-    /// verified once in this scope, but it is not fresh. The effective time includes the monotonic time since the
-    /// verification, so a wall clock step back cannot extend the stale period.
-    func isValid(
-        at now: Date,
-        scope: UUID,
-        staleAge: TimeInterval = 0,
-        uptime: TimeInterval = FlagsMonotonicClock.now()
-    ) -> Bool {
-        let time = effectiveTime(at: now, uptime: uptime)
-        let fresh = verifiedAt - Self.backwardClockTolerance <= now.timeIntervalSince1970 && expiresAt > time
-        let usableStale = staleAge > 0 && expiresAt + staleAge > time
-        return self.scope == scope && (fresh || usableStale)
-    }
-}
-
-/// A clock that the device owner cannot set. On Darwin, `CLOCK_MONOTONIC` also counts the time that the device sleeps.
-internal enum FlagsMonotonicClock {
-    static func now() -> TimeInterval {
-        TimeInterval(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1_000_000_000
-    }
+    /// `CN=Datadog Customer Signing Root CA - staging`, the only built-in anchor.
+    /// SHA-256 of the DER: `0e469f3cecc9cd51fd64373879636540512d56e99eecd70361c78b98c47ea934`.
+    /// Subject key identifier: `aa5e91e52cdb130d175eed1010a501c0ef45d60d`. Valid until 2036-11-16.
+    /// Leaf and intermediate certificates rotate on the server and are never pinned.
+    internal static let stagingRoot: Data = {
+        let base64 =
+            "MIIB0TCCAXigAwIBAgIUeuKLTmp+6/G7at2Gdr8kEvQXr+MwCgYIKoZIzj0EAwIwNTEzMDEGA1UEAxMqRGF0YWRvZyBDdXN0b21l" +
+            "ciBTaWduaW5nIFJvb3QgQ0EgLSBzdGFnaW5nMB4XDTI2MTExOTIzNTYzOVoXDTM2MTExNjIzNTcwOVowNTEzMDEGA1UEAxMqRGF0" +
+            "YWRvZyBDdXN0b21lciBTaWduaW5nIFJvb3QgQ0EgLSBzdGFnaW5nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEnqgqgmas0ot4" +
+            "6nCUq418zkd+SCG5EzGmtxKAFSAT4rGTtmylNee/9Asw5nKeV5eLN5Ki7zZ/3wBgIBL/owvov6NmMGQwDgYDVR0PAQH/BAQDAgEG" +
+            "MBIGA1UdEwEB/wQIMAYBAf8CAQIwHQYDVR0OBBYEFKpekeUs2xMNF17tEBClAcDvRdYNMB8GA1UdIwQYMBaAFKpekeUs2xMNF17t" +
+            "EBClAcDvRdYNMAoGCCqGSM49BAMCA0cAMEQCIC6R3Cx6TgUbrKOr+jG2wvrbmNLt97tVUqEOne3nKrdtAiAXfSsjQefOVfiEFg+5" +
+            "G3ksGZzZTkfOPxf0Zl1WOqmrgA=="
+        // swiftlint:disable:next force_unwrapping
+        return Data(base64Encoded: base64)!
+    }()
 }
 
 /// Persists the signing floors for each trust anchor: the highest accepted minimum leaf not-before value
@@ -506,7 +370,7 @@ internal final class KeychainSigningFloorStore: FlagsSigningFloorStore {
     private static func decode(_ data: Data) -> UInt64? { String(data: data, encoding: .utf8).flatMap(UInt64.init) }
 }
 
-internal final class FlagsResponseVerifier {
+internal final class FlagsResponseVerifier: FlagsResponseSigningEngine {
     static let maximumIntermediates = 3
     static let prefix = "x-datadog-feature-flags-"
     static let maximumResponseBytes = 2 * 1_024 * 1_024
@@ -548,7 +412,7 @@ internal final class FlagsResponseVerifier {
         request: URLRequest,
         environment: String,
         customHeaderNames: [String],
-        flagSelection: CanonicalFlagSelection? = nil
+        flagSelection: (tags: [String], keyPatterns: [String])? = nil
     ) -> String {
         var data = Data("datadog.flags.response-signing.cache.v1\0".utf8)
         func append(_ value: Data) {
@@ -590,11 +454,6 @@ internal final class FlagsResponseVerifier {
             append(root)
         }
         return Self.hex(Self.digest(data))
-    }
-
-    static func cacheKey(clientName: String) -> String {
-        // Keep one observe entry per client. The encoded entry carries its trust scope.
-        "response-signing-v1-observe-" + hex(digest(Data(clientName.utf8)))
     }
 
     func prepare(_ original: URLRequest) throws -> URLRequest {

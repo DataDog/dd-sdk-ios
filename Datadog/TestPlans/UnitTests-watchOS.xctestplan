@@ -36,6 +36,11 @@
         },
         {
           "containerPath" : "container:Datadog.xcodeproj",
+          "identifier" : "F3A031302612020000000050",
+          "name" : "DatadogFlagsSigning"
+        },
+        {
+          "containerPath" : "container:Datadog.xcodeproj",
           "identifier" : "61133B81242393DE00786299",
           "name" : "DatadogCore"
         },

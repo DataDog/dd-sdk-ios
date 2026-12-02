@@ -11,6 +11,7 @@ import DatadogInternal
 
 @_spi(Internal)
 @testable import DatadogFlags
+@testable import DatadogFlagsSigning
 
 final class FlagsResponseSigningTests: XCTestCase {
     func testObserveCacheRemainsBoundedAcrossContextsAndTrustScopes() throws {
@@ -1222,7 +1223,7 @@ final class FlagsResponseSigningTests: XCTestCase {
         repository.setEvaluationContext(context) { _ in }
         fetcher.completeVerified(index: 0, expiry: 200)
         repository.flush()
-        let key = FlagsResponseVerifier.cacheKey(clientName: "signed")
+        let key = flagsSigningCacheKey(clientName: "signed")
         XCTAssertNotNil(store.value(forKey: key))
         XCTAssertEqual(store.value(forKey: "signed")?.data(), legacy)
         let same = FlagsRepository(
@@ -3411,4 +3412,124 @@ private final class SigningDataStoreSpy: DataStore {
     }
     func clearAllData() {}
     func flush() {}
+}
+
+/// The opt-in: `DatadogFlags` alone has no verifier, and `DatadogFlagsSigning` adds it.
+final class FlagsSigningModuleTests: XCTestCase {
+    private let staging = URL(string: "https://preview.ff-cdn.datad0g.com/precompute-assignments")
+
+    func testDatadogFlagsAloneMakesOnlyTheOffConfiguration() {
+        let off = Flags.ResponseSigningConfiguration()
+        XCTAssertEqual(off.mode, .off)
+        XCTAssertNil(off.makeEngine)
+        XCTAssertEqual(off.buildFloor, 0)
+    }
+
+    func testTheSigningModuleInitializerLinksTheVerifier() throws {
+        for mode in [Flags.ResponseSigningMode.observe, .required] {
+            let configuration = Flags.ResponseSigningConfiguration(mode: mode, expireVerifiedFlags: true, maxStaleAge: 60)
+            XCTAssertEqual(configuration.mode, mode)
+            XCTAssertTrue(configuration.expireVerifiedFlags)
+            XCTAssertEqual(configuration.maxStaleAge, 60)
+            XCTAssertEqual(configuration.buildFloor, FlagsResponseVerifier.buildFloor)
+            XCTAssertTrue(configuration.trustedRootCertificates.isEmpty)
+            let engine = try XCTUnwrap(configuration.makeEngine?(configuration, DataStoreMock()))
+            let verifier = try XCTUnwrap(engine as? FlagsResponseVerifier)
+            XCTAssertTrue(verifier.floorStore is KeychainSigningFloorStore)
+            XCTAssertEqual(verifier.configuration.mode, mode)
+        }
+    }
+
+    func testTheFetcherUsesTheLinkedVerifier() {
+        let fetcher = FlagAssignmentsFetcher(
+            customEndpoint: staging,
+            customHeaders: nil,
+            flagSelection: nil,
+            featureScope: FeatureScopeMock(),
+            responseSigning: .init(mode: .observe),
+            fetch: { _, _ in XCTFail("A signing client must use the signing transport") }
+        )
+        XCTAssertEqual(fetcher.responseSigningMode, .observe)
+        XCTAssertEqual(fetcher.responseSigningStaleAge, 0)
+    }
+
+    /// Only SPI code can make a mode without a verifier. `required` must still fail closed, and `observe` must
+    /// send the ordinary request without verification.
+    func testAModeWithoutAVerifierFailsClosedInRequiredAndIsUnverifiedInObserve() throws {
+        for mode in [Flags.ResponseSigningMode.observe, .required] {
+            let configuration = Flags.ResponseSigningConfiguration(
+                mode: mode,
+                expireVerifiedFlags: false,
+                maxStaleAge: 0,
+                trustedRootCertificates: [],
+                buildFloor: 0,
+                makeEngine: { _, _ in UnavailableResponseSigningEngine() }
+            )
+            var withoutEngine = configuration
+            withoutEngine.makeEngine = nil
+            var sent: URLRequest?
+            let fetcher = FlagAssignmentsFetcher(
+                customEndpoint: staging,
+                customHeaders: nil,
+                flagSelection: nil,
+                featureScope: FeatureScopeMock(context: .mockWith(source: "ios")),
+                responseSigning: withoutEngine,
+                signingFetch: { request, completion in
+                    sent = request
+                    let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                    completion(.success((.mockAnyFlagAssignmentsResponse(), response)))
+                },
+                fetch: { _, _ in XCTFail("A signing client must use the signing transport") }
+            )
+            XCTAssertEqual(fetcher.responseSigningMode, mode)
+            let done = expectation(description: "fetch")
+            var result: Result<FlagAssignmentsResponse, FlagsError>?
+            fetcher.flagAssignments(for: .mockAny()) {
+                result = $0
+                done.fulfill()
+            }
+            wait(for: [done], timeout: 5)
+            switch (mode, result) {
+            case (.required, .failure(.responseSigningFailed(reason: "unavailable-crypto"))):
+                XCTAssertNil(sent, "required must send no assignment request")
+            case (.observe, .success(let response)):
+                XCTAssertNil(response.verification)
+                XCTAssertNil(sent?.value(forHTTPHeaderField: "accept-signature"))
+            default:
+                XCTFail("\(mode): unexpected \(String(describing: result))")
+            }
+        }
+    }
+}
+
+extension FlagAssignmentsFetcher {
+    /// The fetcher with the verifier of `DatadogFlagsSigning` and the given floor store. `FlagAssignmentsFetcher` does not
+    /// know the floor store type, because the verifier is in the separate module.
+    convenience init(
+        customEndpoint: URL?,
+        customHeaders: [String: String]?,
+        flagSelection: CanonicalFlagSelection?,
+        featureScope: any FeatureScope,
+        responseSigning: Flags.ResponseSigningConfiguration,
+        dateProvider: any DateProvider = SystemDateProvider(),
+        floorStore: any FlagsSigningFloorStore,
+        signingSession: URLSession? = nil,
+        signingFetch: ((URLRequest, @escaping (Result<(Data, HTTPURLResponse), Error>) -> Void) -> Void)? = nil,
+        fetch: @escaping (URLRequest, @escaping (Result<(Data, HTTPURLResponse), Error>) -> Void) -> Void
+    ) {
+        self.init(
+            customEndpoint: customEndpoint,
+            customHeaders: customHeaders,
+            flagSelection: flagSelection,
+            featureScope: featureScope,
+            responseSigning: responseSigning,
+            dateProvider: dateProvider,
+            signingEngine: responseSigning.mode == .off
+                ? nil
+                : FlagsResponseVerifier(configuration: responseSigning, floorStore: floorStore),
+            signingSession: signingSession,
+            signingFetch: signingFetch,
+            fetch: fetch
+        )
+    }
 }

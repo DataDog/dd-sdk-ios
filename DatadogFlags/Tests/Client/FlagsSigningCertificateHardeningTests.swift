@@ -5,7 +5,9 @@
  */
 
 import XCTest
+@_spi(Internal)
 @testable import DatadogFlags
+@testable import DatadogFlagsSigning
 
 /// Malformed input, integer limits and mutation fuzzing of the v1 certificate parser and chain rules.
 final class FlagsSigningCertificateHardeningTests: XCTestCase {

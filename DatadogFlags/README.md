@@ -43,15 +43,30 @@ The response-signing protocol is v1. It is the FFE profile of RFC 9421 HTTP Mess
 
 Response signing is disabled by default. It is available only for the staging assignment endpoint. `DatadogSite` has no staging case, so set `customFlagsEndpoint` to the staging endpoint. For every other endpoint, `observe` is a no-op: the SDK logs a warning, sends the ordinary request, and does not verify flags. For every other endpoint, `required` fails closed: the SDK logs an error once when Flags is enabled, sends no assignment request, puts the client in its error state, and returns `FlagsError.responseSigningFailed(reason: "unsupported-site")` on every fetch. To use Flags outside staging, remove `required` or use `observe`. Signing protects response integrity; subject authorization remains separate.
 
+### Link the signing module
+
+The verifier is in a separate module, `DatadogFlagsSigning`. An app that does not link it carries no signing code. `DatadogFlags` alone can only make the `off` configuration, `ResponseSigningConfiguration()`. The `init(mode:expireVerifiedFlags:maxStaleAge:)` initializer for `observe` and `required` is in `DatadogFlagsSigning`. So a configuration that turns signing on does not compile without the module.
+
+| Integration | What to add |
+| --- | --- |
+| Swift Package Manager | The `DatadogFlagsSigning` product, next to `DatadogFlags`. |
+| CocoaPods | `pod 'DatadogFlagsSigning'`, next to `pod 'DatadogFlags'`. |
+| XCFramework or Carthage | `DatadogFlagsSigning.xcframework`, next to `DatadogFlags.xcframework`. |
+
 ```swift
+import DatadogFlags
+import DatadogFlagsSigning
+
 Flags.enable(with: .init(
     customFlagsEndpoint: URL(string: "https://preview.ff-cdn.datad0g.com/precompute-assignments"),
     experimentalResponseSigning: .init(mode: .required)
 ))
 ```
 
+The OpenFeature provider (`dd-openfeature-provider-swift`) needs no change. The app calls `Flags.enable(with:)` before it creates `DatadogProvider`. So the app links `DatadogFlagsSigning`, imports it, and sets `experimentalResponseSigning` in that call. `DatadogProvider` then uses a client that verifies responses.
+
 The SDK pins one built-in anchor: `CN=Datadog Customer Signing Root CA - staging` (SHA-256 `0e469f3cecc9cd51fd64373879636540512d56e99eecd70361c78b98c47ea934`, key ID `aa5e91e52cdb130d175eed1010a501c0ef45d60d`). It applies only to `https://preview.ff-cdn.datad0g.com` on port 443.
-The application's `env` value does not select a root. There is no public API to add roots, and no roots are downloaded. Tests inject their own roots through an internal initializer.
+The application's `env` value does not select a root. There is no public API to add roots, and no roots are downloaded. Tests inject their own roots through an internal initializer of `DatadogFlagsSigning`.
 Use required mode for the staging pilot; keep production signing off. Fresh sessions provide observations across rotations without adding polling.
 
 `observe` attempts verification and records a bounded outcome, then accepts otherwise-valid responses when proof is absent, invalid or expired. Authentication, HTTP and JSON errors retain their ordinary failure behavior. Redirects fail the request in observe and required modes. Signing-off requests still follow redirects. If observe mode cannot prepare a signed request, it sends the ordinary request. Observation data uses a separate cache namespace hashed from the effective token, endpoint/query, environment, custom headers, mode and root pins; it never becomes a verified cache entry. The SDK waits for the current core scope before reading that namespace and never promotes client-name-only legacy data. A separately retained verified response remains available for same-context failure fallback until its original expiry.

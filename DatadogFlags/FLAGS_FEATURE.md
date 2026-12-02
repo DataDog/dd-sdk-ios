@@ -71,7 +71,8 @@ Flags.enable(
         // Load only flags matching these tags or whole-key patterns (`*` wildcard). Default: nil (all flags).
         flagSelection: Flags.FlagSelection(tags: ["checkout"], keyPatterns: ["checkout-*"]),
         // Experimental. Verify signed assignment responses. Staging endpoint only. Default: off.
-        experimentalResponseSigning: .init(mode: .off)
+        // `observe` and `required` need the `DatadogFlagsSigning` module: `.init(mode: .required)`.
+        experimentalResponseSigning: .init()
     )
 )
 

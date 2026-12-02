@@ -4326,6 +4326,12 @@ public final class objc_SessionReplayPrivacyOverrides: NSObject
 
 
 # ----------------------------------
+# API surface for DatadogFlagsSigning:
+# ----------------------------------
+
+
+
+# ----------------------------------
 # API surface for DatadogProfiling:
 # ----------------------------------
 

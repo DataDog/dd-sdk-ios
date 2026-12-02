@@ -5,6 +5,8 @@
  */
 
 import Foundation
+@_spi(Internal)
+import DatadogFlags
 
 /// A strict parser and serializer for the RFC 8941 Structured Fields that response signing reads:
 /// dictionaries, inner lists, parameters, and the bare item types integer, decimal, string, token, byte sequence

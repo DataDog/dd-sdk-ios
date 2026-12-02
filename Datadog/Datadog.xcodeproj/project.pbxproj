@@ -1601,6 +1601,12 @@
 		F3A031202612020000000013 /* FlagsSigningCertificateHardeningTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3A031202612020000000003 /* FlagsSigningCertificateHardeningTests.swift */; };
 		F3A031202612020000000014 /* FFEV1ChainCasesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3A031202612020000000004 /* FFEV1ChainCasesTests.swift */; };
 		F3A031202612010000000014 /* FlagsResponseSigningProfileTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3A031202612010000000004 /* FlagsResponseSigningProfileTests.swift */; };
+		F3A031302612020000000011 /* FlagsResponseSigningConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3A031302612020000000001 /* FlagsResponseSigningConfiguration.swift */; };
+		F3A031302612020000000012 /* FlagsResponseSigningEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3A031302612020000000002 /* FlagsResponseSigningEngine.swift */; };
+		F3A031302612020000000030 /* DatadogFlags.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 5BA8C2ED2E784B3C00B1DA80 /* DatadogFlags.framework */; };
+		F3A031302612020000000031 /* DatadogInternal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D23039A5298D513C001A1FA3 /* DatadogInternal.framework */; };
+		F3A031302612020000000032 /* DatadogFlagsSigning.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F3A031302612020000000020 /* DatadogFlagsSigning.framework */; };
+		F3A031302612020000000033 /* DatadogFlagsSigning.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = F3A031302612020000000020 /* DatadogFlagsSigning.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -2066,6 +2072,27 @@
 			remoteGlobalIDString = 5BA8C2EC2E784B3C00B1DA80;
 			remoteInfo = DatadogFlags;
 		};
+		F3A031302612020000000060 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 61133B79242393DE00786299 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = D23039A4298D513C001A1FA3;
+			remoteInfo = DatadogInternal;
+		};
+		F3A031302612020000000062 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 61133B79242393DE00786299 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 5BA8C2EC2E784B3C00B1DA80;
+			remoteInfo = DatadogFlags;
+		};
+		F3A031302612020000000064 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 61133B79242393DE00786299 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F3A031302612020000000050;
+			remoteInfo = DatadogFlagsSigning;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -2076,6 +2103,7 @@
 			dstSubfolderSpec = 10;
 			files = (
 				5BF2286C2E795D8C00D79E8A /* DatadogFlags.framework in Embed Frameworks */,
+				F3A031302612020000000033 /* DatadogFlagsSigning.framework in Embed Frameworks */,
 			);
 			name = "Embed Frameworks";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -3732,6 +3760,9 @@
 		F3A031202612020000000003 /* FlagsSigningCertificateHardeningTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlagsSigningCertificateHardeningTests.swift; sourceTree = "<group>"; };
 		F3A031202612020000000004 /* FFEV1ChainCasesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FFEV1ChainCasesTests.swift; sourceTree = "<group>"; };
 		F3A031202612010000000004 /* FlagsResponseSigningProfileTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlagsResponseSigningProfileTests.swift; sourceTree = "<group>"; };
+		F3A031302612020000000001 /* FlagsResponseSigningConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlagsResponseSigningConfiguration.swift; sourceTree = "<group>"; };
+		F3A031302612020000000002 /* FlagsResponseSigningEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlagsResponseSigningEngine.swift; sourceTree = "<group>"; };
+		F3A031302612020000000020 /* DatadogFlagsSigning.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = DatadogFlagsSigning.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -3784,6 +3815,7 @@
 			files = (
 				5BF228632E795D6500D79E8A /* TestUtilities.framework in Frameworks */,
 				5BF2286B2E795D8C00D79E8A /* DatadogFlags.framework in Frameworks */,
+				F3A031302612020000000032 /* DatadogFlagsSigning.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -3964,6 +3996,15 @@
 			files = (
 				118246CA2D90712D00E3D16F /* DatadogInternal.framework in Frameworks */,
 				118246C72D9070FA00E3D16F /* TestUtilities.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F3A031302612020000000041 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F3A031302612020000000031 /* DatadogInternal.framework in Frameworks */,
+				F3A031302612020000000030 /* DatadogFlags.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -4806,12 +4847,10 @@
 				5B0E75D92E9690C400F66739 /* ExposureTracker.swift */,
 				5BF802712E9CD12E00097B0E /* RUMFlagEvaluationReporter.swift */,
 				5B1D027B2E8D896300AB2391 /* FlagAssignmentsRequest.swift */,
-				F3A031202610270000000001 /* FlagsResponseSigning.swift */,
-				F3A031202610270000000002 /* FlagsSigningCertificate.swift */,
-				F3A031202612010000000003 /* FlagsStructuredFields.swift */,
-				F3A031202612010000000002 /* FlagsResponseSigningProfile.swift */,
 				D1A600001000000000000001 /* FlagsRequestDiagnostics.swift */,
 				5B1D027C2E8D896300AB2391 /* FlagAssignmentsFetcher.swift */,
+				F3A031302612020000000001 /* FlagsResponseSigningConfiguration.swift */,
+				F3A031302612020000000002 /* FlagsResponseSigningEngine.swift */,
 				5B5B8CC12E8C0E8900A6740E /* FlagsClientProtocol.swift */,
 				8DADC3AE2E7CCF0D0060F558 /* FlagsClient.swift */,
 				5BBDF1C22E97B33300670CEB /* FallbackFlagsClient.swift */,
@@ -5439,6 +5478,7 @@
 				3CE11A3C29F7BEF300202522 /* DatadogWebViewTrackingTests */,
 				5BA8C30E2E7859EC00B1DA80 /* DatadogFlags */,
 				5BA8C3112E785A2D00B1DA80 /* DatadogFlagsTests */,
+				F3A031302612020000000021 /* DatadogFlagsSigning */,
 				D2C9F1BE2E3B8A6D008397FD /* DatadogProfiling */,
 				D2C9F2522E3B8A88008397FD /* DatadogProfilingTests */,
 				610ABD492A69309900AFEA34 /* IntegrationUnitTests */,
@@ -5464,6 +5504,7 @@
 				3CE119FE29F7BE0100202522 /* DatadogWebViewTracking.framework */,
 				6133D1F52A6ED9E100384BEF /* DatadogSessionReplay.framework */,
 				5BA8C2ED2E784B3C00B1DA80 /* DatadogFlags.framework */,
+				F3A031302612020000000020 /* DatadogFlagsSigning.framework */,
 				D229FFA72E3BC6D4009CCD62 /* DatadogProfiling.framework */,
 				D244466A2F446B99006C2C72 /* DatadogInternalTests.xctest */,
 				D244466B2F446B99006C2C72 /* DatadogCoreTests.xctest */,
@@ -8188,6 +8229,18 @@
 			path = webp;
 			sourceTree = "<group>";
 		};
+		F3A031302612020000000021 /* DatadogFlagsSigning */ = {
+			isa = PBXGroup;
+			children = (
+				F3A031202610270000000001 /* FlagsResponseSigning.swift */,
+				F3A031202610270000000002 /* FlagsSigningCertificate.swift */,
+				F3A031202612010000000003 /* FlagsStructuredFields.swift */,
+				F3A031202612010000000002 /* FlagsResponseSigningProfile.swift */,
+			);
+			name = DatadogFlagsSigning;
+			path = ../DatadogFlagsSigning/Sources;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXHeadersBuildPhase section */
@@ -8392,6 +8445,7 @@
 			dependencies = (
 				D24AD6E52F5199BC0068A195 /* PBXTargetDependency */,
 				5BF2286E2E795D8C00D79E8A /* PBXTargetDependency */,
+				F3A031302612020000000065 /* PBXTargetDependency */,
 			);
 			name = DatadogFlagsTests;
 			productName = DatadogRUMTests;
@@ -8770,6 +8824,24 @@
 			productReference = D244466A2F446B99006C2C72 /* DatadogInternalTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		F3A031302612020000000050 /* DatadogFlagsSigning */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F3A031302612020000000051 /* Build configuration list for PBXNativeTarget "DatadogFlagsSigning" */;
+			buildPhases = (
+				F3A031302612020000000040 /* Sources */,
+				F3A031302612020000000041 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				F3A031302612020000000061 /* PBXTargetDependency */,
+				F3A031302612020000000063 /* PBXTargetDependency */,
+			);
+			name = DatadogFlagsSigning;
+			productName = DatadogFlagsSigning;
+			productReference = F3A031302612020000000020 /* DatadogFlagsSigning.framework */;
+			productType = "com.apple.product-type.framework";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -8791,6 +8863,10 @@
 						LastSwiftMigration = 1430;
 					};
 					5BA8C2EC2E784B3C00B1DA80 = {
+						CreatedOnToolsVersion = 16.4;
+						LastSwiftMigration = 1640;
+					};
+					F3A031302612020000000050 = {
 						CreatedOnToolsVersion = 16.4;
 						LastSwiftMigration = 1640;
 					};
@@ -8892,6 +8968,7 @@
 				3CE11A0429F7BE0300202522 /* DatadogWebViewTrackingTests */,
 				5BA8C2EC2E784B3C00B1DA80 /* DatadogFlags */,
 				5BF228272E795D6500D79E8A /* DatadogFlagsTests */,
+				F3A031302612020000000050 /* DatadogFlagsSigning */,
 				D229FF8B2E3BC6D4009CCD62 /* DatadogProfiling */,
 				D2C9F0382E3B89D7008397FD /* DatadogProfilingTests */,
 				D257953D298ABA65008A1BE5 /* TestUtilities */,
@@ -9281,11 +9358,9 @@
 				5B0E75DB2E9690D200F66739 /* ExposureTracker.swift in Sources */,
 				5B16A3702E83EE340046A863 /* FlagAssignmentsResponse.swift in Sources */,
 				62FAD0013000000000000001 /* FlagKeyObfuscation.swift in Sources */,
-				F3A031202610270000000011 /* FlagsResponseSigning.swift in Sources */,
-				F3A031202610270000000012 /* FlagsSigningCertificate.swift in Sources */,
-				F3A031202612010000000013 /* FlagsStructuredFields.swift in Sources */,
-				F3A031202612010000000012 /* FlagsResponseSigningProfile.swift in Sources */,
 				5B1D027D2E8D896300AB2391 /* FlagAssignmentsFetcher.swift in Sources */,
+				F3A031302612020000000011 /* FlagsResponseSigningConfiguration.swift in Sources */,
+				F3A031302612020000000012 /* FlagsResponseSigningEngine.swift in Sources */,
 				5B1D027E2E8D896300AB2391 /* FlagAssignmentsRequest.swift in Sources */,
 				D1A600001000000000000002 /* FlagsRequestDiagnostics.swift in Sources */,
 				5BB294C02E83E02900CAA44B /* ExposureLogger.swift in Sources */,
@@ -10819,6 +10894,17 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		F3A031302612020000000040 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F3A031202610270000000011 /* FlagsResponseSigning.swift in Sources */,
+				F3A031202610270000000012 /* FlagsSigningCertificate.swift in Sources */,
+				F3A031202612010000000013 /* FlagsStructuredFields.swift in Sources */,
+				F3A031202612010000000012 /* FlagsResponseSigningProfile.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -11212,6 +11298,21 @@
 			isa = PBXTargetDependency;
 			target = 5BA8C2EC2E784B3C00B1DA80 /* DatadogFlags */;
 			targetProxy = F1A600000000000000000007 /* PBXContainerItemProxy */;
+		};
+		F3A031302612020000000061 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = D23039A4298D513C001A1FA3 /* DatadogInternal */;
+			targetProxy = F3A031302612020000000060 /* PBXContainerItemProxy */;
+		};
+		F3A031302612020000000063 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 5BA8C2EC2E784B3C00B1DA80 /* DatadogFlags */;
+			targetProxy = F3A031302612020000000062 /* PBXContainerItemProxy */;
+		};
+		F3A031302612020000000065 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F3A031302612020000000050 /* DatadogFlagsSigning */;
+			targetProxy = F3A031302612020000000064 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -13355,6 +13456,108 @@
 			};
 			name = Integration;
 		};
+		F3A031302612020000000052 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 61569894256D0E9A00C6AADA /* Base.xcconfig */;
+			buildSettings = {
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEFINES_MODULE = YES;
+				DYLIB_COMPATIBILITY_VERSION = 1;
+				DYLIB_CURRENT_VERSION = 1;
+				DYLIB_INSTALL_NAME_BASE = "@rpath";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2025 Datadog. All rights reserved.";
+				INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 12.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.datadoghq.DatadogFlagsSigning;
+				PRODUCT_NAME = DatadogFlagsSigning;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator iphoneos iphonesimulator macosx watchos watchsimulator xros xrsimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2,3,4,7";
+			};
+			name = Debug;
+		};
+		F3A031302612020000000053 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 61569894256D0E9A00C6AADA /* Base.xcconfig */;
+			buildSettings = {
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEFINES_MODULE = YES;
+				DYLIB_COMPATIBILITY_VERSION = 1;
+				DYLIB_CURRENT_VERSION = 1;
+				DYLIB_INSTALL_NAME_BASE = "@rpath";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2025 Datadog. All rights reserved.";
+				INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 12.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.datadoghq.DatadogFlagsSigning;
+				PRODUCT_NAME = DatadogFlagsSigning;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator iphoneos iphonesimulator macosx watchos watchsimulator xros xrsimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2,3,4,7";
+			};
+			name = Release;
+		};
+		F3A031302612020000000054 /* Integration */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 61569894256D0E9A00C6AADA /* Base.xcconfig */;
+			buildSettings = {
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEFINES_MODULE = YES;
+				DYLIB_COMPATIBILITY_VERSION = 1;
+				DYLIB_CURRENT_VERSION = 1;
+				DYLIB_INSTALL_NAME_BASE = "@rpath";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2025 Datadog. All rights reserved.";
+				INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 12.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.datadoghq.DatadogFlagsSigning;
+				PRODUCT_NAME = DatadogFlagsSigning;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator iphoneos iphonesimulator macosx watchos watchsimulator xros xrsimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2,3,4,7";
+			};
+			name = Integration;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -13594,6 +13797,16 @@
 				D2DA2392298D588A00C6C7E6 /* Debug */,
 				D2DA2393298D588A00C6C7E6 /* Release */,
 				D2DA2394298D588A00C6C7E6 /* Integration */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F3A031302612020000000051 /* Build configuration list for PBXNativeTarget "DatadogFlagsSigning" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F3A031302612020000000052 /* Debug */,
+				F3A031302612020000000053 /* Release */,
+				F3A031302612020000000054 /* Integration */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

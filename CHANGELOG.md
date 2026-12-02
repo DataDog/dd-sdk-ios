@@ -1,6 +1,7 @@
 # Unreleased
 
 - [FEATURE] Flags: Add experimental response signing through `Flags.Configuration.experimentalResponseSigning`. It is staging only and off by default; `off` sends no extra headers. Adds `FlagsError.responseSigningFailed(reason:)`; exhaustive switches need the new case. See [#3357][]
+- [IMPROVEMENT] Flags: Move the response-signing verifier into the new `DatadogFlagsSigning` module, so an app that does not use response signing does not carry it. `observe` and `required` need `import DatadogFlagsSigning`; `Flags.ResponseSigningConfiguration.mode` is now read-only.
 # 3.23.0 / 24-11-2026
 
 - [FEATURE] Add the anonymous user ID to Trace spans as `meta.usr.anonymous_id`. See [#3480][]

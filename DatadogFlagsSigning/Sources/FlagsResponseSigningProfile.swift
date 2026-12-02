@@ -5,26 +5,9 @@
  */
 
 import Foundation
+@_spi(Internal)
+import DatadogFlags
 import CryptoKit
-
-/// A signing rejection. `reason` is the public reason code. `rule` is the rule code of the shared corpus
-/// (`rejection_reason`), for the debug log and the tests.
-internal struct FlagsSigningRuleFailure: Error, Equatable {
-    let reason: FlagsSigningError
-    let rule: String
-
-    init(_ reason: FlagsSigningError, _ rule: String) {
-        self.reason = reason
-        self.rule = rule
-    }
-}
-
-extension FlagsSigningError {
-    /// The public reason code of a signing error, or `nil` for another error.
-    static func reason(of error: Error) -> FlagsSigningError? {
-        (error as? FlagsSigningError) ?? (error as? FlagsSigningRuleFailure)?.reason
-    }
-}
 
 /// Response signing v1: the FFE profile of RFC 9421 HTTP Message Signatures. It replaces the earlier custom-transcript
 /// v1. See `PROFILE.md` in ffe-system-test-data. The chain rules, the time rules and the client state are shared code.
