@@ -10,9 +10,9 @@ import Foundation
 /// Evaluates the flags of one rules-based configuration on the device, as the server's evaluator does for
 /// precomputed assignments. It does no I/O and sends no exposures, evaluation events or telemetry.
 ///
-/// One evaluation reads one configuration, one context and one clock reading, including for prerequisite flags.
-/// The evaluator validates each flag when it is first evaluated and keeps the result, so create one evaluator per
-/// configuration. It is thread-safe.
+/// One evaluation reads one configuration, one context, one clock reading and one experimentation opt-out policy,
+/// including for prerequisite flags. The evaluator validates each flag when it is first evaluated and keeps the
+/// result, so create one evaluator per configuration. It is thread-safe.
 internal final class RulesEvaluator {
     static let defaultMaxDependencyDepth = 10
 
@@ -34,7 +34,20 @@ internal final class RulesEvaluator {
 
     /// Evaluates a flag as `T`, one of the `FlagValue` types. Returns `defaultValue` with an error or the `DEFAULT` reason
     /// when no variation is served.
-    func evaluate<T: FlagValue>(flagKey: String, defaultValue: T, context: RulesEvaluationContext, now: Date) -> RulesEvaluation<T> {
+    ///
+    /// `experimentationOptOut` is the subject's policy, as `FlagsEvaluationContext.experimentationOptOut(mode:)`
+    /// builds it from `dd_experimentation_opt_out_at`. `nil` applies every allocation. As in the browser SDK, an opt-out
+    /// skips allocations that log exposures, before the time window, targeting and sharding:
+    /// - `.immediate` skips all of them;
+    /// - `.futureExperimentsOnly` skips one whose randomization activation is missing, or at or after the cutoff.
+    ///   It fails a flag with an invalid activation with `PARSE_ERROR`, even in an allocation that is not reached.
+    func evaluate<T: FlagValue>(
+        flagKey: String,
+        defaultValue: T,
+        context: RulesEvaluationContext,
+        now: Date,
+        experimentationOptOut: ExperimentationOptOut? = nil
+    ) -> RulesEvaluation<T> {
         let milliseconds = (now.timeIntervalSince1970 * 1_000).rounded(.down)
         let timestamp = Int64(exactly: milliseconds) ?? (milliseconds < 0 ? .min : .max)
 
@@ -72,6 +85,7 @@ internal final class RulesEvaluator {
             preparation: preparation,
             context: context,
             nowMilliseconds: timestamp,
+            experimentationOptOut: experimentationOptOut,
             maxDependencyDepth: maxDependencyDepth
         )
         let outcome: RulesEvaluationSession.Outcome?
@@ -167,6 +181,7 @@ private struct RulesEvaluationSession {
     let context: RulesEvaluationContext
     /// The clock reading in whole Unix milliseconds, rounded down.
     let nowMilliseconds: Int64
+    let experimentationOptOut: ExperimentationOptOut?
     let maxDependencyDepth: Int
 
     private var attributes: [UInt32: Resolution] = [:]
@@ -178,10 +193,17 @@ private struct RulesEvaluationSession {
     /// Set when a prerequisite fails. Only the prerequisite where a failure starts reports its own error code.
     private var dependencyFailed = false
 
-    init(preparation: RulesPreparation, context: RulesEvaluationContext, nowMilliseconds: Int64, maxDependencyDepth: Int) {
+    init(
+        preparation: RulesPreparation,
+        context: RulesEvaluationContext,
+        nowMilliseconds: Int64,
+        experimentationOptOut: ExperimentationOptOut?,
+        maxDependencyDepth: Int
+    ) {
         self.preparation = preparation
         self.context = context
         self.nowMilliseconds = nowMilliseconds
+        self.experimentationOptOut = experimentationOptOut
         self.maxDependencyDepth = maxDependencyDepth
     }
 
@@ -206,7 +228,17 @@ private struct RulesEvaluationSession {
         var maxReachedDepth = depth
         var conditionResults: [UInt32: (matches: Bool, dependencyKeys: [String])] = [:]
 
+        // Like the browser SDK, a policy that reads activations checks all of them first, also in allocations that are
+        // not reached, so the result never depends on which allocation a subject reaches.
+        if case .futureExperimentsOnly? = experimentationOptOut, flag.hasInvalidActivation {
+            throw Failure(code: .parseError, message: "Invalid randomization activation timestamp")
+        }
         for allocation in flag.allocations {
+            // Opt-out applies first, as in the server's evaluator and the browser SDK, so an excluded experiment
+            // evaluates no condition, no prerequisite and no shard.
+            guard !excludesForOptOut(allocation) else {
+                continue
+            }
             // Like the server's evaluator, the allocation's time window applies before its targeting rules.
             let splits = allocation.splits.filter { split in
                 zip(allocation.partitionKeys, split.ranges).allSatisfy { partitionKey, range in
@@ -254,6 +286,25 @@ private struct RulesEvaluationSession {
             }
         }
         return (nil, maxReachedDepth - depth)
+    }
+
+    /// Whether the subject's experimentation opt-out skips the allocation, as the browser SDK's `excludesExperimentAt`
+    /// and the server's evaluator decide. Only an allocation that logs exposures, an experiment, can be skipped.
+    private func excludesForOptOut(_ allocation: RulesPreparedAllocation) -> Bool {
+        guard allocation.doLog, let policy = experimentationOptOut else {
+            return false
+        }
+        switch policy {
+        case .immediate:
+            return true
+        case .futureExperimentsOnly(let cutoff):
+            guard case let .valid(seconds, nanoseconds) = allocation.activation else {
+                // A missing activation is skipped. An invalid one already failed the flag.
+                return true
+            }
+            // Compare whole seconds, then nanoseconds: `Date` cannot hold every nanosecond of these instants.
+            return (seconds, nanoseconds) >= (cutoff.seconds, cutoff.nanoseconds)
+        }
     }
 
     /// Whether the subject's shards are in the split's ranges. A shard is computed only for a split that constrains it,

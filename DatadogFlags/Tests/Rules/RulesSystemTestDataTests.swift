@@ -117,6 +117,49 @@ final class RulesSystemTestDataTests: XCTestCase {
         XCTAssertEqual(executed, 57)
     }
 
+    // MARK: - Experimentation opt-out
+
+    /// The `capabilities` of the core cases give the results with an experimentation opt-out, as the browser SDK runs
+    /// them: 28 in immediate mode and 44 in future-experiments-only mode. `ufc.pb` has no randomization activations at
+    /// this commit, so the cases run against `ufc-config.json`, converted with `UFCTestConverter` for the flags that
+    /// `ufc.pb` has. Immediate mode reads no activation, so its cases also run against `ufc.pb`.
+    func testExperimentationOptOutCases() throws {
+        let protobuf = try RulesConfigurationDecoder.decode(Data(contentsOf: fixture("rules-resources/generated/canonical-evaluator/ufc.pb")))
+        XCTAssertTrue(
+            protobuf.flags.values.allSatisfy { flag in flag.allocations.allSatisfy { $0.randomizationActivatedAt == nil } },
+            "ufc.pb has activations now, so run the future-experiments-only cases against it too"
+        )
+        guard case .dictionary(var root) = try JSONDecoder().decode(AnyValue.self, from: Data(contentsOf: fixture("ufc-config.json"))),
+              case .dictionary(let flags)? = root["flags"] else {
+            return XCTFail("Invalid ufc-config.json")
+        }
+        root["flags"] = .dictionary(flags.filter { protobuf.flags[$0.key] != nil })
+        let converted = RulesEvaluator(configuration: try UFCTestConverter.configuration(fromJSON: JSONEncoder().encode(AnyValue.dictionary(root))))
+        let backend = RulesEvaluator(configuration: protobuf)
+
+        let modes: [(capability: String, mode: FlagsClient.ExperimentationOptOutMode)] = [
+            ("experimentationOptOutImmediate", .immediate),
+            ("experimentationOptOutFutureExperimentsOnly", .futureExperimentsOnly),
+        ]
+        var executed: [String: Int] = [:]
+        for file in try caseFiles(in: "evaluation-cases") {
+            for (index, testCase) in try cases(in: "evaluation-cases/" + file).enumerated() where testCase.applies {
+                for (capability, mode) in modes {
+                    guard let expected = testCase.json["capabilities"]?.dictionaryValue?[capability]?.dictionaryValue else {
+                        continue
+                    }
+                    executed[capability, default: 0] += 1
+                    let name = "\(file)#\(index) \(capability)"
+                    check(testCase, evaluator: converted, name: name, expected: expected, optOutMode: mode)
+                    if mode == .immediate {
+                        check(testCase, evaluator: backend, name: name + " (ufc.pb)", expected: expected, optOutMode: mode)
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(executed, ["experimentationOptOutImmediate": 28, "experimentationOptOutFutureExperimentsOnly": 44])
+    }
+
     // MARK: - Case runner
 
     private struct EvaluationCase {
@@ -144,11 +187,19 @@ final class RulesSystemTestDataTests: XCTestCase {
     }
 
     /// Evaluates a case with the getter for its `variationType`, and checks the value, the reason, the error code,
-    /// and the serial ID, `doLog` and features when the case specifies them.
+    /// and the serial ID, `doLog` and features when the case specifies them. `expected` replaces the case's `result`,
+    /// for a capability. `optOutMode` builds the subject's opt-out policy from `dd_experimentation_opt_out_at`, as the
+    /// core does: an invalid value returns `INVALID_CONTEXT` before the flag is evaluated.
     @discardableResult
-    private func check(_ testCase: EvaluationCase, evaluator: RulesEvaluator, name: String) -> RulesEvaluation<AnyValue>? {
+    private func check(
+        _ testCase: EvaluationCase,
+        evaluator: RulesEvaluator,
+        name: String,
+        expected expectedResult: [String: AnyValue]? = nil,
+        optOutMode: FlagsClient.ExperimentationOptOutMode = .disabled
+    ) -> RulesEvaluation<AnyValue>? {
         let json = testCase.json
-        guard case .dictionary(let expected)? = json["result"], let variationType = json["variationType"]?.stringValue else {
+        guard let expected = expectedResult ?? json["result"]?.dictionaryValue, let variationType = json["variationType"]?.stringValue else {
             XCTFail("\(name): invalid case")
             return nil
         }
@@ -159,6 +210,16 @@ final class RulesSystemTestDataTests: XCTestCase {
         let context = RulesEvaluationContext(targetingKey: json["targetingKey"]?.stringValue, attributes: attributes)
         let defaultValue = json["defaultValue"] ?? .null
 
+        let optOut: ExperimentationOptOut?
+        do {
+            optOut = try FlagsEvaluationContext(targetingKey: "", attributes: attributes).experimentationOptOut(mode: optOutMode)
+        } catch {
+            XCTAssertTrue(Self.isEqual(defaultValue, expected["value"] ?? .null), "\(name): expected value \(String(describing: expected["value"]))")
+            XCTAssertEqual(expected["reason"], .string("ERROR"), name)
+            XCTAssertEqual(expected["errorCode"], .string("INVALID_CONTEXT"), name)
+            return nil
+        }
+
         let evaluation: RulesEvaluation<AnyValue>
         switch variationType {
         case "BOOLEAN":
@@ -166,15 +227,18 @@ final class RulesSystemTestDataTests: XCTestCase {
                 XCTFail("\(name): invalid default value")
                 return nil
             }
-            evaluation = evaluator.evaluate(flagKey: testCase.flag, defaultValue: value, context: context, now: now).mapValue(AnyValue.bool)
+            evaluation = evaluator.evaluate(flagKey: testCase.flag, defaultValue: value, context: context, now: now, experimentationOptOut: optOut).mapValue(AnyValue.bool)
         case "STRING":
-            evaluation = evaluator.evaluate(flagKey: testCase.flag, defaultValue: defaultValue.stringValue ?? "", context: context, now: now).mapValue(AnyValue.string)
+            evaluation = evaluator.evaluate(flagKey: testCase.flag, defaultValue: defaultValue.stringValue ?? "", context: context, now: now, experimentationOptOut: optOut)
+                .mapValue(AnyValue.string)
         case "INTEGER":
-            evaluation = evaluator.evaluate(flagKey: testCase.flag, defaultValue: defaultValue.integer ?? 0, context: context, now: now).mapValue(AnyValue.int)
+            evaluation = evaluator.evaluate(flagKey: testCase.flag, defaultValue: defaultValue.integer ?? 0, context: context, now: now, experimentationOptOut: optOut)
+                .mapValue(AnyValue.int)
         case "NUMERIC":
-            evaluation = evaluator.evaluate(flagKey: testCase.flag, defaultValue: defaultValue.number ?? 0, context: context, now: now).mapValue(AnyValue.double)
+            evaluation = evaluator.evaluate(flagKey: testCase.flag, defaultValue: defaultValue.number ?? 0, context: context, now: now, experimentationOptOut: optOut)
+                .mapValue(AnyValue.double)
         case "JSON":
-            evaluation = evaluator.evaluate(flagKey: testCase.flag, defaultValue: defaultValue, context: context, now: now)
+            evaluation = evaluator.evaluate(flagKey: testCase.flag, defaultValue: defaultValue, context: context, now: now, experimentationOptOut: optOut)
         default:
             XCTFail("\(name): unknown variation type \(variationType)")
             return nil

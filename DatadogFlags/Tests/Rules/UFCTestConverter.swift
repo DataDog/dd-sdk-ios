@@ -14,11 +14,13 @@ import Foundation
 /// - a condition on `id` becomes `any(all(is_null(id), C(targeting key)), all(is_not_null(id), C(id)))`;
 /// - shards become MD5 partition keys on the targeting key, with the `-` separator in the salt;
 /// - `startAt` and `endAt` become a leading time partition key, and splits get the Cartesian product of their ranges;
+/// - `randomizationActivatedAt` becomes the allocation's randomization activation;
 /// - every split gets a reason: its JSON `reason`, or the reason that the backend's compiler derives from the
 ///   allocation list (see `reason(ofAllocationAt:in:)`).
 ///
-/// The shared fixtures publish only the main configuration as protobuf. The tests use this converter for the
-/// feature suites, which only exist as JSON. Disabled flags are left out, as the backend leaves them out.
+/// The shared fixtures publish only the main configuration as protobuf, and without randomization activations. The
+/// tests use this converter for the feature suites, which only exist as JSON, and for the experimentation opt-out
+/// cases. Disabled flags are left out, as the backend leaves them out.
 internal struct UFCTestConverter {
     struct Unsupported: Error {
         let reason: String
@@ -116,6 +118,16 @@ internal struct UFCTestConverter {
         var allocation = UFCAllocation()
         allocation.key = json["key"]?.stringValue ?? ""
         allocation.logExposureEvent = json["doLog"] == .bool(true)
+        if let activation = json["randomizationActivatedAt"]?.stringValue {
+            // A `google.protobuf.Timestamp` with nanoseconds, as the backend converter writes it. `null` is no activation.
+            guard let instant = try? OptOutInstant(rfc3339: activation) else {
+                throw Unsupported(reason: "Invalid randomization activation \(activation)")
+            }
+            var timestamp = UFCTimestamp()
+            timestamp.seconds = instant.seconds
+            timestamp.nanos = instant.nanoseconds
+            allocation.randomizationActivatedAt = timestamp
+        }
         if case .array(let rules)? = json["rules"], !rules.isEmpty {
             let ruleIndexes = try rules.map { rule -> UInt32 in
                 guard case .dictionary(let rule) = rule, case .array(let conditions)? = rule["conditions"] else {
