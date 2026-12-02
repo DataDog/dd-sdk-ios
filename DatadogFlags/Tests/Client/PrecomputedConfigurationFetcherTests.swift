@@ -100,6 +100,64 @@ final class PrecomputedConfigurationFetcherTests: XCTestCase {
         XCTAssertEqual(loaded.assignments, configuration.assignments)
     }
 
+    func testFetchReadsErrorRecordsAndDependenciesLikeASavedString() throws {
+        // Given: a body with dependency evaluations, a valid and an invalid error record, and an assignment with the reason
+        // ERROR, which belongs in `flagEvaluationErrors`. FlagsClient's own parser ignores all of them.
+        func flag(_ extra: [String: Any] = [:]) -> [String: Any] {
+            var flag: [String: Any] = [
+                "allocationKey": "allocation", "variationKey": "on", "variationType": "boolean",
+                "variationValue": true, "reason": "TARGETING_MATCH", "doLog": true,
+            ]
+            flag.merge(extra) { _, new in new }
+            return flag
+        }
+        let attributes: [String: Any] = [
+            "createdAt": "2026-01-01T00:00:00Z",
+            "flags": [
+                "root": flag([
+                    "dependencyEvaluations": [
+                        ["flagKey": "parent", "isPresentInAssignment": true],
+                        ["flagKey": "missing", "reason": "ERROR", "errorCode": "FLAG_NOT_FOUND"],
+                    ],
+                ]),
+                "parent": flag(),
+                "error-reason": flag(["reason": "ERROR"]),
+            ],
+            "flagEvaluationErrors": [
+                "failed": [
+                    "reason": "ERROR", "errorCode": "GENERAL", "errorMessage": "Could not evaluate",
+                    "dependencyEvaluations": [["flagKey": "parent", "isPresentInAssignment": false]],
+                ],
+                "invalid": ["reason": "ERROR"],
+            ],
+        ]
+        let body = try JSONSerialization.data(withJSONObject: ["data": ["attributes": attributes]], options: .sortedKeys)
+        let context = FlagsEvaluationContext(targetingKey: "user-1")
+
+        // When
+        let fetched = try XCTUnwrap(fetch(makeFetcher(body: body), context: context)?.get())
+        let wire = try JSONSerialization.data(
+            withJSONObject: ["version": 1, "precomputed": ["response": String(decoding: body, as: UTF8.self)]],
+            options: .sortedKeys
+        )
+        let decoded = try XCTUnwrap(PortableFlagsConfiguration.fromString(String(decoding: wire, as: UTF8.self)).precomputed)
+
+        // Then: the fetch reads the body with the codec's parser, so it keeps what a decoded string keeps.
+        XCTAssertEqual(fetched.evaluationErrors, ["failed": .init(errorCode: "GENERAL", errorMessage: "Could not evaluate")])
+        XCTAssertEqual(fetched.dependencyEvaluations, [
+            "root": [.evaluated(flagKey: "parent", isPresentInAssignment: true), .failed(flagKey: "missing", errorCode: "FLAG_NOT_FOUND", errorMessage: nil)],
+            "failed": [.evaluated(flagKey: "parent", isPresentInAssignment: false)],
+        ])
+        XCTAssertEqual(Set(fetched.assignments.flags.keys), ["root", "parent"])
+        XCTAssertEqual(fetched.assignments.failedFlags, [
+            "error-reason": PortableFlagsConfiguration.invalidFlagMessage,
+            "invalid": PortableFlagsConfiguration.invalidEvaluationErrorMessage,
+        ])
+        XCTAssertEqual(fetched.evaluationErrors, decoded.evaluationErrors)
+        XCTAssertEqual(fetched.dependencyEvaluations, decoded.dependencyEvaluations)
+        XCTAssertEqual(fetched.assignments, decoded.assignments)
+    }
+
     func testFetchRejectsABodyThatIsNotAPortableConfiguration() {
         // The network parser accepts a body without `createdAt`, but a saved string needs it, as in the browser.
         let result = fetch(makeFetcher(body: .mockAnyFlagAssignmentsResponse()))
