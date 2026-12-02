@@ -504,6 +504,11 @@ extension FlagsResponseVerifier {
     /// `[1, n - 1]`, and `s` is at most `(n - 1) / 2` (low-S). A high-S signature is a second encoding of the same
     /// signature, so the verifier rejects it.
     static func verifyRawSignature(_ signature: Data, base: String, key: Data) throws {
+        try verifyRawSignature(signature, message: Data(base.utf8), key: key)
+    }
+
+    /// Rule 11 for any message bytes (the chain-only ffe-v1 cases sign arbitrary bytes).
+    static func verifyRawSignature(_ signature: Data, message: Data, key: Data) throws {
         guard signature.count == 64 else {
             throw FlagsSigningRuleFailure(.invalidProof, "signature-length")
         }
@@ -518,7 +523,7 @@ extension FlagsResponseVerifier {
         }
         guard let publicKey = try? P256.Signing.PublicKey(x963Representation: key),
             let parsed = try? P256.Signing.ECDSASignature(rawRepresentation: signature),
-            publicKey.isValidSignature(parsed, for: Data(base.utf8))
+            publicKey.isValidSignature(parsed, for: message)
         else {
             throw FlagsSigningRuleFailure(.invalidSignature, "signature-mismatch")
         }

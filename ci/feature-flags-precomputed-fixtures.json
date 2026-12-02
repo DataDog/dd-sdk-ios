@@ -34,6 +34,17 @@
         "LICENSE": "LICENSE",
         "NOTICE": "NOTICE"
       }
+    },
+    {
+      "name": "ffe-v1-chain",
+      "kind": "files",
+      "prefix": "response-signing/rc-detached/ffe-v1/",
+      "destination": "DatadogFlags/Fixtures/ffe-v1-chain",
+      "commit": "9ddb95ffb6ec42c0552cc6ea9278c8bc4118f621",
+      "files": {
+        "LICENSE": "LICENSE",
+        "NOTICE": "NOTICE"
+      }
     }
   ]
 }
