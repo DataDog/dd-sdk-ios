@@ -191,6 +191,33 @@ final class PrecomputedConfigurationFetcherTests: XCTestCase {
         }
     }
 
+    func testMalformedFlagFailsOnlyThatFlagAsInTheBrowser() throws {
+        // Given: a valid flag, a flag with a value of the wrong type, and a flag without most fields.
+        let valid: [String: Any] = [
+            "allocationKey": "allocation", "variationKey": "on", "variationType": "boolean",
+            "variationValue": true, "reason": "TARGETING_MATCH", "doLog": true,
+        ]
+        var wrongType = valid
+        wrongType["variationValue"] = "not-a-boolean"
+        let attributes: [String: Any] = [
+            "createdAt": "2026-01-01T00:00:00Z",
+            "flags": ["valid": valid, "wrong-type": wrongType, "missing-fields": ["variationType": "boolean"]],
+        ]
+        let body = try JSONSerialization.data(withJSONObject: ["data": ["attributes": attributes]])
+        // FlagsClient's parser rejects the whole body for one malformed flag.
+        XCTAssertThrowsError(try JSONDecoder().decode(FlagAssignmentsResponse.self, from: body))
+
+        // When
+        let fetched = try XCTUnwrap(fetch(makeFetcher(body: body))?.get())
+
+        // Then: as in the browser and in a saved string, only the malformed flags fail.
+        XCTAssertEqual(Array(fetched.assignments.flags.keys), ["valid"])
+        XCTAssertEqual(fetched.assignments.failedFlags, [
+            "wrong-type": PortableFlagsConfiguration.invalidFlagMessage,
+            "missing-fields": PortableFlagsConfiguration.invalidFlagMessage,
+        ])
+    }
+
     func testFetchKeepsNilEtagWhenHeaderIsAbsentOrEmpty() throws {
         for headers in [nil, ["ETag": ""]] as [[String: String]?] {
             // When
