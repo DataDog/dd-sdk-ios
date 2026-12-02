@@ -804,8 +804,25 @@ final class RulesEvaluatorTests: XCTestCase {
         XCTAssertEqual(rootValue(maxDepth: 2).value, "match")
         XCTAssertEqual(rootValue(maxDepth: 1).error?.code, .general)
         XCTAssertEqual(rootValue(maxDepth: 0).error?.code, .general)
+        XCTAssertEqual(rootValue(maxDepth: 255).value, "match")
         XCTAssertEqual(rootValue(maxDepth: 256).error?.code, .general, "Like the server's evaluator, a depth above 255 rejects every dependency")
         XCTAssertEqual(RulesEvaluator(configuration: UFCFlagsConfiguration()).maxDependencyDepth, 10)
+    }
+
+    /// Like the server's `EvaluatorParams`: an absent depth is 10, and a present depth that is not from 0 to 255 is 0.
+    /// `max_dependency_depth` has explicit presence, so the decoder tells an absent depth from a depth of 0.
+    func testMaxDependencyDepthFromTheProtobuf() throws {
+        func depth(_ bytes: [UInt8]) throws -> Int {
+            RulesEvaluator(configuration: try RulesConfigurationDecoder.decode(Data(bytes))).maxDependencyDepth
+        }
+        // Field 11 is `evaluator_params`, and its field 1 is `max_dependency_depth`.
+        XCTAssertEqual(try depth([]), 10, "No evaluator parameters")
+        XCTAssertEqual(try depth([0x5A, 0x00]), 10, "Evaluator parameters without a depth")
+        XCTAssertEqual(try depth([0x5A, 0x02, 0x08, 0x00]), 0, "A depth of 0 is present")
+        XCTAssertEqual(try depth([0x5A, 0x02, 0x08, 0x03]), 3)
+        XCTAssertEqual(try depth([0x5A, 0x03, 0x08, 0xFF, 0x01]), 255)
+        XCTAssertEqual(try depth([0x5A, 0x03, 0x08, 0x80, 0x02]), 0, "256 is out of range")
+        XCTAssertEqual(try depth([0x5A, 0x0B, 0x08, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01]), 0, "2^64 - 1 is out of range")
     }
 
     func testAPrerequisiteIsEvaluatedOncePerEvaluation() {

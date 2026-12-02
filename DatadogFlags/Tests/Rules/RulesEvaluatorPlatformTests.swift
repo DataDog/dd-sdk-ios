@@ -55,6 +55,17 @@ final class RulesEvaluatorPlatformTests: XCTestCase {
         }
     }
 
+    /// The result of a regex condition on an attribute of any type.
+    private func regexOnValue(_ pattern: String, _ value: AnyValue) -> String {
+        var builder = RulesTestConfiguration()
+        var condition = UFCRegexCondition()
+        condition.attributeIndex = builder.attribute("value")
+        condition.regexIndex = builder.regex(pattern)
+        builder.conditionalFlag(targeting: builder.condition(.regex(condition)))
+        let evaluation = evaluate(builder, defaultValue: "default", ["value": value])
+        return evaluation.error?.code.rawValue ?? evaluation.value
+    }
+
     // MARK: - Numbers as strings
 
     /// JavaScript writes `30.0` as `"30"` and Swift as `"30.0"`. The server writes Rust's `f64` `Display`, which is
@@ -100,12 +111,17 @@ final class RulesEvaluatorPlatformTests: XCTestCase {
         XCTAssertEqual(evaluate(builder, "json", defaultValue: AnyValue.null).value, .dictionary(["id": .int(9_007_199_254_740_993), "min": .int(.min)]))
     }
 
-    /// The server reads every attribute number as a `Double`, so an integer attribute above 2^53 is rounded before it
-    /// is compared or written as a string. The device does the same, so both modes give the same result.
+    /// The server reads every attribute number as a `Double` (`f64`), for numeric and string conditions alike, so an
+    /// integer attribute above 2^53 is rounded before it is compared or written as a string. The device does the same,
+    /// so both modes give the same result: 2^53 + 1 is the string `"9007199254740992"`.
     func testIntegerAttributesAbove2Pow53CompareAsDoubles() {
         XCTAssertFalse(isOneOf(.int(9_007_199_254_740_993), "9007199254740993"))
         XCTAssertTrue(isOneOf(.int(9_007_199_254_740_993), "9007199254740992"))
         XCTAssertFalse(isGreater(.int(9_007_199_254_740_993), than: 9_007_199_254_740_992))
+        XCTAssertEqual(regex("^9007199254740992$")(String(9_007_199_254_740_993)), "fallback", "A string attribute keeps its digits")
+        XCTAssertEqual(regexOnValue("^9007199254740992$", .int(9_007_199_254_740_993)), "match")
+        XCTAssertEqual(regexOnValue("3$", .int(9_007_199_254_740_993)), "fallback")
+        XCTAssertEqual(RulesCoercion.string(from: .int(.max)), "9223372036854776000", "Rust prints 2^63 as an f64 this way")
     }
 
     // MARK: - Numeric strings
