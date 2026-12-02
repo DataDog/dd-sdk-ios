@@ -18,12 +18,10 @@ import Foundation
 /// - Syntax that the Rust crate rejects is invalid: look-around, backreferences and atomic groups.
 /// - `(?-u)` (ASCII mode) and `(?R)` (CRLF mode) have no translation and are invalid.
 ///
-/// ICU backtracks, and some patterns take exponential time. A match stops after a fixed amount of work and then
-/// has no result, which a regex condition treats as false. The server's evaluator also treats a failed search as false.
+/// The server's engine runs in linear time. ICU backtracks, so a pattern with nested repetitions, such as `^(a+)+$`,
+/// can take exponential time on some inputs. The browser SDK's and Android's engines also backtrack, and like them,
+/// this type does not limit the work of a match.
 internal struct RulesRegex {
-    /// About 1,000,000 ICU backtracking steps. ICU reports progress every 10,000 steps.
-    static let maxProgressReports = 100
-
     let expression: NSRegularExpression
 
     /// Translates and compiles `pattern`. Returns `nil` if the pattern is invalid in the server's dialect.
@@ -36,23 +34,9 @@ internal struct RulesRegex {
         self.expression = expression
     }
 
-    /// Whether the pattern matches part of `text`, or `nil` if the match took too much work.
-    func matches(_ text: String) -> Bool? {
-        var result: Bool? = false
-        var progressReports = 0
-        expression.enumerateMatches(in: text, options: [.reportProgress], range: NSRange(text.startIndex..., in: text)) { match, _, stop in
-            if match != nil {
-                result = true
-                stop.pointee = true
-                return
-            }
-            progressReports += 1
-            if progressReports > Self.maxProgressReports {
-                result = nil
-                stop.pointee = true
-            }
-        }
-        return result
+    /// Whether the pattern matches part of `text`.
+    func matches(_ text: String) -> Bool {
+        expression.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
     }
 }
 

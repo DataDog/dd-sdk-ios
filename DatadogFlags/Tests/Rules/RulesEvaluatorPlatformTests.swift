@@ -160,17 +160,7 @@ final class RulesEvaluatorPlatformTests: XCTestCase {
         XCTAssertEqual(regex("\\.test$")("site.test\n"), "fallback", "ICU also matches $ before a final line feed")
         XCTAssertEqual(regex("^\\d+$")("\u{0663}"), "match", "JavaScript's \\d is ASCII-only")
         XCTAssertEqual(regex("(?=a)a")("a"), "PARSE_ERROR", "The server rejects look-around, and JavaScript accepts it")
-    }
-
-    /// ICU backtracks. A match stops after about a million steps and then does not match, even when negated. The server's
-    /// evaluator also treats a failed search as no match.
-    func testCatastrophicBacktrackingStops() {
-        let input = String(repeating: "a", count: 40) + "!"
-        let start = Date()
-        XCTAssertEqual(regex("^(a+)+$")(input), "fallback")
-        XCTAssertEqual(regex("^(a+)+$", negate: true)(input), "fallback")
-        XCTAssertEqual(regex("^(a+)+$")(String(repeating: "a", count: 40)), "match")
-        XCTAssertLessThan(Date().timeIntervalSince(start), 10)
+        XCTAssertEqual(regex("^(a+)+$", negate: true)("aaab"), "match", "A negated pattern matches a value that it does not match")
     }
 
     // MARK: - Dates and time zones
