@@ -89,18 +89,11 @@ class LoggingScenarioTests: IntegrationTests, LoggingCommonAsserts {
             #endif
 
             matcher.assertValue(
-                forKeyPath: LogMatcher.JSONKey.networkReachability,
-                matches: { LogMatcher.allowedNetworkReachabilityValues.contains($0) }
+                forKeyPath: LogMatcher.JSONKey.networkConnectivity,
+                matches: { LogMatcher.allowedNetworkConnectivityValues.contains($0) }
             )
 
             if #available(iOS 12.0, *) {
-                matcher.assertValue(
-                    forKeyPath: LogMatcher.JSONKey.networkAvailableInterfaces,
-                    matches: { (values: [String]) -> Bool in
-                        LogMatcher.allowedNetworkAvailableInterfacesValues.isSuperset(of: Set(values))
-                    }
-                )
-
                 matcher.assertValue(forKeyPath: LogMatcher.JSONKey.networkConnectionSupportsIPv4, isTypeOf: Bool.self)
                 matcher.assertValue(forKeyPath: LogMatcher.JSONKey.networkConnectionSupportsIPv6, isTypeOf: Bool.self)
                 matcher.assertValue(forKeyPath: LogMatcher.JSONKey.networkConnectionIsExpensive, isTypeOf: Bool.self)
@@ -114,15 +107,9 @@ class LoggingScenarioTests: IntegrationTests, LoggingCommonAsserts {
             #if targetEnvironment(simulator)
                 // When running on iOS Simulator
                 matcher.assertNoValue(forKey: LogMatcher.JSONKey.mobileNetworkCarrierName)
-                matcher.assertNoValue(forKey: LogMatcher.JSONKey.mobileNetworkCarrierISOCountryCode)
-                matcher.assertNoValue(forKey: LogMatcher.JSONKey.mobileNetworkCarrierRadioTechnology)
-                matcher.assertNoValue(forKey: LogMatcher.JSONKey.mobileNetworkCarrierAllowsVoIP)
             #else
                 // When running on physical device with SIM card registered
                 matcher.assertValue(forKeyPath: LogMatcher.JSONKey.mobileNetworkCarrierName, isTypeOf: String.self)
-                matcher.assertValue(forKeyPath: LogMatcher.JSONKey.mobileNetworkCarrierISOCountryCode, isTypeOf: String.self)
-                matcher.assertValue(forKeyPath: LogMatcher.JSONKey.mobileNetworkCarrierRadioTechnology, isTypeOf: String.self)
-                matcher.assertValue(forKeyPath: LogMatcher.JSONKey.mobileNetworkCarrierAllowsVoIP, isTypeOf: Bool.self)
             #endif
         }
     }

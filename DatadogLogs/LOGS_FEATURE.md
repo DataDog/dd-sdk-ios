@@ -70,7 +70,7 @@ let logger = Logger.create(
         // Default: nil (falls back to the app bundle identifier in the log payload)
         name: "MyViewController",
 
-        // Attach network connectivity info (reachability, interface, carrier)
+        // Attach network info (connectivity, carrier details, expensive/constrained, IPv4/IPv6, link quality)
         // Default: false
         networkInfoEnabled: false,
 
@@ -161,7 +161,7 @@ logger.error(
 ### Logger Enrichment
 - **Service**: `service` (default: SDK service value) — overrides `service` on log events.
 - **Logger name**: `name` — reported as `logger.name` on log events.
-- **Network info**: `networkInfoEnabled` (default: `false`) — attaches reachability, connection type, mobile carrier to every log. Mobile carrier info is only available on iOS versions below 16, since Apple deprecated the required Core Telephony APIs (`CTCarrier`) without a replacement.
+- **Network info**: `networkInfoEnabled` (default: `false`) — attaches `network.client` info to every log: `connectivity` (e.g. `network_wifi`, `network_cellular`), `sim_carrier.name`, and iOS extras (`sim_carrier.iso_country`, `sim_carrier.technology`, `sim_carrier.allows_voip`, `is_expensive`, `is_constrained`, `supports_ipv4`, `supports_ipv6`, `link_quality`). Carrier details and the `network_2G/3G/4G` values are only available on iOS versions below 16, since Apple deprecated the required Core Telephony APIs (`CTCarrier`) without a replacement; on iOS 16+ cellular connections are reported as `network_cellular`.
 - **RUM bundling**: `bundleWithRumEnabled` (default: `true`) — attaches `application_id`, `session_id`, `view.id`, `user_action.id` when a sampled-in RUM session is active.
 - **Trace bundling**: `bundleWithTraceEnabled` (default: `true`) — attaches `dd.trace_id` and `dd.span_id` when a Datadog span is active (via `span.setActive()` from `Tracer.shared()`). OTel spans activated through `withActiveSpan` do not propagate through this path.
 
