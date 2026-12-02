@@ -7,6 +7,8 @@
 import Foundation
 import XCTest
 import DatadogInternal
+
+@_spi(Internal)
 @testable import DatadogFlags
 
 final class ExtendedEvaluationDetailsTests: XCTestCase {
