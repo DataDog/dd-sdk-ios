@@ -576,6 +576,45 @@ final class RulesConfigurationFetcherTests: XCTestCase {
         XCTAssertEqual(debugs.last?.message, "Flag selection dropped")
         XCTAssertEqual(debugs.last?.attributes?["reason"] as? String, "invalid_tag")
     }
+
+    // MARK: - SPI
+
+    func testTheSPIFetchesWithTheFetcherOfTheFlagsFeature() throws {
+        // Given
+        let core = FeatureRegistrationCoreMock()
+        let fetcher = FlagAssignmentsFetcher(customEndpoint: nil, customHeaders: nil, flagSelection: nil, featureScope: featureScope) { request, completion in
+            // swiftlint:disable:next force_unwrapping
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["ETag": "\"v1\""])!
+            completion(.success((Self.body, response)))
+        }
+        try core.register(feature: FlagsFeature(configuration: .init(), featureScope: featureScope, core: core, flagAssignmentsFetcher: fetcher))
+
+        // When
+        let completed = expectation(description: "completed")
+        var captured: Result<PortableFlagsConfiguration, FlagsError>?
+        Flags.fetchRulesConfiguration(in: core) { result in
+            captured = result
+            completed.fulfill()
+        }
+        wait(for: [completed], timeout: 5)
+
+        // Then
+        let configuration = try XCTUnwrap(captured?.get())
+        XCTAssertEqual(configuration.rules?.response, Self.response)
+        XCTAssertEqual(configuration.rules?.etag, "\"v1\"")
+        XCTAssertNil(configuration.precomputed)
+    }
+
+    func testTheSPIFailsBeforeFlagsIsEnabled() {
+        let completed = expectation(description: "completed")
+        Flags.fetchRulesConfiguration(in: FeatureRegistrationCoreMock()) { result in
+            guard case .failure(.clientNotInitialized) = result else {
+                return XCTFail("Expected clientNotInitialized, got \(result)")
+            }
+            completed.fulfill()
+        }
+        wait(for: [completed], timeout: 5)
+    }
 }
 
 /// A feature scope that delivers the SDK context only when the test calls `completeContext()`.
