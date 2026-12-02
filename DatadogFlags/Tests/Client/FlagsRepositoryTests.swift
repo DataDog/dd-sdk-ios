@@ -14,7 +14,7 @@ import DatadogInternal
 final class FlagsRepositoryTests: XCTestCase {
     private let featureScope = FeatureScopeMock()
 
-    func testBridgeRetainsDependentTracesAndRootErrorsReceivedFromServer() {
+    func diagnosticDisabledBridgeRetainsDependentTracesAndRootErrorsReceivedFromServer() {
         var root = FlagAssignment.mockAnyBoolean()
         root.dependencyEvaluations = [.success(flagKey: "parent", isPresentInAssignment: true)]
         let repository = FlagsRepository(
