@@ -62,21 +62,25 @@ internal final class PrecomputedConfigurationFetcher {
             experimentationOptOut: policy,
             diagnostics: diagnostics,
             assignmentToken: authorization.token
-        ) { result in
-            completion(result.flatMap { fetched in
-                // The codec decodes the body again with the rules of a saved string, as the browser does, so a fetched
-                // entry and the same entry loaded from a string behave the same.
-                guard let body = String(data: fetched.body, encoding: .utf8),
-                      let precomputed = try? PortableFlagsConfiguration.Precomputed(
-                          response: body,
-                          context: targetingContext.portableContext,
-                          fetchedAt: fetchedAt,
-                          etag: fetched.etag
-                      ) else {
-                    return .failure(.invalidResponse)
-                }
-                return .success(precomputed)
-            })
+        ) { [fetcher] result in
+            // A caller can release this object before the SDK context arrives. `FlagAssignmentsFetcher` holds itself
+            // weakly while it waits for the context, so this completion keeps it alive until the fetch completes.
+            withExtendedLifetime(fetcher) {
+                completion(result.flatMap { fetched in
+                    // The codec decodes the body again with the rules of a saved string, as the browser does, so a fetched
+                    // entry and the same entry loaded from a string behave the same.
+                    guard let body = String(data: fetched.body, encoding: .utf8),
+                          let precomputed = try? PortableFlagsConfiguration.Precomputed(
+                              response: body,
+                              context: targetingContext.portableContext,
+                              fetchedAt: fetchedAt,
+                              etag: fetched.etag
+                          ) else {
+                        return .failure(.invalidResponse)
+                    }
+                    return .success(precomputed)
+                })
+            }
         }
     }
 }

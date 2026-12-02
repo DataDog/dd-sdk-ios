@@ -295,4 +295,57 @@ final class PrecomputedConfigurationFetcherTests: XCTestCase {
             return XCTFail("Expected invalidResponse, got \(String(describing: result))")
         }
     }
+
+    func testFetchCompletesWhenTheCallerReleasesTheFetcherBeforeTheContextArrives() throws {
+        // Given: a one-shot caller that keeps no reference to the fetcher, and an SDK context that arrives later.
+        let scope = DeferredContextScope()
+        var requestCount = 0
+        var fetcher: PrecomputedConfigurationFetcher? = PrecomputedConfigurationFetcher(
+            fetcher: FlagAssignmentsFetcher(
+                customEndpoint: nil,
+                customHeaders: nil,
+                flagSelection: nil,
+                featureScope: scope,
+                fetch: { _, completion in
+                    requestCount += 1
+                    // swiftlint:disable:next force_unwrapping
+                    let response = HTTPURLResponse(url: .mockAny(), statusCode: 200, httpVersion: nil, headerFields: nil)!
+                    completion(.success((Self.body, response)))
+                }
+            ),
+            dateProvider: DateProviderMock(now: now)
+        )
+        let completed = expectation(description: "completed")
+        var result: Result<PortableFlagsConfiguration.Precomputed, FlagsError>?
+        fetcher?.fetch(for: .mockAny()) { captured in
+            result = captured
+            completed.fulfill()
+        }
+
+        // When
+        fetcher = nil
+        scope.completeContext()
+
+        // Then: the whole request runs after the context arrives, so allow for a slow first run.
+        wait(for: [completed], timeout: 5)
+        XCTAssertEqual(requestCount, 1)
+        XCTAssertNoThrow(try XCTUnwrap(result).get())
+    }
+}
+
+/// A feature scope that delivers the SDK context only when the test calls `completeContext()`.
+private final class DeferredContextScope: FeatureScope, @unchecked Sendable {
+    let dataStore: any DataStore = NOPDataStore()
+    let telemetry: any Telemetry = NOPTelemetry()
+    private var contextCallback: ((DatadogContext) -> Void)?
+
+    func context(_ block: @escaping (DatadogContext) -> Void) { contextCallback = block }
+    func completeContext() {
+        contextCallback?(.mockAny())
+        contextCallback = nil
+    }
+    func eventWriteContext(bypassConsent: Bool, _ block: @escaping (DatadogContext, Writer) -> Void) { }
+    func send(message: FeatureMessage, else fallback: @escaping () -> Void) { fallback() }
+    func set<Context>(context: @escaping () -> Context?) where Context: AdditionalContext { }
+    func set(anonymousId: String?) { }
 }
