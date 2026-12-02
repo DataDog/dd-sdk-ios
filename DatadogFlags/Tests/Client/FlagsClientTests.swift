@@ -1491,7 +1491,7 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertNotNil(evaluationLogger.logEvaluationCalls[7].error, "typeMismatch should have error")
     }
 
-    func diagnosticDisabledNumericEvaluationConvertsWithoutLoss() {
+    func testNumericEvaluationConvertsWithoutLoss() {
         // Given - whole and fractional numeric variations
         let exposureLogger = ExposureLoggerMock()
         let evaluationLogger = EvaluationLoggerMock()
@@ -1570,7 +1570,7 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertEqual(evaluationLogger.logEvaluationCalls.map(\.error), [nil, nil, nil, nil, "TYPE_MISMATCH"])
     }
 
-    func diagnosticDisabledFlagEvaluationTracking() {
+    func testFlagEvaluationTracking() {
         // Given
         let exposureLogger = ExposureLoggerMock()
         let evaluationLogger = EvaluationLoggerMock()

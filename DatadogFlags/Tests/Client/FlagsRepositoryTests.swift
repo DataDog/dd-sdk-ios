@@ -3790,8 +3790,9 @@ final class FlagsRepositoryTests: XCTestCase {
 
         for obfuscation in [nil, obfuscation] {
             let scope = FeatureScopeMock()
+            let flagKey = obfuscation?.lookupKey(for: "flag") ?? "flag"
             let flagsData = FlagsData(
-                flags: ["flag": .mockAny()],
+                flags: [flagKey: .mockAny()],
                 context: .mockAny(),
                 date: .mockAny(),
                 obfuscation: obfuscation,
@@ -3937,7 +3938,7 @@ final class FlagsRepositoryTests: XCTestCase {
         }
     }
 
-    func diagnosticDisabledFlagsDataStoredAtAnUnknownVersionIsNotLoadedAndNotReported() throws {
+    func testFlagsDataStoredAtAnUnknownVersionIsNotLoadedAndNotReported() throws {
         // Given
         let dd = DD.mockWith(logger: CoreLoggerMock())
         defer { dd.reset() }
