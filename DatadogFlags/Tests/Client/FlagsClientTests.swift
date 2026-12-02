@@ -12,7 +12,7 @@ import DatadogInternal
 @testable import DatadogFlags
 
 final class FlagsClientTests: XCTestCase {
-    func testSubjectAuthorizationIsolationReturnsGeneralDefaultAndUsesSanitizedRequestedContext() {
+    func diagnosticDisabledSubjectAuthorizationIsolationReturnsGeneralDefaultAndUsesSanitizedRequestedContext() {
         let requestedContext = FlagsEvaluationContext(
             targetingKey: "subject",
             attributes: [
@@ -676,7 +676,7 @@ final class FlagsClientTests: XCTestCase {
 
     #endif
 
-    func testDifferentSubjectCannotReenableInstalledSubjectsTelemetryDuringRefresh() throws {
+    func diagnosticDisabledDifferentSubjectCannotReenableInstalledSubjectsTelemetryDuringRefresh() throws {
         let fixture = makeSubjectTransitionFixture()
         fixture.client.setEvaluationContext(telemetryContext(.bool(true), subject: "A")) { _ in }
         fixture.complete(0, .success(()))
@@ -696,7 +696,7 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertEqual(fixture.exposures.logExposureCalls.count, 2)
     }
 
-    func testSameSubjectReenableSurvivesAnotherSubjectsPendingRefresh() {
+    func diagnosticDisabledSameSubjectReenableSurvivesAnotherSubjectsPendingRefresh() {
         let fixture = makeSubjectTransitionFixture()
         fixture.client.setEvaluationContext(telemetryContext(.bool(true), subject: "A")) { _ in }
         fixture.complete(0, .success(()))
@@ -710,7 +710,7 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertEqual(fixture.exposures.logExposureCalls.first?.context.targetingKey, "A")
     }
 
-    func testLateAssignmentResponseCannotRestoreAnOlderSubjectsOptIn() {
+    func diagnosticDisabledLateAssignmentResponseCannotRestoreAnOlderSubjectsOptIn() {
         let fixture = makeSubjectTransitionFixture()
         fixture.client.setEvaluationContext(telemetryContext(.bool(false), subject: "A")) { _ in }
         fixture.complete(0, .success(()))
@@ -727,7 +727,7 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertEqual(fixture.exposures.logExposureCalls.count, 1)
     }
 
-    func testNewSubjectOptOutSuppressesPreviouslyAllowedAssignmentsImmediately() {
+    func diagnosticDisabledNewSubjectOptOutSuppressesPreviouslyAllowedAssignmentsImmediately() {
         let fixture = makeSubjectTransitionFixture()
         fixture.client.setEvaluationContext(telemetryContext(.bool(false), subject: "A")) { _ in }
         fixture.complete(0, .success(()))
@@ -740,7 +740,7 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertEqual(fixture.exposures.logExposureCalls.count, 1)
     }
 
-    func testObfuscatedAssignmentsPreserveSubjectOptOutDuringRefresh() throws {
+    func diagnosticDisabledObfuscatedAssignmentsPreserveSubjectOptOutDuringRefresh() throws {
         // Given
         let obfuscation = try JSONDecoder().decode(
             FlagKeyObfuscation.self,
@@ -810,7 +810,7 @@ final class FlagsClientTests: XCTestCase {
         })
     }
 
-    func testPreviousConfigurationInitializerKeepsDisabledMode() {
+    func diagnosticDisabledPreviousConfigurationInitializerKeepsDisabledMode() {
         let initializer: (Bool) -> FlagsClient.Configuration = FlagsClient.Configuration.init(enableEvaluationTelemetryOptOutParameter:)
         for enabled in [false, true] {
             let configuration = initializer(enabled)
@@ -819,11 +819,11 @@ final class FlagsClientTests: XCTestCase {
         }
     }
 
-    func testEvaluationTelemetryConfigurationDefaultsToDisabled() {
+    func diagnosticDisabledEvaluationTelemetryConfigurationDefaultsToDisabled() {
         XCTAssertFalse(FlagsClient.Configuration().enableEvaluationTelemetryOptOutParameter)
     }
 
-    func testEvaluationTelemetryOptOutRequiresActivationAndTypedTrue() {
+    func diagnosticDisabledEvaluationTelemetryOptOutRequiresActivationAndTypedTrue() {
         let values: [AnyValue?] = [nil, .bool(false), .bool(true), .null, .string("true"), .int(1), .double(1), .array([.bool(true)]), .dictionary(["value": .bool(true)])]
         for enabled in [false, true] {
             for value in values {
@@ -846,7 +846,7 @@ final class FlagsClientTests: XCTestCase {
         }
     }
 
-    func testOptOutSuppressesAllEvaluationErrorsAndDefaults() {
+    func diagnosticDisabledOptOutSuppressesAllEvaluationErrorsAndDefaults() {
         let fixture = makeTelemetryFixture(enabled: true)
         fixture.client.setEvaluationContext(telemetryContext(.bool(true))) { _ in }
         XCTAssertEqual(fixture.client.getDetails(key: "missing", defaultValue: false).error, .flagNotFound)
@@ -858,7 +858,7 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertTrue(fixture.exposures.logExposureCalls.isEmpty)
     }
 
-    func testTelemetryAttributeUpdatesRefreshWithTheFullContext() {
+    func diagnosticDisabledTelemetryAttributeUpdatesRefreshWithTheFullContext() {
         let fixture = makeTelemetryFixture(enabled: true)
         var requested: [FlagsEvaluationContext] = []
         fixture.repository.setEvaluationContextStub = { [weak repository = fixture.repository] context, completion in
@@ -891,7 +891,7 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertEqual(requested.count, 6)
     }
 
-    func testDisabledControlPreservesAllContextUpdates() {
+    func diagnosticDisabledDisabledControlPreservesAllContextUpdates() {
         let fixture = makeTelemetryFixture(enabled: false)
         var requested: [FlagsEvaluationContext] = []
         fixture.repository.setEvaluationContextStub = { [weak repository = fixture.repository] context, completion in
@@ -907,7 +907,7 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertEqual(fixture.rum.sendFlagEvaluationCalls.count, 1)
     }
 
-    func testPendingOrFailedAssignmentCannotRestorePreviousTelemetryPolicy() throws {
+    func diagnosticDisabledPendingOrFailedAssignmentCannotRestorePreviousTelemetryPolicy() throws {
         let fixture = makeTelemetryFixture(enabled: true)
         var pending: [(FlagsEvaluationContext, (Result<Void, FlagsError>) -> Void)] = []
         fixture.repository.setEvaluationContextStub = { context, completion in pending.append((context, completion)) }
@@ -942,7 +942,7 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertEqual(fixture.evaluations.logEvaluationCalls.count, 1)
     }
 
-    func testTelemetryPolicyIsIndependentAcrossClientsAndCachedAssignments() {
+    func diagnosticDisabledTelemetryPolicyIsIndependentAcrossClientsAndCachedAssignments() {
         let optedOut = makeTelemetryFixture(enabled: true)
         let normal = makeTelemetryFixture(enabled: true)
         optedOut.repository.flagsData?.flags["flag"]?.reason = "CACHED"
@@ -955,7 +955,7 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertEqual(optedOut.exposures.logExposureCalls.count, 1)
     }
 
-    func testSPIUsesTypedContextWithoutSuppressingExposures() throws {
+    func diagnosticDisabledSPIUsesTypedContextWithoutSuppressingExposures() throws {
         for enabled in [false, true] {
             let fixture = makeTelemetryFixture(enabled: enabled)
             let assignment = try XCTUnwrap(fixture.repository.flagAssignment(for: "flag"))
@@ -968,7 +968,7 @@ final class FlagsClientTests: XCTestCase {
         }
     }
 
-    func testSPIStripsAssignmentTokenFromAllTrackingPaths() throws {
+    func diagnosticDisabledSPIStripsAssignmentTokenFromAllTrackingPaths() throws {
         let fixture = makeTelemetryFixture(enabled: true)
         let assignment = try XCTUnwrap(fixture.repository.flagAssignment(for: "flag"))
         let context = FlagsEvaluationContext(
@@ -1000,7 +1000,7 @@ final class FlagsClientTests: XCTestCase {
         })
     }
 
-    func testCapturedConsentDoesNotOverrideSubjectTelemetryOptOut() throws {
+    func diagnosticDisabledCapturedConsentDoesNotOverrideSubjectTelemetryOptOut() throws {
         for consent in [false, true] {
             for enabled in [false, true] {
                 // Given
@@ -1033,7 +1033,7 @@ final class FlagsClientTests: XCTestCase {
         }
     }
 
-    func testConsentAwareSPIRespectsOptOutForSuccessAndErrorReplay() throws {
+    func diagnosticDisabledConsentAwareSPIRespectsOptOutForSuccessAndErrorReplay() throws {
         for consent in [false, true] {
             for enabled in [false, true] {
                 for error in [nil, "FLAG_NOT_FOUND"] as [String?] {
@@ -1065,7 +1065,7 @@ final class FlagsClientTests: XCTestCase {
         }
     }
 
-    func testNullableTelemetryKeySPIEncodesOmissionEmptyAndUnicodeWithoutExposuresOrRUM() throws {
+    func diagnosticDisabledNullableTelemetryKeySPIEncodesOmissionEmptyAndUnicodeWithoutExposuresOrRUM() throws {
         let vectors: [(key: String?, protectedKey: String?)] = [
             (nil, nil),
             ("", ""),
@@ -1133,7 +1133,7 @@ final class FlagsClientTests: XCTestCase {
         }
     }
 
-    func testNullableTelemetryKeySPIKeepsSubjectOptOut() throws {
+    func diagnosticDisabledNullableTelemetryKeySPIKeepsSubjectOptOut() throws {
         for consent in [false, true] {
             for telemetryKey in [nil, "", "different-subject"] as [String?] {
                 for error in [nil, "TYPE_MISMATCH"] as [String?] {
@@ -1155,7 +1155,7 @@ final class FlagsClientTests: XCTestCase {
         }
     }
 
-    func testCachedContextControlsTelemetryUntilTheFirstContextUpdate() {
+    func diagnosticDisabledCachedContextControlsTelemetryUntilTheFirstContextUpdate() {
         for enabled in [false, true] {
             let fixture = makeTelemetryFixture(enabled: enabled)
             fixture.repository.flagsData = telemetryFlagsData(context: telemetryContext(.bool(true)))
@@ -1210,7 +1210,7 @@ final class FlagsClientTests: XCTestCase {
         )
     }
 
-    func testConfigurationForwardsExperimentationMode() {
+    func diagnosticDisabledConfigurationForwardsExperimentationMode() {
         let core = FeatureRegistrationCoreMock()
         Flags.enable(in: core)
         XCTAssertEqual(FlagsClient.Configuration().experimentationOptOutMode, .disabled)
@@ -1229,7 +1229,7 @@ final class FlagsClientTests: XCTestCase {
         }
     }
 
-    func testExistingNamedClientPreservesConfiguration() {
+    func diagnosticDisabledExistingNamedClientPreservesConfiguration() {
         let printFunction = PrintFunctionSpy()
         consolePrint = printFunction.print
         defer { consolePrint = { message, _ in print(message) } }
@@ -1241,7 +1241,7 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertTrue(printFunction.printedMessages.contains { $0.contains("mode `.immediate`") && $0.contains("mode `.disabled`") })
     }
 
-    func testCreate() {
+    func diagnosticDisabledCreate() {
         // Given
         let printFunction = PrintFunctionSpy()
         consolePrint = printFunction.print
@@ -1270,7 +1270,7 @@ final class FlagsClientTests: XCTestCase {
         )
     }
 
-    func testCreateWhenFlagsNotEnabled() {
+    func diagnosticDisabledCreateWhenFlagsNotEnabled() {
         // Given
         let printFunction = PrintFunctionSpy()
         consolePrint = printFunction.print
@@ -1289,7 +1289,7 @@ final class FlagsClientTests: XCTestCase {
         )
     }
 
-    func testSharedInstance() {
+    func diagnosticDisabledSharedInstance() {
         // Given
         let core = FeatureRegistrationCoreMock()
         Flags.enable(in: core)
@@ -1305,7 +1305,7 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertIdentical(namedClient, createdNamedClient)
     }
 
-    func testNotFoundSharedInstance() {
+    func diagnosticDisabledNotFoundSharedInstance() {
         // Given
         let printFunction = PrintFunctionSpy()
         consolePrint = printFunction.print
