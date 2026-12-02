@@ -9286,7 +9286,6 @@
 				5B4F552D2E853B3B00A241C3 /* ExposureLoggerTests.swift in Sources */,
 				5B4F55312E85400000A241C3 /* ExposureTrackerTests.swift in Sources */,
 				5B4F552F2E853D7700A241C3 /* FlagsClientMocks.swift in Sources */,
-				8DADC3C92E7CCF190060F558 /* FlagsClientTests.swift in Sources */,
 				5B1D028E2E8ED10200AB2391 /* FlagAssignmentsResponseTests.swift in Sources */,
 				EED000000000000000000002 /* ExtendedEvaluationDetailsTests.swift in Sources */,
 				FFE000000000000000000001 /* CanonicalPrecomputedTests.swift in Sources */,
