@@ -2152,6 +2152,8 @@ final class FlagsClientTests: XCTestCase {
     }
 }
 
+// Diagnostic CI bisect: isolate the test-only FeatureMessage extension.
+#if false
 extension FeatureMessage {
     fileprivate var isRUMMessage: Bool {
         switch self {
@@ -2162,6 +2164,7 @@ extension FeatureMessage {
         }
     }
 }
+#endif
 
 // Diagnostic CI bisect: isolate the lower helper suites from the main client suite.
 #if false
