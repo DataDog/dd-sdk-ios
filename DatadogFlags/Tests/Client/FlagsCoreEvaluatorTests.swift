@@ -131,7 +131,7 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         ]
         let different: [(AnyValue, AnyValue)] = [
             (.double(.nan), .double(.nan)), (.double(.nan), .int(0)), (.int(1), .bool(true)), (.int(30), .string("30")),
-            (.int(9_007_199_254_740_993), .int(9_007_199_254_740_992)), (.int(Int.max), .double(9_223_372_036_854_775_807)),
+            (.int(9_007_199_254_740_993), .int(9_007_199_254_740_992)), (.int(Int.max), .double(9_223_372_036_854_775_808)),
             (.string("2024-01-01T12:00:00.000Z"), .string("2024-01-01T13:00:00.000Z")),
             (.array([.int(1), .int(2)]), .array([.int(2), .int(1)])), (.array([.int(1)]), .array([.int(1), .int(1)])),
             (.dictionary(["a": .null]), .dictionary([:])), (.dictionary(["a": .int(1)]), .dictionary(["b": .int(1)])), (.null, .bool(false)),
