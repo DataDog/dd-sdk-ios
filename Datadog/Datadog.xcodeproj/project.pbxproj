@@ -1058,7 +1058,6 @@
 		A7FA98CE2BA1A6930018D6B5 /* MethodCalledMetric.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7FA98CD2BA1A6930018D6B5 /* MethodCalledMetric.swift */; };
 		A80590023000000100000001 /* CALayerSnapshot+Portal.swift in Sources */ = {isa = PBXBuildFile; fileRef = A80590013000000100000001 /* CALayerSnapshot+Portal.swift */; };
 		A80590043000000100000001 /* CALayerSnapshotPortalTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A80590033000000100000001 /* CALayerSnapshotPortalTests.swift */; };
-		A83FA19C39B42D24472C467B /* PlatformTrust.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14FD61C45BF7FCDCEFF2908D /* PlatformTrust.swift */; };
 		AA0001012A000001000B0001 /* RUMScrollHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0001012A000001000A0001 /* RUMScrollHandler.swift */; };
 		AA0001012A000002000B0001 /* UIScrollViewDelegateProxy.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0001012A000002000A0001 /* UIScrollViewDelegateProxy.swift */; };
 		AA0001012A000004000C0001 /* RUMScrollHandlerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0001012A000004000A0001 /* RUMScrollHandlerTests.swift */; };
@@ -1080,6 +1079,7 @@
 		B73450232F9F200100000001 /* LayerRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = B73450132F9F200100000001 /* LayerRecorder.swift */; };
 		B73450522F9F240000000001 /* CALayerReference.swift in Sources */ = {isa = PBXBuildFile; fileRef = B73450512F9F240000000001 /* CALayerReference.swift */; };
 		B73450622F9F240000000001 /* CALayerChangesetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B73450612F9F240000000001 /* CALayerChangesetTests.swift */; };
+		B795B513A995837868EF345D /* PlatformTrust.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EEC4D7031433FB1CEC61DC9 /* PlatformTrust.swift */; };
 		BBFB0D5A71C212ECA613AC7B /* LogarithmicMappingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA76045D2C506FBC17AE5D67 /* LogarithmicMappingTests.swift */; };
 		BC9876FA1234CDEF56789ABC /* NSObject+CAFilter.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE5432ABCD901234FEDCBA98 /* NSObject+CAFilter.swift */; };
 		BE157455D79451FB7B697F77 /* picture_csp_enc.c in Sources */ = {isa = PBXBuildFile; fileRef = E199BF8ADA0069E6226F1D8C /* picture_csp_enc.c */; };
@@ -2382,7 +2382,6 @@
 		11F59BC02EAE2180009F8579 /* LaunchInfoPublisher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchInfoPublisher.swift; sourceTree = "<group>"; };
 		137C0582F63C9DF6E2FE2E44 /* bit_writer_utils.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = bit_writer_utils.h; sourceTree = "<group>"; };
 		1434A4652B7F8D880072E3BB /* DebugOTelTracingViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugOTelTracingViewController.swift; sourceTree = "<group>"; };
-		14FD61C45BF7FCDCEFF2908D /* PlatformTrust.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PlatformTrust.swift; sourceTree = "<group>"; };
 		17256DEFF26180EA9CCE9DD4 /* backward_references_cost_enc.c */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.c; path = backward_references_cost_enc.c; sourceTree = "<group>"; };
 		19112349F472B37C6A97EC67 /* mux.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = mux.h; sourceTree = "<group>"; };
 		192C002737CBD9A9ADDDAA1C /* RUMViewEvent+Merge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RUMViewEvent+Merge.swift"; sourceTree = "<group>"; };
@@ -3141,6 +3140,7 @@
 		7C927CDA843E2B282013EE54 /* yuv_sse2.c */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.c; path = yuv_sse2.c; sourceTree = "<group>"; };
 		7D0DE1D82F8B4F7FA24BD2C9 /* RecordingController.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = RecordingController.swift; sourceTree = "<group>"; };
 		7E7ACA879C0EFD252157ADA1 /* upsampling_sse2.c */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.c; path = upsampling_sse2.c; sourceTree = "<group>"; };
+		7EEC4D7031433FB1CEC61DC9 /* PlatformTrust.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PlatformTrust.swift; sourceTree = "<group>"; };
 		8007905E6018CF9879581D02 /* mips_macro.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = mips_macro.h; sourceTree = "<group>"; };
 		8269120B8D174E4A737F55B4 /* picture_enc.c */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.c; path = picture_enc.c; sourceTree = "<group>"; };
 		83AAA0863DBDAFC456DC1733 /* webpi_dec.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = webpi_dec.h; sourceTree = "<group>"; };
@@ -4539,7 +4539,6 @@
 				34E85A807C982D9F147D6B80 /* DER.swift */,
 				1FD0FF7794DA6738B24DB6E2 /* DetachedSignature.swift */,
 				50F6C2D8A26097DC879BD230 /* Names.swift */,
-				14FD61C45BF7FCDCEFF2908D /* PlatformTrust.swift */,
 				461BEEF314AAEACAE9D75749 /* SignedPayloadVerifier.swift */,
 			);
 			name = Signing;
@@ -4898,6 +4897,7 @@
 				CD33F04AF38E17748E4DE942 /* SyntheticChainTests.swift */,
 				678A7615DE2372470F329BF8 /* TestPKI.swift */,
 				715E848445103BC150D9B7E4 /* VectorTests.swift */,
+				7EEC4D7031433FB1CEC61DC9 /* PlatformTrust.swift */,
 			);
 			name = Signing;
 			path = Signing;
@@ -9338,7 +9338,6 @@
 				D9C5B690D2A9DF527F234DFF /* DER.swift in Sources */,
 				D91E778976022B0E890E583C /* DetachedSignature.swift in Sources */,
 				B31CC3FC13C11EBF68AB8BCF /* Names.swift in Sources */,
-				A83FA19C39B42D24472C467B /* PlatformTrust.swift in Sources */,
 				2E6360F475EFCA8F3308FC1C /* SignedPayloadVerifier.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -9379,6 +9378,7 @@
 				CEF03082CA7126768C3A468A /* SyntheticChainTests.swift in Sources */,
 				AC2CBBDE8FDBB1780C7C3E87 /* TestPKI.swift in Sources */,
 				8704F20F6C7AED06B72B7285 /* VectorTests.swift in Sources */,
+				B795B513A995837868EF345D /* PlatformTrust.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

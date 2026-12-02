@@ -241,11 +241,11 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
                     return
                 }
                 if case let .rejected(kind, _) = signedPayloadVerifier.verify(payload: data, detachedSignature: envelope) {
-                    DD.logger.warn("Flag assignments response signature is not valid (\(kind.rawValue)). The response is dropped.")
+                    DD.logger.warn("Flag assignments response signature is not valid (\(kind.libddRcError)). The response is dropped.")
                     featureScope.telemetry.debug(
-                        id: "flags:signature-rejected:\(kind.rawValue)",
+                        id: "flags:signature-rejected:\(kind.libddRcError)",
                         message: "Flag assignments signature rejected",
-                        attributes: ["reason": kind.rawValue]
+                        attributes: ["reason": kind.libddRcError]
                     )
                     completion(.failure(.invalidResponse))
                     return

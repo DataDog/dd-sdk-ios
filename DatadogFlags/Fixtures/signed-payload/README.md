@@ -1,16 +1,16 @@
-# SPIKE: native verifier for signed FFE payloads in DatadogFlags
+# SPIKE: Swift-only verifier for signed FFE payloads in DatadogFlags
 
 **Do not merge.** This branch is a reference for a write-up. It is not a PR.
 
-This branch puts a native Swift verifier for signed feature flag (FFE) payloads into `DatadogFlags`. The verifier follows the libdd-rc `TrustStore::verify` contract. It is option B of the RUM mobile spike: a native verifier in each platform language, instead of the libdd-rc Rust library. The full spike (contract, vectors, the standalone package and its README) is in the `libdd-rc-mobile-spike` repository, `ios-native/`, branch `leo.romanovsky/ios-native-verifier-015807`.
+This branch puts a Swift-only verifier for signed feature flag (FFE) payloads into `DatadogFlags`. The verifier follows the libdd-rc `TrustStore::verify` contract. It is option B of the RUM mobile spike: a verifier in each platform language (Swift-only and Kotlin-only), instead of the libdd-rc Rust library. It has **0 verdict differences** from real libdd-rc on the hardened corpus and on 60,000 fuzz inputs; see `ios-native/PARITY.md` in the spike repository. The full spike (contract, vectors, the standalone package and its README) is in the `libdd-rc-mobile-spike` repository, `ios-native/`, branch `leo.romanovsky/ios-native-verifier-015807`.
 
 ## What is on this branch
 
 | Path | Content |
 | --- | --- |
-| `DatadogFlags/Sources/Signing/` | The verifier (8 files, about 900 lines). All types are `internal`. There is no public API change. |
+| `DatadogFlags/Sources/Signing/` | The verifier (7 files). All types are `internal`. There is no public API change. It uses Foundation and CryptoKit. |
 | `DatadogFlags/Sources/Client/FlagAssignmentsFetcher.swift` | The hook. An optional `signedPayloadVerifier` (default `nil`) verifies the response body before it is decoded. |
-| `DatadogFlags/Tests/Signing/` | 78 tests: the 72 tests of the standalone package and 6 tests for the fetcher hook. |
+| `DatadogFlags/Tests/Signing/` | 83 tests: the 77 tests of the standalone package and 6 tests for the fetcher hook. |
 | `ci/feature-flags-precomputed-fixtures.json` | A pin for the shared vectors: `DataDog/ffe-system-test-data`, folder `response-signing/rc-detached/`, commit `44876adc6b41a57a267443b8c91925ff6c828513`, with `keys/` excluded. |
 | `ci/sync-feature-flags-precomputed-fixtures.py` | A new `exclude` option for `files` sources, so that the private test keys never enter this public repository. |
 | `DatadogFlags/Fixtures/rc-detached/` | The fetched vectors (git-ignored): `certs/`, `payloads/`, `vectors.json`, `README.md`. |
@@ -45,16 +45,18 @@ This fetches the pinned vectors into `DatadogFlags/Fixtures/rc-detached/`.
 xcodebuild test -workspace Datadog.xcworkspace -scheme DatadogFlags -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -only-testing:DatadogFlagsTests
 ```
 
-Result on 2026-12-01, iPhone 17 Pro simulator, iOS 27.0, Xcode 27.0: **570 tests, 0 failures** in `DatadogFlagsTests`. The signing suites:
+Result on 2026-12-01, iPhone 17 Pro simulator, iOS 27.0, Xcode 27.0: **575 tests, 0 failures** in `DatadogFlagsTests`. The signing suites:
 
 | Suite | Tests | Failures |
 | --- | --- | --- |
-| `VectorTests` (all 20 vectors, three ways: 20 passed, 0 failed each) | 6 | 0 |
+| `VectorTests` (all 20 vectors, two ways: 20 passed, 0 failed each) | 5 | 0 |
 | `SecTrustProbeTests` | 3 | 0 |
-| `SyntheticChainTests` | 36 | 0 |
-| `MalformedInputTests` | 19 | 0 |
+| `SyntheticChainTests` | 41 | 0 |
+| `MalformedInputTests` | 20 | 0 |
 | `FuzzTests` | 8 | 0 |
 | `FlagAssignmentsFetcherSigningTests` | 6 | 0 |
+
+The parity with libdd-rc is checked in the spike repository, with the full corpus of `ffe-system-test-data` and its differential harness (`ios-native/PARITY.md`).
 
 `CanonicalPrecomputedTests` needs `make feature-flags-fixtures-pull` first. Without it, it fails on `develop` too.
 
@@ -74,11 +76,11 @@ Toolchain: Xcode 27.0 (27A266a), Swift 6.4, iphoneos SDK 27.0.
 
 | Build | arm64 binary | `__text` | gzip -9 |
 | --- | --- | --- | --- |
-| `origin/develop` | 902,552 B | 469,252 B | 351,215 B |
-| this branch | 988,392 B | 512,916 B | 388,636 B |
-| **Increase** | **+85,840 B (83.8 KiB)** | +43,664 B | **+37,421 B (36.5 KiB)** |
+| `origin/develop` | 902,552 B | 469,252 B | 351,213 B |
+| this branch (parity and size work) | 969,672 B | 499,264 B | 383,066 B |
+| **Increase** | **+67,120 B (65.5 KiB)** | +30,012 B | **+31,853 B (31.1 KiB)** |
 
-The increase is close to the standalone measurement in a minimal app (+82,712 B, 80.8 KiB, with `-O`). It is **not** in the single-digit KB range. The verifier is reachable from the fetcher, so the linker keeps it even when the verifier is `nil`.
+The first version of this branch (`9078bd190`) was +85,840 B (83.8 KiB), gzip +37,421 B. A dynamic framework exports its symbols and has its own load commands, so this delta is larger than in an app. In the minimal host app of the size study (static linking, `-dead_strip`, arm64), the verifier is **+24.7 KiB IPA and +39.1 KiB install** (before: +42.0 KiB and +77.5 KiB). The verifier is reachable from the fetcher, so the linker keeps it even when the verifier is `nil`.
 
 ## Prior work
 
@@ -98,7 +100,7 @@ They implement a **different contract**. I did not reuse their code. The differe
 | Trust anchor | A pinned root for each Datadog site (staging only). | The trusted roots given to the verifier. |
 | Host binding | The request URL in the transcript. | The DC pin: a DNS SAN equal to the endpoint hostname. |
 | Freshness | Issued-at, expiry, a clock floor and a high-water mark in the keychain. A leaf lifetime limit of 120 h 5 min. A leaf not-before floor as draft revocation. | Only the certificate validity windows. No replay protection. Revocation is out of band (the cache removes a certificate). |
-| Crypto | CryptoKit `P256.Signing`. | Security.framework `SecKeyVerifySignature`, and `SecTrust` as a second gate. |
+| Crypto | CryptoKit `P256.Signing`. | CryptoKit `P256.Signing` (ECDSA P-256 with SHA-256 only). No `SecTrust`. |
 
 The prior branches have parts that this branch does not have: replay and rollback protection, and clock-floor storage. A production design must decide which contract the precompute endpoint uses. If it uses the libdd-rc contract, these protections are still missing.
 
@@ -111,4 +113,4 @@ The two DER parsers have similar strict rules (minimal lengths, no high tag numb
 - `SecPolicyCreateRevocation(kSecRevocationCRLMethod)` makes `SecTrust` fetch CRLs from the network. It cannot use CRL bytes that we give it.
 - `SecTrustSetOCSPResponse` attaches DER OCSP responses (RFC 2560). This is the only way to supply revocation data. It needs an OCSP responder in the RC PKI. I did not test it.
 
-Options: check a supplied CRL in Swift (parse it, verify its signature with `SecKeyVerifySignature`, and look up the serial), use OCSP responses, or do as libdd-rc does and remove revoked certificates out of band (for example a short leaf lifetime, or a deny list in the signed configuration).
+Options: check a supplied CRL in Swift (parse it, verify its signature with CryptoKit, and look up the serial), use OCSP responses, or do as libdd-rc does and remove revoked certificates out of band (for example a short leaf lifetime, or a deny list in the signed configuration).

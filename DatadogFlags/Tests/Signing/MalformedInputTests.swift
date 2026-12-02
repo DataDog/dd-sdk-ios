@@ -52,10 +52,10 @@ final class MalformedInputTests: XCTestCase {
     func testVarintDecoder() throws {
         // The maximum 64-bit value as an unknown varint field is skipped.
         let max: [UInt8] = [0x18] + Array(repeating: 0xFF, count: 9) + [0x01]
-        XCTAssertEqual(try DetachedSignature(protobuf: max), DetachedSignature(certID: [], signature: []))
+        XCTAssertEqual(DetachedSignature(protobuf: max), DetachedSignature(certID: [], signature: []))
         // A non-minimal (padded) varint is valid protobuf.
         let padded: [UInt8] = [0x8A, 0x00, 0x02, 0xAA, 0xBB]
-        XCTAssertEqual(try DetachedSignature(protobuf: padded).certID, [0xAA, 0xBB])
+        XCTAssertEqual(DetachedSignature(protobuf: padded)?.certID, [0xAA, 0xBB])
     }
 
     func testOversizedCertID() throws {
@@ -71,13 +71,15 @@ final class MalformedInputTests: XCTestCase {
     func testMissingFields() throws {
         let certID = [UInt8](c.certID), sig = [UInt8](c.signature)
         XCTAssertEqual(try verify(field(2, sig)).kind, .malformedEnvelope)
-        XCTAssertEqual(try verify(field(1, certID)).kind, .signature)
-        XCTAssertEqual(try verify(field(1, certID) + field(2, [])).kind, .signature)
+        // libdd-rc: an empty signature is `Envelope:MissingSignature`.
+        XCTAssertEqual(try verify(field(1, certID)).kind, .malformedEnvelope)
+        XCTAssertEqual(try verify(field(1, certID) + field(2, [])).kind, .malformedEnvelope)
     }
 
     func testOversizedSignature() throws {
         let certID = [UInt8](c.certID)
-        XCTAssertEqual(try verify(field(1, certID) + field(2, Array(repeating: 0x30, count: 121))).kind, .signature)
+        // libdd-rc: a signature of more than 120 bytes is `Envelope:MalformedSignature`.
+        XCTAssertEqual(try verify(field(1, certID) + field(2, Array(repeating: 0x30, count: 121))).kind, .malformedEnvelope)
         // A valid signature with trailing data is not DER.
         XCTAssertEqual(try verify(field(1, certID) + field(2, [UInt8](c.signature) + [0])).kind, .signature)
     }
@@ -88,8 +90,18 @@ final class MalformedInputTests: XCTestCase {
         XCTAssertEqual(try verify([0x08, 0x01] + field(2, sig)).kind, .malformedEnvelope)
         // Field 0.
         XCTAssertEqual(try verify([0x02, 0x00] + field(1, certID) + field(2, sig)).kind, .malformedEnvelope)
-        // A start group (wire type 3) and an end group (wire type 4).
-        XCTAssertEqual(try verify(field(1, certID) + field(2, sig) + [0x1B, 0x1C]).kind, .malformedEnvelope)
+        // prost skips a group: a start group (wire type 3) and its end group (wire type 4).
+        XCTAssertEqual(try verify(field(1, certID) + field(2, sig) + [0x1B, 0x08, 0x01, 0x1C]), .accepted)
+        // A group without its end, or with the end of another field.
+        XCTAssertEqual(try verify(field(1, certID) + field(2, sig) + [0x1B]).kind, .malformedEnvelope)
+        XCTAssertEqual(try verify(field(1, certID) + field(2, sig) + [0x1B, 0x24]).kind, .malformedEnvelope)
+        // An end group without a start.
+        XCTAssertEqual(try verify(field(1, certID) + field(2, sig) + [0x1C]).kind, .malformedEnvelope)
+        // Groups nested deeper than the prost recursion limit (100).
+        let deep = [UInt8](repeating: 0x1B, count: 101) + [UInt8](repeating: 0x1C, count: 101)
+        XCTAssertEqual(try verify(field(1, certID) + field(2, sig) + deep).kind, .malformedEnvelope)
+        let limit = [UInt8](repeating: 0x1B, count: 100) + [UInt8](repeating: 0x1C, count: 100)
+        XCTAssertEqual(try verify(field(1, certID) + field(2, sig) + limit), .accepted)
         // Wire types 6 and 7 do not exist.
         XCTAssertEqual(try verify(field(1, certID) + field(2, sig) + [0x1E]).kind, .malformedEnvelope)
         XCTAssertEqual(try verify(field(1, certID) + field(2, sig) + [0x1F]).kind, .malformedEnvelope)
@@ -119,10 +131,10 @@ final class MalformedInputTests: XCTestCase {
     func testSignatureEncodingRules() throws {
         let certID = [UInt8](c.certID)
         let sig = [UInt8](c.signature)
-        var v = DERReader(bytes: sig)
-        var seq = try v.read(tag: DERTag.sequence).reader()
-        let r = Array(try seq.read(tag: DERTag.integer).value)
-        let s = Array(try seq.read(tag: DERTag.integer).value)
+        var v = Reader(sig)
+        var seq = v.sub(try v.read(DER.sequence))
+        let rt = try seq.read(DER.integer), st = try seq.read(DER.integer)
+        let r = Array(sig[rt.lo..<rt.hi]), s = Array(sig[st.lo..<st.hi])
         func ecdsa(_ r: [UInt8], _ s: [UInt8], seqTag: UInt8 = 0x30) -> [UInt8] {
             DEREncode.tlv(seqTag, DEREncode.tlv(0x02, r) + DEREncode.tlv(0x02, s))
         }
@@ -167,15 +179,19 @@ final class MalformedInputTests: XCTestCase {
     }
 
     func testInvalidConfiguration() {
-        XCTAssertThrowsError(try SignedPayloadVerifier(trustedRootsDER: [], endpointHostname: "config.datadoghq.com")) {
-            XCTAssertEqual($0 as? VerifierConfigurationError, .noTrustedRoots)
-        }
+        // libdd-rc accepts an empty root set. Every chain then fails (`ChainBuild`).
+        XCTAssertNoThrow(try SignedPayloadVerifier(trustedRootsDER: [], endpointHostname: "config.datadoghq.com"))
         XCTAssertThrowsError(try SignedPayloadVerifier(trustedRootsDER: [Data([0x30, 0x00])], endpointHostname: "config.datadoghq.com"))
         XCTAssertThrowsError(try SignedPayloadVerifier(trustedRootsDER: [Data()], endpointHostname: "config.datadoghq.com"))
-        for host in ["", ".", "config..datadoghq.com", "-a.com", "a-.com", "config.datadoghq.com.", "a b.com", "1.2.3.4", "*.datadoghq.com", "é.com"] {
+        for host in ["", ".", "config..datadoghq.com", "-a.com", "a-.com", "config.datadoghq.com..", "a b.com", "1.2.3", "1.2.3.4.5",
+                     "*.datadoghq.com", "é.com", "::1::", "1.2.3.256", "01.2.3.4"] {
             XCTAssertThrowsError(try SignedPayloadVerifier(trustedRootsDER: Fixtures.trustedRoots, endpointHostname: host), host) {
                 XCTAssertEqual($0 as? VerifierConfigurationError, .invalidEndpointHostname, host)
             }
+        }
+        // libdd-rc `EndpointHostname` accepts a trailing dot and IP addresses.
+        for host in ["config.datadoghq.com.", "1.2.3.4", "::1", "2001:db8::8:800:200c:417a", "fe80::"] {
+            XCTAssertNoThrow(try SignedPayloadVerifier(trustedRootsDER: Fixtures.trustedRoots, endpointHostname: host), host)
         }
     }
 
@@ -185,47 +201,69 @@ final class MalformedInputTests: XCTestCase {
 
     // MARK: DER reader
 
-    func testDERReaderRejectsBadEncodings() {
+    func testStrictReaderRules() {
         let bad: [(String, [UInt8])] = [
             ("empty", []),
             ("tag only", [0x30]),
             ("indefinite length", [0x30, 0x80, 0x00, 0x00]),
             ("long form for a short length", [0x04, 0x81, 0x01, 0xAA]),
             ("leading zero in length", [0x04, 0x82, 0x00, 0x80] + Array(repeating: 0, count: 0x80)),
-            ("five length bytes", [0x04, 0x85, 0x01, 0x00, 0x00, 0x00, 0x00]),
+            ("three length bytes", [0x04, 0x83, 0x01, 0x00, 0x00] + Array(repeating: 0, count: 0x10000)),
             ("truncated length bytes", [0x04, 0x82, 0x01]),
             ("length past the end", [0x04, 0x05, 0x01]),
             ("high tag number", [0x1F, 0x81, 0x01, 0x00]),
         ]
         for (name, bytes) in bad {
-            var r = DERReader(bytes: bytes)
-            XCTAssertThrowsError(try r.read(), name)
+            var r = Reader(bytes)
+            XCTAssertThrowsError(try r.any(), name)
         }
-        var ok = DERReader(bytes: [0x04, 0x81, 0x80] + Array(repeating: 0, count: 0x80))
-        XCTAssertEqual(try ok.read().value.count, 0x80)
+        var ok = Reader([0x04, 0x81, 0x80] + Array(repeating: 0, count: 0x80))
+        XCTAssertEqual(try ok.any().count, 0x80)
     }
 
-    func testDERIntegerAndBooleanRules() throws {
-        func element(_ bytes: [UInt8]) throws -> DERElement {
-            var r = DERReader(bytes: bytes)
-            return try r.read()
+    /// The lenient reader of the load layer (x509-parser) accepts non-minimal long forms.
+    func testLenientReaderRules() throws {
+        for bytes: [UInt8] in [[0x04, 0x81, 0x01, 0xAA], [0x04, 0x82, 0x00, 0x01, 0xAA], [0x04, 0x84, 0, 0, 0, 1, 0xAA],
+                               [0x04, 0x88, 0, 0, 0, 0, 0, 0, 0, 1, 0xAA]] {
+            var r = Reader(bytes, lenient: true)
+            XCTAssertEqual(try r.any().count, 1, "\(bytes)")
         }
-        XCTAssertThrowsError(try element([0x01, 0x01, 0x01]).boolValue())
-        XCTAssertThrowsError(try element([0x01, 0x02, 0xFF, 0xFF]).boolValue())
-        XCTAssertEqual(try element([0x01, 0x01, 0xFF]).boolValue(), true)
-        XCTAssertThrowsError(try element([0x02, 0x00]).unsignedIntegerBytes())
-        XCTAssertThrowsError(try element([0x02, 0x02, 0x00, 0x01]).unsignedIntegerBytes())
-        XCTAssertThrowsError(try element([0x02, 0x02, 0xFF, 0x80]).unsignedIntegerBytes())
-        XCTAssertThrowsError(try element([0x02, 0x01, 0x80]).unsignedIntegerBytes())
-        XCTAssertEqual(Array(try element([0x02, 0x02, 0x00, 0x80]).unsignedIntegerBytes()), [0x80])
-        XCTAssertThrowsError(try element([0x03, 0x02, 0x01, 0x00]).bitStringBytes())
-        XCTAssertThrowsError(try element([0x03, 0x00]).bitStringBytes())
+        for bytes: [UInt8] in [[0x04, 0x80, 0xAA, 0x00, 0x00], [0x04, 0xFF], [0x04, 0x85, 1, 0, 0, 0, 0]] {
+            var r = Reader(bytes, lenient: true)
+            XCTAssertThrowsError(try r.any(), "\(bytes)")
+        }
+    }
+
+    func testBooleanAndBitStringRules() throws {
+        func boolean(_ bytes: [UInt8]) throws -> Bool {
+            var r = Reader(bytes)
+            return try r.boolean(r.any())
+        }
+        func bits(_ bytes: [UInt8]) throws -> Tlv? {
+            var r = Reader(bytes)
+            return r.bits(try r.any())
+        }
+        XCTAssertThrowsError(try boolean([0x01, 0x01, 0x01]))
+        XCTAssertThrowsError(try boolean([0x01, 0x02, 0xFF, 0xFF]))
+        XCTAssertEqual(try boolean([0x01, 0x01, 0xFF]), true)
+        XCTAssertEqual(try boolean([0x01, 0x01, 0x00]), false)
+        XCTAssertNil(try bits([0x03, 0x02, 0x01, 0x00]))
+        XCTAssertNil(try bits([0x03, 0x00]))
+        XCTAssertEqual(try bits([0x03, 0x02, 0x00, 0xAB])?.count, 1)
     }
 
     func testTimeParsing() throws {
+        func tlv(_ tag: UInt8, _ s: String) -> ([UInt8], Tlv) {
+            let b = DEREncode.tlv(tag, Array(s.utf8))
+            return (b, Tlv(tag: tag, start: 0, lo: 2, hi: b.count))
+        }
         func time(_ tag: UInt8, _ s: String) throws -> Int64 {
-            var r = DERReader(bytes: DEREncode.tlv(tag, Array(s.utf8)))
-            return try X509Certificate.parseTime(try r.read())
+            let (b, t) = tlv(tag, s)
+            return try Time.parse(b, t)
+        }
+        func load(_ tag: UInt8, _ s: String) throws {
+            let (b, t) = tlv(tag, s)
+            try Time.load(b, t)
         }
         XCTAssertEqual(try time(0x17, "250101000000Z"), 1_735_689_600)
         XCTAssertEqual(try time(0x18, "20340101000000Z"), 2_019_686_400)
@@ -237,35 +275,56 @@ final class MalformedInputTests: XCTestCase {
             XCTAssertThrowsError(try time(0x18, bad), bad)
         }
         XCTAssertThrowsError(try time(0x04, "250101000000Z"))
+        // The load layer also reads three loose forms, and the jiff range.
+        XCTAssertNoThrow(try load(0x17, "2501010000Z"))
+        XCTAssertNoThrow(try load(0x17, "250101000000+0100"))
+        XCTAssertNoThrow(try load(0x18, "20250101000000.123Z"))
+        XCTAssertNoThrow(try load(0x18, "99991230220000Z"))
+        XCTAssertThrowsError(try load(0x18, "99991230220001Z"))
+        XCTAssertThrowsError(try load(0x18, "20250101000000.Z."))
     }
 
     func testNameRules() throws {
-        let host = Array("config.datadoghq.com".utf8)
-        XCTAssertTrue(Names.leafMatchesHostname([.dnsName(host)], hostname: host))
-        XCTAssertFalse(Names.leafMatchesHostname([.dnsName(host + [0x2E])], hostname: host))
-        XCTAssertFalse(Names.leafMatchesHostname([.dnsName(host + [0])], hostname: host))
-        XCTAssertFalse(Names.leafMatchesHostname([.directoryName, .ipAddress([1, 2, 3, 4])], hostname: host))
-        XCTAssertFalse(Names.leafMatchesHostname(nil, hostname: host))
-
-        func nc(_ p: String, _ b: String, excluded: Bool = false) throws -> Bool {
-            try Names.dnsNameMatchesConstraint(Array(p.utf8), Array(b.utf8), excluded: excluded)
+        func match(_ p: String, _ r: String, _ role: Names.Role = .reference) -> Bool? {
+            let pb = Array(p.utf8), rb = Array(r.utf8)
+            return Names.matches(pb, Tlv.whole(pb), rb, Tlv.whole(rb), role)
         }
-        XCTAssertTrue(try nc("config.datadoghq.com", "datadoghq.com"))
-        XCTAssertTrue(try nc("datadoghq.com", "datadoghq.com"))
-        XCTAssertTrue(try nc("config.datadoghq.com", ""))
-        XCTAssertFalse(try nc("config.datadoghq.com", "ghq.com"))
-        XCTAssertFalse(try nc("datadoghq.com", ".datadoghq.com"))
-        XCTAssertTrue(try nc("a.datadoghq.com", ".datadoghq.com"))
-        XCTAssertFalse(try nc("datadoghq.eu", "datadoghq.com"))
-        XCTAssertTrue(try nc("*.datadoghq.com", "x.datadoghq.com", excluded: true))
-        XCTAssertFalse(try nc("*.datadoghq.com", "x.datadoghq.com", excluded: false))
-        XCTAssertThrowsError(try nc("bad..name", "datadoghq.com"))
-        XCTAssertThrowsError(try nc("config.datadoghq.com", "*.datadoghq.com"))
+        XCTAssertEqual(match("config.datadoghq.com", "config.datadoghq.com"), true)
+        XCTAssertEqual(match("CONFIG.datadoghq.com", "config.DATADOGHQ.com"), true)
+        XCTAssertEqual(match("config.datadoghq.com", "config.datadoghq.com."), true)
+        XCTAssertNil(match("config.datadoghq.com.", "config.datadoghq.com"))
+        XCTAssertEqual(match("*.datadoghq.com", "config.datadoghq.com"), true)
+        XCTAssertEqual(match("*.datadoghq.com", "a.config.datadoghq.com"), false)
+        XCTAssertNil(match("*.com", "a.com"))
 
-        XCTAssertTrue(try Names.ipAddressMatchesConstraint([10, 1, 2, 3], [10, 0, 0, 0, 255, 0, 0, 0]))
-        XCTAssertFalse(try Names.ipAddressMatchesConstraint([11, 1, 2, 3], [10, 0, 0, 0, 255, 0, 0, 0]))
-        XCTAssertFalse(try Names.ipAddressMatchesConstraint([10, 1, 2, 3], Array(repeating: 0, count: 32)))
-        XCTAssertThrowsError(try Names.ipAddressMatchesConstraint([10, 1, 2, 3], [10, 0, 0, 0, 255, 0, 255, 0]))
+        XCTAssertEqual(match("config.datadoghq.com", "datadoghq.com", .permitted), true)
+        XCTAssertEqual(match("datadoghq.com", "datadoghq.com", .permitted), true)
+        XCTAssertEqual(match("config.datadoghq.com", "", .permitted), true)
+        XCTAssertEqual(match("config.datadoghq.com", "ghq.com", .permitted), false)
+        XCTAssertEqual(match("datadoghq.com", ".datadoghq.com", .permitted), false)
+        XCTAssertEqual(match("a.datadoghq.com", ".datadoghq.com", .permitted), true)
+        XCTAssertEqual(match("datadoghq.eu", "datadoghq.com", .permitted), false)
+        XCTAssertEqual(match("*.datadoghq.com", "x.datadoghq.com", .excluded), true)
+        XCTAssertEqual(match("*.datadoghq.com", "x.datadoghq.com", .permitted), false)
+        XCTAssertNil(match("bad..name", "datadoghq.com", .permitted))
+        XCTAssertNil(match("config.datadoghq.com", "*.datadoghq.com", .permitted))
+
+        func ip(_ name: [UInt8], _ constraint: [UInt8]) -> Bool? {
+            Names.ipMatchesConstraint(name, Tlv.whole(name), constraint, Tlv.whole(constraint))
+        }
+        XCTAssertEqual(ip([10, 1, 2, 3], [10, 0, 0, 0, 255, 0, 0, 0]), true)
+        XCTAssertEqual(ip([11, 1, 2, 3], [10, 0, 0, 0, 255, 0, 0, 0]), false)
+        XCTAssertEqual(ip([10, 1, 2, 3], Array(repeating: 0, count: 32)), false)
+        XCTAssertNil(ip([10, 1, 2, 3], [10, 0, 0, 0, 255, 0, 255, 0]))
+        XCTAssertNil(ip([10, 1, 2, 3], [10, 0, 0, 0, 0xF7, 0, 0, 0]))
+        XCTAssertNil(ip([10, 1, 2], [10, 0, 0, 0, 255, 0, 0, 0]))
+
+        XCTAssertEqual(Names.parseIP(Array("10.1.2.3".utf8)), [10, 1, 2, 3])
+        XCTAssertEqual(Names.parseIP(Array("::1".utf8)), [UInt8](repeating: 0, count: 15) + [1])
+        XCTAssertEqual(Names.parseIP(Array("1:2:3:4:5:6:7:8".utf8))?.count, 16)
+        for bad in ["1.2.3", "1.2.3.4.", "01.2.3.4", "256.1.1.1", "1:2:3:4:5:6:7", "1::2::3", ":::", "12345::", "1:2:3:4:5:6:7:8:9"] {
+            XCTAssertNil(Names.parseIP(Array(bad.utf8)), bad)
+        }
     }
 }
 

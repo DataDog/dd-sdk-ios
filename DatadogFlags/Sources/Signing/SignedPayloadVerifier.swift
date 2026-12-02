@@ -6,20 +6,16 @@
 
 import Foundation
 
-/// Why the verifier rejected a payload. The cases follow the libdd-rc
-/// `VerificationError` and `ChainVerifyError` variants.
-internal enum RejectKind: String, Equatable, Sendable, CaseIterable {
-    /// The `DetachedSignature` bytes are not a valid protobuf message, or
-    /// `cert_id` is not 16 to 64 bytes. libdd-rc rejects these before `TrustStore::verify`.
+/// Why the verifier rejected a payload. The cases are the libdd-rc
+/// `VerificationError` and `ChainVerifyError` kinds (see `libddRcError`).
+internal enum RejectKind: Error, Equatable, Sendable {
+    /// The envelope does not decode, the signature is empty or longer than 120
+    /// bytes, or `cert_id` is not 16 to 64 bytes (libdd-rc `Envelope:*`).
     case malformedEnvelope
-    /// No cached certificate has a Subject Key Identifier equal to `cert_id`.
     case missingLeafCert
-    /// The AKI to SKI walk does not reach a trusted root, or it is longer than 6 intermediates.
     case chainBuild
-    /// The payload signature is not valid for the leaf key.
     case signature
-
-    // ChainVerify variants.
+    // ChainVerify kinds.
     case certMalformed
     case certSignatureInvalid
     case signerIsCa
@@ -32,10 +28,30 @@ internal enum RejectKind: String, Equatable, Sendable, CaseIterable {
     case requiredEKU
     case chainBuildingMismatch
     case unsupported
+    case chainWalkLimits
 
-    /// `SecTrust` rejected a chain that the explicit checks accepted.
-    /// libdd-rc has no equivalent. No vector gets this result.
-    case platformTrust
+    /// The libdd-rc error kind, in the format of `libdd_rc_error` in the vectors.
+    var libddRcError: String {
+        switch self {
+        case .malformedEnvelope: return "Envelope"
+        case .missingLeafCert: return "MissingLeafCert"
+        case .chainBuild: return "ChainBuild"
+        case .signature: return "Signature"
+        case .certMalformed: return "ChainVerify:CertMalformed"
+        case .certSignatureInvalid: return "ChainVerify:CertSignatureInvalid"
+        case .signerIsCa: return "ChainVerify:SignerIsCa"
+        case .intermediateNotCa: return "ChainVerify:IntermediateNotCa"
+        case .certExpired: return "ChainVerify:CertExpired"
+        case .certFutureValidity: return "ChainVerify:CertFutureValidity"
+        case .leafNameMismatch: return "ChainVerify:LeafNameMismatch"
+        case .chainNameConstraint: return "ChainVerify:ChainNameConstraint"
+        case .pathLen: return "ChainVerify:PathLen"
+        case .requiredEKU: return "ChainVerify:RequiredEKU"
+        case .chainBuildingMismatch: return "ChainVerify:ChainBuildingMismatch"
+        case .unsupported: return "ChainVerify:Unsupported"
+        case .chainWalkLimits: return "ChainVerify:ChainWalkLimits"
+        }
+    }
 }
 
 internal enum VerifyResult: Equatable, Sendable {
@@ -45,175 +61,129 @@ internal enum VerifyResult: Equatable, Sendable {
     var isAccepted: Bool { self == .accepted }
 }
 
+/// The errors of the libdd-rc `TrustStore` and `EndpointHostname` constructors.
 internal enum VerifierConfigurationError: Error, Equatable {
-    case invalidRootCertificate(index: Int, reason: String)
+    /// libdd-rc cannot load this root (`Setup:RootRejected`).
+    case invalidRootCertificate(index: Int)
+    /// The hostname is not a DNS name or an IP address (`Setup:Hostname`).
     case invalidEndpointHostname
-    case noTrustedRoots
+
+    var libddRcError: String {
+        switch self {
+        case .invalidRootCertificate: return "Setup:RootRejected"
+        case .invalidEndpointHostname: return "Setup:Hostname"
+        }
+    }
 }
 
 /// Verifies signed FFE payloads with the libdd-rc `TrustStore::verify` contract.
 ///
 /// The verifier is thread safe.
 internal final class SignedPayloadVerifier: @unchecked Sendable {
-    /// libdd-rc `MAX_INTERMEDIATES`.
-    static let maxIntermediates = 6
-    /// libdd-rc `Signature` `MAX_LEN`.
+    /// libdd-rc `Signature` maximum length.
     static let maxSignatureLength = 120
     /// The cache keeps at most this number of untrusted certificates. When it is
     /// full, it removes the oldest certificate.
     static let maxCachedCertificates = 256
 
-    private let roots: [X509Certificate]
-    private let endpointHostname: [UInt8]
+    private let roots: [Certificate]
+    private let hostname: [UInt8]
+    private let hostIP: [UInt8]?
     private let clock: @Sendable () -> Date
-    private let usePlatformTrust: Bool
 
     private let lock = NSLock()
-    private var cache: [[UInt8]: X509Certificate] = [:]
-    private var cacheOrder: [[UInt8]] = []
+    private var cache: [Certificate] = []
 
     /// - Parameters:
-    ///   - trustedRootsDER: The DER roots. Each root must parse and have an SKI.
+    ///   - trustedRootsDER: The DER roots. Each root must load as in libdd-rc.
     ///   - endpointHostname: The DC pin, for example `config.datadoghq.com`.
     ///   - clock: The verification time. Tests use a fixed time.
-    convenience init(
+    @_optimize(size)
+    init(
         trustedRootsDER: [Data],
         endpointHostname: String,
         clock: @escaping @Sendable () -> Date = { Date() }
     ) throws {
-        try self.init(trustedRootsDER: trustedRootsDER, endpointHostname: endpointHostname, clock: clock, usePlatformTrust: true)
-    }
-
-    /// `usePlatformTrust: false` turns off the `SecTrust` gate. Only tests use it.
-    init(
-        trustedRootsDER: [Data],
-        endpointHostname: String,
-        clock: @escaping @Sendable () -> Date,
-        usePlatformTrust: Bool
-    ) throws {
-        guard !trustedRootsDER.isEmpty else { throw VerifierConfigurationError.noTrustedRoots }
-        var parsed: [X509Certificate] = []
+        var parsed: [Certificate] = []
         for (index, der) in trustedRootsDER.enumerated() {
-            do {
-                parsed.append(try X509Certificate(der: [UInt8](der)))
-            } catch {
-                throw VerifierConfigurationError.invalidRootCertificate(index: index, reason: "\(error)")
+            guard let root = try? Certificate(der: [UInt8](der)) else {
+                throw VerifierConfigurationError.invalidRootCertificate(index: index)
             }
+            parsed.append(root)
         }
         let host = Array(endpointHostname.utf8)
-        guard Names.isValidDNSName(host, role: .reference) else {
+        hostIP = Names.parseIP(host)
+        if hostIP == nil && !Names.isValid(host, Tlv.whole(host), .reference, wildcards: false) {
             throw VerifierConfigurationError.invalidEndpointHostname
         }
         roots = parsed
-        self.endpointHostname = host
+        hostname = host
         self.clock = clock
-        self.usePlatformTrust = usePlatformTrust
     }
 
-    /// Adds untrusted certificates (DER) to the cache. Certificates that do not
-    /// parse are skipped, as libdd-rc does.
+    /// Adds untrusted certificates (DER) to the cache. A certificate that libdd-rc
+    /// cannot load is skipped. For a duplicate SKI, the last certificate wins.
     ///
     /// - Returns: The number of certificates that were added.
     @discardableResult
+    @_optimize(size)
     func addCertificates(_ certificatesDER: [Data]) -> Int {
-        let parsed = certificatesDER.compactMap { try? X509Certificate(der: [UInt8]($0)) }
+        var loaded: [Certificate] = []
+        for der in certificatesDER {
+            if let cert = try? Certificate(der: [UInt8](der)) { loaded.append(cert) }
+        }
         lock.lock()
         defer { lock.unlock() }
-        for cert in parsed {
-            let key = cert.subjectKeyIdentifier
-            if cache.updateValue(cert, forKey: key) == nil {
-                cacheOrder.append(key)
-            }
-            if cacheOrder.count > SignedPayloadVerifier.maxCachedCertificates {
-                cache.removeValue(forKey: cacheOrder.removeFirst())
-            }
+        cache.append(contentsOf: loaded)
+        if cache.count > SignedPayloadVerifier.maxCachedCertificates {
+            cache.removeFirst(cache.count - SignedPayloadVerifier.maxCachedCertificates)
         }
-        return parsed.count
+        return loaded.count
     }
 
     /// Verifies `payload` with a serialized `rc.x509.signature.v1.DetachedSignature`.
+    @_optimize(size)
     func verify(payload: Data, detachedSignature: Data) -> VerifyResult {
-        let envelope: DetachedSignature
-        do {
-            envelope = try DetachedSignature(protobuf: [UInt8](detachedSignature))
-        } catch {
-            return .rejected(kind: .malformedEnvelope, message: "cannot decode DetachedSignature: \(error)")
+        guard let envelope = DetachedSignature(protobuf: [UInt8](detachedSignature)) else {
+            return .rejected(kind: .malformedEnvelope, message: "DetachedSignature does not decode")
         }
         return verify(payload: [UInt8](payload), certID: envelope.certID, signature: envelope.signature)
     }
 
     /// Verifies `payload` with a `cert_id` and a DER ECDSA signature.
+    @_optimize(size)
     func verify(payload: Data, certID: Data, signature: Data) -> VerifyResult {
         verify(payload: [UInt8](payload), certID: [UInt8](certID), signature: [UInt8](signature))
     }
 
+    @_optimize(size)
     func verify(payload: [UInt8], certID: [UInt8], signature: [UInt8]) -> VerifyResult {
-        guard X509Certificate.keyIdentifierLengths.contains(certID.count) else {
-            return .rejected(kind: .malformedEnvelope, message: "cert_id has \(certID.count) bytes, expected 16 to 64")
+        // libdd-rc `Active::handle_dispatch` order.
+        if signature.isEmpty || signature.count > SignedPayloadVerifier.maxSignatureLength {
+            return .rejected(kind: .malformedEnvelope, message: "signature is empty or longer than 120 bytes")
         }
-        guard signature.count <= SignedPayloadVerifier.maxSignatureLength else {
-            return .rejected(kind: .signature, message: "signature is longer than \(SignedPayloadVerifier.maxSignatureLength) bytes")
+        if certID.count < 16 || certID.count > 64 {
+            return .rejected(kind: .malformedEnvelope, message: "cert_id is not 16 to 64 bytes")
         }
-
-        // Rule 1: the leaf comes from the untrusted cache, by SKI.
         lock.lock()
-        let snapshot = cache
+        let certs = cache
         lock.unlock()
-        guard let leaf = snapshot[certID] else {
-            return .rejected(kind: .missingLeafCert, message: "no certificate has SKI \(hex(certID))")
-        }
-
-        // Rule 2: AKI to SKI walk, as libdd-rc `build_unverified_chain_for`.
-        var intermediates: [X509Certificate] = []
-        var nextID = leaf.authorityKeyIdentifier
-        var root: X509Certificate?
-        while true {
-            if let match = roots.first(where: { $0.subjectKeyIdentifier == nextID }) {
-                root = match
-                break
-            }
-            guard intermediates.count < SignedPayloadVerifier.maxIntermediates else {
-                return .rejected(kind: .chainBuild, message: "chain has more than \(SignedPayloadVerifier.maxIntermediates) intermediates")
-            }
-            guard let issuer = snapshot[nextID] else {
-                return .rejected(kind: .chainBuild, message: "no certificate has SKI \(hex(nextID))")
-            }
-            intermediates.append(issuer)
-            nextID = issuer.authorityKeyIdentifier
-        }
-        guard let root else { return .rejected(kind: .chainBuild, message: "no root") }
-
-        // Rules 3, 4 and 5.
-        let now = Int64(clock().timeIntervalSince1970.rounded(.down))
-        if let failure = ChainVerifier.verify(leaf: leaf, intermediates: intermediates, root: root, time: now, hostname: endpointHostname) {
-            return .rejected(kind: failure.kind, message: failure.message)
-        }
-
-        if usePlatformTrust {
-            let result = PlatformTrust.evaluate(
-                leaf: leaf.der,
-                intermediates: intermediates.map(\.der),
-                anchors: [root.der],
-                date: clock()
-            )
-            guard result.trusted else { return .rejected(kind: .platformTrust, message: result.message) }
-        }
-
-        // Rule 6: ECDSA P-256 with SHA-256 over the payload, with the leaf key.
+        let seconds = clock().timeIntervalSince1970.rounded(.down)
+        let now = seconds >= 9.2e18 ? Int64.max : seconds <= -9.2e18 ? Int64.min : Int64(seconds)
         do {
-            let (curve, _) = try ECDSA.publicKey(fromSPKI: leaf.subjectPublicKeyInfo)
-            guard curve == .p256 else {
-                return .rejected(kind: .signature, message: "leaf key is not P-256")
-            }
-            try ECDSA.verify(signature: signature, message: payload, spki: leaf.subjectPublicKeyInfo, hash: .sha256)
+            try ChainVerifier.verify(
+                roots: roots,
+                certs: certs,
+                hostname: hostname,
+                hostIP: hostIP,
+                now: now,
+                payload: payload,
+                certID: certID,
+                signature: signature
+            )
+            return .accepted
         } catch {
-            return .rejected(kind: .signature, message: "payload signature: \(error)")
+            return .rejected(kind: error, message: error.libddRcError)
         }
-        return .accepted
-    }
-
-    private func hex(_ bytes: [UInt8]) -> String {
-        let digits = Array("0123456789abcdef".utf8)
-        return String(decoding: bytes.flatMap { [digits[Int($0 >> 4)], digits[Int($0 & 0xF)]] }, as: UTF8.self)
     }
 }

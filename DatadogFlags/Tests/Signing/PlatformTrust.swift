@@ -7,12 +7,9 @@
 import Foundation
 import Security
 
-/// A second, independent chain check with `SecTrust`.
-///
-/// The explicit checks in `ChainVerifier` are the authority for every rule.
-/// `SecTrust` runs after them as an extra gate: both must accept. `SecTrust`
-/// does not check all the rules, and it checks some of them differently
-/// (see `ios-native/README.md`, section "SecTrust gaps").
+/// A chain check with `SecTrust` alone. Only the probe tests use it, to record
+/// what `SecTrust` checks (see `ios-native/README.md`, section "SecTrust gaps").
+/// The verifier does not use `SecTrust`.
 enum PlatformTrust {
     struct Result {
         let trusted: Bool

@@ -51,7 +51,7 @@ final class FuzzTests: XCTestCase {
         let c = Fixtures.validCase()
         let payload = [UInt8](c.payload), envelope = [UInt8](c.detachedSignature)
         let leaf = [UInt8](c.certs[0]), intermediate = [UInt8](c.certs[1])
-        let original = try DetachedSignature(protobuf: envelope)
+        let original = try XCTUnwrap(DetachedSignature(protobuf: envelope))
         var rng = SplitMix64(seed: seed)
         var rejected = 0, acceptedUnchanged = 0
         var kinds: [RejectKind: Int] = [:]
@@ -77,7 +77,7 @@ final class FuzzTests: XCTestCase {
             if result.isAccepted {
                 // Only an unchanged input can be accepted. A mutated envelope can
                 // still decode to the same fields (for example, a padded varint).
-                let sameEnvelope = (try? DetachedSignature(protobuf: e)) == original
+                let sameEnvelope = DetachedSignature(protobuf: e) == original
                 let unchanged = p == payload && l == leaf && m == intermediate && sameEnvelope
                 XCTAssertTrue(unchanged, "\(target) iteration \(i) (seed \(seed)) accepted a mutated input")
                 acceptedUnchanged += 1
@@ -104,12 +104,13 @@ final class FuzzTests: XCTestCase {
             let bytes: [UInt8] = i % 2 == 0
                 ? (0..<Int.random(in: 0..<300, using: &rng)).map { _ in UInt8.random(in: 0...255, using: &rng) }
                 : Self.mutate(seeds.randomElement(using: &rng)!, &rng)
-            _ = try? X509Certificate(der: bytes)
-            _ = try? DetachedSignature(protobuf: bytes)
-            _ = try? ECDSA.publicKey(fromSPKI: bytes)
-            _ = try? ECDSA.checkSignatureEncoding(bytes, curve: .p256)
-            var r = DERReader(bytes: bytes)
-            while let _ = try? r.read() {}
+            _ = try? Certificate(der: bytes)
+            _ = DetachedSignature(protobuf: bytes)
+            _ = Certificate.strictSkeleton(bytes)
+            for lenient in [false, true] {
+                var r = Reader(bytes, lenient: lenient)
+                while let _ = try? r.any() {}
+            }
         }
     }
 

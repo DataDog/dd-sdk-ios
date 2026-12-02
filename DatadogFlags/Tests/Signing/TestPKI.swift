@@ -8,6 +8,19 @@ import Foundation
 import Security
 @testable import DatadogFlags
 
+/// Object identifiers, as DER content bytes.
+enum OID {
+    static let subjectKeyIdentifier: [UInt8] = [0x55, 0x1D, 0x0E]
+    static let keyUsage: [UInt8] = [0x55, 0x1D, 0x0F]
+    static let subjectAltName: [UInt8] = [0x55, 0x1D, 0x11]
+    static let basicConstraints: [UInt8] = [0x55, 0x1D, 0x13]
+    static let nameConstraints: [UInt8] = [0x55, 0x1D, 0x1E]
+    static let authorityKeyIdentifier: [UInt8] = [0x55, 0x1D, 0x23]
+    static let extendedKeyUsage: [UInt8] = [0x55, 0x1D, 0x25]
+    /// id-kp-codeSigning, 1.3.6.1.5.5.7.3.3.
+    static let codeSigning: [UInt8] = [0x2B, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x03]
+}
+
 /// A small DER encoder and certificate builder for synthetic test chains.
 /// The keys are ephemeral P-256 keys made with `SecKeyCreateRandomKey`.
 enum DEREncode {
@@ -214,14 +227,12 @@ struct TestChain {
     func verifier(
         hostname: String = "config.datadoghq.com",
         time: Date = Fixtures.verificationTime,
-        usePlatformTrust: Bool = true,
         extra: [Data] = []
     ) throws -> SignedPayloadVerifier {
         let v = try SignedPayloadVerifier(
             trustedRootsDER: [Data(root.der)],
             endpointHostname: hostname,
-            clock: { time },
-            usePlatformTrust: usePlatformTrust
+            clock: { time }
         )
         v.addCertificates(allUntrusted + extra)
         return v

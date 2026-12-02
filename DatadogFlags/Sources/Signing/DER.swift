@@ -4,164 +4,183 @@
  * Copyright 2019-Present Datadog, Inc.
  */
 
-import Foundation
+// Size: every function of this package has `@_optimize(size)`, because an app
+// compiles a SwiftPM package with its own optimization level (Xcode Release:
+// `-O`). The attribute makes the package about 11 % smaller in that case.
+// Small helpers have `@inline(never)`, so that the compiler does not copy them
+// into each caller. See `ios-native/PARITY.md`, section "Size".
 
-/// A failure to read DER. The reader never reads outside its bounds.
-struct DERError: Error, CustomStringConvertible {
-    let description: String
-    init(_ description: String) { self.description = description }
-}
-
-/// One DER element (tag, length, value). Indexes point into `bytes`.
-struct DERElement {
-    let tag: UInt8
-    /// The index of the first byte of the tag.
-    let start: Int
-    /// The index of the first value byte.
-    let valueStart: Int
-    /// The index after the last value byte.
-    let end: Int
-    let bytes: [UInt8]
-
-    var value: ArraySlice<UInt8> { bytes[valueStart..<end] }
-    /// The full tag-length-value encoding.
-    var encoded: ArraySlice<UInt8> { bytes[start..<end] }
-    var isEmpty: Bool { valueStart == end }
-
-    /// A reader for the content of a constructed element.
-    func reader() -> DERReader { DERReader(bytes: bytes, start: valueStart, end: end) }
-}
-
-/// A strict DER reader.
+/// One DER element. The content is `buf[lo..<hi]` and the full encoding (tag,
+/// length and content) is `buf[start..<hi]`, in the buffer of the reader that
+/// read it.
 ///
-/// - Single-byte tags only (no high tag numbers).
-/// - Definite, minimal lengths only (no indefinite form, no leading zeros).
-/// - Every length is checked against the remaining bytes.
-struct DERReader {
-    static let maxLengthBytes = 4
+/// A `Tlv` holds no reference to the buffer. Copies are plain integer copies,
+/// so the compiler adds no retain and release code for them.
+struct Tlv {
+    var tag: UInt8
+    var start: Int
+    var lo: Int
+    var hi: Int
 
-    let bytes: [UInt8]
-    private(set) var position: Int
+    var isEmpty: Bool { lo == hi }
+    var count: Int { hi - lo }
+
+    /// The full encoding as a `Tlv` whose content is the whole element.
+    var raw: Tlv { Tlv(tag: tag, start: start, lo: start, hi: hi) }
+
+    @_optimize(size)
+    static func whole(_ buf: [UInt8]) -> Tlv { Tlv(tag: 0, start: 0, lo: 0, hi: buf.count) }
+}
+
+/// True if `a[x]` and `b[y]` (the contents) are equal.
+@inline(never)
+@_optimize(size)
+func same(_ a: [UInt8], _ x: Tlv, _ b: [UInt8], _ y: Tlv) -> Bool {
+    if x.count != y.count { return false }
+    var i = x.lo, j = y.lo
+    while i < x.hi {
+        if a[i] != b[j] { return false }
+        i += 1
+        j += 1
+    }
+    return true
+}
+
+/// A DER reader with single-byte tags and definite lengths.
+///
+/// - Strict (webpki): a length is short, or long form with 1 byte (128 to 255)
+///   or 2 bytes (256 to 65535).
+/// - Lenient (x509-parser, used when libdd-rc loads a certificate): any long
+///   form of 1 to 126 bytes, also non-minimal, for a value below 2^32.
+///
+/// Every error is `certMalformed`.
+struct Reader {
+    let buf: [UInt8]
+    private(set) var pos: Int
     let end: Int
+    let lenient: Bool
 
-    init(bytes: [UInt8]) {
-        self.init(bytes: bytes, start: 0, end: bytes.count)
+    @_optimize(size)
+    init(_ buf: [UInt8], _ t: Tlv, lenient: Bool = false) {
+        self.buf = buf
+        pos = t.lo
+        end = t.hi
+        self.lenient = lenient
     }
 
-    init(bytes: [UInt8], start: Int, end: Int) {
-        self.bytes = bytes
-        self.position = start
-        self.end = end
+    @_optimize(size)
+    init(_ buf: [UInt8], lenient: Bool = false) {
+        self.init(buf, Tlv.whole(buf), lenient: lenient)
     }
 
-    var atEnd: Bool { position >= end }
+    var atEnd: Bool { pos >= end }
 
-    func peekTag() -> UInt8? { atEnd ? nil : bytes[position] }
+    /// A reader for the content of `t`, in the same buffer.
+    @_optimize(size)
+    func sub(_ t: Tlv, lenient: Bool = false) -> Reader { Reader(buf, t, lenient: lenient) }
 
-    mutating func read() throws -> DERElement {
-        let start = position
-        guard position < end else { throw DERError("unexpected end of data") }
-        let tag = bytes[position]
-        guard tag & 0x1F != 0x1F else { throw DERError("high tag number form is not supported") }
-        position += 1
+    @_optimize(size)
+    func finish() throws(RejectKind) {
+        if pos != end { throw .certMalformed }
+    }
 
-        guard position < end else { throw DERError("missing length") }
-        let first = bytes[position]
-        position += 1
+    @inline(never)
+    @_optimize(size)
+    mutating func any() throws(RejectKind) -> Tlv {
+        let start = pos
+        guard pos + 2 <= end else { throw .certMalformed }
+        let tag = buf[pos]
+        if tag & 0x1F == 0x1F { throw .certMalformed }
+        let l0 = buf[pos + 1]
+        pos += 2
         var length = 0
-        if first < 0x80 {
-            length = Int(first)
-        } else {
-            let count = Int(first & 0x7F)
-            guard count != 0 else { throw DERError("indefinite length is not DER") }
-            guard count <= DERReader.maxLengthBytes else { throw DERError("length is too large") }
-            guard end - position >= count else { throw DERError("truncated length") }
-            guard bytes[position] != 0 else { throw DERError("length has a leading zero") }
-            for _ in 0..<count {
-                length = (length << 8) | Int(bytes[position])
-                position += 1
+        if l0 < 0x80 {
+            length = Int(l0)
+        } else if !lenient {
+            if l0 == 0x81 {
+                guard pos < end, buf[pos] >= 0x80 else { throw .certMalformed }
+                length = Int(buf[pos])
+                pos += 1
+            } else if l0 == 0x82 {
+                guard end - pos >= 2 else { throw .certMalformed }
+                length = Int(buf[pos]) << 8 | Int(buf[pos + 1])
+                guard length >= 0x100 else { throw .certMalformed }
+                pos += 2
+            } else {
+                throw .certMalformed
             }
-            guard length >= 0x80 else { throw DERError("length is not minimal") }
+        } else {
+            let n = Int(l0 & 0x7F)
+            guard l0 != 0x80, l0 != 0xFF, end - pos >= n else { throw .certMalformed }
+            for _ in 0..<n {
+                if length >> 24 != 0 { throw .certMalformed }
+                length = length << 8 | Int(buf[pos])
+                pos += 1
+            }
         }
-        guard length <= end - position else { throw DERError("length is past the end of data") }
-        let valueStart = position
-        position += length
-        return DERElement(tag: tag, start: start, valueStart: valueStart, end: position, bytes: bytes)
+        guard length <= end - pos else { throw .certMalformed }
+        let lo = pos
+        pos += length
+        return Tlv(tag: tag, start: start, lo: lo, hi: pos)
     }
 
-    mutating func read(tag: UInt8) throws -> DERElement {
-        let element = try read()
-        guard element.tag == tag else {
-            throw DERError("expected tag \(tag), got \(element.tag)")
+    @inline(never)
+    @_optimize(size)
+    mutating func read(_ tag: UInt8) throws(RejectKind) -> Tlv {
+        let t = try any()
+        if t.tag != tag { throw .certMalformed }
+        return t
+    }
+
+    @inline(never)
+    @_optimize(size)
+    mutating func opt(_ tag: UInt8) throws(RejectKind) -> Tlv? {
+        guard pos < end, buf[pos] == tag else { return nil }
+        return try any()
+    }
+
+    /// Reads exactly one element with `tag` from the content of `t`.
+    @inline(never)
+    @_optimize(size)
+    func single(_ t: Tlv, _ tag: UInt8, lenient: Bool = false) throws(RejectKind) -> Tlv {
+        var r = sub(t, lenient: lenient)
+        let x = try r.read(tag)
+        try r.finish()
+        return x
+    }
+
+    /// True if the content of `t` is equal to `bytes`.
+    @_optimize(size)
+    func equals(_ t: Tlv, _ bytes: [UInt8]) -> Bool {
+        same(buf, t, bytes, Tlv.whole(bytes))
+    }
+
+    /// A DER BOOLEAN: 0x00 or 0xFF.
+    @_optimize(size)
+    func boolean(_ t: Tlv) throws(RejectKind) -> Bool {
+        guard t.count == 1 else { throw .certMalformed }
+        switch buf[t.lo] {
+        case 0x00: return false
+        case 0xFF: return true
+        default: throw .certMalformed
         }
-        return element
     }
 
-    /// Reads an element only if the next tag is `tag`.
-    mutating func readOptional(tag: UInt8) throws -> DERElement? {
-        guard peekTag() == tag else { return nil }
-        return try read()
-    }
-
-    func expectEnd() throws {
-        guard atEnd else { throw DERError("trailing data") }
+    /// The content of a BIT STRING with zero unused bits, or nil.
+    @_optimize(size)
+    func bits(_ t: Tlv) -> Tlv? {
+        guard t.count >= 1, buf[t.lo] == 0 else { return nil }
+        return Tlv(tag: t.tag, start: t.start, lo: t.lo + 1, hi: t.hi)
     }
 }
 
-enum DERTag {
+enum DER {
     static let boolean: UInt8 = 0x01
     static let integer: UInt8 = 0x02
     static let bitString: UInt8 = 0x03
     static let octetString: UInt8 = 0x04
-    static let null: UInt8 = 0x05
     static let oid: UInt8 = 0x06
     static let utcTime: UInt8 = 0x17
     static let generalizedTime: UInt8 = 0x18
     static let sequence: UInt8 = 0x30
-    static let set: UInt8 = 0x31
-
-    static func contextConstructed(_ n: UInt8) -> UInt8 { 0xA0 | n }
-    static func contextPrimitive(_ n: UInt8) -> UInt8 { 0x80 | n }
-}
-
-extension DERElement {
-    /// A DER BOOLEAN must be 0x00 or 0xFF.
-    func boolValue() throws -> Bool {
-        guard tag == DERTag.boolean, end - valueStart == 1 else { throw DERError("bad BOOLEAN") }
-        switch bytes[valueStart] {
-        case 0x00: return false
-        case 0xFF: return true
-        default: throw DERError("BOOLEAN is not DER")
-        }
-    }
-
-    /// The content bytes of a minimal, non-negative INTEGER (leading 0x00 removed).
-    func unsignedIntegerBytes() throws -> ArraySlice<UInt8> {
-        guard tag == DERTag.integer else { throw DERError("expected INTEGER") }
-        let v = value
-        guard let first = v.first else { throw DERError("empty INTEGER") }
-        if v.count > 1 {
-            let second = v[v.startIndex + 1]
-            if first == 0x00 && second & 0x80 == 0 { throw DERError("INTEGER is not minimal") }
-            if first == 0xFF && second & 0x80 != 0 { throw DERError("INTEGER is not minimal") }
-        }
-        guard first & 0x80 == 0 else { throw DERError("negative INTEGER") }
-        return first == 0x00 && v.count > 1 ? v.dropFirst() : v
-    }
-
-    /// A small non-negative INTEGER (used for version and pathLenConstraint).
-    func smallUnsignedInteger(max: Int) throws -> Int {
-        let v = try unsignedIntegerBytes()
-        guard v.count <= 2 else { throw DERError("INTEGER is too large") }
-        let n = v.reduce(0) { ($0 << 8) | Int($1) }
-        guard n <= max else { throw DERError("INTEGER is too large") }
-        return n
-    }
-
-    /// The content of a BIT STRING with zero unused bits.
-    func bitStringBytes() throws -> ArraySlice<UInt8> {
-        guard tag == DERTag.bitString, let unused = value.first else { throw DERError("bad BIT STRING") }
-        guard unused == 0 else { throw DERError("BIT STRING has unused bits") }
-        return value.dropFirst()
-    }
 }

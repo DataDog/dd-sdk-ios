@@ -16,28 +16,20 @@ final class VectorTests: XCTestCase {
     }
 
     func testAllVectorsWithDetachedSignatureProto() throws {
-        try runAll(usePlatformTrust: true) { v, c in
+        try runAll { v, c in
             v.verify(payload: c.payload, detachedSignature: c.detachedSignature)
         }
     }
 
     func testAllVectorsWithDecodedFields() throws {
-        try runAll(usePlatformTrust: true) { v, c in
+        try runAll { v, c in
             v.verify(payload: c.payload, certID: c.certID, signature: c.signature)
-        }
-    }
-
-    /// The explicit checks alone must give the libdd-rc result for every case.
-    /// This shows that no vector depends on the SecTrust gate.
-    func testAllVectorsWithoutSecTrustGate() throws {
-        try runAll(usePlatformTrust: false) { v, c in
-            v.verify(payload: c.payload, detachedSignature: c.detachedSignature)
         }
     }
 
     func testProtoMatchesDecodedFields() throws {
         for c in Fixtures.cases {
-            let envelope = try DetachedSignature(protobuf: [UInt8](c.detachedSignature))
+            let envelope = try XCTUnwrap(DetachedSignature(protobuf: [UInt8](c.detachedSignature)))
             XCTAssertEqual(envelope.certID, [UInt8](c.certID), c.name)
             XCTAssertEqual(envelope.signature, [UInt8](c.signature), c.name)
         }
@@ -46,20 +38,17 @@ final class VectorTests: XCTestCase {
     /// Every reject kind in the vectors maps to exactly one `libdd_rc_error`.
     func testRejectKindMappingIsComplete() {
         let wanted = Set(Fixtures.cases.compactMap(\.libddRcError))
-        let mapped = Set(RejectKind.allCases.compactMap(libddRcErrorName))
+        let mapped = Set(RejectKind.all.map(libddRcErrorName))
         XCTAssertTrue(wanted.isSubset(of: mapped), "unmapped: \(wanted.subtracting(mapped))")
-        XCTAssertEqual(mapped.count, RejectKind.allCases.compactMap(libddRcErrorName).count, "the mapping must be one to one")
+        XCTAssertEqual(mapped.count, RejectKind.all.count, "the mapping must be one to one")
     }
 
-    private func runAll(
-        usePlatformTrust: Bool,
-        _ body: (SignedPayloadVerifier, Fixtures.Case) -> VerifyResult
-    ) throws {
+    private func runAll(_ body: (SignedPayloadVerifier, Fixtures.Case) -> VerifyResult) throws {
         var passed = 0, failed: [String] = []
         for c in Fixtures.cases {
-            let v = try Fixtures.verifier(for: c, usePlatformTrust: usePlatformTrust)
+            let v = try Fixtures.verifier(for: c)
             let result = body(v, c)
-            let got: String? = result.kind.map { libddRcErrorName($0) ?? "unmapped:\($0)" }
+            let got: String? = result.kind.map(libddRcErrorName)
             let ok = result.isAccepted == c.expectedAccept && got == c.libddRcError
             if ok {
                 passed += 1
@@ -67,7 +56,7 @@ final class VectorTests: XCTestCase {
                 failed.append("\(c.name): want \(c.libddRcError ?? "accept"), got \(result)")
             }
         }
-        print("vectors (SecTrust gate \(usePlatformTrust ? "on" : "off")): \(passed) passed, \(failed.count) failed")
+        print("vectors: \(passed) passed, \(failed.count) failed")
         XCTAssertTrue(failed.isEmpty, failed.joined(separator: "\n"))
         XCTAssertEqual(passed, Fixtures.cases.count)
     }

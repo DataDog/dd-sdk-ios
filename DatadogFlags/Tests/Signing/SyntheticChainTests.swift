@@ -20,10 +20,9 @@ final class SyntheticChainTests: XCTestCase {
         file: StaticString = #filePath,
         line: UInt = #line
     ) throws {
-        // The explicit checks alone, then the public configuration with the SecTrust gate.
-        let explicitOnly = chain.verify(try chain.verifier(hostname: hostname, usePlatformTrust: false, extra: extra))
-        XCTAssertEqual(explicitOnly.kind, expected, "explicit checks: \(explicitOnly)", file: file, line: line)
-        if expected == nil { XCTAssertEqual(explicitOnly, .accepted, file: file, line: line) }
+        let result = chain.verify(try chain.verifier(hostname: hostname, extra: extra))
+        XCTAssertEqual(result.kind, expected, "\(result)", file: file, line: line)
+        if expected == nil { XCTAssertEqual(result, .accepted, file: file, line: line) }
 
         if let secTrustAccepts {
             let trust = chain.secTrust(extraIntermediates: extra.map { [UInt8]($0) })
@@ -63,8 +62,7 @@ final class SyntheticChainTests: XCTestCase {
     }
 
     /// webpki does not apply the root pathLenConstraint (a trust anchor has no
-    /// basic constraints). The verifier does the same. SecTrust applies it, so
-    /// the public verifier (with the SecTrust gate) rejects this chain.
+    /// basic constraints). The verifier does the same. SecTrust applies it.
     func testRootPathLenIsNotApplied() throws {
         let root = TestPKI.build(.ca("Root", pathLen: 0), issuer: nil)
         let a = TestPKI.build(.ca("Intermediate A"), issuer: root)
@@ -72,7 +70,6 @@ final class SyntheticChainTests: XCTestCase {
         let leaf = TestPKI.build(.leaf("Leaf"), issuer: b)
         let chain = TestChain(root: root, intermediates: [b, a], leaf: leaf)
         try assertResult(chain, nil, secTrustAccepts: false)
-        XCTAssertEqual(chain.verify(try chain.verifier()).kind, .platformTrust)
     }
 
     // MARK: basic constraints
@@ -156,9 +153,30 @@ final class SyntheticChainTests: XCTestCase {
         try assertResult(.standard(leaf: spec), .leafNameMismatch, secTrustAccepts: true)
     }
 
-    /// webpki accepts a wildcard SAN for the DC pin. This verifier does not, on purpose.
-    func testWildcardSANIsNotAcceptedForTheDCPin() throws {
-        try assertResult(.standard(leaf: .leaf("Leaf", dns: ["*.datadoghq.com"])), .leafNameMismatch)
+    /// webpki (and so libdd-rc) accepts a wildcard SAN for the DC pin. A wildcard
+    /// label matches exactly one label.
+    func testWildcardSANMatchesOneLabel() throws {
+        try assertResult(.standard(leaf: .leaf("Leaf", dns: ["*.datadoghq.com"])), nil)
+        // `*.com` is not a valid presented name. The name-constraint check comes
+        // before the DC pin, so webpki reports it as malformed.
+        try assertResult(.standard(leaf: .leaf("Leaf", dns: ["*.com"])), .certMalformed)
+        try assertResult(.standard(leaf: .leaf("Leaf", dns: ["*.datadoghq.com"])), .leafNameMismatch,
+                         hostname: "a.config.datadoghq.com")
+    }
+
+    /// libdd-rc accepts an IP-address hostname. webpki then needs an iPAddress SAN.
+    func testIPAddressHostname() throws {
+        var spec = CertSpec.leaf("Leaf")
+        spec.dnsNames = nil
+        spec.extraExtensions = [DEREncode.ext(OID.subjectAltName, DEREncode.sequence(DEREncode.tlv(0x87, [10, 1, 2, 3])))]
+        try assertResult(.standard(intermediate: .ca("Intermediate", pathLen: 0), leaf: spec), nil, hostname: "10.1.2.3")
+        try assertResult(.standard(intermediate: .ca("Intermediate", pathLen: 0), leaf: spec), .leafNameMismatch,
+                         hostname: "10.1.2.4")
+    }
+
+    /// libdd-rc accepts a hostname with one trailing dot.
+    func testHostnameWithTrailingDot() throws {
+        try assertResult(.standard(), nil, hostname: "config.datadoghq.com.")
     }
 
     func testSubdomainOfTheHostnameDoesNotMatch() throws {
@@ -174,24 +192,29 @@ final class SyntheticChainTests: XCTestCase {
         try assertResult(.standard(intermediate: spec), .certExpired, secTrustAccepts: false)
     }
 
-    /// webpki does not check the validity of a trust anchor. The verifier does
-    /// the same in its explicit checks. SecTrust rejects an expired anchor, so the gate rejects it.
-    func testExpiredRootIsRejectedOnlyByTheSecTrustGate() throws {
+    /// webpki does not check the validity of a trust anchor, and the verifier
+    /// does the same. SecTrust rejects an expired anchor.
+    func testExpiredRootIsAccepted() throws {
         var root = CertSpec.ca("Root")
         root.notAfter = 1_767_225_600 // 2026-01-01
-        let chain = TestChain.standard(root: root)
-        try assertResult(chain, nil, secTrustAccepts: false)
-        XCTAssertEqual(chain.verify(try chain.verifier()).kind, .platformTrust)
+        try assertResult(TestChain.standard(root: root), nil, secTrustAccepts: false)
+    }
+
+    /// A notBefore before 1970 is webpki `BadDerTime`.
+    func testNotBeforeBefore1970IsMalformed() throws {
+        var spec = CertSpec.leaf("Leaf")
+        spec.notBefore = -1
+        try assertResult(.standard(leaf: spec), .certMalformed)
     }
 
     func testValidityBoundariesAreInclusive() throws {
         let chain = TestChain.standard()
         let start = Date(timeIntervalSince1970: TimeInterval(CertSpec.validFrom))
         let end = Date(timeIntervalSince1970: TimeInterval(CertSpec.validTo))
-        XCTAssertEqual(chain.verify(try chain.verifier(time: start, usePlatformTrust: false)), .accepted)
-        XCTAssertEqual(chain.verify(try chain.verifier(time: end, usePlatformTrust: false)), .accepted)
-        XCTAssertEqual(chain.verify(try chain.verifier(time: start - 1, usePlatformTrust: false)).kind, .certFutureValidity)
-        XCTAssertEqual(chain.verify(try chain.verifier(time: end + 1, usePlatformTrust: false)).kind, .certExpired)
+        XCTAssertEqual(chain.verify(try chain.verifier(time: start)), .accepted)
+        XCTAssertEqual(chain.verify(try chain.verifier(time: end)), .accepted)
+        XCTAssertEqual(chain.verify(try chain.verifier(time: start - 1)).kind, .certFutureValidity)
+        XCTAssertEqual(chain.verify(try chain.verifier(time: end + 1)).kind, .certExpired)
     }
 
     func testNotBeforeAfterNotAfterIsMalformed() throws {
@@ -215,12 +238,47 @@ final class SyntheticChainTests: XCTestCase {
         try assertResult(.standard(leaf: spec), nil, secTrustAccepts: true)
     }
 
-    func testDuplicateExtensionIsNotCached() throws {
+    /// libdd-rc loads a certificate with a duplicate EKU extension, and webpki
+    /// then rejects it in the chain.
+    func testDuplicateExtensionIsMalformedInTheChain() throws {
         var spec = CertSpec.leaf("Leaf")
         spec.extraExtensions = [DEREncode.ext(OID.extendedKeyUsage, DEREncode.sequence(DEREncode.oid(OID.codeSigning)))]
         let chain = TestChain.standard(leaf: spec)
-        XCTAssertEqual(try chain.verifier(usePlatformTrust: false).addCertificates([Data(chain.leaf.der)]), 0)
-        try assertResult(chain, .missingLeafCert)
+        XCTAssertEqual(try chain.verifier().addCertificates([Data(chain.leaf.der)]), 1)
+        try assertResult(chain, .certMalformed)
+    }
+
+    /// libdd-rc keeps the first SKI and ignores a second SKI extension.
+    func testDuplicateSKIExtensionIsIgnored() throws {
+        var spec = CertSpec.leaf("Leaf")
+        spec.extraExtensions = [DEREncode.ext(OID.subjectKeyIdentifier, DEREncode.octetString(TestPKI.randomSKI()))]
+        try assertResult(.standard(leaf: spec), nil)
+    }
+
+    // MARK: algorithms
+
+    /// The mobile-p256 policy: only ecdsa-with-SHA256 with a P-256 key. A P-256
+    /// certificate signature with SHA-384 or SHA-512 is `ChainVerify:Unsupported`,
+    /// although CryptoKit could verify it.
+    func testP256WithSHA384OrSHA512IsUnsupported() throws {
+        let sha256: [UInt8] = [0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x02]
+        for last: UInt8 in [0x03, 0x04] {
+            let chain = TestChain.standard()
+            var leaf = chain.leaf.der
+            var replaced = 0
+            var i = 0
+            while i + sha256.count <= leaf.count {
+                if Array(leaf[i..<i + sha256.count]) == sha256 {
+                    leaf[i + sha256.count - 1] = last
+                    replaced += 1
+                }
+                i += 1
+            }
+            XCTAssertEqual(replaced, 2, "the TBS and the outer AlgorithmIdentifier")
+            let changed = TestChain(root: chain.root, intermediates: chain.intermediates,
+                                    leaf: TestCert(name: chain.leaf.name, key: chain.leaf.key, ski: chain.leaf.ski, der: leaf))
+            try assertResult(changed, .unsupported)
+        }
     }
 
     // MARK: AKI/SKI chain building
@@ -260,7 +318,7 @@ final class SyntheticChainTests: XCTestCase {
         var spec = CertSpec.leaf("Leaf")
         spec.ski = Array(repeating: 7, count: 15)
         let chain = TestChain.standard(leaf: spec)
-        let v = try chain.verifier(usePlatformTrust: false)
+        let v = try chain.verifier()
         XCTAssertEqual(v.verify(payload: Data(chain.payload), detachedSignature: TestPKI.envelope(for: chain.leaf, payload: chain.payload)).kind,
                        .malformedEnvelope)
     }
@@ -295,7 +353,7 @@ final class SyntheticChainTests: XCTestCase {
     /// cert_id can name a CA in the cache. The "leaf" is then a CA.
     func testCertIDOfAnIntermediate() throws {
         let chain = TestChain.standard()
-        let v = try chain.verifier(usePlatformTrust: false)
+        let v = try chain.verifier()
         let intermediate = chain.intermediates[0]
         let result = v.verify(payload: Data(chain.payload), detachedSignature: TestPKI.envelope(for: intermediate, payload: chain.payload))
         XCTAssertEqual(result.kind, .signerIsCa)
@@ -303,7 +361,7 @@ final class SyntheticChainTests: XCTestCase {
 
     func testRootIsNotALeafUnlessCached() throws {
         let chain = TestChain.standard()
-        let v = try chain.verifier(usePlatformTrust: false)
+        let v = try chain.verifier()
         let envelope = TestPKI.envelope(for: chain.root, payload: chain.payload)
         XCTAssertEqual(v.verify(payload: Data(chain.payload), detachedSignature: envelope).kind, .missingLeafCert)
         v.addCertificates([Data(chain.root.der)])
@@ -314,7 +372,7 @@ final class SyntheticChainTests: XCTestCase {
 
     func testCacheEvictsTheOldestCertificate() throws {
         let chain = TestChain.standard()
-        let v = try chain.verifier(usePlatformTrust: false)
+        let v = try chain.verifier()
         XCTAssertEqual(chain.verify(v), .accepted)
         let filler = (0..<SignedPayloadVerifier.maxCachedCertificates).map { i in
             Data(TestPKI.build(.leaf("Filler \(i)"), issuer: chain.root).der)

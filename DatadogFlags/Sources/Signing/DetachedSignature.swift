@@ -4,77 +4,102 @@
  * Copyright 2019-Present Datadog, Inc.
  */
 
-import Foundation
-
 /// `rc.x509.signature.v1.DetachedSignature { bytes cert_id = 1; bytes signature = 2; }`
 ///
-/// The decoder follows the proto3 rules that prost (libdd-rc) uses:
-/// - Unknown fields with wire types 0, 1, 2 and 5 are skipped.
+/// The decoder follows prost, which libdd-rc uses:
 /// - If a field occurs more than once, the last value wins.
+/// - Unknown fields are skipped, also groups (wire types 3 and 4), to a depth of 100.
 /// - A missing field is empty.
-/// It rejects groups (wire types 3 and 4), field number 0, bad varints,
-/// lengths past the end of the input, and a known field with a wrong wire type.
+/// It rejects field number 0, keys above 2^32 - 1, bad varints, lengths past
+/// the end, wire types 6 and 7, and a known field with a wrong wire type.
 struct DetachedSignature: Equatable {
+    /// prost `RECURSION_LIMIT`.
+    static let recursionLimit = 100
+
     var certID: [UInt8] = []
     var signature: [UInt8] = []
 
-    struct DecodeError: Error, CustomStringConvertible {
-        let description: String
-    }
-
+    @_optimize(size)
     init(certID: [UInt8], signature: [UInt8]) {
         self.certID = certID
         self.signature = signature
     }
 
-    init(protobuf bytes: [UInt8]) throws {
-        var index = 0
-
-        func varint() throws -> UInt64 {
-            var result: UInt64 = 0
-            for shift in stride(from: 0, to: 70, by: 7) {
-                guard index < bytes.count else { throw DecodeError(description: "truncated varint") }
-                let byte = bytes[index]
-                index += 1
-                // The tenth byte can only hold the top bit of a 64-bit value.
-                if shift == 63 && byte > 1 { throw DecodeError(description: "varint overflow") }
-                result |= UInt64(byte & 0x7F) << UInt64(shift)
-                if byte & 0x80 == 0 { return result }
+    /// Returns nil if prost cannot decode `bytes`.
+    @_optimize(size)
+    init?(protobuf bytes: [UInt8]) {
+        var d = Decoder(b: bytes)
+        var id = (0, 0), sig = (0, 0)
+        while d.pos < bytes.count {
+            guard let (field, wire) = d.key() else { return nil }
+            if field == 1 || field == 2 {
+                guard wire == 2, let v = d.lengthDelimited() else { return nil }
+                if field == 1 { id = v } else { sig = v }
+            } else if !d.skip(field, wire, 0) {
+                return nil
             }
-            throw DecodeError(description: "varint is too long")
+        }
+        certID = Array(bytes[id.0..<id.1])
+        signature = Array(bytes[sig.0..<sig.1])
+    }
+
+    private struct Decoder {
+        let b: [UInt8]
+        var pos = 0
+
+        @_optimize(size)
+        mutating func varint() -> UInt64? {
+            var v: UInt64 = 0
+            for i in 0..<10 {
+                guard pos < b.count else { return nil }
+                let x = b[pos]
+                pos += 1
+                // The 10th byte can hold only the top bit of a 64-bit value.
+                if i == 9 && x > 1 { return nil }
+                v |= UInt64(x & 0x7F) << UInt64(7 * i)
+                if x & 0x80 == 0 { return v }
+            }
+            return nil
         }
 
-        func skip(_ count: UInt64) throws {
-            guard count <= UInt64(bytes.count - index) else {
-                throw DecodeError(description: "field is past the end of the input")
-            }
-            index += Int(count)
+        @_optimize(size)
+        mutating func key() -> (UInt64, UInt64)? {
+            guard let k = varint(), k <= UInt64(UInt32.max), k >> 3 != 0 else { return nil }
+            return (k >> 3, k & 7)
         }
 
-        func lengthDelimited() throws -> [UInt8] {
-            let length = try varint()
-            let start = index
-            try skip(length)
-            return Array(bytes[start..<index])
+        /// The range of a length-delimited value.
+        @_optimize(size)
+        mutating func lengthDelimited() -> (Int, Int)? {
+            guard let n = varint(), n <= UInt64(b.count - pos) else { return nil }
+            let start = pos
+            pos += Int(n)
+            return (start, pos)
         }
 
-        while index < bytes.count {
-            let key = try varint()
-            let fieldNumber = key >> 3
-            let wireType = key & 0x7
-            guard fieldNumber != 0 else { throw DecodeError(description: "field number 0") }
-            guard fieldNumber <= 0x1FFF_FFFF else { throw DecodeError(description: "field number is too large") }
-
-            switch (fieldNumber, wireType) {
-            case (1, 2): certID = try lengthDelimited()
-            case (2, 2): signature = try lengthDelimited()
-            case (1, _), (2, _): throw DecodeError(description: "wrong wire type for field \(fieldNumber)")
-            case (_, 0): _ = try varint()
-            case (_, 1): try skip(8)
-            case (_, 2): _ = try lengthDelimited()
-            case (_, 5): try skip(4)
-            default: throw DecodeError(description: "unsupported wire type \(wireType)")
+        @_optimize(size)
+        mutating func skip(_ field: UInt64, _ wire: UInt64, _ depth: Int) -> Bool {
+            switch wire {
+            case 0: return varint() != nil
+            case 1: return advance(8)
+            case 5: return advance(4)
+            case 2: return lengthDelimited() != nil
+            case 3:
+                if depth >= DetachedSignature.recursionLimit { return false }
+                while true {
+                    guard let (f, w) = key() else { return false }
+                    if w == 4 { return f == field }
+                    if !skip(f, w, depth + 1) { return false }
+                }
+            default: return false
             }
+        }
+
+        @_optimize(size)
+        mutating func advance(_ n: Int) -> Bool {
+            guard b.count - pos >= n else { return false }
+            pos += n
+            return true
         }
     }
 }

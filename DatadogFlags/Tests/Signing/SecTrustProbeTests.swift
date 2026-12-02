@@ -40,7 +40,8 @@ final class SecTrustProbeTests: XCTestCase {
         var mismatches: [String] = []
         for c in Fixtures.cases {
             guard let leafIndex = c.certs.firstIndex(where: { der in
-                (try? X509Certificate(der: [UInt8](der)))?.subjectKeyIdentifier == [UInt8](c.certID)
+                guard let cert = try? Certificate(der: [UInt8](der)) else { return false }
+                return Reader(cert.der).equals(cert.ski, [UInt8](c.certID))
             }) else { continue }
             var others = c.certs
             let leaf = others.remove(at: leafIndex)

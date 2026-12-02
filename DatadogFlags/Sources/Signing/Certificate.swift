@@ -4,286 +4,390 @@
  * Copyright 2019-Present Datadog, Inc.
  */
 
-import Foundation
-
-/// A GeneralName (RFC 5280 section 4.2.1.6), reduced to what the rules need.
-enum GeneralName: Equatable {
-    case dnsName([UInt8])
-    case directoryName
-    case ipAddress([UInt8])
-    case uniformResourceIdentifier
-    /// otherName, rfc822Name, x400Address, ediPartyName or registeredID (the tag number).
-    case unsupported(UInt8)
-
-    static func parse(_ element: DERElement) throws -> GeneralName {
-        switch element.tag {
-        case 0x82: return .dnsName(Array(element.value))
-        case 0xA4: return .directoryName
-        case 0x87: return .ipAddress(Array(element.value))
-        case 0x86: return .uniformResourceIdentifier
-        case 0xA0, 0x81, 0xA3, 0xA5, 0x88: return .unsupported(element.tag & 0x1F)
-        default: throw DERError("unknown GeneralName tag \(element.tag)")
-        }
-    }
-}
-
-struct NameConstraints {
-    let permitted: [GeneralName]?
-    let excluded: [GeneralName]?
-}
-
-struct BasicConstraints {
-    let isCA: Bool
-    let pathLenConstraint: Int?
-}
-
-/// Object identifiers, as DER content bytes.
-enum OID {
-    static let subjectKeyIdentifier: [UInt8] = [0x55, 0x1D, 0x0E]
-    static let keyUsage: [UInt8] = [0x55, 0x1D, 0x0F]
-    static let subjectAltName: [UInt8] = [0x55, 0x1D, 0x11]
-    static let basicConstraints: [UInt8] = [0x55, 0x1D, 0x13]
-    static let nameConstraints: [UInt8] = [0x55, 0x1D, 0x1E]
-    static let crlDistributionPoints: [UInt8] = [0x55, 0x1D, 0x1F]
-    static let authorityKeyIdentifier: [UInt8] = [0x55, 0x1D, 0x23]
-    static let extendedKeyUsage: [UInt8] = [0x55, 0x1D, 0x25]
-    /// id-kp-codeSigning, 1.3.6.1.5.5.7.3.3.
-    static let codeSigning: [UInt8] = [0x2B, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x03]
-}
-
-/// A parsed X.509 v3 certificate. The parser is strict. It keeps the raw bytes
-/// that the signature checks and the name chaining need.
-struct X509Certificate {
-    /// libdd-rc `CertId` bounds for the SKI and AKI key identifier.
-    static let keyIdentifierLengths = 16...64
-
+/// A certificate in two layers, as in libdd-rc.
+///
+/// 1. **Load** (libdd-rc `rc_crypto::Certificate::from_der`, x509-parser). A
+///    certificate that does not load never enters the cache. It needs the
+///    X.509 structure, an SKI and an AKI keyIdentifier of 16 to 64 bytes, a
+///    serial of 1 to 20 bytes, and times that `jiff` can hold. The first SKI
+///    and the first AKI win. Trailing bytes inside the SKI, AKI and keyUsage
+///    values are ignored.
+/// 2. **Check** (webpki 0.103 `Cert::from_der` and `verify_for_usage`). The
+///    strict rules give an error only when the certificate is in a chain.
+///    `deferred` keeps the first `Cert::from_der` error. The other values are
+///    parsed when webpki parses them (see `Checks`).
+///
+/// All `Tlv` fields are ranges in `der`.
+struct Certificate {
     let der: [UInt8]
-    /// The full TBSCertificate encoding. The issuer signature covers these bytes.
-    let tbsCertificate: [UInt8]
-    /// The full AlgorithmIdentifier encoding of the certificate signature.
-    let signatureAlgorithm: [UInt8]
-    let signature: [UInt8]
-    /// The full Name encodings. Name chaining compares these bytes.
-    let issuer: [UInt8]
-    let subject: [UInt8]
-    /// Unix seconds.
-    let notBefore: Int64
-    let notAfter: Int64
-    /// The full SubjectPublicKeyInfo encoding.
-    let subjectPublicKeyInfo: [UInt8]
-    let subjectKeyIdentifier: [UInt8]
-    let authorityKeyIdentifier: [UInt8]
-    let basicConstraints: BasicConstraints?
-    /// The EKU OIDs, or nil if the extension is absent.
-    let extendedKeyUsage: [[UInt8]]?
-    /// The SAN entries, or nil if the extension is absent.
-    let subjectAltNames: [GeneralName]?
-    let nameConstraints: NameConstraints?
-    /// The OID of the first critical extension that this verifier does not know.
-    let unsupportedCriticalExtension: [UInt8]?
+    /// The TBSCertificate. Its full encoding is signed.
+    var tbs = Tlv(tag: 0, start: 0, lo: 0, hi: 0)
+    /// The outer signature AlgorithmIdentifier.
+    var sigAlg = Tlv(tag: 0, start: 0, lo: 0, hi: 0)
+    /// The signature bits.
+    var sig = Tlv(tag: 0, start: 0, lo: 0, hi: 0)
+    var issuer = Tlv(tag: 0, start: 0, lo: 0, hi: 0)
+    var subject = Tlv(tag: 0, start: 0, lo: 0, hi: 0)
+    var spki = Tlv(tag: 0, start: 0, lo: 0, hi: 0)
+    /// The subjectPublicKey bits. libdd-rc uses only these for the payload.
+    var key = Tlv(tag: 0, start: 0, lo: 0, hi: 0)
+    var validity = Tlv(tag: 0, start: 0, lo: 0, hi: 0)
+    var ski = Tlv(tag: 0, start: 0, lo: 0, hi: 0)
+    var aki = Tlv(tag: 0, start: 0, lo: 0, hi: 0)
+    var basicConstraints: Tlv?
+    var eku: Tlv?
+    var san: Tlv?
+    var nameConstraints: Tlv?
+    /// The first webpki `Cert::from_der` error.
+    var deferred: RejectKind?
 
-    init(der input: [UInt8]) throws {
-        der = input
-        var outer = DERReader(bytes: input)
-        let certificate = try outer.read(tag: DERTag.sequence)
-        try outer.expectEnd()
+    /// Loads a certificate. A throw means that libdd-rc cannot load it.
+    @_optimize(size)
+    init(der: [UInt8]) throws(RejectKind) {
+        self.der = der
+        let top = Reader(der, lenient: true)
+        var c = top.sub(try top.single(Tlv.whole(der), DER.sequence, lenient: true), lenient: true)
+        if !Certificate.strictSkeleton(der) { deferred = .certMalformed }
+        tbs = try c.read(DER.sequence)
+        sigAlg = try c.read(DER.sequence)
+        let sigBits = try c.read(DER.bitString)
+        try c.finish()
+        guard let sig = c.bits(sigBits) else { throw .certMalformed }
+        self.sig = sig
 
-        var cert = certificate.reader()
-        let tbs = try cert.read(tag: DERTag.sequence)
-        let outerAlgorithm = try cert.read(tag: DERTag.sequence)
-        let signatureValue = try cert.read(tag: DERTag.bitString)
-        try cert.expectEnd()
-        tbsCertificate = Array(tbs.encoded)
-        signatureAlgorithm = Array(outerAlgorithm.encoded)
-        signature = Array(try signatureValue.bitStringBytes())
-
-        var t = tbs.reader()
-        // Only v3 certificates are accepted (webpki does the same).
-        let versionWrapper = try t.read(tag: DERTag.contextConstructed(0))
-        var versionReader = versionWrapper.reader()
-        let version = try versionReader.read(tag: DERTag.integer).smallUnsignedInteger(max: 255)
-        try versionReader.expectEnd()
-        guard version == 2 else { throw DERError("certificate is not v3") }
-
-        let serial = try t.read(tag: DERTag.integer)
-        guard (1...21).contains(serial.value.count) else { throw DERError("bad serial number length") }
-
-        let innerAlgorithm = try t.read(tag: DERTag.sequence)
-        guard innerAlgorithm.encoded.elementsEqual(outerAlgorithm.encoded) else {
-            throw DERError("TBS and outer signature algorithms differ")
+        var t = c.sub(tbs, lenient: true)
+        if let v = try t.opt(0xA0) {
+            let n = try t.single(v, DER.integer, lenient: true)
+            if !(n.count == 1 && der[n.lo] == 2) { setDeferred(.unsupported) }
+        } else {
+            setDeferred(.unsupported)
         }
-        issuer = Array(try t.read(tag: DERTag.sequence).encoded)
+        // rc_crypto `SerialNumber::new` needs 1 to 20 bytes (libdd-rc panics otherwise).
+        let serial = try t.read(DER.integer)
+        if serial.isEmpty || serial.count > 20 { throw .certMalformed }
+        let innerAlg = try t.read(DER.sequence)
+        if !same(der, innerAlg.raw, der, sigAlg.raw) { setDeferred(.certMalformed) }
+        issuer = try t.read(DER.sequence)
+        validity = try t.read(DER.sequence)
+        var v = t.sub(validity, lenient: true)
+        try Time.load(der, try v.any())
+        try Time.load(der, try v.any())
+        try v.finish()
+        subject = try t.read(DER.sequence)
+        spki = try t.read(DER.sequence)
+        var s = t.sub(spki, lenient: true)
+        // x509-parser reads the key AlgorithmIdentifier loosely: tag number 16
+        // (the constructed bit is not checked), a universal element, then an
+        // optional parameter that must parse. Trailing bytes are ignored.
+        let alg = try s.any()
+        if alg.tag & 0xDF != 0x10 { throw .certMalformed }
+        var a = s.sub(alg, lenient: true)
+        if try a.any().tag & 0xE0 != 0 { throw .certMalformed }
+        if !a.atEnd { _ = try a.any() }
+        guard let key = s.bits(try s.read(DER.bitString)) else { throw .certMalformed }
+        self.key = key
 
-        var validity = try t.read(tag: DERTag.sequence).reader()
-        notBefore = try X509Certificate.parseTime(try validity.read())
-        notAfter = try X509Certificate.parseTime(try validity.read())
-        try validity.expectEnd()
+        // x509-parser reads issuerUniqueID and subjectUniqueID. webpki rejects them.
+        if try t.opt(0x81) != nil { setDeferred(.certMalformed) }
+        if try t.opt(0x82) != nil { setDeferred(.certMalformed) }
 
-        subject = Array(try t.read(tag: DERTag.sequence).encoded)
-        subjectPublicKeyInfo = Array(try t.read(tag: DERTag.sequence).encoded)
+        var haveSKI = false, haveAKI = false
+        if let exts = try t.opt(0xA3) {
+            var list = t.sub(try t.single(exts, DER.sequence, lenient: true), lenient: true)
+            // The webpki extensions seen, to find duplicates.
+            var seen: UInt64 = 0
+            while !list.atEnd {
+                var e = list.sub(try list.read(DER.sequence), lenient: true)
+                let oid = try e.read(DER.oid)
+                var critical = false
+                if let b = try e.opt(DER.boolean) { critical = try e.boolean(b) }
+                let value = try e.read(DER.octetString)
+                try e.finish()
 
-        if t.peekTag() == DERTag.contextPrimitive(1) || t.peekTag() == DERTag.contextPrimitive(2) {
-            throw DERError("unique identifiers are not supported")
-        }
-        let extensionsWrapper = try t.read(tag: DERTag.contextConstructed(3))
-        try t.expectEnd()
-        var wrapper = extensionsWrapper.reader()
-        let extensionsSequence = try wrapper.read(tag: DERTag.sequence)
-        try wrapper.expectEnd()
-
-        var seen: [[UInt8]] = []
-        var ski: [UInt8]?
-        var aki: [UInt8]?
-        var bc: BasicConstraints?
-        var eku: [[UInt8]]?
-        var san: [GeneralName]?
-        var nc: NameConstraints?
-        var unsupportedCritical: [UInt8]?
-
-        var extensions = extensionsSequence.reader()
-        guard !extensions.atEnd else { throw DERError("empty extensions") }
-        while !extensions.atEnd {
-            var ext = try extensions.read(tag: DERTag.sequence).reader()
-            let oid = Array(try ext.read(tag: DERTag.oid).value)
-            var critical = false
-            if let flag = try ext.readOptional(tag: DERTag.boolean) {
-                critical = try flag.boolValue()
-            }
-            let value = try ext.read(tag: DERTag.octetString)
-            try ext.expectEnd()
-
-            guard !seen.contains(oid) else { throw DERError("duplicate extension") }
-            seen.append(oid)
-
-            var content = value.reader()
-            switch oid {
-            case OID.subjectKeyIdentifier:
-                ski = Array(try content.read(tag: DERTag.octetString).value)
-            case OID.authorityKeyIdentifier:
-                var aki_ = try content.read(tag: DERTag.sequence).reader()
-                // keyIdentifier [0] IMPLICIT OCTET STRING. Issuer and serial are ignored.
-                if let keyID = try aki_.readOptional(tag: DERTag.contextPrimitive(0)) {
-                    aki = Array(keyID.value)
+                var id: UInt8 = 0xFF
+                if oid.count == 3 && der[oid.lo] == 0x55 && der[oid.lo + 1] == 0x1D && der[oid.lo + 2] < 64 {
+                    id = der[oid.lo + 2]
                 }
-                _ = try aki_.readOptional(tag: DERTag.contextConstructed(1))
-                _ = try aki_.readOptional(tag: DERTag.contextPrimitive(2))
-                try aki_.expectEnd()
-            case OID.basicConstraints:
-                bc = try X509Certificate.parseBasicConstraints(try content.read(tag: DERTag.sequence))
-            case OID.keyUsage:
-                // webpki ignores keyUsage. The verifier only checks that it is a BIT STRING.
-                _ = try content.read(tag: DERTag.bitString)
-            case OID.extendedKeyUsage:
-                var list = try content.read(tag: DERTag.sequence).reader()
-                var oids: [[UInt8]] = []
-                while !list.atEnd { oids.append(Array(try list.read(tag: DERTag.oid).value)) }
-                eku = oids
-            case OID.subjectAltName:
-                var list = try content.read(tag: DERTag.sequence).reader()
-                var names: [GeneralName] = []
-                while !list.atEnd { names.append(try GeneralName.parse(try list.read())) }
-                san = names
-            case OID.nameConstraints:
-                nc = try X509Certificate.parseNameConstraints(try content.read(tag: DERTag.sequence))
-            case OID.crlDistributionPoints:
-                // Known to webpki. No CRL is used, so the content is not read.
-                _ = try content.read(tag: DERTag.sequence)
-            default:
-                if critical && unsupportedCritical == nil { unsupportedCritical = oid }
-                continue
+                let understood = Certificate.understood(der, oid)
+                if understood && id != 0xFF {
+                    if seen & (1 << UInt64(id)) != 0 { setDeferred(.certMalformed) }
+                    seen |= 1 << UInt64(id)
+                }
+                switch id {
+                case 14 where !haveSKI:
+                    haveSKI = true
+                    var r = e.sub(value, lenient: true)
+                    ski = try r.read(DER.octetString)
+                case 35 where !haveAKI:
+                    haveAKI = true
+                    var r = e.sub(value, lenient: true)
+                    var seq = r.sub(try r.read(DER.sequence), lenient: true)
+                    // A missing keyIdentifier leaves the AKI empty, and it does not load.
+                    if let k = try seq.opt(0x80) { aki = k }
+                case 19: basicConstraints = value
+                case 37: eku = value
+                case 17: san = value
+                case 30: nameConstraints = value
+                case 31:
+                    if (try? e.single(value, DER.sequence)) == nil { setDeferred(.certMalformed) }
+                default: break
+                }
+                if critical && !understood { setDeferred(.unsupported) }
             }
-            try content.expectEnd()
         }
+        try t.finish()
 
-        guard let ski, X509Certificate.keyIdentifierLengths.contains(ski.count) else {
-            throw DERError("missing or bad subject key identifier")
-        }
-        guard let aki, X509Certificate.keyIdentifierLengths.contains(aki.count) else {
-            throw DERError("missing or bad authority key identifier")
-        }
-        subjectKeyIdentifier = ski
-        authorityKeyIdentifier = aki
-        basicConstraints = bc
-        extendedKeyUsage = eku
-        subjectAltNames = san
-        nameConstraints = nc
-        unsupportedCriticalExtension = unsupportedCritical
+        if ski.count < 16 || ski.count > 64 || aki.count < 16 || aki.count > 64 { throw .certMalformed }
     }
 
-    private static func parseBasicConstraints(_ element: DERElement) throws -> BasicConstraints {
-        var r = element.reader()
+    @_optimize(size)
+    private mutating func setDeferred(_ kind: RejectKind) {
+        if deferred == nil { deferred = kind }
+    }
+
+    /// 1.3.6.1.4.1.11129.2.4.2, the SCT list. webpki understands it.
+    static let sctList: [UInt8] = [0x2B, 0x06, 0x01, 0x04, 0x01, 0xD6, 0x79, 0x02, 0x04, 0x02]
+
+    /// The extensions that webpki understands: keyUsage, SAN, basicConstraints,
+    /// nameConstraints, CRL distribution points, EKU and the SCT list.
+    @inline(never)
+    @_optimize(size)
+    static func understood(_ der: [UInt8], _ oid: Tlv) -> Bool {
+        if oid.count == 3 && der[oid.lo] == 0x55 && der[oid.lo + 1] == 0x1D {
+            switch der[oid.lo + 2] {
+            case 15, 17, 19, 30, 31, 37: return true
+            default: return false
+            }
+        }
+        return same(der, oid, sctList, Tlv.whole(sctList))
+    }
+
+    /// The TLV headers that webpki `Cert::from_der` reads, with its strict DER
+    /// rules. webpki does not look inside the names, the key and most extension
+    /// values at this point.
+    @_optimize(size)
+    static func strictSkeleton(_ der: [UInt8]) -> Bool {
+        (try? checkSkeleton(der)) != nil
+    }
+
+    @_optimize(size)
+    private static func checkSkeleton(_ der: [UInt8]) throws(RejectKind) {
+        let top = Reader(der)
+        var c = top.sub(try top.single(Tlv.whole(der), DER.sequence))
+        let tbs = try c.read(DER.sequence)
+        _ = try c.read(DER.sequence)
+        _ = try c.read(DER.bitString)
+        try c.finish()
+        var t = c.sub(tbs)
+        if let v = try t.opt(0xA0) { _ = try t.single(v, DER.integer) }
+        _ = try t.read(DER.integer)
+        for _ in 0..<5 { _ = try t.read(DER.sequence) }
+        if t.atEnd { return }
+        let e = try t.read(0xA3)
+        try t.finish()
+        var list = t.sub(try t.single(e, DER.sequence))
+        while !list.atEnd {
+            var x = list.sub(try list.read(DER.sequence))
+            let oid = try x.read(DER.oid)
+            if let b = try x.opt(DER.boolean) { _ = try x.boolean(b) }
+            let value = try x.read(DER.octetString)
+            try x.finish()
+            if same(der, oid, sctList, Tlv.whole(sctList)) {
+                _ = try x.single(value, DER.octetString)
+            } else if understood(der, oid) && der[oid.lo + 2] != 15 {
+                _ = try x.single(value, DER.sequence)
+            }
+        }
+    }
+}
+
+/// The values that webpki parses during chain verification.
+enum Checks {
+    /// webpki `check_validity`: (notBefore, notAfter). A time before 1970 is
+    /// `BadDerTime`, and notBefore after notAfter is `InvalidCertValidity`.
+    @inline(never)
+    @_optimize(size)
+    static func validity(_ c: Certificate) throws(RejectKind) -> (Int64, Int64) {
+        var v = Reader(c.der, c.validity)
+        let nb = try Time.parse(c.der, try v.any())
+        let na = try Time.parse(c.der, try v.any())
+        if nb < 0 || na < 0 || nb > na { throw .certMalformed }
+        return (nb, na)
+    }
+
+    /// webpki `check_basic_constraints` input: (cA, pathLenConstraint or -1).
+    @inline(never)
+    @_optimize(size)
+    static func basicConstraints(_ c: Certificate) throws(RejectKind) -> (Bool, Int) {
+        guard let value = c.basicConstraints else { return (false, -1) }
+        let top = Reader(c.der)
+        var r = top.sub(try top.single(value, DER.sequence))
         var isCA = false
-        if let flag = try r.readOptional(tag: DERTag.boolean) { isCA = try flag.boolValue() }
-        var pathLen: Int?
-        if let n = try r.readOptional(tag: DERTag.integer) { pathLen = try n.smallUnsignedInteger(max: 255) }
-        try r.expectEnd()
-        return BasicConstraints(isCA: isCA, pathLenConstraint: pathLen)
-    }
-
-    private static func parseNameConstraints(_ element: DERElement) throws -> NameConstraints {
-        var r = element.reader()
-        func subtrees(_ tag: UInt8) throws -> [GeneralName]? {
-            guard let list = try r.readOptional(tag: tag) else { return nil }
-            var items = list.reader()
-            var names: [GeneralName] = []
-            while !items.atEnd {
-                // GeneralSubtree. webpki rejects minimum and maximum, so the verifier does too.
-                var subtree = try items.read(tag: DERTag.sequence).reader()
-                names.append(try GeneralName.parse(try subtree.read()))
-                try subtree.expectEnd()
+        if let b = try r.opt(DER.boolean) { isCA = try r.boolean(b) }
+        var pathLen = -1
+        if !r.atEnd {
+            // webpki reads pathLenConstraint as a u8.
+            let n = try r.read(DER.integer)
+            let b = c.der
+            if n.count == 1 && b[n.lo] < 0x80 {
+                pathLen = Int(b[n.lo])
+            } else if n.count == 2 && b[n.lo] == 0 && b[n.lo + 1] >= 0x80 {
+                pathLen = Int(b[n.lo + 1])
+            } else {
+                throw .certMalformed
             }
-            return names
         }
-        let permitted = try subtrees(DERTag.contextConstructed(0))
-        let excluded = try subtrees(DERTag.contextConstructed(1))
-        try r.expectEnd()
-        return NameConstraints(permitted: permitted, excluded: excluded)
+        try r.finish()
+        return (isCA, pathLen)
     }
 
-    /// Parses UTCTime (YYMMDDHHMMSSZ) or GeneralizedTime (YYYYMMDDHHMMSSZ) to Unix seconds.
-    static func parseTime(_ element: DERElement) throws -> Int64 {
-        let chars = Array(element.value)
-        let yearDigits: Int
-        switch element.tag {
-        case DERTag.utcTime: yearDigits = 2
-        case DERTag.generalizedTime: yearDigits = 4
-        default: throw DERError("expected a time")
+    /// The GeneralNames SEQUENCE of a SAN value, checked as webpki does.
+    @inline(never)
+    @_optimize(size)
+    static func generalNames(_ der: [UInt8], _ value: Tlv) throws(RejectKind) -> Tlv {
+        let top = Reader(der)
+        let s = try top.single(value, DER.sequence)
+        var r = top.sub(s)
+        while !r.atEnd { try knownName(try r.any()) }
+        return s
+    }
+
+    @_optimize(size)
+    static func knownName(_ gn: Tlv) throws(RejectKind) {
+        switch gn.tag {
+        case 0xA0, 0x81, Names.dns, 0xA3, Names.directory, 0xA5, Names.uri, Names.ip, 0x88: return
+        default: throw .certMalformed
         }
-        guard chars.count == yearDigits + 11, chars.last == UInt8(ascii: "Z") else {
-            throw DERError("bad time format")
+    }
+
+    /// The permitted and excluded GeneralSubtrees of a NameConstraints value.
+    @inline(never)
+    @_optimize(size)
+    static func nameConstraints(_ der: [UInt8], _ value: Tlv) throws(RejectKind) -> (Tlv?, Tlv?) {
+        let top = Reader(der)
+        var r = top.sub(try top.single(value, DER.sequence))
+        let permitted = try r.opt(0xA0)
+        let excluded = try r.opt(0xA1)
+        try r.finish()
+        try checkSubtrees(top, permitted)
+        try checkSubtrees(top, excluded)
+        return (permitted, excluded)
+    }
+
+    @_optimize(size)
+    private static func checkSubtrees(_ top: Reader, _ subtrees: Tlv?) throws(RejectKind) {
+        guard let subtrees else { return }
+        var list = top.sub(subtrees)
+        while !list.atEnd {
+            // RFC 5280: minimum is 0 and maximum is absent, so DER has only the base.
+            var sub = list.sub(try list.read(DER.sequence))
+            try knownName(try sub.any())
+            try sub.finish()
         }
-        var index = 0
-        func number(_ count: Int) throws -> Int {
-            var n = 0
+    }
+
+    /// The next GeneralName of a checked list, or the base of the next subtree.
+    @inline(never)
+    @_optimize(size)
+    static func nextName(_ r: inout Reader, subtrees: Bool) -> Tlv? {
+        guard let gn = try? r.any() else { return nil }
+        if !subtrees { return gn }
+        var inner = r.sub(gn)
+        return try? inner.any()
+    }
+}
+
+enum Time {
+    /// The largest time that `jiff::Timestamp` holds: 9999-12-30T22:00:00Z.
+    static let jiffMax: Int64 = 253_402_207_200
+
+    /// The load rule for a time (x509-parser, then `jiff`). x509-parser also
+    /// reads three forms that webpki rejects later: UTCTime without seconds,
+    /// UTCTime with an offset, and GeneralizedTime with a fraction.
+    @_optimize(size)
+    static func load(_ b: [UInt8], _ t: Tlv) throws(RejectKind) {
+        if let x = try? parse(b, t) {
+            if x > jiffMax { throw .certMalformed }
+            return
+        }
+        let lo = t.lo, n = t.count
+        @_optimize(size)
+        func digitsOnly(_ from: Int, _ to: Int) -> Bool {
+            var i = from
+            while i < to {
+                if b[i] < 0x30 || b[i] > 0x39 { return false }
+                i += 1
+            }
+            return true
+        }
+        // Rebuild the RFC 5280 form, then use the strict parser for the date checks.
+        var keep = 0
+        if t.tag == DER.utcTime && n == 11 && b[lo + 10] == 0x5A {
+            keep = 10
+        } else if t.tag == DER.utcTime && n == 17 && (b[lo + 12] == 0x2B || b[lo + 12] == 0x2D) && digitsOnly(lo + 13, lo + 17) {
+            keep = 12
+        } else if t.tag == DER.generalizedTime && n >= 17 && b[lo + 14] == 0x2E && b[lo + n - 1] == 0x5A
+                    && digitsOnly(lo + 15, lo + n - 1) {
+            keep = 14
+        } else {
+            throw .certMalformed
+        }
+        var rebuilt = [UInt8](repeating: 0x30, count: keep == 10 ? 13 : keep + 1)
+        for i in 0..<keep { rebuilt[i] = b[lo + i] }
+        rebuilt[rebuilt.count - 1] = 0x5A
+        _ = try parse(rebuilt, Tlv(tag: t.tag, start: 0, lo: 0, hi: rebuilt.count))
+    }
+
+    /// Reads UTCTime (YYMMDDHHMMSSZ) or GeneralizedTime (YYYYMMDDHHMMSSZ) as Unix seconds.
+    @inline(never)
+    @_optimize(size)
+    static func parse(_ b: [UInt8], _ t: Tlv) throws(RejectKind) -> Int64 {
+        var i = t.lo
+        @_optimize(size)
+        func number(_ count: Int) throws(RejectKind) -> Int64 {
+            var v: Int64 = 0
             for _ in 0..<count {
-                let c = chars[index]
-                guard c >= 0x30 && c <= 0x39 else { throw DERError("bad time digit") }
-                n = n * 10 + Int(c - 0x30)
-                index += 1
+                let c = b[i]
+                guard c >= 0x30 && c <= 0x39 else { throw .certMalformed }
+                v = v * 10 + Int64(c - 0x30)
+                i += 1
             }
-            return n
+            return v
         }
-        var year = try number(yearDigits)
-        if yearDigits == 2 { year += year >= 50 ? 1900 : 2000 }
+        var year: Int64
+        if t.tag == DER.utcTime && t.count == 13 {
+            year = try number(2)
+            year += year >= 50 ? 1900 : 2000
+        } else if t.tag == DER.generalizedTime && t.count == 15 {
+            year = try number(4)
+        } else {
+            throw .certMalformed
+        }
         let month = try number(2), day = try number(2)
         let hour = try number(2), minute = try number(2), second = try number(2)
-        guard (1...12).contains(month), hour < 24, minute < 60, second < 60 else {
-            throw DERError("time field out of range")
-        }
-        let isLeap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
-        let monthDays = [31, isLeap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-        guard day >= 1 && day <= monthDays[month - 1] else { throw DERError("day out of range") }
-        return Int64(daysFromCivil(year: year, month: month, day: day)) * 86_400
-            + Int64(hour * 3600 + minute * 60 + second)
+        guard b[i] == 0x5A, month >= 1, month <= 12, day >= 1, day <= daysInMonth(year, month),
+              hour <= 23, minute <= 59, second <= 59
+        else { throw .certMalformed }
+        return daysFromCivil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second
     }
 
-    /// Days since 1970-01-01 in the proleptic Gregorian calendar (H. Hinnant's algorithm).
-    private static func daysFromCivil(year: Int, month: Int, day: Int) -> Int {
-        let y = month <= 2 ? year - 1 : year
+    @_optimize(size)
+    static func daysInMonth(_ y: Int64, _ m: Int64) -> Int64 {
+        switch m {
+        case 2: return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 ? 29 : 28
+        case 4, 6, 9, 11: return 30
+        default: return 31
+        }
+    }
+
+    /// Days since 1970-01-01 (Howard Hinnant's algorithm), for years 0 to 9999.
+    @_optimize(size)
+    static func daysFromCivil(_ year: Int64, _ m: Int64, _ d: Int64) -> Int64 {
+        let y = m <= 2 ? year - 1 : year
         let era = (y >= 0 ? y : y - 399) / 400
         let yoe = y - era * 400
-        let mp = (month + 9) % 12
-        let doy = (153 * mp + 2) / 5 + day - 1
+        let mp = (m + 9) % 12
+        let doy = (153 * mp + 2) / 5 + d - 1
         let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
         return era * 146_097 + doe - 719_468
     }

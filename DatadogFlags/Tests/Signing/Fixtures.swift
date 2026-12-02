@@ -68,16 +68,11 @@ enum Fixtures {
 
     static func validCase() -> Case { cases.first { $0.name == "valid" }! }
 
-    static func verifier(
-        for c: Case,
-        time: Date = verificationTime,
-        usePlatformTrust: Bool = true
-    ) throws -> SignedPayloadVerifier {
+    static func verifier(for c: Case, time: Date = verificationTime) throws -> SignedPayloadVerifier {
         let v = try SignedPayloadVerifier(
             trustedRootsDER: trustedRoots,
             endpointHostname: c.endpointHostname,
-            clock: { time },
-            usePlatformTrust: usePlatformTrust
+            clock: { time }
         )
         XCTAssertEqual(v.addCertificates(c.certs), c.certs.count, "\(c.name): every fixture certificate must parse")
         return v
@@ -85,27 +80,7 @@ enum Fixtures {
 }
 
 /// Maps a reject kind to the libdd-rc error name in `vectors.json`.
-/// Returns nil for kinds that libdd-rc reports outside `TrustStore::verify`.
-func libddRcErrorName(_ kind: RejectKind) -> String? {
-    switch kind {
-    case .malformedEnvelope, .platformTrust: return nil
-    case .missingLeafCert: return "MissingLeafCert"
-    case .chainBuild: return "ChainBuild"
-    case .signature: return "Signature"
-    case .certMalformed: return "ChainVerify:CertMalformed"
-    case .certSignatureInvalid: return "ChainVerify:CertSignatureInvalid"
-    case .signerIsCa: return "ChainVerify:SignerIsCa"
-    case .intermediateNotCa: return "ChainVerify:IntermediateNotCa"
-    case .certExpired: return "ChainVerify:CertExpired"
-    case .certFutureValidity: return "ChainVerify:CertFutureValidity"
-    case .leafNameMismatch: return "ChainVerify:LeafNameMismatch"
-    case .chainNameConstraint: return "ChainVerify:ChainNameConstraint"
-    case .pathLen: return "ChainVerify:PathLen"
-    case .requiredEKU: return "ChainVerify:RequiredEKU"
-    case .chainBuildingMismatch: return "ChainVerify:ChainBuildingMismatch"
-    case .unsupported: return "ChainVerify:Unsupported"
-    }
-}
+func libddRcErrorName(_ kind: RejectKind) -> String { kind.libddRcError }
 
 extension Data {
     init(hex: String) {
@@ -138,4 +113,13 @@ struct SplitMix64: RandomNumberGenerator {
         z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
         return z ^ (z >> 31)
     }
+}
+
+extension RejectKind {
+    /// Every case. The library does not make `RejectKind` `CaseIterable`, to keep it small.
+    static let all: [RejectKind] = [
+        .malformedEnvelope, .missingLeafCert, .chainBuild, .signature, .certMalformed, .certSignatureInvalid,
+        .signerIsCa, .intermediateNotCa, .certExpired, .certFutureValidity, .leafNameMismatch,
+        .chainNameConstraint, .pathLen, .requiredEKU, .chainBuildingMismatch, .unsupported, .chainWalkLimits,
+    ]
 }
