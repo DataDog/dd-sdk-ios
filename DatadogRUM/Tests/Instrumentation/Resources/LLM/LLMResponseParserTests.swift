@@ -108,6 +108,18 @@ class LLMResponseParserTests: XCTestCase {
         XCTAssertEqual(parse(stream, mimeType: "text/event-stream", provider: .google), expected)
     }
 
+    // MARK: - Estimated Cost
+
+    func testItEstimatesCostFromModelPrices() {
+        // Dated model versions match the longest known prefix.
+        XCTAssertEqual(try XCTUnwrap(LLMPricing.estimatedCost(modelName: "gpt-4o-mini-2024-07-18", inputTokens: 1_000_000, outputTokens: 1_000_000)), 0.75, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(LLMPricing.estimatedCost(modelName: "claude-opus-5-5", inputTokens: 1_000, outputTokens: 1_000)), 0.024, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(LLMPricing.estimatedCost(modelName: "gemini-3.5-flash-lite", inputTokens: 1_000_000, outputTokens: 1_000_000)), 2.8, accuracy: 1e-9)
+        XCTAssertNil(LLMPricing.estimatedCost(modelName: "some-unknown-model", inputTokens: 10, outputTokens: 10), "No price, no cost")
+        XCTAssertNil(LLMPricing.estimatedCost(modelName: "gpt-4o-mini", inputTokens: 10, outputTokens: nil), "Both token counts are needed")
+        XCTAssertNil(LLMPricing.estimatedCost(modelName: nil, inputTokens: 10, outputTokens: 10))
+    }
+
     // MARK: - Unusable Bodies
 
     func testItReturnsNilWhenBodyHasNoLLMData() {

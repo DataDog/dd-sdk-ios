@@ -76,6 +76,33 @@ extension LLMProvider {
     }
 }
 
+/// Estimated cost of an LLM request from a small, hardcoded price table (POC only: prices change).
+///
+/// Cached-input discounts, batch and priority tiers are ignored, so this is the standard rate.
+internal enum LLMPricing {
+    /// US dollars per 1M tokens, as (input, output). Prices checked on 02-12-2026.
+    private static let pricesPerMillionTokens: [String: (input: Double, output: Double)] = [
+        "gpt-4o-mini": (0.15, 0.60),
+        "claude-opus-5-5": (4.00, 20.00),
+        "gemini-3.5-flash-lite": (0.30, 2.50),
+    ]
+
+    /// Returns the estimated cost in US dollars, or `nil` for an unknown model or missing token counts.
+    /// Dated model versions (e.g. `gpt-4o-mini-2024-07-18`) use the price of the longest matching model name.
+    static func estimatedCost(modelName: String?, inputTokens: Int?, outputTokens: Int?) -> Double? {
+        guard let modelName = modelName?.lowercased(), let inputTokens, let outputTokens else {
+            return nil
+        }
+        guard let price = pricesPerMillionTokens
+            .filter({ modelName.hasPrefix($0.key) })
+            .max(by: { $0.key.count < $1.key.count })?
+            .value else {
+            return nil
+        }
+        return (Double(inputTokens) * price.input + Double(outputTokens) * price.output) / 1_000_000
+    }
+}
+
 /// POC switch for LLM request tracking. Not exposed in the public configuration.
 internal enum LLMTracking {
     static let isEnabled = true
@@ -101,6 +128,8 @@ internal enum LLMAttributes {
     static let inputTokens = "llm.input_tokens"
     static let outputTokens = "llm.output_tokens"
     static let totalTokens = "llm.total_tokens"
+    /// Estimated cost in US dollars, from input and output tokens and a hardcoded price table.
+    static let estimatedCost = "llm.estimated_cost"
     /// Seconds between the request start and the first chunk of a streamed response body.
     static let timeToFirstToken = "llm.time_to_first_token"
 }

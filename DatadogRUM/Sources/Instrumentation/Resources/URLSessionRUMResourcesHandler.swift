@@ -275,6 +275,11 @@ internal final class URLSessionRUMResourcesHandler: DatadogURLSessionHandlerSupp
             attributes[LLMAttributes.outputTokens] = usage.outputTokens
             attributes[LLMAttributes.totalTokens] = usage.totalTokens
             attributes[LLMAttributes.finishReason] = usage.finishReason
+            attributes[LLMAttributes.estimatedCost] = LLMPricing.estimatedCost(
+                modelName: usage.modelName,
+                inputTokens: usage.inputTokens,
+                outputTokens: usage.outputTokens
+            )
         }
 
         // Time to first token only makes sense for successful streamed responses. Some providers (Gemini) send

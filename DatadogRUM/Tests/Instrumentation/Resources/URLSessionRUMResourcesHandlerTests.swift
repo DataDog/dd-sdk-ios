@@ -1332,6 +1332,7 @@ class URLSessionRUMResourcesHandlerTests: XCTestCase {
         XCTAssertEqual(attributes["llm.input_tokens"] as? Int, 12)
         XCTAssertEqual(attributes["llm.output_tokens"] as? Int, 3)
         XCTAssertEqual(attributes["llm.total_tokens"] as? Int, 15)
+        XCTAssertEqual(try XCTUnwrap(attributes["llm.estimated_cost"] as? Double), 0.0000036, accuracy: 1e-12)
         XCTAssertEqual(try XCTUnwrap(attributes["llm.time_to_first_token"] as? Double), 0.5, accuracy: 0.001)
         XCTAssertEqual(try XCTUnwrap(attributes["llm.provider_processing_time"] as? Double), 0.42, accuracy: 0.001)
         XCTAssertEqual(try XCTUnwrap(attributes["llm.longest_network_gap"] as? Double), 1.0, accuracy: 0.001)
