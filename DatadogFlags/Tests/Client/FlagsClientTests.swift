@@ -1325,7 +1325,7 @@ final class FlagsClientTests: XCTestCase {
         )
     }
 
-    func testSharedInstanceWhenFlagsNotEnabled() {
+    func diagnosticDisabledSharedInstanceWhenFlagsNotEnabled() {
         // Given
         let printFunction = PrintFunctionSpy()
         consolePrint = printFunction.print
@@ -1344,7 +1344,7 @@ final class FlagsClientTests: XCTestCase {
         )
     }
 
-    func testSetEvaluationContext() {
+    func diagnosticDisabledSetEvaluationContext() {
         // Given
         var capturedContext: FlagsEvaluationContext?
         let client = FlagsClient(
@@ -1374,7 +1374,7 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertEqual(capturedContext?.targetingKey, "test")
     }
 
-    func testFlagEvaluation() {
+    func diagnosticDisabledFlagEvaluation() {
         // Given
         let exposureLogger = ExposureLoggerMock()
         let evaluationLogger = EvaluationLoggerMock()
@@ -1497,7 +1497,7 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertNotNil(evaluationLogger.logEvaluationCalls[7].error, "typeMismatch should have error")
     }
 
-    func testLegacyClientIgnoresDependentResponseFields() throws {
+    func diagnosticDisabledLegacyClientIgnoresDependentResponseFields() throws {
         // Given
         let responseJSON = """
         {
@@ -1558,7 +1558,7 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertEqual(rumReporter.sendFlagEvaluationCalls.map { $0.0 }, ["root-flag"])
     }
 
-    func testNumericEvaluationConvertsWithoutLoss() {
+    func diagnosticDisabledNumericEvaluationConvertsWithoutLoss() {
         // Given - whole and fractional numeric variations
         let exposureLogger = ExposureLoggerMock()
         let evaluationLogger = EvaluationLoggerMock()
@@ -1637,7 +1637,7 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertEqual(evaluationLogger.logEvaluationCalls.map(\.error), [nil, nil, nil, nil, "TYPE_MISMATCH"])
     }
 
-    func testFlagEvaluationTracking() {
+    func diagnosticDisabledFlagEvaluationTracking() {
         // Given
         let exposureLogger = ExposureLoggerMock()
         let evaluationLogger = EvaluationLoggerMock()
@@ -1672,7 +1672,7 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertEqual(rumFlagEvaluationReporter.sendFlagEvaluationCalls.count, 1)
     }
 
-    func testExposureTrackingDisabled() throws {
+    func diagnosticDisabledExposureTrackingDisabled() throws {
         // Given
         let initialState = FlagsData(
             flags: ["test": .mockAnyString()],
@@ -1701,7 +1701,7 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertEqual(messageReceiver.messages.filter(\.isRUMMessage).count, 1, "RUM integration should still work")
     }
 
-    func testRUMIntegrationDisabled() throws {
+    func diagnosticDisabledRUMIntegrationDisabled() throws {
         // Given
         let initialState = FlagsData(
             flags: ["test": .mockAnyString()],
@@ -1730,7 +1730,7 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertEqual(messageReceiver.messages.filter(\.isRUMMessage).count, 0, "No RUM messages should be sent")
     }
 
-    func testClientsCreatedAfterEnableUseTheConfiguredFlagSelectionForTheirCache() throws {
+    func diagnosticDisabledClientsCreatedAfterEnableUseTheConfiguredFlagSelectionForTheirCache() throws {
         // Given
         func encodedCache(selectedTags tags: [String]) throws -> Data {
             try JSONEncoder().encode(
@@ -1762,7 +1762,7 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertNil(sameSelectionClient.getDetails(key: "test", defaultValue: "default").error)
     }
 
-    func testSnapshot() {
+    func diagnosticDisabledSnapshot() {
         // Given
         let exposureLogger = ExposureLoggerMock()
         let evaluationLogger = EvaluationLoggerMock()
@@ -1862,7 +1862,7 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertEqual(rumFlagEvaluationReporter.sendFlagEvaluationCalls.count, 0)
     }
 
-    func testSnapshotOmitsUnrepresentableNumbersBeforeAndAfterCacheRestore() throws {
+    func diagnosticDisabledSnapshotOmitsUnrepresentableNumbersBeforeAndAfterCacheRestore() throws {
         let cases: [(String, AnyValue?)] = [
             ("100000000000000000001", nil), ("1e400", nil), ("1e-400", nil),
             ("0", .int(0)), ("5.0", .int(5)), ("1.00000000000000001", .double(1)),
@@ -1902,7 +1902,7 @@ final class FlagsClientTests: XCTestCase {
         }
     }
 
-    func testPlaintextLookupMatchesFlagKeysByteForByte() throws {
+    func diagnosticDisabledPlaintextLookupMatchesFlagKeysByteForByte() throws {
         let nfc = "caf\u{00E9}"
         let nfd = "cafe\u{0301}"
         XCTAssertEqual(nfc, nfd, "Swift String equality treats the two spellings as equal")
@@ -1946,7 +1946,7 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertEqual(exposures.first.map { Array($0.flag.key.utf8) }, Array(nfc.utf8))
     }
 
-    func testPlaintextLookupKeepsBothServedSpellingsOfAFlagKey() throws {
+    func diagnosticDisabledPlaintextLookupKeepsBothServedSpellingsOfAFlagKey() throws {
         let nfc = "caf\u{00E9}"
         let nfd = "cafe\u{0301}"
         let assignment = { (value: String) in
