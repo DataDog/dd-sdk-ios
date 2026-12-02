@@ -13,27 +13,55 @@ import DatadogInternal
 ///
 /// As in the browser, the precomputed entry serves a context that it was computed for, and the rules entry serves
 /// every other context. The rules are evaluated on the device.
-internal final class FlagsCoreEvaluator {
-    enum Event: Equatable {
+///
+/// The Datadog OpenFeature provider uses it for `DatadogCoreProvider`.
+///
+/// > Warning: This is an internal type and can break in the future.
+@_spi(Internal)
+public final class FlagsCoreEvaluator {
+    public enum Event: Equatable {
         case ready
         case configurationChanged
-        case error(FlagEvaluationError)
+        case error(ConfigurationError)
+    }
+
+    /// The browser's `FlagsConfigurationError`: why no entry of the installed configuration can serve a context.
+    public struct ConfigurationError: Error, Equatable {
+        /// `.parseError`, `.invalidContext` or `.providerNotReady`.
+        public let error: FlagEvaluationError
+        /// The browser's error message.
+        public let message: String
+
+        /// The OpenFeature error code: `PARSE_ERROR`, `INVALID_CONTEXT` or `PROVIDER_NOT_READY`.
+        public var errorCode: String { error.openFeatureCode }
+
+        init(_ error: FlagEvaluationError, _ message: String) {
+            self.error = error
+            self.message = message
+        }
     }
 
     /// One evaluation, with what the provider needs to track it.
-    struct Evaluation<T: Equatable> {
+    public struct Evaluation<T: Equatable> {
         /// The result. A served value has the `__dd_feature.` metadata of its split's hook features. When its allocation
         /// logs exposures, it also has the configuration ID, under `configurationIDKey`, as in the browser.
-        let details: FlagDetails<T>
+        /// An error result has the default value, no variant and the `ERROR` reason, as in the browser.
+        public let details: FlagDetails<T>
         /// The assignment that served the value, or `nil` when the result is the default value.
-        let assignment: FlagAssignment?
+        public let assignment: FlagAssignment?
         /// The OpenFeature error code of a failed evaluation, or `nil`. `FlagEvaluationError` has no case for
         /// `TARGETING_KEY_MISSING`, so for that code `details.error` is `.invalidContext`, the closest case.
-        let errorCode: String?
+        public let errorCode: String?
+        /// The error message of a failed evaluation, as the browser gives it, or `nil`. Like the browser, a missing flag
+        /// and a type mismatch have no message.
+        public let errorMessage: String?
     }
 
     /// The flag metadata key of the configuration ID, as in the browser's `DatadogCoreProvider`.
-    static let configurationIDKey = "__dd_core_configuration_id"
+    public static let configurationIDKey = "__dd_core_configuration_id"
+
+    /// The browser's `INVALID_EXPERIMENTATION_OPT_OUT` message.
+    static let invalidExperimentationOptOutMessage = "Set dd_experimentation_opt_out_at to YYYY-MM-DDTHH:mm:ss[.fraction] with Z or +/-HH:mm, or omit the attribute"
 
     private struct State {
         var configuration: PortableFlagsConfiguration?
@@ -61,7 +89,7 @@ internal final class FlagsCoreEvaluator {
     ///     browser's `DatadogCoreProvider`. The default is `.disabled`.
     ///   - dateProvider: The clock of rules evaluations.
     ///   - onEvent: Receives events on the thread that installs the configuration, after the lock is released.
-    init(
+    public init(
         experimentationOptOutMode: FlagsClient.ExperimentationOptOutMode = .disabled,
         dateProvider: any DateProvider = SystemDateProvider(),
         onEvent: @escaping (Event) -> Void
@@ -79,7 +107,12 @@ internal final class FlagsCoreEvaluator {
     ///
     /// The configuration gets its ID here, as in the browser: see `configurationID(identity:)`.
     func setConfiguration(_ wire: String) {
-        let configuration = PortableFlagsConfiguration.fromString(wire)
+        setConfiguration(PortableFlagsConfiguration.fromString(wire))
+    }
+
+    /// Installs a configuration, like the browser's `setConfiguration`. The configuration of a string that the codec
+    /// cannot read carries the error, and it is installed too: see `setConfiguration(_:)` for a string.
+    public func setConfiguration(_ configuration: PortableFlagsConfiguration) {
         let configurationID = Self.configurationID(identity: try? configuration.identityString())
         var events: [Event] = []
         _state.mutate { state in
@@ -104,10 +137,15 @@ internal final class FlagsCoreEvaluator {
         events.forEach(onEvent)
     }
 
+    /// The installed configuration, like the browser's `getConfiguration`.
+    public var configuration: PortableFlagsConfiguration? {
+        state.configuration
+    }
+
     /// Sets the evaluation context, like the browser's `initialize` and `onContextChange`. Sends no events.
-    /// - Throws: The ``FlagEvaluationError`` that evaluations return for this context, if any.
-    func setContext(_ context: FlagsEvaluationContext) throws {
-        var error: FlagEvaluationError?
+    /// - Throws: The ``ConfigurationError`` that evaluations return for this context, if any.
+    public func setContext(_ context: FlagsEvaluationContext) throws {
+        var error: ConfigurationError?
         _state.mutate { state in
             state.context = context
             error = configurationError(state.configuration, for: context)
@@ -117,17 +155,22 @@ internal final class FlagsCoreEvaluator {
         }
     }
 
-    /// Evaluates a flag synchronously, like the browser's `resolve`. An error result has the default value and no variant,
-    /// and no reason, except for a flag that the server could not evaluate: its reason is the server's `ERROR`.
+    /// Evaluates a flag for the context of `setContext(_:)`. Before any context, the result is `PROVIDER_NOT_READY`.
     func evaluate<T>(key: String, defaultValue: T) -> Evaluation<T> where T: Equatable, T: FlagValue {
-        let state = self.state
         guard let context = state.context else {
-            return Self.failure(key: key, defaultValue: defaultValue, error: .providerNotReady)
+            return Self.failure(key: key, defaultValue: defaultValue, error: .providerNotReady, message: "No evaluation context has been set")
         }
+        return evaluate(key: key, defaultValue: defaultValue, context: context)
+    }
+
+    /// Evaluates a flag synchronously for `context`, like the browser's `resolve`, which evaluates the context that
+    /// OpenFeature passes. An error result has the default value, no variant and the `ERROR` reason.
+    public func evaluate<T>(key: String, defaultValue: T, context: FlagsEvaluationContext) -> Evaluation<T> where T: Equatable, T: FlagValue {
+        let state = self.state
         let evaluation: Evaluation<T>
         switch select(state.configuration, for: context) {
         case .failure(let error):
-            return Self.failure(key: key, defaultValue: defaultValue, error: error)
+            return Self.failure(key: key, defaultValue: defaultValue, error: error.error, message: error.message)
         case .success(.precomputed(let precomputed)):
             evaluation = Self.evaluate(key: key, defaultValue: defaultValue, in: precomputed)
         case let .success(.rules(rules, policy)):
@@ -151,26 +194,24 @@ internal final class FlagsCoreEvaluator {
         let assignments = precomputed.assignments
         // An encoded configuration keys its flags by salted hashes, as in `FlagsRepository`.
         let lookupKey = assignments.obfuscation?.lookupKey(for: key) ?? key
-        if assignments.failedFlags[lookupKey] != nil {
-            return failure(key: key, defaultValue: defaultValue, error: .parseError)
+        if let message = assignments.failedFlags[lookupKey] {
+            return failure(key: key, defaultValue: defaultValue, error: .parseError, message: message)
         }
         // A flag that the server could not evaluate returns the server's reason and error code, as in the browser.
         if let evaluationError = precomputed.evaluationErrors[lookupKey] {
             guard dependenciesMatch(of: lookupKey, in: precomputed, allowingFailures: true) else {
-                return failure(key: key, defaultValue: defaultValue, error: .parseError)
+                return failure(key: key, defaultValue: defaultValue, error: .parseError, message: PortableFlagsConfiguration.invalidFlagMessage)
             }
-            let error = flagEvaluationError(evaluationError.errorCode)
-            let details = FlagDetails(key: key, value: defaultValue, reason: "ERROR", error: error)
-            return Evaluation(details: details, assignment: nil, errorCode: error.openFeatureCode)
+            return failure(key: key, defaultValue: defaultValue, error: flagEvaluationError(evaluationError.errorCode), message: evaluationError.errorMessage)
         }
         guard let assignment = assignments.flags[lookupKey] else {
-            return failure(key: key, defaultValue: defaultValue, error: .flagNotFound)
+            return failure(key: key, defaultValue: defaultValue, error: .flagNotFound, message: nil)
         }
         guard dependenciesMatch(of: lookupKey, in: precomputed, allowingFailures: false) else {
-            return failure(key: key, defaultValue: defaultValue, error: .parseError)
+            return failure(key: key, defaultValue: defaultValue, error: .parseError, message: PortableFlagsConfiguration.invalidFlagMessage)
         }
         guard let details = FlagDetails<T>(key: key, assignment: assignment) else {
-            return failure(key: key, defaultValue: defaultValue, error: .typeMismatch)
+            return failure(key: key, defaultValue: defaultValue, error: .typeMismatch, message: nil)
         }
         return served(details, by: assignment)
     }
@@ -237,11 +278,18 @@ internal final class FlagsCoreEvaluator {
             experimentationOptOut: policy
         )
         if let error = result.error {
-            return Self.failure(key: key, defaultValue: defaultValue, error: Self.flagEvaluationError(error.code), errorCode: error.code.rawValue)
+            return Self.failure(
+                key: key,
+                defaultValue: defaultValue,
+                error: Self.flagEvaluationError(error.code),
+                message: error.message,
+                errorCode: error.code.rawValue
+            )
         }
         guard let rulesAssignment = result.assignment, let variant = result.variant else {
             // No allocation serves the subject: the default value with the `DEFAULT` reason, as in the browser.
-            return Evaluation(details: FlagDetails(key: key, value: defaultValue, reason: result.reason.rawValue), assignment: nil, errorCode: nil)
+            let details = FlagDetails(key: key, value: defaultValue, reason: result.reason.rawValue)
+            return Evaluation(details: details, assignment: nil, errorCode: nil, errorMessage: nil)
         }
         let assignment = FlagAssignment(rulesAssignment, observeFullEvaluationData: result.observeFullEvaluationData)
         let details = FlagDetails(
@@ -266,15 +314,27 @@ internal final class FlagsCoreEvaluator {
 
     // MARK: - Results
 
-    private static func failure<T: Equatable>(key: String, defaultValue: T, error: FlagEvaluationError, errorCode: String? = nil) -> Evaluation<T> {
-        Evaluation(details: FlagDetails(key: key, value: defaultValue, error: error), assignment: nil, errorCode: errorCode ?? error.openFeatureCode)
+    /// An error result: the default value with the `ERROR` reason, as the browser's results and `FlagsClient` return.
+    private static func failure<T: Equatable>(
+        key: String,
+        defaultValue: T,
+        error: FlagEvaluationError,
+        message: String?,
+        errorCode: String? = nil
+    ) -> Evaluation<T> {
+        Evaluation(
+            details: FlagDetails(key: key, value: defaultValue, reason: FlagsClient.errorReason, error: error),
+            assignment: nil,
+            errorCode: errorCode ?? error.openFeatureCode,
+            errorMessage: message
+        )
     }
 
     /// A served value, with the `__dd_feature.` metadata of the split's hook features, as `FlagsClient` and the browser return.
     private static func served<T: Equatable>(_ details: FlagDetails<T>, by assignment: FlagAssignment) -> Evaluation<T> {
         var details = details
         details.flagMetadata = assignment.features.hookMetadata()
-        return Evaluation(details: details, assignment: assignment, errorCode: nil)
+        return Evaluation(details: details, assignment: assignment, errorCode: nil, errorMessage: nil)
     }
 
     /// The browser's `withCoreConfigurationId`: only a served value of an allocation that logs exposures carries the ID.
@@ -285,7 +345,7 @@ internal final class FlagsCoreEvaluator {
         }
         var details = evaluation.details
         details.flagMetadata[configurationIDKey] = .string(configurationID)
-        return Evaluation(details: details, assignment: assignment, errorCode: evaluation.errorCode)
+        return Evaluation(details: details, assignment: assignment, errorCode: evaluation.errorCode, errorMessage: evaluation.errorMessage)
     }
 
     // MARK: - Configuration ID
@@ -302,26 +362,25 @@ internal final class FlagsCoreEvaluator {
 
     // MARK: - Selection
 
-    private func configurationError(_ configuration: PortableFlagsConfiguration?, for context: FlagsEvaluationContext) -> FlagEvaluationError? {
+    private func configurationError(_ configuration: PortableFlagsConfiguration?, for context: FlagsEvaluationContext) -> ConfigurationError? {
         guard case .failure(let error) = select(configuration, for: context) else {
             return nil
         }
         return error
     }
 
-    /// The browser's `selectFlagsConfiguration`, in its order. The comments give the browser's error messages, which the
-    /// core does not return yet.
-    private func select(_ configuration: PortableFlagsConfiguration?, for context: FlagsEvaluationContext) -> Result<Selection, FlagEvaluationError> {
+    /// The browser's `selectFlagsConfiguration`, in its order, with its error messages.
+    private func select(_ configuration: PortableFlagsConfiguration?, for context: FlagsEvaluationContext) -> Result<Selection, ConfigurationError> {
         // 1. The opt-out policy. An invalid `dd_experimentation_opt_out_at` is INVALID_CONTEXT before anything else.
         let policy: ExperimentationOptOut?
         do {
             policy = try context.experimentationOptOut(mode: experimentationOptOutMode)
         } catch {
-            return .failure(.invalidContext)
+            return .failure(.init(.invalidContext, Self.invalidExperimentationOptOutMessage))
         }
-        // 2. "No flags configuration has been set".
+        // 2. No configuration.
         guard let configuration else {
-            return .failure(.providerNotReady)
+            return .failure(.init(.providerNotReady, "No flags configuration has been set"))
         }
         // 3. The precomputed entry, when it was computed for this context. An opted-out subject needs assignments computed
         //    for that subject, so an entry without a context cannot serve it, and the entry must acknowledge the opt-out.
@@ -334,20 +393,20 @@ internal final class FlagsCoreEvaluator {
         if let rules = configuration.rules {
             return .success(.rules(rules, policy))
         }
-        // 5. "Precomputed configuration must match the opted-out subject and acknowledge experimentation opt-out".
+        // 5. An opted-out subject with a precomputed entry that cannot serve it.
         if policy != nil, configuration.precomputed != nil {
-            return .failure(.invalidContext)
+            return .failure(.init(.invalidContext, "Precomputed configuration must match the opted-out subject and acknowledge experimentation opt-out"))
         }
-        // 6. The message of the first error of `configurationError`, `rulesError` and `precomputedError`.
-        if configuration.configurationError ?? configuration.rulesError ?? configuration.precomputedError != nil {
-            return .failure(.parseError)
+        // 6. The first error of `configurationError`, `rulesError` and `precomputedError`.
+        if let failure = configuration.configurationError ?? configuration.rulesError ?? configuration.precomputedError {
+            return .failure(.init(.parseError, failure.message))
         }
-        // 7. "Precomputed flags configuration does not match the current context".
+        // 7. A precomputed entry for another context.
         if configuration.precomputed != nil {
-            return .failure(.invalidContext)
+            return .failure(.init(.invalidContext, "Precomputed flags configuration does not match the current context"))
         }
-        // 8. "Flags configuration contains no usable capability".
-        return .failure(.parseError)
+        // 8. No entry.
+        return .failure(.init(.parseError, "Flags configuration contains no usable capability"))
     }
 
     /// The browser's `configMatchesContext`: a configuration saved without a context matches any context.
