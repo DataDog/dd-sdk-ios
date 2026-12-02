@@ -50,11 +50,13 @@ internal struct FlagsFeature: DatadogRemoteFeature {
         messageReceiver = consent
         clientRegistry = FlagsClientRegistry()
         makeExposureLogger = { featureScope in
-            ExposureLogger(
+            let tracker = ExposureTracker()
+            consent.register(tracker)
+            return ExposureLogger(
                 dateProvider: SystemDateProvider(),
                 featureScope: featureScope,
                 sendsExposures: configuration.trackExposures,
-                loggedExposures: consent.makeTracker()
+                loggedExposures: tracker
             )
         }
 
@@ -94,35 +96,41 @@ internal struct FlagsFeature: DatadogRemoteFeature {
     }
 }
 
-private final class ExposureTrackingConsent: FeatureMessageReceiver {
-    private let lock = NSLock()
-    private let trackers = NSHashTable<ExposureTracker>.weakObjects()
-    // Evaluations can briefly see the previous consent while the core context update is in transit.
-    private var consent: TrackingConsent = .pending
+internal final class ExposureTrackingConsent: FeatureMessageReceiver {
+    private struct State {
+        let trackers = NSHashTable<ExposureTracker>.weakObjects()
+        // Evaluations can briefly see the previous consent while the core context update is in transit.
+        var consent = ExposureTracker.RecordingConsent()
+    }
 
-    func makeTracker() -> ExposureTracker {
-        lock.lock()
-        defer { lock.unlock() }
+    @ReadWriteLock
+    private var state = State()
 
-        let tracker = ExposureTracker()
-        tracker.setRecordingEnabled(consent != .notGranted)
-        trackers.add(tracker)
-        return tracker
+    func register(_ tracker: ExposureTracker) {
+        var consent = ExposureTracker.RecordingConsent()
+        _state.mutate {
+            $0.trackers.add(tracker)
+            consent = $0.consent
+        }
+        tracker.apply(consent)
     }
 
     func receive(message: FeatureMessage, from core: DatadogCoreProtocol) -> Bool {
         guard case .context(let context) = message else {
             return false
         }
-        lock.lock()
-        defer { lock.unlock() }
-
-        if consent != context.trackingConsent {
-            consent = context.trackingConsent
-            for tracker in trackers.allObjects {
-                tracker.setRecordingEnabled(consent != .notGranted)
+        let revision = context.trackingConsentRevision
+        var consent = ExposureTracker.RecordingConsent(revision: revision, lastDenial: context.trackingConsent == .notGranted ? revision : nil)
+        var trackers: [ExposureTracker] = []
+        _state.mutate {
+            consent = $0.consent.merging(consent)
+            guard $0.consent != consent else {
+                return
             }
+            $0.consent = consent
+            trackers = $0.trackers.allObjects
         }
+        trackers.forEach { $0.apply(consent) }
         return true
     }
 }
