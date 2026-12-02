@@ -236,3 +236,25 @@ internal struct UFCReader {
         return UnsafeRawBufferPointer(rebasing: bytes[start..<index])
     }
 }
+
+extension UFCReader {
+    /// Returns the message without its top-level fields that have the field number `number`. Every other field keeps its
+    /// exact bytes, in order. The SDK cannot encode a configuration, so the configuration ID uses this to leave out
+    /// `created_at` from the raw body.
+    /// - Throws: A `UFCDecodingError` if the top-level fields cannot be read.
+    static func removingFields(numbered number: Int, from message: Data) throws -> Data {
+        try message.withUnsafeBytes { bytes in
+            var reader = UFCReader(bytes)
+            var result = Data(capacity: bytes.count)
+            var start = 0
+            while let field = try reader.nextField() {
+                try reader.skip(field)
+                if field.number != number {
+                    result.append(contentsOf: bytes[start..<reader.index])
+                }
+                start = reader.index
+            }
+            return result
+        }
+    }
+}
