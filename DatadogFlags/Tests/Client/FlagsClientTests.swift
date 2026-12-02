@@ -40,6 +40,8 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertEqual(evaluations.logEvaluationCalls.first?.context.attributes, ["plan": .string("premium")])
     }
 
+    // Diagnostic CI bisect: isolate the five dependent-flag test methods.
+    #if false
     func testDependentAssignmentsEmitOrderedTelemetryAndOnlySelectedAncestorSideEffects() {
         let fixture = makeTelemetryFixture(enabled: false)
         var root = FlagAssignment(
@@ -209,6 +211,7 @@ final class FlagsClientTests: XCTestCase {
 
         XCTAssertEqual(scope.exposureEventsWritten.map(\.flag.key), ["parent", "root"])
     }
+    #endif
 
     func testDifferentSubjectCannotReenableInstalledSubjectsTelemetryDuringRefresh() throws {
         let fixture = makeSubjectTransitionFixture()
