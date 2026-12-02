@@ -37,13 +37,12 @@ internal final class FlagsCoreEvaluator {
     }
 
     /// Installs a portable configuration, like the browser's `setConfiguration`.
-    /// - Throws: The codec failure. The previous configuration stays installed, and no event is sent.
-    func setConfiguration(_ wire: String) throws {
+    ///
+    /// A string that the codec cannot read is installed too, in place of the previous configuration, as in the browser,
+    /// where `configurationFromString` never throws. Evaluations then return `.parseError`, and the core reports it
+    /// like any other configuration error: with an `.error` event if a context is set, and from `setContext(_:)`.
+    func setConfiguration(_ wire: String) {
         let configuration = PortableFlagsConfiguration.fromString(wire)
-        if let failure = configuration.failure {
-            throw failure
-        }
-
         var events: [Event] = []
         _state.mutate { state in
             let couldEvaluate = state.context.map { configurationError(state.configuration, for: $0) == nil } ?? false
@@ -172,7 +171,7 @@ internal final class FlagsCoreEvaluator {
             return .failure(.providerNotReady)
         }
         guard let precomputed = configuration.precomputed else {
-            // The configuration contains no usable capability.
+            // The string could not be read (`configuration.failure`), or it contains no usable capability.
             return .failure(.parseError)
         }
         // An opted-out subject needs assignments computed for that subject, so a saved entry without a context cannot serve it.

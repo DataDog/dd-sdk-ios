@@ -560,14 +560,9 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false).error, .parseError)
     }
 
-    func testInvalidWireThrowsAndKeepsPreviousConfiguration() throws {
-        var events: [FlagsCoreEvaluator.Event] = []
-        let evaluator = FlagsCoreEvaluator { events.append($0) }
-        try evaluator.setConfiguration(wire(context: savedUser))
-        try evaluator.setContext(user)
-        let before = evaluator.details(key: "flag", defaultValue: false)
-        events = []
-
+    func testInvalidWireReplacesTheConfigurationAndReportsAParseError() throws {
+        // As in the browser: `configurationFromString` never throws, and `setConfiguration` installs the configuration that
+        // carries the error in place of the previous one, and emits Error. Every flag then reads as a parse error.
         let invalid: [(String, PortableFlagsConfiguration.Failure)] = [
             ("not json", .invalidEnvelope),
             (#"{"version":3}"#, .invalidEnvelope),
@@ -575,13 +570,48 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
             (#"{"version":1,"rules":{"response":"rules"}}"#, .unsupportedRules),
         ]
         for (wire, failure) in invalid {
-            XCTAssertThrowsError(try evaluator.setConfiguration(wire), wire) {
-                XCTAssertEqual($0 as? PortableFlagsConfiguration.Failure, failure, wire)
-            }
-            XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false), before, wire)
+            XCTAssertEqual(PortableFlagsConfiguration.fromString(wire).failure, failure, wire)
+            var events: [FlagsCoreEvaluator.Event] = []
+            let evaluator = FlagsCoreEvaluator { events.append($0) }
+            try evaluator.setConfiguration(self.wire(context: savedUser))
+            try evaluator.setContext(user)
+            XCTAssertTrue(evaluator.details(key: "flag", defaultValue: false).value, wire)
+            events = []
+
+            evaluator.setConfiguration(wire)
+
+            XCTAssertEqual(events, [.error(.parseError)], wire)
+            XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false), .init(key: "flag", value: false, error: .parseError), wire)
+            XCTAssertThrowsError(try evaluator.setContext(user), wire) { XCTAssertEqual($0 as? FlagEvaluationError, .parseError, wire) }
+
+            // A valid string recovers. The core could not evaluate before it, so it is ready again.
+            try evaluator.setConfiguration(self.wire(context: savedUser))
+            XCTAssertEqual(events, [.error(.parseError), .ready, .configurationChanged], wire)
+            XCTAssertTrue(evaluator.details(key: "flag", defaultValue: false).value, wire)
         }
-        XCTAssertEqual(before.value, true)
+    }
+
+    func testInvalidWireBeforeAnyContextSendsNoEvent() {
+        // The browser's "uses parse errors for malformed configured capabilities" case: the error comes with the context.
+        var events: [FlagsCoreEvaluator.Event] = []
+        let evaluator = FlagsCoreEvaluator { events.append($0) }
+
+        evaluator.setConfiguration("not json")
+
         XCTAssertEqual(events, [])
+        XCTAssertThrowsError(try evaluator.setContext(user)) { XCTAssertEqual($0 as? FlagEvaluationError, .parseError) }
+        XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false), .init(key: "flag", value: false, error: .parseError))
+        XCTAssertEqual(events, [])
+    }
+
+    func testInvalidOptOutTimestampComesBeforeTheParseError() {
+        // The browser checks `dd_experimentation_opt_out_at` before the configuration.
+        let evaluator = FlagsCoreEvaluator(experimentationOptOutMode: .immediate) { _ in }
+        evaluator.setConfiguration("not json")
+        let context = FlagsEvaluationContext(targetingKey: "user", attributes: ["dd_experimentation_opt_out_at": .string("garbage")])
+
+        XCTAssertThrowsError(try evaluator.setContext(context)) { XCTAssertEqual($0 as? FlagEvaluationError, .invalidContext) }
+        XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false).error, .invalidContext)
     }
 
     func testConfigurationWithoutPrecomputedEntryIsParseError() throws {
@@ -589,7 +619,7 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         let evaluator = FlagsCoreEvaluator { events.append($0) }
         XCTAssertThrowsError(try evaluator.setContext(user))
 
-        try evaluator.setConfiguration(#"{"version":1}"#)
+        evaluator.setConfiguration(#"{"version":1}"#)
 
         XCTAssertEqual(events, [.error(.parseError)])
         XCTAssertThrowsError(try evaluator.setContext(user)) { XCTAssertEqual($0 as? FlagEvaluationError, .parseError) }
@@ -624,9 +654,9 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
 
     func testConcurrentUseIsSafe() throws {
         let evaluator = FlagsCoreEvaluator { _ in }
-        let configurations = [try wire(), try wire(context: savedUser), #"{"version":1}"#]
+        let configurations = [try wire(), try wire(context: savedUser), #"{"version":1}"#, "not json"]
         DispatchQueue.concurrentPerform(iterations: 100) { index in
-            try? evaluator.setConfiguration(configurations[index % configurations.count])
+            evaluator.setConfiguration(configurations[index % configurations.count])
             try? evaluator.setContext(index.isMultiple(of: 2) ? user : .init(targetingKey: "other"))
             _ = evaluator.details(key: "flag", defaultValue: false)
         }
