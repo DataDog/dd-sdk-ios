@@ -19,9 +19,9 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         var events: [FlagsCoreEvaluator.Event] = []
         let evaluator = FlagsCoreEvaluator { events.append($0) }
 
-        XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false), .init(key: "flag", value: false, error: .providerNotReady))
-        XCTAssertThrowsError(try evaluator.setContext(user)) { XCTAssertEqual($0 as? FlagEvaluationError, .providerNotReady) }
-        XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false), .init(key: "flag", value: false, error: .providerNotReady))
+        XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false), .init(key: "flag", value: false, reason: "ERROR", error: .providerNotReady))
+        XCTAssertThrowsError(try evaluator.setContext(user)) { XCTAssertEqual(($0 as? FlagsCoreEvaluator.ConfigurationError)?.error, .providerNotReady) }
+        XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false), .init(key: "flag", value: false, reason: "ERROR", error: .providerNotReady))
         XCTAssertEqual(events, [])
     }
 
@@ -31,7 +31,7 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
 
         try evaluator.setConfiguration(wire())
 
-        XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false), .init(key: "flag", value: false, error: .providerNotReady))
+        XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false), .init(key: "flag", value: false, reason: "ERROR", error: .providerNotReady))
         XCTAssertEqual(events, [])
     }
 
@@ -55,12 +55,12 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         XCTAssertThrowsError(try evaluator.setContext(user))
 
         try evaluator.setConfiguration(wire(context: ["targetingKey": "other", "plan": "pro"]))
-        XCTAssertEqual(events, [.error(.invalidContext)])
-        XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false), .init(key: "flag", value: false, error: .invalidContext))
+        XCTAssertEqual(events, [.error(.init(.invalidContext, "Precomputed flags configuration does not match the current context"))])
+        XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false), .init(key: "flag", value: false, reason: "ERROR", error: .invalidContext))
 
         // The provider could not evaluate before this install, so a matching install is ready again.
         try evaluator.setConfiguration(wire(context: savedUser))
-        XCTAssertEqual(events, [.error(.invalidContext), .ready, .configurationChanged])
+        XCTAssertEqual(events, [.error(.init(.invalidContext, "Precomputed flags configuration does not match the current context")), .ready, .configurationChanged])
     }
 
     func testContextMustMatchTargetingKeyAndEveryAttribute() throws {
@@ -75,7 +75,7 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         ]
         for context in mismatches {
             XCTAssertThrowsError(try evaluator.setContext(context), "\(context)") {
-                XCTAssertEqual($0 as? FlagEvaluationError, .invalidContext, "\(context)")
+                XCTAssertEqual(($0 as? FlagsCoreEvaluator.ConfigurationError)?.error, .invalidContext, "\(context)")
             }
             XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false).error, .invalidContext, "\(context)")
         }
@@ -220,7 +220,7 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         try evaluator.setConfiguration(wire(flags: ["malformed": ["variationType": "boolean"], "flag": flag()]))
         try evaluator.setContext(user)
 
-        XCTAssertEqual(evaluator.details(key: "malformed", defaultValue: false), .init(key: "malformed", value: false, error: .parseError))
+        XCTAssertEqual(evaluator.details(key: "malformed", defaultValue: false), .init(key: "malformed", value: false, reason: "ERROR", error: .parseError))
         XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false).value, true)
         XCTAssertNil(evaluator.details(key: "flag", defaultValue: false).error)
     }
@@ -230,9 +230,9 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         try evaluator.setConfiguration(wire(flags: ["flag": flag(), "fraction": flag(type: "number", value: 1.5)]))
         try evaluator.setContext(user)
 
-        XCTAssertEqual(evaluator.details(key: "missing", defaultValue: false), .init(key: "missing", value: false, error: .flagNotFound))
-        XCTAssertEqual(evaluator.details(key: "flag", defaultValue: "default"), .init(key: "flag", value: "default", error: .typeMismatch))
-        XCTAssertEqual(evaluator.details(key: "fraction", defaultValue: 0), .init(key: "fraction", value: 0, error: .typeMismatch))
+        XCTAssertEqual(evaluator.details(key: "missing", defaultValue: false), .init(key: "missing", value: false, reason: "ERROR", error: .flagNotFound))
+        XCTAssertEqual(evaluator.details(key: "flag", defaultValue: "default"), .init(key: "flag", value: "default", reason: "ERROR", error: .typeMismatch))
+        XCTAssertEqual(evaluator.details(key: "fraction", defaultValue: 0), .init(key: "fraction", value: 0, reason: "ERROR", error: .typeMismatch))
     }
 
     func testFlagWithAnErrorRecordReturnsTheServerError() throws {
@@ -260,7 +260,7 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
             let evaluator = FlagsCoreEvaluator { _ in }
             try evaluator.setConfiguration(wire(attributes: ["flagEvaluationErrors": ["failed": record]]))
             try evaluator.setContext(user)
-            XCTAssertEqual(evaluator.details(key: "failed", defaultValue: false), .init(key: "failed", value: false, error: .parseError), "\(record)")
+            XCTAssertEqual(evaluator.details(key: "failed", defaultValue: false), .init(key: "failed", value: false, reason: "ERROR", error: .parseError), "\(record)")
             XCTAssertTrue(evaluator.details(key: "flag", defaultValue: false).value, "\(record)")
         }
     }
@@ -301,8 +301,9 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
             try evaluator.setContext(context)
             return evaluator.details(key: "flag", defaultValue: false).error
         } catch {
-            XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false).error, error as? FlagEvaluationError)
-            return error as? FlagEvaluationError
+            let error = (error as? FlagsCoreEvaluator.ConfigurationError)?.error
+            XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false).error, error)
+            return error
         }
     }
 
@@ -427,7 +428,7 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         let evaluator = FlagsCoreEvaluator(experimentationOptOutMode: .immediate) { _ in }
         let context = FlagsEvaluationContext(targetingKey: "user", attributes: ["dd_experimentation_opt_out_at": .string("2026-02-29T00:00:00Z")])
 
-        XCTAssertThrowsError(try evaluator.setContext(context)) { XCTAssertEqual($0 as? FlagEvaluationError, .invalidContext) }
+        XCTAssertThrowsError(try evaluator.setContext(context)) { XCTAssertEqual(($0 as? FlagsCoreEvaluator.ConfigurationError)?.error, .invalidContext) }
         XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false).error, .invalidContext)
     }
 
@@ -448,11 +449,11 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
                 )
 
                 XCTAssertThrowsError(try evaluator.setContext(context), "\(mode) \(value)") {
-                    XCTAssertEqual($0 as? FlagEvaluationError, .invalidContext, "\(mode) \(value)")
+                    XCTAssertEqual(($0 as? FlagsCoreEvaluator.ConfigurationError)?.error, .invalidContext, "\(mode) \(value)")
                 }
                 XCTAssertEqual(
                     evaluator.details(key: "flag", defaultValue: false),
-                    .init(key: "flag", value: false, error: .invalidContext),
+                    .init(key: "flag", value: false, reason: "ERROR", error: .invalidContext),
                     "\(mode) \(value)"
                 )
             }
@@ -503,7 +504,7 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         let root = flag(dependencies: [["flagKey": "parent", "reason": "ERROR", "errorCode": "FLAG_NOT_FOUND"]])
         let evaluator = try evaluator(flags: ["root": root, "parent": flag()])
 
-        XCTAssertEqual(evaluator.details(key: "root", defaultValue: false), .init(key: "root", value: false, error: .parseError))
+        XCTAssertEqual(evaluator.details(key: "root", defaultValue: false), .init(key: "root", value: false, reason: "ERROR", error: .parseError))
         // With the wrong type too: the dependency check comes first, as in the browser.
         XCTAssertEqual(evaluator.details(key: "root", defaultValue: "default").error, .parseError)
     }
@@ -535,7 +536,7 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
 
         XCTAssertEqual(evaluator.details(key: "root", defaultValue: false).value, true)
         XCTAssertNil(evaluator.details(key: "root", defaultValue: false).error)
-        XCTAssertEqual(evaluator.details(key: "root", defaultValue: "default"), .init(key: "root", value: "default", error: .typeMismatch))
+        XCTAssertEqual(evaluator.details(key: "root", defaultValue: "default"), .init(key: "root", value: "default", reason: "ERROR", error: .typeMismatch))
     }
 
     func testMalformedDependencyListIsParseErrorWhileSiblingsAreServed() throws {
@@ -545,7 +546,7 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
             let root = flag().merging(["dependencyEvaluations": dependencies]) { _, new in new }
             let evaluator = try evaluator(flags: ["root": root, "parent": flag()])
 
-            XCTAssertEqual(evaluator.details(key: "root", defaultValue: false), .init(key: "root", value: false, error: .parseError), "\(dependencies)")
+            XCTAssertEqual(evaluator.details(key: "root", defaultValue: false), .init(key: "root", value: false, reason: "ERROR", error: .parseError), "\(dependencies)")
             XCTAssertTrue(evaluator.details(key: "parent", defaultValue: false).value, "\(dependencies)")
         }
     }
@@ -570,7 +571,7 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         ]
         let evaluator = try evaluator(errors: ["root": record, "parent": NSNull()])
 
-        XCTAssertEqual(evaluator.details(key: "root", defaultValue: false), .init(key: "root", value: false, error: .parseError))
+        XCTAssertEqual(evaluator.details(key: "root", defaultValue: false), .init(key: "root", value: false, reason: "ERROR", error: .parseError))
         // An invalid top-level assignment is not an invalid error record, so the root keeps the server error.
         let withInvalidAssignment = try self.evaluator(flags: ["parent": flag(value: "not-a-boolean")], errors: ["root": record])
         XCTAssertEqual(withInvalidAssignment.details(key: "root", defaultValue: false), .init(key: "root", value: false, reason: "ERROR", error: .general))
@@ -613,13 +614,13 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
 
             evaluator.setConfiguration(wire)
 
-            XCTAssertEqual(events, [.error(.parseError)], wire)
-            XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false), .init(key: "flag", value: false, error: .parseError), wire)
-            XCTAssertThrowsError(try evaluator.setContext(user), wire) { XCTAssertEqual($0 as? FlagEvaluationError, .parseError, wire) }
+            XCTAssertEqual(events, [.error(.init(.parseError, failure.message))], wire)
+            XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false), .init(key: "flag", value: false, reason: "ERROR", error: .parseError), wire)
+            XCTAssertThrowsError(try evaluator.setContext(user), wire) { XCTAssertEqual(($0 as? FlagsCoreEvaluator.ConfigurationError)?.error, .parseError, wire) }
 
             // A valid string recovers. The core could not evaluate before it, so it is ready again.
             try evaluator.setConfiguration(self.wire(context: savedUser))
-            XCTAssertEqual(events, [.error(.parseError), .ready, .configurationChanged], wire)
+            XCTAssertEqual(events, [.error(.init(.parseError, failure.message)), .ready, .configurationChanged], wire)
             XCTAssertTrue(evaluator.details(key: "flag", defaultValue: false).value, wire)
         }
     }
@@ -632,8 +633,8 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         evaluator.setConfiguration("not json")
 
         XCTAssertEqual(events, [])
-        XCTAssertThrowsError(try evaluator.setContext(user)) { XCTAssertEqual($0 as? FlagEvaluationError, .parseError) }
-        XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false), .init(key: "flag", value: false, error: .parseError))
+        XCTAssertThrowsError(try evaluator.setContext(user)) { XCTAssertEqual(($0 as? FlagsCoreEvaluator.ConfigurationError)?.error, .parseError) }
+        XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false), .init(key: "flag", value: false, reason: "ERROR", error: .parseError))
         XCTAssertEqual(events, [])
     }
 
@@ -643,7 +644,7 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         evaluator.setConfiguration("not json")
         let context = FlagsEvaluationContext(targetingKey: "user", attributes: ["dd_experimentation_opt_out_at": .string("garbage")])
 
-        XCTAssertThrowsError(try evaluator.setContext(context)) { XCTAssertEqual($0 as? FlagEvaluationError, .invalidContext) }
+        XCTAssertThrowsError(try evaluator.setContext(context)) { XCTAssertEqual(($0 as? FlagsCoreEvaluator.ConfigurationError)?.error, .invalidContext) }
         XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false).error, .invalidContext)
     }
 
@@ -654,9 +655,9 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
 
         evaluator.setConfiguration(#"{"version":1}"#)
 
-        XCTAssertEqual(events, [.error(.parseError)])
-        XCTAssertThrowsError(try evaluator.setContext(user)) { XCTAssertEqual($0 as? FlagEvaluationError, .parseError) }
-        XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false), .init(key: "flag", value: false, error: .parseError))
+        XCTAssertEqual(events, [.error(.init(.parseError, "Flags configuration contains no usable capability"))])
+        XCTAssertThrowsError(try evaluator.setContext(user)) { XCTAssertEqual(($0 as? FlagsCoreEvaluator.ConfigurationError)?.error, .parseError) }
+        XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false), .init(key: "flag", value: false, reason: "ERROR", error: .parseError))
     }
 
     func testInvalidRulesEntryIsParseErrorWhenThePrecomputedEntryDoesNotMatch() throws {
@@ -673,15 +674,25 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
 
             try evaluator.setConfiguration(wire(context: other, rules: rules))
 
-            XCTAssertEqual(events, [.error(error)], name)
-            XCTAssertThrowsError(try evaluator.setContext(user), name) { XCTAssertEqual($0 as? FlagEvaluationError, error, name) }
-            XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false), .init(key: "flag", value: false, error: error), name)
+            let errors = events.map { event -> FlagEvaluationError? in
+                guard case .error(let configurationError) = event else {
+                    return nil
+                }
+                return configurationError.error
+            }
+            XCTAssertEqual(errors, [error], name)
+            XCTAssertThrowsError(try evaluator.setContext(user), name) {
+                XCTAssertEqual(($0 as? FlagsCoreEvaluator.ConfigurationError)?.error, error, name)
+            }
+            XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false), .init(key: "flag", value: false, reason: "ERROR", error: error), name)
         }
         // With an opt-out, the browser reports the context first.
         let optedOut = FlagsEvaluationContext(targetingKey: "user", attributes: ["dd_experimentation_opt_out_at": .string(optOutAt)])
         let evaluator = FlagsCoreEvaluator(experimentationOptOutMode: .immediate) { _ in }
         try evaluator.setConfiguration(wire(context: other, rules: ["response": 42]))
-        XCTAssertThrowsError(try evaluator.setContext(optedOut)) { XCTAssertEqual($0 as? FlagEvaluationError, .invalidContext) }
+        XCTAssertThrowsError(try evaluator.setContext(optedOut)) {
+            XCTAssertEqual(($0 as? FlagsCoreEvaluator.ConfigurationError)?.error, .invalidContext)
+        }
     }
 
     func testEncodedConfigurationResolvesPlainKeys() throws {
@@ -782,9 +793,9 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         let evaluator = FlagsCoreEvaluator { _ in }
         evaluator.setConfiguration(try rulesWire("not base64", precomputed: precomputedEntry(context: savedUser)))
 
-        XCTAssertThrowsError(try evaluator.setContext(.init(targetingKey: "other-user"))) { XCTAssertEqual($0 as? FlagEvaluationError, .parseError) }
+        XCTAssertThrowsError(try evaluator.setContext(.init(targetingKey: "other-user"))) { XCTAssertEqual(($0 as? FlagsCoreEvaluator.ConfigurationError)?.error, .parseError) }
         let evaluation = evaluator.evaluate(key: "flag", defaultValue: false)
-        XCTAssertEqual(evaluation.details, .init(key: "flag", value: false, error: .parseError))
+        XCTAssertEqual(evaluation.details, .init(key: "flag", value: false, reason: "ERROR", error: .parseError))
         XCTAssertEqual(evaluation.errorCode, "PARSE_ERROR")
         XCTAssertNil(evaluation.assignment)
     }
@@ -805,7 +816,7 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
     func testRulesEmitTheBrowsersEvents() throws {
         var events: [FlagsCoreEvaluator.Event] = []
         let evaluator = FlagsCoreEvaluator { events.append($0) }
-        XCTAssertThrowsError(try evaluator.setContext(.init(targetingKey: ""))) { XCTAssertEqual($0 as? FlagEvaluationError, .providerNotReady) }
+        XCTAssertThrowsError(try evaluator.setContext(.init(targetingKey: ""))) { XCTAssertEqual(($0 as? FlagsCoreEvaluator.ConfigurationError)?.error, .providerNotReady) }
 
         // "emits Ready when setConfiguration recovers from an invalid configuration"
         evaluator.setConfiguration(try rulesWire())
@@ -815,7 +826,7 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         XCTAssertEqual(events, [.ready, .configurationChanged, .configurationChanged])
         // "emits Error when setConfiguration receives an invalid configuration"
         evaluator.setConfiguration(#"{"version":1}"#)
-        XCTAssertEqual(events.last, .error(.parseError))
+        XCTAssertEqual(events.last, .error(.init(.parseError, "Flags configuration contains no usable capability")))
         XCTAssertEqual(evaluator.details(key: "missing-flag", defaultValue: true).error, .parseError)
     }
 
@@ -826,8 +837,8 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         evaluator.setConfiguration(try rulesWire("not base64"))
 
         XCTAssertEqual(events, [])
-        XCTAssertThrowsError(try evaluator.setContext(.init(targetingKey: ""))) { XCTAssertEqual($0 as? FlagEvaluationError, .parseError) }
-        XCTAssertEqual(evaluator.details(key: "missing-flag", defaultValue: true), .init(key: "missing-flag", value: true, error: .parseError))
+        XCTAssertThrowsError(try evaluator.setContext(.init(targetingKey: ""))) { XCTAssertEqual(($0 as? FlagsCoreEvaluator.ConfigurationError)?.error, .parseError) }
+        XCTAssertEqual(evaluator.details(key: "missing-flag", defaultValue: true), .init(key: "missing-flag", value: true, reason: "ERROR", error: .parseError))
     }
 
     func testOptedOutSubjectUsesTheRulesBeforeTheOptOutError() throws {
@@ -843,7 +854,7 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
 
         let withUnreadableRules = FlagsCoreEvaluator(experimentationOptOutMode: .immediate) { _ in }
         withUnreadableRules.setConfiguration(try rulesWire("not base64", precomputed: withoutContext))
-        XCTAssertThrowsError(try withUnreadableRules.setContext(optedOut)) { XCTAssertEqual($0 as? FlagEvaluationError, .invalidContext) }
+        XCTAssertThrowsError(try withUnreadableRules.setContext(optedOut)) { XCTAssertEqual(($0 as? FlagsCoreEvaluator.ConfigurationError)?.error, .invalidContext) }
     }
 
     func testRulesGetTheSubjectsOptOutPolicy() throws {
@@ -861,7 +872,7 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         let evaluator = FlagsCoreEvaluator(experimentationOptOutMode: .immediate) { _ in }
         evaluator.setConfiguration(try rulesWire())
         let invalid = FlagsEvaluationContext(targetingKey: "user", attributes: ["dd_experimentation_opt_out_at": .string("garbage")])
-        XCTAssertThrowsError(try evaluator.setContext(invalid)) { XCTAssertEqual($0 as? FlagEvaluationError, .invalidContext) }
+        XCTAssertThrowsError(try evaluator.setContext(invalid)) { XCTAssertEqual(($0 as? FlagsCoreEvaluator.ConfigurationError)?.error, .invalidContext) }
         XCTAssertEqual(evaluator.evaluate(key: "test-flag", defaultValue: false).errorCode, "INVALID_CONTEXT")
     }
 
@@ -871,17 +882,64 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         try evaluator.setContext(usSubject)
 
         let missing = evaluator.evaluate(key: "missing-flag", defaultValue: false)
-        XCTAssertEqual(missing.details, .init(key: "missing-flag", value: false, error: .flagNotFound))
+        XCTAssertEqual(missing.details, .init(key: "missing-flag", value: false, reason: "ERROR", error: .flagNotFound))
         XCTAssertEqual(missing.errorCode, "FLAG_NOT_FOUND")
         let wrongType = evaluator.evaluate(key: "test-flag", defaultValue: "default")
-        XCTAssertEqual(wrongType.details, .init(key: "test-flag", value: "default", error: .typeMismatch))
+        XCTAssertEqual(wrongType.details, .init(key: "test-flag", value: "default", reason: "ERROR", error: .typeMismatch))
         XCTAssertEqual(wrongType.errorCode, "TYPE_MISMATCH")
 
         // Both allocations shard on the targeting key. `FlagEvaluationError` has no case for this code.
         try evaluator.setContext(.empty)
         let noKey = evaluator.evaluate(key: "test-flag", defaultValue: false)
-        XCTAssertEqual(noKey.details, .init(key: "test-flag", value: false, error: .invalidContext))
+        XCTAssertEqual(noKey.details, .init(key: "test-flag", value: false, reason: "ERROR", error: .invalidContext))
         XCTAssertEqual(noKey.errorCode, "TARGETING_KEY_MISSING")
+    }
+
+    func testErrorResultsHaveTheErrorReasonAndTheBrowserMessage() throws {
+        // The browser's results: an error result has the `ERROR` reason and the error message. A missing flag and a type
+        // mismatch of the precomputed entry have no message, as in the browser.
+        let evaluator = FlagsCoreEvaluator(experimentationOptOutMode: .immediate) { _ in }
+        func message(_ key: String = "flag", context: FlagsEvaluationContext? = nil) -> String? {
+            let evaluation = evaluator.evaluate(key: key, defaultValue: false, context: context ?? user)
+            XCTAssertEqual(evaluation.details.reason, "ERROR", key)
+            return evaluation.errorMessage
+        }
+        let invalidOptOut = FlagsEvaluationContext(targetingKey: "user", attributes: ["dd_experimentation_opt_out_at": .string("garbage")])
+
+        XCTAssertEqual(message(), "No flags configuration has been set")
+        XCTAssertEqual(message(context: invalidOptOut), FlagsCoreEvaluator.invalidExperimentationOptOutMessage)
+        evaluator.setConfiguration("not json")
+        XCTAssertEqual(message(), "Invalid flags configuration wire format")
+        evaluator.setConfiguration(#"{"version":1}"#)
+        XCTAssertEqual(message(), "Flags configuration contains no usable capability")
+        try evaluator.setConfiguration(wire(context: ["targetingKey": "other"]))
+        XCTAssertEqual(message(), "Precomputed flags configuration does not match the current context")
+        let optedOut = FlagsEvaluationContext(targetingKey: "user", attributes: ["dd_experimentation_opt_out_at": .string(optOutAt)])
+        XCTAssertEqual(message(context: optedOut), "Precomputed configuration must match the opted-out subject and acknowledge experimentation opt-out")
+
+        let errors: [String: Any] = ["failed": ["reason": "ERROR", "errorCode": "GENERAL", "errorMessage": "Could not evaluate"]]
+        try evaluator.setConfiguration(wire(flags: ["flag": flag(), "malformed": ["variationType": "boolean"]], attributes: ["flagEvaluationErrors": errors]))
+        XCTAssertEqual(message("malformed"), PortableFlagsConfiguration.invalidFlagMessage)
+        XCTAssertEqual(message("failed"), "Could not evaluate")
+        XCTAssertNil(message("missing"))
+        XCTAssertNil(evaluator.evaluate(key: "flag", defaultValue: "default", context: user).errorMessage)
+        XCTAssertNil(evaluator.evaluate(key: "flag", defaultValue: false, context: user).errorMessage)
+
+        evaluator.setConfiguration(try rulesWire())
+        XCTAssertEqual(message("missing-flag", context: usSubject), "Flag not found")
+        XCTAssertEqual(evaluator.evaluate(key: "test-flag", defaultValue: "default", context: usSubject).errorMessage, "Flag variation type is boolean")
+    }
+
+    func testEvaluatesTheGivenContextAndKeepsTheConfiguration() throws {
+        // The browser's `resolve` evaluates the context that OpenFeature passes, not the context of `initialize`.
+        let evaluator = FlagsCoreEvaluator { _ in }
+        let configuration = PortableFlagsConfiguration.fromString(try wire(context: savedUser))
+        evaluator.setConfiguration(configuration)
+        XCTAssertThrowsError(try evaluator.setContext(.init(targetingKey: "other")))
+
+        XCTAssertTrue(evaluator.evaluate(key: "flag", defaultValue: false, context: user).details.value)
+        XCTAssertEqual(evaluator.evaluate(key: "flag", defaultValue: false).details.error, .invalidContext)
+        XCTAssertEqual(try evaluator.configuration?.identityString(), try configuration.identityString())
     }
 
     func testRulesReturnTheDefaultReasonAndTheSplitFeatures() throws {
