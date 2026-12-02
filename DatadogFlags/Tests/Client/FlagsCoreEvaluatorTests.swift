@@ -511,6 +511,31 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         XCTAssertEqual(evaluator.details(key: "root", defaultValue: "default"), .init(key: "root", value: "default", error: .typeMismatch))
     }
 
+    func testMalformedDependencyListIsParseErrorWhileSiblingsAreServed() throws {
+        // The browser's "rejects malformed dependency traces" cases: an object, a null entry, and an entry with only a key.
+        let malformed: [Any] = [[String: Any](), [NSNull()], [["flagKey": "parent"]]]
+        for dependencies in malformed {
+            let root = flag().merging(["dependencyEvaluations": dependencies]) { _, new in new }
+            let evaluator = try evaluator(flags: ["root": root, "parent": flag()])
+
+            XCTAssertEqual(evaluator.details(key: "root", defaultValue: false), .init(key: "root", value: false, error: .parseError), "\(dependencies)")
+            XCTAssertTrue(evaluator.details(key: "parent", defaultValue: false).value, "\(dependencies)")
+        }
+    }
+
+    func testNullErrorFieldsOfASuccessfulDependencyCountAsAbsent() throws {
+        // The browser's "treats nullable error fields on a successful dependency as absent" case.
+        let dependency: [String: Any] = [
+            "flagKey": "parent", "isPresentInAssignment": true, "reason": NSNull(), "errorCode": NSNull(), "errorMessage": NSNull(),
+        ]
+        let evaluator = try evaluator(flags: ["root": flag(dependencies: [dependency]), "parent": flag()])
+
+        XCTAssertEqual(
+            evaluator.details(key: "root", defaultValue: false),
+            .init(key: "root", value: true, variant: "variant", reason: "TARGETING_MATCH", allocationKey: "allocation")
+        )
+    }
+
     func testFailedDependencyWithAnInvalidTopLevelRecordIsParseError() throws {
         let record: [String: Any] = [
             "reason": "ERROR", "errorCode": "GENERAL",
