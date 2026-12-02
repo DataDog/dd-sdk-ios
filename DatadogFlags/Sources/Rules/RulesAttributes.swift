@@ -72,8 +72,10 @@ internal enum RulesCoercion {
         }
     }
 
-    /// The number form of an attribute for numeric conditions. A string converts only if it is a finite
-    /// decimal number: `"NaN"`, `"Infinity"`, `"1e400"` and `"0x10"` do not convert.
+    /// The number form of an attribute for numeric conditions. A string converts as the server's evaluator reads it,
+    /// with Rust's `f64` parsing: a decimal number, or `inf`, `infinity` or `nan` in any case, with an optional sign.
+    /// A decimal number out of range becomes an infinity or zero, so `"1e400"` is infinity. `"0x10"`, `" 5"` and
+    /// `"1_000"` do not convert. A NaN never matches a numeric condition.
     static func number(from value: AnyValue) -> Double? {
         switch value {
         case .int(let value):
@@ -81,13 +83,33 @@ internal enum RulesCoercion {
         case .double(let value):
             return value
         case .string(let value):
-            guard isDecimalNumber(value), let number = Double(value), number.isFinite else {
-                return nil
-            }
-            return number
+            return number(from: value)
         case .bool, .dictionary, .array, .null:
             return nil
         }
+    }
+
+    /// Parses a numeric string as Rust's `f64` `parse` does.
+    static func number(from text: String) -> Double? {
+        if isDecimalNumber(text) {
+            // `Double(_:)` rounds out-of-range values to an infinity or zero, as Rust does.
+            return Double(text)
+        }
+        var bytes = text.utf8[...]
+        var sign = 1.0
+        if let first = bytes.first, first == UInt8(ascii: "+") || first == UInt8(ascii: "-") {
+            sign = first == UInt8(ascii: "-") ? -1 : 1
+            bytes = bytes.dropFirst()
+        }
+        // ASCII letters only, compared without case.
+        let lowercased = bytes.map { (UInt8(ascii: "A")...UInt8(ascii: "Z")).contains($0) ? $0 + 32 : $0 }
+        if lowercased.elementsEqual("inf".utf8) || lowercased.elementsEqual("infinity".utf8) {
+            return sign * .infinity
+        }
+        if lowercased.elementsEqual("nan".utf8) {
+            return .nan
+        }
+        return nil
     }
 
     /// Formats a `Double` like Rust's `f64` `Display`: the shortest digits that round-trip, without an exponent.
