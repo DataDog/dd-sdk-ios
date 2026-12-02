@@ -300,9 +300,12 @@ final class RulesEvaluatorTests: XCTestCase {
             evaluate(builder, defaultValue: "", now: Date(timeIntervalSince1970: milliseconds / 1_000)).value
         }
         XCTAssertEqual(value(atMilliseconds: Double(start) - 1), "off")
+        XCTAssertEqual(value(atMilliseconds: Double(start) - 0.5), "off")
         XCTAssertEqual(value(atMilliseconds: Double(start)), "on")
         XCTAssertEqual(value(atMilliseconds: Double(end)), "on", "Like the server's evaluator, the end is included")
-        XCTAssertEqual(value(atMilliseconds: Double(end) + 0.5), "off")
+        XCTAssertEqual(value(atMilliseconds: Double(end) + 0.5), "on", "The clock reading is compared in whole milliseconds")
+        XCTAssertEqual(value(atMilliseconds: Double(end) + 1), "off")
+        XCTAssertEqual(value(atMilliseconds: -1), "off", "A clock reading before 1970 is before the start")
         XCTAssertEqual(evaluate(builder, defaultValue: "", now: Date(timeIntervalSince1970: 1_796_083_200.5)).reason, .default, "A bounded single split without shards reports DEFAULT")
     }
 
