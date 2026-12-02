@@ -259,20 +259,57 @@ final class RulesEvaluatorTests: XCTestCase {
         }, "A dictionary has no string form")
     }
 
-    func testIdAndTargetingKeyAttributesFallBackToTheTargetingKey() {
-        func oneOf(_ name: String, _ attributes: [String: AnyValue], targetingKey: String?) -> Bool {
+    /// As on Android, only a targeting key reference reads the targeting key. An attribute named `id` or `targetingKey`
+    /// is an ordinary attribute.
+    func testTheTargetingKeyIsNotAnAttribute() {
+        func oneOf(_ name: String?, _ attributes: [String: AnyValue], targetingKey: String?) -> Bool {
             matches(attributes, targetingKey: targetingKey) { builder in
                 var condition = UFCStringMembershipCondition()
-                condition.attributeIndex = builder.attribute(name)
+                condition.attributeIndex = name.map { builder.attribute($0) } ?? builder.targetingKey()
                 condition.stringIndexes = [builder.string("alice")]
                 return .stringMembership(condition)
             }
         }
-        XCTAssertTrue(oneOf("targetingKey", [:], targetingKey: "alice"))
-        XCTAssertTrue(oneOf("id", [:], targetingKey: "alice"))
-        XCTAssertFalse(oneOf("id", ["id": .string("bob")], targetingKey: "alice"), "An explicit attribute wins")
-        XCTAssertFalse(oneOf("id", ["id": .null], targetingKey: "alice"), "An explicit null attribute wins")
-        XCTAssertFalse(oneOf("email", [:], targetingKey: "alice"))
+        XCTAssertTrue(oneOf(nil, [:], targetingKey: "alice"))
+        XCTAssertFalse(oneOf(nil, [:], targetingKey: nil))
+        XCTAssertFalse(oneOf("targetingKey", [:], targetingKey: "alice"))
+        XCTAssertFalse(oneOf("id", [:], targetingKey: "alice"))
+        XCTAssertTrue(oneOf("id", ["id": .string("alice")], targetingKey: "bob"))
+    }
+
+    /// The converter writes a condition C on `id` as `any(all(is_null(id), C(targeting key)), all(is_not_null(id), C(id)))`,
+    /// the backend's fallback from `id` to the targeting key.
+    func testTheConvertersFallbackFromIdToTheTargetingKey() {
+        func oneOf(_ attributes: [String: AnyValue], targetingKey: String?) -> Bool {
+            matches(attributes, targetingKey: targetingKey) { builder in
+                let id = builder.attribute("id")
+                let alice = builder.string("alice")
+                func isAlice(_ attribute: UInt32) -> UInt32 {
+                    var condition = UFCStringMembershipCondition()
+                    condition.attributeIndex = attribute
+                    condition.stringIndexes = [alice]
+                    return builder.condition(.stringMembership(condition))
+                }
+                func idIsNull(_ expectNull: Bool) -> UInt32 {
+                    var presence = UFCAttributePresenceCondition()
+                    presence.attributeIndex = id
+                    presence.expectNull = expectNull
+                    return builder.condition(.attributePresence(presence))
+                }
+                var useTargetingKey = UFCConditionOperands()
+                useTargetingKey.conditionIndexes = [idIsNull(true), isAlice(builder.targetingKey())]
+                var useID = UFCConditionOperands()
+                useID.conditionIndexes = [idIsNull(false), isAlice(id)]
+                var either = UFCConditionOperands()
+                either.conditionIndexes = [builder.condition(.all(useTargetingKey)), builder.condition(.all(useID))]
+                return .any(either)
+            }
+        }
+        XCTAssertTrue(oneOf([:], targetingKey: "alice"))
+        XCTAssertTrue(oneOf(["id": .null], targetingKey: "alice"), "A null id falls back too")
+        XCTAssertFalse(oneOf(["id": .string("bob")], targetingKey: "alice"), "An id attribute wins")
+        XCTAssertTrue(oneOf(["id": .string("alice")], targetingKey: nil))
+        XCTAssertFalse(oneOf([:], targetingKey: nil))
     }
 
     func testContextFromFlagsEvaluationContext() {
@@ -736,10 +773,10 @@ final class RulesEvaluatorTests: XCTestCase {
 
         XCTAssertEqual(evaluate(builder, "unassigned-root", defaultValue: "").error?.code, .general)
 
-        // Like the server's evaluator, a prerequisite reports a missing targeting key as GENERAL.
+        // Like the browser SDK and Android, the prerequisite keeps TARGETING_KEY_MISSING, and the requested flag reports GENERAL.
         let sharded = evaluate(builder, "sharded-root", defaultValue: "", targetingKey: nil)
-        XCTAssertEqual(sharded.error?.code, .general)
-        XCTAssertEqual(sharded.dependencies.first?.outcome, .failed(.init(code: .general, message: "Targeting key is required for split evaluation")))
+        XCTAssertEqual(sharded.error, RulesEvaluationError(code: .general, message: "prerequisite flag \"sharded\" failed: Targeting key is required for split evaluation"))
+        XCTAssertEqual(sharded.dependencies.first?.outcome, .failed(.init(code: .targetingKeyMissing, message: "Targeting key is required for split evaluation")))
     }
 
     func testMaxDependencyDepth() {

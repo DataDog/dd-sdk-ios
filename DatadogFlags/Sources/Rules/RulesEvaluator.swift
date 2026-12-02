@@ -473,9 +473,9 @@ private struct RulesEvaluationSession {
                 // A failure in a deeper prerequisite: this prerequisite reports `GENERAL`.
                 record(flagKey, .failed(failure.rootError))
             } else {
-                // The server's evaluator reports a missing targeting key in a prerequisite as `GENERAL`.
-                let code: RulesEvaluationErrorCode = failure.code == .targetingKeyMissing ? .general : failure.code
-                record(flagKey, .failed(RulesEvaluationError(code: code, message: failure.message)))
+                // The prerequisite where the failure starts keeps its error code, `TARGETING_KEY_MISSING` included, as in
+                // the browser SDK and on Android.
+                record(flagKey, .failed(RulesEvaluationError(code: failure.code, message: failure.message)))
                 failure.prerequisite = flagKey
                 dependencyFailed = true
             }
@@ -532,12 +532,9 @@ private struct RulesEvaluationSession {
         case .targetingKey:
             return context.targetingKey.map(AnyValue.string)
         case let .path(name, segments):
+            // The targeting key is not an attribute, as on Android: only a targeting key reference reads it. The
+            // converter writes a condition on `id` with an explicit fallback to the targeting key.
             var value = context.attributes.exactValue(forKey: name)
-            if value == nil, name.utf8.elementsEqual("id".utf8) || name.utf8.elementsEqual("targetingKey".utf8) {
-                // Like the server's evaluator, these names fall back to the targeting key when the subject has no
-                // attribute with that name. An explicit attribute wins, even a null one.
-                value = context.targetingKey.map(AnyValue.string)
-            }
             for segment in segments {
                 switch (segment, value) {
                 case let (.key(key), .dictionary(dictionary)?):
