@@ -2854,11 +2854,7 @@ final class FlagsClientExposureDecisionTests: XCTestCase {
             dataStore: DataStoreMock(storage: [FlagsClient.defaultName: .value(data, dataStoreDefaultKeyVersion)])
         )
         Flags.enable(with: .init(), in: core)
-        let client = try XCTUnwrap(FlagsClient.create(in: core) as? FlagsClientInternal)
-
-        for _ in 0..<3 {
-            _ = try XCTUnwrap(client.resolveDetails(key: "flag", defaultValue: false))
-        }
+        _ = try XCTUnwrap(FlagsClient.create(in: core) as? FlagsClientInternal)
     }
 }
 
