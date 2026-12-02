@@ -37,11 +37,17 @@ final class RulesEvaluatorTests: XCTestCase {
         defaultValue: T,
         targetingKey: String? = "subject",
         _ attributes: [String: AnyValue] = [:],
-        now: Date? = nil
+        now: Date? = nil,
+        optOut: ExperimentationOptOut? = nil
     ) -> RulesEvaluation<T> {
         // swiftlint:enable function_default_parameter_at_end
-        RulesEvaluator(configuration: builder.configuration)
-            .evaluate(flagKey: flagKey, defaultValue: defaultValue, context: .init(targetingKey: targetingKey, attributes: attributes), now: now ?? self.now)
+        RulesEvaluator(configuration: builder.configuration).evaluate(
+            flagKey: flagKey,
+            defaultValue: defaultValue,
+            context: .init(targetingKey: targetingKey, attributes: attributes),
+            now: now ?? self.now,
+            experimentationOptOut: optOut
+        )
     }
 
     // MARK: - Condition operators
@@ -841,6 +847,115 @@ final class RulesEvaluatorTests: XCTestCase {
         let root = evaluate(builder, "root", defaultValue: "")
         XCTAssertEqual(root.value, "match")
         XCTAssertEqual(root.dependencies.count, 1)
+    }
+
+    // MARK: - Experimentation opt-out
+
+    /// 2026-10-19T12:00:00Z, the default cutoff of `futureOnly(_:)`.
+    private let cutoffSeconds: Int64 = 1_792_411_200
+
+    private func futureOnly(_ timestamp: String = "2026-10-19T12:00:00Z") throws -> ExperimentationOptOut {
+        .futureExperimentsOnly(cutoff: try OptOutInstant(rfc3339: timestamp))
+    }
+
+    /// `flag` serves `experiment` from an allocation that logs exposures, otherwise `feature`.
+    private func experimentFlag(activation: UFCTimestamp?) -> RulesTestConfiguration {
+        var builder = RulesTestConfiguration()
+        let experimentValue = builder.string("experiment")
+        let featureValue = builder.string("feature")
+        builder.flag("flag", variations: [("experiment", .stringValueIndex(experimentValue)), ("feature", .stringValueIndex(featureValue))], allocations: [
+            .make("experiment", splits: [.make(variation: 0)], doLog: true, activation: activation),
+            .make("feature", splits: [.make(variation: 1)]),
+        ])
+        return builder
+    }
+
+    func testImmediateOptOutSkipsEveryAllocationThatLogsExposures() throws {
+        let builder = experimentFlag(activation: .make(seconds: cutoffSeconds - 86_400))
+        XCTAssertEqual(evaluate(builder, defaultValue: "").value, "experiment")
+        XCTAssertEqual(evaluate(builder, defaultValue: "", optOut: .immediate).value, "feature")
+        XCTAssertEqual(evaluate(builder, defaultValue: "", optOut: try futureOnly()).value, "experiment", "The experiment started before the cutoff")
+
+        // The opt-out applies before targeting and sharding: the skipped allocation needs no targeting key.
+        var sharded = RulesTestConfiguration()
+        let key = sharded.targetingKey()
+        let experimentValue = sharded.string("experiment")
+        let featureValue = sharded.string("feature")
+        sharded.flag("flag", variations: [("experiment", .stringValueIndex(experimentValue)), ("feature", .stringValueIndex(featureValue))], allocations: [
+            .make("experiment", partitionKeys: [.shard(salt: "s-", attribute: key, totalShards: 10)], splits: [.make(variation: 0, ranges: [.range(0, 10)])], doLog: true),
+            .make("feature", splits: [.make(variation: 1)]),
+        ])
+        XCTAssertEqual(evaluate(sharded, defaultValue: "", targetingKey: nil).error?.code, .targetingKeyMissing)
+        let skipped = evaluate(sharded, defaultValue: "", targetingKey: nil, optOut: .immediate)
+        XCTAssertEqual(skipped.value, "feature")
+        XCTAssertNil(skipped.error)
+    }
+
+    func testFutureExperimentsOnlyOptOutComparesTheActivationWithTheCutoff() throws {
+        func value(activation: UFCTimestamp?, cutoff: String = "2026-10-19T12:00:00Z") throws -> String {
+            evaluate(experimentFlag(activation: activation), defaultValue: "", optOut: try futureOnly(cutoff)).value
+        }
+        XCTAssertEqual(try value(activation: .make(seconds: cutoffSeconds - 1, nanos: 999_999_999)), "experiment", "Before the cutoff")
+        XCTAssertEqual(try value(activation: .make(seconds: cutoffSeconds)), "feature", "At the cutoff")
+        XCTAssertEqual(try value(activation: .make(seconds: cutoffSeconds + 1)), "feature", "After the cutoff")
+        XCTAssertEqual(try value(activation: nil), "feature", "A missing activation is skipped")
+        // Instants compare to the nanosecond, as in the browser SDK.
+        XCTAssertEqual(try value(activation: .make(seconds: cutoffSeconds), cutoff: "2026-10-19T12:00:00.000000001Z"), "experiment")
+        XCTAssertEqual(try value(activation: .make(seconds: cutoffSeconds, nanos: 1), cutoff: "2026-10-19T12:00:00.000000001Z"), "feature")
+        XCTAssertEqual(try value(activation: .make(seconds: cutoffSeconds - 1), cutoff: "2026-10-19T08:00:00-04:00"), "experiment", "The cutoff is 12:00:00Z")
+        XCTAssertEqual(try value(activation: .make(seconds: cutoffSeconds), cutoff: "2026-10-19T08:00:00-04:00"), "feature")
+
+        // An allocation that logs no exposures is never skipped.
+        var builder = RulesTestConfiguration()
+        let on = builder.string("on")
+        builder.flag("flag", variations: [("on", .stringValueIndex(on))], allocations: [.make("feature", splits: [.make(variation: 0)], activation: nil)])
+        XCTAssertEqual(evaluate(builder, defaultValue: "", optOut: try futureOnly()).value, "on")
+        XCTAssertEqual(evaluate(builder, defaultValue: "", optOut: .immediate).value, "on")
+    }
+
+    /// Like the browser SDK, a future-experiments-only policy fails a flag with an invalid activation, even in an
+    /// allocation that is not reached or logs no exposures. The other policies never read activations.
+    func testAnInvalidActivationFailsTheFlagOnlyForAFutureExperimentsOnlyOptOut() throws {
+        var builder = RulesTestConfiguration()
+        let feature = builder.string("feature")
+        builder.flag("flag", variations: [("feature", .stringValueIndex(feature))], allocations: [
+            .make("feature", splits: [.make(variation: 0)]),
+            .make("unreached", splits: [.make(variation: 0)], activation: .make(seconds: cutoffSeconds, nanos: 1_000_000_000)),
+        ])
+        let failed = evaluate(builder, defaultValue: "default", optOut: try futureOnly())
+        XCTAssertEqual(failed.value, "default")
+        XCTAssertEqual(failed.error, RulesEvaluationError(code: .parseError, message: "Invalid randomization activation timestamp"))
+        XCTAssertEqual(evaluate(builder, defaultValue: "default").value, "feature")
+        XCTAssertEqual(evaluate(builder, defaultValue: "default", optOut: .immediate).value, "feature")
+        XCTAssertEqual(evaluate(builder, defaultValue: false, optOut: try futureOnly()).error?.code, .typeMismatch, "The type is checked first")
+
+        // A prerequisite fails the same way, and the requested flag reports GENERAL.
+        dependentFlag(&builder, "root", on: "flag", variants: ["feature"])
+        let root = evaluate(builder, "root", defaultValue: "", optOut: try futureOnly())
+        XCTAssertEqual(root.error?.code, .general)
+        XCTAssertEqual(root.dependencies.first?.outcome, .failed(.init(code: .parseError, message: "Invalid randomization activation timestamp")))
+    }
+
+    /// The browser SDK's range for a protobuf activation: 0001-01-01T00:00:00Z to 9999-12-31T23:59:59.999999999Z.
+    func testRandomizationActivationRange() {
+        XCTAssertEqual(RulesRandomizationActivation(nil), .missing)
+        XCTAssertEqual(RulesRandomizationActivation(.make(seconds: -62_135_596_800)), .valid(seconds: -62_135_596_800, nanoseconds: 0))
+        XCTAssertEqual(RulesRandomizationActivation(.make(seconds: 253_402_300_799, nanos: 999_999_999)), .valid(seconds: 253_402_300_799, nanoseconds: 999_999_999))
+        XCTAssertEqual(RulesRandomizationActivation(.make(seconds: -62_135_596_801)), .invalid)
+        XCTAssertEqual(RulesRandomizationActivation(.make(seconds: 253_402_300_800)), .invalid)
+        XCTAssertEqual(RulesRandomizationActivation(.make(seconds: 0, nanos: -1)), .invalid)
+        XCTAssertEqual(RulesRandomizationActivation(.make(seconds: 0, nanos: 1_000_000_000)), .invalid)
+    }
+
+    /// A prerequisite is evaluated with the same policy. Here its only allocation is skipped, so it has no variant.
+    func testAPrerequisiteUsesTheSameOptOut() {
+        var builder = RulesTestConfiguration()
+        let experiment = builder.string("experiment")
+        builder.flag("flag", variations: [("experiment", .stringValueIndex(experiment))], allocations: [.make("experiment", splits: [.make(variation: 0)], doLog: true)])
+        dependentFlag(&builder, "root", on: "flag", variants: ["experiment"])
+        XCTAssertEqual(evaluate(builder, "root", defaultValue: "").value, "match")
+        let root = evaluate(builder, "root", defaultValue: "", optOut: .immediate)
+        XCTAssertEqual(root.error, RulesEvaluationError(code: .general, message: "prerequisite flag \"flag\" failed: prerequisite flag evaluation returned no variant"))
     }
 
     // MARK: - Concurrency
