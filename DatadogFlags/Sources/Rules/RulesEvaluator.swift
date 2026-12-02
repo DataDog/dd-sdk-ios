@@ -71,7 +71,7 @@ internal final class RulesEvaluator {
         var session = RulesEvaluationSession(
             preparation: preparation,
             context: context,
-            nowMilliseconds: now.timeIntervalSince1970 * 1_000,
+            nowMilliseconds: timestamp,
             maxDependencyDepth: maxDependencyDepth
         )
         let outcome: RulesEvaluationSession.Outcome?
@@ -165,7 +165,8 @@ private struct RulesEvaluationSession {
 
     let preparation: RulesPreparation
     let context: RulesEvaluationContext
-    let nowMilliseconds: Double
+    /// The clock reading in whole Unix milliseconds, rounded down.
+    let nowMilliseconds: Int64
     let maxDependencyDepth: Int
 
     private var attributes: [UInt32: Resolution] = [:]
@@ -177,7 +178,7 @@ private struct RulesEvaluationSession {
     /// Set when a prerequisite fails. Only the prerequisite where a failure starts reports its own error code.
     private var dependencyFailed = false
 
-    init(preparation: RulesPreparation, context: RulesEvaluationContext, nowMilliseconds: Double, maxDependencyDepth: Int) {
+    init(preparation: RulesPreparation, context: RulesEvaluationContext, nowMilliseconds: Int64, maxDependencyDepth: Int) {
         self.preparation = preparation
         self.context = context
         self.nowMilliseconds = nowMilliseconds
@@ -212,7 +213,7 @@ private struct RulesEvaluationSession {
                     guard case .time = partitionKey else {
                         return true
                     }
-                    return (range.from.map { nowMilliseconds >= Double($0) } ?? true) && (range.to.map { nowMilliseconds <= Double($0) } ?? true)
+                    return range.containsTime(nowMilliseconds)
                 }
             }
             guard !splits.isEmpty else {

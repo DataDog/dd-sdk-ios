@@ -22,7 +22,7 @@ internal struct RulesPreparedAllocation {
 }
 
 internal enum RulesPreparedPartitionKey {
-    /// The clock reading, in Unix milliseconds.
+    /// The clock reading, in whole Unix milliseconds.
     case time
     /// `uint32_be(md5(salt || attribute)[0..<4]) % totalShards`. The salt includes any separator.
     case shard(salt: Data, attribute: RulesPreparedAttribute, totalShards: UInt32)
@@ -33,6 +33,17 @@ internal enum RulesPreparedPartitionKey {
 internal struct RulesPreparedRange {
     let from: UInt64?
     let to: UInt64?
+
+    /// Whether the time range contains `now`, the clock reading in whole Unix milliseconds. The converter writes the
+    /// start and end instants of an allocation in whole milliseconds, so the comparison drops the fraction of the
+    /// clock reading: an allocation stays active for the whole millisecond of its end.
+    func containsTime(_ now: Int64) -> Bool {
+        guard now >= 0 else {
+            // Before 1970: before every start.
+            return from == nil
+        }
+        return (from.map { UInt64(now) >= $0 } ?? true) && (to.map { UInt64(now) <= $0 } ?? true)
+    }
 }
 
 internal struct RulesPreparedSplit {
