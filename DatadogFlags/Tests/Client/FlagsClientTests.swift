@@ -1497,7 +1497,7 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertNotNil(evaluationLogger.logEvaluationCalls[7].error, "typeMismatch should have error")
     }
 
-    func diagnosticDisabledLegacyClientIgnoresDependentResponseFields() throws {
+    func testLegacyClientIgnoresDependentResponseFields() throws {
         // Given
         let responseJSON = """
         {
