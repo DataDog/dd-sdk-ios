@@ -597,10 +597,11 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
             ("not json", .invalidEnvelope),
             (#"{"version":3}"#, .invalidEnvelope),
             (#"{"version":1,"precomputed":{"response":"{}"}}"#, .invalidPrecomputed),
-            (#"{"version":1,"rules":{"response":"rules"}}"#, .unsupportedRules),
+            (#"{"version":1,"rules":{"response":"rules"}}"#, .undecodableRules),
         ]
         for (wire, failure) in invalid {
-            XCTAssertEqual(PortableFlagsConfiguration.fromString(wire).failure, failure, wire)
+            let parsed = PortableFlagsConfiguration.fromString(wire)
+            XCTAssertEqual(parsed.configurationError ?? parsed.rulesError ?? parsed.precomputedError, failure, wire)
             var events: [FlagsCoreEvaluator.Event] = []
             let evaluator = FlagsCoreEvaluator { events.append($0) }
             try evaluator.setConfiguration(self.wire(context: savedUser))

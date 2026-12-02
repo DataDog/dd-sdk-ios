@@ -7,13 +7,31 @@
 import Foundation
 import DatadogInternal
 
-/// A detached precomputed snapshot. Parsing does not initialize Flags or perform any I/O.
+/// A detached configuration, like the browser's `FlagsConfiguration`: a precomputed entry, a rules entry, or both.
+/// Parsing does not initialize Flags or perform any I/O.
 internal struct PortableFlagsConfiguration {
+    /// Why a string, or one of its entries, could not be read. Each case has the browser's message.
     enum Failure: Error {
+        /// The string is not a JSON object with `version` 1 or 2.
         case invalidEnvelope
+        /// The precomputed entry, or its response, is not valid.
         case invalidPrecomputed
-        /// The configuration has only a rules entry, which this reader does not decode yet.
-        case unsupportedRules
+        /// The rules entry is not an object with a string `response`. Or its `fetchedAt` is not a finite number,
+        /// or its `etag` is not a string.
+        case invalidRules
+        /// The rules `response` is not the base64 form of a configuration that the protobuf decoder reads.
+        case undecodableRules
+
+        /// The browser's error message. The browser has a message for each kind of invalid precomputed entry.
+        /// iOS has one case for them, with the message of an invalid entry.
+        var message: String {
+            switch self {
+            case .invalidEnvelope: return "Invalid flags configuration wire format"
+            case .invalidPrecomputed: return "Invalid precomputed configuration wire entry"
+            case .invalidRules: return "Invalid rules configuration wire entry"
+            case .undecodableRules: return "Rules configuration response could not be decoded"
+            }
+        }
     }
 
     /// The `failedFlags` message of a flag whose assignment is not valid, as in the browser.
@@ -340,17 +358,134 @@ internal struct PortableFlagsConfiguration {
         }
     }
 
-    let precomputed: Precomputed?
-    let failure: Failure?
+    /// The rules entry: a rules-based configuration, which the device evaluates for any context.
+    struct Rules {
+        /// The protobuf body of the rules endpoint, in base64, as the string or the fetch gave it. `toString()` writes it
+        /// back unchanged. The browser encodes the decoded configuration again instead, but iOS has no protobuf encoder.
+        let response: String
+        let fetchedAt: Double?
+        let etag: String?
+        /// The decoded body.
+        let configuration: RulesConfiguration
+        /// The evaluator of `configuration`. The entry creates it once, as the browser prepares a decoded response once.
+        /// It keeps each flag that it has checked, with its activations, regular expressions and JSON values.
+        let evaluator: RulesEvaluator
 
-    /// Reads only the precomputed entry; rules entries are not decoded or retained. Unlike the browser, which reports
-    /// an unusable configuration when it evaluates, a configuration with only a rules entry fails here with `unsupportedRules`.
+        /// Reads an entry with the browser's base64 rules (see `base64Decode(_:)`).
+        /// - Throws: `Failure.undecodableRules` if `response` does not decode, `Failure.invalidRules` if `fetchedAt` is not finite.
+        init(response: String, fetchedAt: Double?, etag: String?) throws {
+            guard let body = Self.base64Decode(response) else {
+                throw Failure.undecodableRules
+            }
+            try self.init(response: response, body: body, fetchedAt: fetchedAt, etag: etag)
+        }
+
+        private init(response: String, body: Data, fetchedAt: Double?, etag: String?) throws {
+            if let fetchedAt, !fetchedAt.isFinite {
+                throw Failure.invalidRules
+            }
+            let configuration: RulesConfiguration
+            do {
+                configuration = try RulesConfigurationDecoder.decode(body)
+            } catch {
+                throw Failure.undecodableRules
+            }
+            self.response = response
+            self.fetchedAt = fetchedAt
+            self.etag = etag
+            self.configuration = configuration
+            self.evaluator = RulesEvaluator(configuration: configuration)
+        }
+
+        /// The protobuf body. An entry always has one: its `response` decoded when the entry was created.
+        var body: Data? {
+            Self.base64Decode(response)
+        }
+
+        /// Decodes base64 as the browser's protobuf library does, so that both accept the same strings:
+        /// - the standard and the URL-safe alphabets, also mixed;
+        /// - `=` anywhere, which ends a group, so padding is optional;
+        /// - line feeds, carriage returns, tabs and spaces, which are skipped.
+        ///
+        /// Returns `nil` for any other character, or when the last group has one character only.
+        /// `Data(base64Encoded:)` rejects the URL-safe alphabet and a string without padding.
+        static func base64Decode(_ string: String) -> Data? {
+            var bytes: [UInt8] = []
+            bytes.reserveCapacity(string.utf8.count * 3 / 4)
+            var group = 0
+            var previous: UInt8 = 0
+            for character in string.utf8 {
+                let value: UInt8
+                switch character {
+                case UInt8(ascii: "A")...UInt8(ascii: "Z"): value = character - UInt8(ascii: "A")
+                case UInt8(ascii: "a")...UInt8(ascii: "z"): value = character - UInt8(ascii: "a") + 26
+                case UInt8(ascii: "0")...UInt8(ascii: "9"): value = character - UInt8(ascii: "0") + 52
+                case UInt8(ascii: "+"), UInt8(ascii: "-"): value = 62
+                case UInt8(ascii: "/"), UInt8(ascii: "_"): value = 63
+                case UInt8(ascii: "="):
+                    group = 0
+                    continue
+                case UInt8(ascii: "\n"), UInt8(ascii: "\r"), UInt8(ascii: "\t"), UInt8(ascii: " "):
+                    continue
+                default:
+                    return nil
+                }
+                switch group {
+                case 0:
+                    group = 1
+                case 1:
+                    bytes.append(previous << 2 | value >> 4)
+                    group = 2
+                case 2:
+                    bytes.append((previous & 0x0F) << 4 | value >> 2)
+                    group = 3
+                default:
+                    bytes.append((previous & 0x03) << 6 | value)
+                    group = 0
+                }
+                previous = value
+            }
+            return group == 1 ? nil : Data(bytes)
+        }
+    }
+
+    let precomputed: Precomputed?
+    /// The browser's `precomputedError`: the precomputed entry could not be read. A valid rules entry stays usable.
+    let precomputedError: Failure?
+    let rules: Rules?
+    /// The browser's `rulesError`: the rules entry could not be read. A valid precomputed entry stays usable.
+    let rulesError: Failure?
+    /// The browser's `configurationError`: the string could not be read, so the configuration has no entry.
+    let configurationError: Failure?
+
+    /// A configuration with these entries and no error.
+    init(precomputed: Precomputed? = nil, rules: Rules? = nil) {
+        self.init(precomputed: precomputed, precomputedError: nil, rules: rules, rulesError: nil, configurationError: nil)
+    }
+
+    private init(precomputed: Precomputed?, precomputedError: Failure?, rules: Rules?, rulesError: Failure?, configurationError: Failure?) {
+        self.precomputed = precomputed
+        self.precomputedError = precomputedError
+        self.rules = rules
+        self.rulesError = rulesError
+        self.configurationError = configurationError
+    }
+
+    /// Reads a string, like the browser's `configurationFromString`. It never throws: a string that cannot be read gives a
+    /// configuration with `configurationError`. Each entry is read on its own, so an entry that cannot be read keeps its
+    /// own error (`precomputedError` or `rulesError`), and the other entry stays usable.
     static func fromString(_ wire: String) -> PortableFlagsConfiguration {
         guard nestingDepth(wire) <= maxNestingDepth,
               let envelope = try? JSONDecoder().decode(Envelope.self, from: Data(wire.utf8)) else {
-            return .init(precomputed: nil, failure: .invalidEnvelope)
+            return .init(precomputed: nil, precomputedError: nil, rules: nil, rulesError: nil, configurationError: .invalidEnvelope)
         }
-        return .init(precomputed: envelope.precomputed, failure: envelope.failure)
+        return .init(
+            precomputed: envelope.precomputed,
+            precomputedError: envelope.precomputedError,
+            rules: envelope.rules,
+            rulesError: envelope.rulesError,
+            configurationError: nil
+        )
     }
 
     /// The deepest nesting that the reader accepts, in the envelope and in the response. The decoders recurse once per
@@ -383,20 +518,24 @@ internal struct PortableFlagsConfiguration {
         return deepest
     }
 
+    /// Writes the entries as a string that `fromString(_:)` reads, like the browser's `configurationToString`.
+    /// Errors are not written, so an entry that could not be read is left out.
     func toString() throws -> String {
-        let envelope = Envelope(precomputed: precomputed, failure: nil)
+        let envelope = Envelope(precomputed: precomputed, rules: rules)
         return String(decoding: try JSONEncoder().encode(envelope), as: UTF8.self)
     }
 
     private struct Envelope: Codable {
-        let precomputed: Precomputed?
-        let failure: Failure?
+        private(set) var precomputed: Precomputed?
+        private(set) var precomputedError: Failure?
+        private(set) var rules: Rules?
+        private(set) var rulesError: Failure?
 
         private enum CodingKeys: String, CodingKey { case version, precomputed, rules }
 
-        init(precomputed: Precomputed?, failure: Failure?) {
+        init(precomputed: Precomputed?, rules: Rules?) {
             self.precomputed = precomputed
-            self.failure = failure
+            self.rules = rules
         }
 
         init(from decoder: Decoder) throws {
@@ -405,19 +544,54 @@ internal struct PortableFlagsConfiguration {
             guard version == 1 || version == 2 else { throw Failure.invalidEnvelope }
             if container.contains(.precomputed) {
                 precomputed = try? container.decode(Precomputed.self, forKey: .precomputed)
-                failure = precomputed == nil ? .invalidPrecomputed : nil
-            } else {
-                precomputed = nil
-                // The browser reports "no usable capability" at evaluation. Fail here when the only entry is one this reader cannot decode.
-                failure = container.contains(.rules) ? .unsupportedRules : nil
+                precomputedError = precomputed == nil ? .invalidPrecomputed : nil
+            }
+            if container.contains(.rules) {
+                do {
+                    rules = try container.decode(Rules.self, forKey: .rules)
+                } catch {
+                    rulesError = error as? Failure ?? .invalidRules
+                }
             }
         }
 
         func encode(to encoder: Encoder) throws {
             var container = encoder.container(keyedBy: CodingKeys.self)
+            // Older readers reject version 2 instead of reading hashed keys as plain keys. Rules do not change the version.
             try container.encode(precomputed?.assignments.obfuscation == nil ? 1 : 2, forKey: .version)
             try container.encodeIfPresent(precomputed, forKey: .precomputed)
+            try container.encodeIfPresent(rules, forKey: .rules)
         }
+    }
+}
+
+extension PortableFlagsConfiguration.Rules: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case response, fetchedAt, etag
+    }
+
+    /// Reads the entry as the browser does. An entry with the wrong shape is `invalidRules`, and a response that does not
+    /// decode is `undecodableRules`. As in the browser, a `null` value is not an absent one.
+    init(from decoder: Decoder) throws {
+        let response: String
+        let fetchedAt: Double?
+        let etag: String?
+        do {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            response = try container.decode(String.self, forKey: .response)
+            fetchedAt = container.contains(.fetchedAt) ? try container.decode(Double.self, forKey: .fetchedAt) : nil
+            etag = container.contains(.etag) ? try container.decode(String.self, forKey: .etag) : nil
+        } catch {
+            throw PortableFlagsConfiguration.Failure.invalidRules
+        }
+        try self.init(response: response, fetchedAt: fetchedAt, etag: etag)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(response, forKey: .response)
+        try container.encodeIfPresent(fetchedAt, forKey: .fetchedAt)
+        try container.encodeIfPresent(etag, forKey: .etag)
     }
 }
 
