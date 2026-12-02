@@ -8,12 +8,15 @@ import Foundation
 import DatadogInternal
 
 public protocol FlagsClientInternal: AnyObject {
-    /// Evaluates like `getDetails(key:defaultValue:)`, records and sends the exposure the same way,
-    /// and returns the exposure decision for the Datadog OpenFeature provider's exposure hook.
-    /// Returns nil for a client that cannot evaluate.
-    /// > Warning: This is an internal method and can break in the future.
+    /// Resolves a flag without recording evaluation, exposure, or RUM telemetry. Provider adapters must call
+    /// `observeEvaluation(_:context:)` once from their final lifecycle hook.
     @_spi(Internal)
-    func getDetailsWithExposure<T>(key: String, defaultValue: T) -> FlagDetailsWithExposure<T>? where T: Equatable, T: FlagValue
+    func resolveDetails<T>(key: String, defaultValue: T) -> FlagDetailsWithExposure<T>? where T: Equatable, T: FlagValue
+
+    /// Observes one final provider result. Dependency records are rehydrated from its envelope and emitted before
+    /// the root. This method does not read current assignments or context.
+    @_spi(Internal)
+    func observeEvaluation(_ evaluation: FlagEvaluationObservation, context: FlagsEvaluationContext)
 
     /// Omits numeric assignments without a representable Integer or Double value.
     /// > Warning: This is an internal method and can break in the future.
@@ -85,9 +88,12 @@ public protocol FlagsClientInternal: AnyObject {
 
 extension FlagsClientInternal {
     @_spi(Internal)
-    public func getDetailsWithExposure<T>(key: String, defaultValue: T) -> FlagDetailsWithExposure<T>? where T: Equatable, T: FlagValue {
+    public func resolveDetails<T>(key: String, defaultValue: T) -> FlagDetailsWithExposure<T>? where T: Equatable, T: FlagValue {
         nil
     }
+
+    @_spi(Internal)
+    public func observeEvaluation(_ evaluation: FlagEvaluationObservation, context: FlagsEvaluationContext) {}
 
     @_spi(Internal)
     public func getFlagAssignments() -> [String: FlagAssignment]? {
@@ -183,14 +189,121 @@ public struct FlagExposureDecision: Equatable {
     }
 }
 
-/// An evaluation result with its exposure decision.
+/// A side-effect-free provider resolution with its provisional exposure decision.
 @_spi(Internal)
 public struct FlagDetailsWithExposure<T: Equatable> {
     public let details: FlagDetails<T>
     public let exposure: FlagExposureDecision
+    /// Serialized Datadog-owned dependency evaluation details for provider adapters.
+    public let extendedEvaluationDetails: String?
+    /// Root-only facts projected into first-class provider metadata.
+    public let telemetry: FlagEvaluationTelemetry?
 
-    public init(details: FlagDetails<T>, exposure: FlagExposureDecision) {
+    public init(
+        details: FlagDetails<T>,
+        exposure: FlagExposureDecision,
+        extendedEvaluationDetails: String? = nil,
+        telemetry: FlagEvaluationTelemetry? = nil
+    ) {
         self.details = details
         self.exposure = exposure
+        self.extendedEvaluationDetails = extendedEvaluationDetails
+        self.telemetry = telemetry
+    }
+}
+
+/// Root telemetry facts that are not represented by ordinary `FlagDetails`.
+@_spi(Internal)
+public struct FlagEvaluationTelemetry: Equatable {
+    public let evaluatedAtMs: Int64
+    public let observeFullEvaluationData: Bool
+    public let evaluationTelemetryOptedOut: Bool
+    public let valueType: String?
+    public let doLog: Bool
+    public let serialID: Double?
+    public let targetingRuleKey: String?
+    public let exposureFeatures: [String: AnyValue]
+    public let evaluationFeatures: [String: AnyValue]
+
+    public init(
+        evaluatedAtMs: Int64,
+        observeFullEvaluationData: Bool,
+        evaluationTelemetryOptedOut: Bool,
+        valueType: String?,
+        doLog: Bool,
+        serialID: Double?,
+        targetingRuleKey: String?,
+        exposureFeatures: [String: AnyValue],
+        evaluationFeatures: [String: AnyValue]
+    ) {
+        self.evaluatedAtMs = evaluatedAtMs
+        self.observeFullEvaluationData = observeFullEvaluationData
+        self.evaluationTelemetryOptedOut = evaluationTelemetryOptedOut
+        self.valueType = valueType
+        self.doLog = doLog
+        self.serialID = serialID
+        self.targetingRuleKey = targetingRuleKey
+        self.exposureFeatures = exposureFeatures
+        self.evaluationFeatures = evaluationFeatures
+    }
+}
+
+/// The final root result supplied by a provider lifecycle hook.
+@_spi(Internal)
+public struct FlagEvaluationObservation: Equatable {
+    public let flagKey: String
+    public let value: AnyValue?
+    public let variant: String?
+    public let reason: String
+    public let errorCode: String?
+    public let errorMessage: String?
+    public let allocationKey: String?
+    public let targetingRuleKey: String?
+    public let evaluatedAtMs: Int64?
+    public let observeFullEvaluationData: Bool?
+    public let evaluationTelemetryOptedOut: Bool
+    public let valueType: String?
+    public let doLog: Bool
+    public let serialID: Double?
+    public let exposureCacheHit: Bool?
+    public let features: RoutedFeatures?
+    public let extendedEvaluationDetails: String?
+
+    public init(
+        flagKey: String,
+        value: AnyValue?,
+        variant: String?,
+        reason: String,
+        errorCode: String?,
+        allocationKey: String?,
+        evaluatedAtMs: Int64?,
+        observeFullEvaluationData: Bool?,
+        evaluationTelemetryOptedOut: Bool,
+        valueType: String?,
+        doLog: Bool,
+        serialID: Double?,
+        exposureCacheHit: Bool?,
+        features: RoutedFeatures?,
+        extendedEvaluationDetails: String?,
+        errorMessage: String? = nil,
+        targetingRuleKey: String? = nil
+    ) {
+        self.flagKey = flagKey
+        self.value = value
+        self.variant = variant
+        self.reason = reason
+        self.errorCode = errorCode
+        self.errorMessage = errorMessage
+        self.allocationKey = allocationKey
+        self.targetingRuleKey = targetingRuleKey
+        self.evaluatedAtMs = evaluatedAtMs
+        self.observeFullEvaluationData = observeFullEvaluationData
+        self.evaluationTelemetryOptedOut = evaluationTelemetryOptedOut
+        self.valueType = valueType
+        self.doLog = doLog
+        self.serialID = serialID
+        self.exposureCacheHit = exposureCacheHit
+        self.features = features
+        self.extendedEvaluationDetails = extendedEvaluationDetails
     }
 }
