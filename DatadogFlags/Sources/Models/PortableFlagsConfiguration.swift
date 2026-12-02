@@ -380,6 +380,12 @@ internal struct PortableFlagsConfiguration {
             try self.init(response: response, body: body, fetchedAt: fetchedAt, etag: etag)
         }
 
+        /// Builds an entry from the protobuf body of the rules endpoint. `response` is the body in standard base64.
+        /// - Throws: `Failure.undecodableRules` if `body` does not decode, `Failure.invalidRules` if `fetchedAt` is not finite.
+        init(body: Data, fetchedAt: Double?, etag: String?) throws {
+            try self.init(response: body.base64EncodedString(), body: body, fetchedAt: fetchedAt, etag: etag)
+        }
+
         private init(response: String, body: Data, fetchedAt: Double?, etag: String?) throws {
             if let fetchedAt, !fetchedAt.isFinite {
                 throw Failure.invalidRules
@@ -486,6 +492,15 @@ internal struct PortableFlagsConfiguration {
             rulesError: envelope.rulesError,
             configurationError: nil
         )
+    }
+
+    /// Builds a configuration with a rules entry from the protobuf body of the rules endpoint, like the browser's
+    /// `configurationFromRulesBinary`. The rules fetch calls it, with the time of the request and the `ETag` of the response.
+    ///
+    /// Unlike `fromString(_:)`, it throws, as the browser's function does.
+    /// - Throws: `Failure.undecodableRules` if `body` does not decode, `Failure.invalidRules` if `fetchedAt` is not finite.
+    static func fromRulesBinary(_ body: Data, fetchedAt: Double? = nil, etag: String? = nil) throws -> PortableFlagsConfiguration {
+        PortableFlagsConfiguration(rules: try Rules(body: body, fetchedAt: fetchedAt, etag: etag))
     }
 
     /// The deepest nesting that the reader accepts, in the envelope and in the response. The decoders recurse once per

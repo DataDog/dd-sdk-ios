@@ -493,6 +493,35 @@ final class PortableFlagsConfigurationTests: XCTestCase {
         }
     }
 
+    func testBuildsARulesEntryFromTheBinaryResponse() throws {
+        let body = try XCTUnwrap(Data(base64Encoded: rulesResponse))
+        let parsed = try PortableFlagsConfiguration.fromRulesBinary(body, fetchedAt: 1_731_939_819_456, etag: "rules-etag")
+        let rules = try XCTUnwrap(parsed.rules)
+        XCTAssertTrue(parsed.errors.isEmpty)
+        XCTAssertNil(parsed.precomputed)
+        XCTAssertEqual(rules.response, rulesResponse)
+        XCTAssertEqual(rules.body, body)
+        XCTAssertNotNil(rules.configuration.flags["browser-flag"])
+
+        let output = PortableFlagsConfiguration.fromString(try parsed.toString())
+        XCTAssertEqual(output.rules?.response, rulesResponse)
+        XCTAssertEqual(output.rules?.fetchedAt, 1_731_939_819_456)
+        XCTAssertEqual(output.rules?.etag, "rules-etag")
+
+        let withoutMetadata = try PortableFlagsConfiguration.fromRulesBinary(body)
+        XCTAssertNil(withoutMetadata.rules?.fetchedAt)
+        XCTAssertNil(withoutMetadata.rules?.etag)
+        // Unlike `fromString`, the binary entry point throws, as the browser's `configurationFromRulesBinary` does.
+        XCTAssertThrowsError(try PortableFlagsConfiguration.fromRulesBinary(Data([0x0A, 0x04]))) { error in
+            XCTAssertEqual(error as? PortableFlagsConfiguration.Failure, .undecodableRules)
+        }
+        for fetchedAt in [Double.infinity, -.infinity, .nan] {
+            XCTAssertThrowsError(try PortableFlagsConfiguration.fromRulesBinary(body, fetchedAt: fetchedAt)) { error in
+                XCTAssertEqual(error as? PortableFlagsConfiguration.Failure, .invalidRules)
+            }
+        }
+    }
+
     func testPreparesTheRulesOnceForEveryEvaluation() throws {
         let parsed = PortableFlagsConfiguration.fromString(try rulesWire(["response": rulesResponse]))
         let rules = try XCTUnwrap(parsed.rules)
