@@ -158,6 +158,29 @@ final class PrecomputedConfigurationFetcherTests: XCTestCase {
         XCTAssertEqual(fetched.assignments, decoded.assignments)
     }
 
+    func testFetchWritesNumbersInTheRequestAsJSONStringifyDoes() throws {
+        // Like FlagsClient, the request sends typed attribute values. A number is written the way the browser's
+        // `JSON.stringify` writes it, so a whole Double has no fraction: 30.0 is written as 30.
+        let cases: [(AnyValue, String)] = [
+            (.double(30), "30"), (.double(-30), "-30"), (.int(30), "30"), (.double(1.5), "1.5"),
+            (.double(0.1), "0.1"), (.double(123_456.789), "123456.789"), (.double(2.5e15), "2500000000000000"),
+        ]
+        for (value, expected) in cases {
+            // Given
+            var body: String?
+            let fetcher = makeFetcher(onRequest: { request in body = request.httpBody.map { String(decoding: $0, as: UTF8.self) } })
+
+            // When
+            _ = fetch(fetcher, context: FlagsEvaluationContext(targetingKey: "user-1", attributes: ["number": value]))
+
+            // Then
+            XCTAssertTrue(
+                try XCTUnwrap(body).contains(#""targeting_attributes":{"number":\#(expected)}"#),
+                "\(value): \(String(describing: body))"
+            )
+        }
+    }
+
     func testFetchRejectsABodyThatIsNotAPortableConfiguration() {
         // The network parser accepts a body without `createdAt`, but a saved string needs it, as in the browser.
         let result = fetch(makeFetcher(body: .mockAnyFlagAssignmentsResponse()))
