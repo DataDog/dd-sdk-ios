@@ -22,25 +22,12 @@ internal struct ExposureDecision: Equatable {
 
 internal protocol ExposureLogging {
     /// Records the exposure in the cache and returns the verdict. Call it for successful evaluations.
-    /// - Parameter sendsToDatadog: `false` records in the cache and writes no event, whatever exposure tracking is set to.
-    @discardableResult
-    func logExposure(
-        for flagKey: String,
-        assignment: FlagAssignment,
-        evaluationContext: FlagsEvaluationContext,
-        sendsToDatadog: Bool
-    ) -> ExposureDecision
-}
-
-extension ExposureLogging {
     @discardableResult
     func logExposure(
         for flagKey: String,
         assignment: FlagAssignment,
         evaluationContext: FlagsEvaluationContext
-    ) -> ExposureDecision {
-        logExposure(for: flagKey, assignment: assignment, evaluationContext: evaluationContext, sendsToDatadog: true)
-    }
+    ) -> ExposureDecision
 }
 
 /// The exposure logger of a client with `FlagsClient.Configuration.trackExposures` set to `false`.
@@ -51,8 +38,7 @@ internal final class NOPExposureLogger: ExposureLogging {
     func logExposure(
         for flagKey: String,
         assignment: FlagAssignment,
-        evaluationContext: FlagsEvaluationContext,
-        sendsToDatadog: Bool
+        evaluationContext: FlagsEvaluationContext
     ) -> ExposureDecision {
         .notAnExposure
     }
@@ -75,8 +61,7 @@ internal final class ExposureLogger: ExposureLogging {
     func logExposure(
         for flagKey: String,
         assignment: FlagAssignment,
-        evaluationContext: FlagsEvaluationContext,
-        sendsToDatadog: Bool
+        evaluationContext: FlagsEvaluationContext
     ) -> ExposureDecision {
         guard assignment.doLog else {
             return .notAnExposure
@@ -95,7 +80,7 @@ internal final class ExposureLogger: ExposureLogging {
         }
 
         let decision = ExposureDecision(isExposure: true, isCacheHit: false)
-        guard sendsExposures, sendsToDatadog else {
+        guard sendsExposures else {
             return decision
         }
 
