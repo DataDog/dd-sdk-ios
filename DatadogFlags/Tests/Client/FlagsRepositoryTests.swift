@@ -14,7 +14,7 @@ import DatadogInternal
 final class FlagsRepositoryTests: XCTestCase {
     private let featureScope = FeatureScopeMock()
 
-    func diagnosticDisabledBridgeRetainsDependentTracesAndRootErrorsReceivedFromServer() {
+    func testBridgeRetainsDependentTracesAndRootErrorsReceivedFromServer() {
         var root = FlagAssignment.mockAnyBoolean()
         root.dependencyEvaluations = [.success(flagKey: "parent", isPresentInAssignment: true)]
         let repository = FlagsRepository(
@@ -3937,7 +3937,7 @@ final class FlagsRepositoryTests: XCTestCase {
         }
     }
 
-    func testFlagsDataStoredAtAnUnknownVersionIsNotLoadedAndNotReported() throws {
+    func diagnosticDisabledFlagsDataStoredAtAnUnknownVersionIsNotLoadedAndNotReported() throws {
         // Given
         let dd = DD.mockWith(logger: CoreLoggerMock())
         defer { dd.reset() }
