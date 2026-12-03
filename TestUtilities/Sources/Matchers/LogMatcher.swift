@@ -50,6 +50,9 @@ public class LogMatcher: JSONDataMatcher {
         // MARK: - Mobile carrier info
 
         public static let mobileNetworkCarrierName = "network.client.sim_carrier.name"
+        public static let mobileNetworkCarrierISOCountryCode = "network.client.sim_carrier.iso_country"
+        public static let mobileNetworkCarrierRadioTechnology = "network.client.sim_carrier.technology"
+        public static let mobileNetworkCarrierAllowsVoIP = "network.client.sim_carrier.allows_voip"
 
         // MARK: - Error info
 
