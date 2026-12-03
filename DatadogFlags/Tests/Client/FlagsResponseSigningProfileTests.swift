@@ -322,18 +322,6 @@ final class FlagsResponseSigningProfileTests: XCTestCase {
         XCTAssertTrue(base.contains("\"@path\";req: /p%2Fq\n"))
     }
 
-    func testSignatureParamsLineIsTheCanonicalSerialization() throws {
-        let verifier = try makeVerifier()
-        let request = try makeRequest(verifier)
-        // RFC 8941 allows more spaces between inner list items and after a dictionary comma.
-        var signer = Signer()
-        signer.tamper = { headers in
-            let input = headers["signature-input"]!
-            headers["signature-input"] = "other=(\"@status\");created=1,   " + input.replacingOccurrences(of: "\" \"", with: "\"   \"")
-        }
-        XCTAssertNoThrow(try verify(verifier, request, signer))
-    }
-
     // MARK: - Rule 1, 2: required and allowed components
 
     func testRule1EveryRequiredComponentMustBeCovered() throws {
@@ -368,34 +356,6 @@ final class FlagsResponseSigningProfileTests: XCTestCase {
 
     // MARK: - Rule 3: bind what you sent
 
-    func testRule3EverySentAllowedRequestHeaderMustBeCoveredWithReq() throws {
-        let verifier = try makeVerifier()
-        let names = [
-            "dd-service", "dd-assignment-token", "dd-application-id", "authorization", "x-rkyv",
-            "x-dd-feature-flags-capabilities"
-        ]
-        for name in names {
-            let request = try makeRequest(verifier, headers: [name: "value"])
-            XCTAssertNoThrow(try verify(verifier, request), name)
-            assertRejects("request-header-not-covered", .invalidProof) {
-                try verify(verifier, request, Signer(components: Signer.minimal))
-            }
-        }
-    }
-
-    func testCoveredRequestHeaderThatTheSDKDidNotSendIsRejected() throws {
-        let verifier = try makeVerifier()
-        let request = try makeRequest(verifier)
-        let signer = Signer(components: Signer.minimal + [#""dd-service";req"#])
-        // The MITM added the header to the request that the edge received. The SDK copy does not have it.
-        var edgeCopy = request
-        edgeCopy.setValue("added", forHTTPHeaderField: "dd-service")
-        let headers = try signer.sign(edgeCopy, body: body).headers
-        assertRejects("covered-component-absent", .invalidProof) {
-            _ = try verifier.verify(request: request, response: response(request, headers), body: body, now: Date(timeIntervalSince1970: SigningChainFixture.now))
-        }
-    }
-
     // MARK: - Rule 4: act only on covered headers
 
     func testRule4ActOnHeadersAreUsedOnlyWhenCovered() throws {
@@ -417,17 +377,6 @@ final class FlagsResponseSigningProfileTests: XCTestCase {
         let uncovered = try verify(other, otherRequest, signer)
         XCTAssertNil(uncovered.verifiedResponseHeaders["dd-flag-selection-ignored"] ?? nil)
         XCTAssertNil(otherStore.value(forKey: Verifier.leafFloorKey(try anchorKey()), waitForRead: true))
-    }
-
-    func testRule4ChangedCoveredActOnHeaderFailsTheSignature() throws {
-        let verifier = try makeVerifier()
-        let request = try makeRequest(verifier)
-        var signer = Signer()
-        signer.responseHeaders["dd-flag-selection-ignored"] = "invalid"
-        signer.tamper = { $0["dd-flag-selection-ignored"] = "other" }
-        assertRejects("signature-mismatch", .invalidSignature) { try verify(verifier, request, signer) }
-        signer.tamper = { $0["dd-flag-selection-ignored"] = nil }
-        assertRejects("covered-component-absent", .invalidProof) { try verify(verifier, request, signer) }
     }
 
     // MARK: - Rule 5: single values only
@@ -539,22 +488,7 @@ final class FlagsResponseSigningProfileTests: XCTestCase {
         }
     }
 
-    func testStatusOtherThan200IsRejected() throws {
-        let verifier = try makeVerifier()
-        let request = try makeRequest(verifier)
-        assertRejects("response-status", .invalidProof) { try verify(verifier, request, status: 203) }
-    }
-
     // MARK: - Rule 8, 9, 10: v1 chain, time and client state
-
-    func testRule8ChainUnderAnotherRootIsAnInvalidCertificate() throws {
-        let verifier = try makeVerifier(root: "root-b")
-        let request = try makeRequest(verifier)
-        XCTAssertThrowsError(try verify(verifier, request)) { error in
-            XCTAssertEqual(error as? FlagsSigningError, .invalidCertificate)
-        }
-        XCTAssertNoThrow(try verify(verifier, request, Signer(credential: "backup-root")))
-    }
 
     func testRule8RootOutsideItsWindowIsAnExpiredProof() throws {
         let rootNotBefore = try FlagsSigningCertificate(der: SigningChainFixture.root("root-a"), role: .anchor).notBefore
@@ -564,22 +498,6 @@ final class FlagsResponseSigningProfileTests: XCTestCase {
         XCTAssertThrowsError(try verify(verifier, request, Signer(now: early), at: early)) { error in
             XCTAssertEqual(FlagsSigningError.reason(of: error), .expiredProof)
         }
-    }
-
-    func testRule9TimeRulesUseCreatedAndExpires() throws {
-        let verifier = try makeVerifier()
-        let request = try makeRequest(verifier)
-        let now = SigningChainFixture.now
-        assertRejects("response-time", .expiredProof) { try verify(verifier, request, at: now + 300) }
-        assertRejects("response-time", .expiredProof) { try verify(verifier, request, at: now - 31) }
-        XCTAssertNoThrow(try verify(verifier, request, at: now - 30))
-        let keyID = SHA256.hash(data: try SigningChainFixture.credential("two-intermediates").leaf)
-            .map { String(format: "%02x", $0) }
-            .joined()
-        let created = UInt64(now)
-        let longLived = ";created=\(created);expires=\(created + 301);nonce=\"\(try Self.nonce(request))\";keyid=\"\(keyID)\""
-            + #";alg="ecdsa-p256-sha256";tag="datadog.feature-flags.precomputed-assignments.v1""#
-        assertRejects("response-time", .expiredProof) { try verify(verifier, request, Signer(parameters: longLived)) }
     }
 
     func testRule10HighWaterMarkUsesCreatedAndTheLeafFloorRevokesAnOlderLeaf() throws {

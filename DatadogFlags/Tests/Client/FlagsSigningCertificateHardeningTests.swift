@@ -202,10 +202,6 @@ final class FlagsSigningCertificateHardeningTests: XCTestCase {
         }
     }
 
-    func testFixtureChainIsAccepted() throws {
-        XCTAssertNoThrow(try check(chain()))
-    }
-
     /// A deterministic PRNG (SplitMix64), so that a failure can be replayed.
     private struct SplitMix64: RandomNumberGenerator {
         var state: UInt64

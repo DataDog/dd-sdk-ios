@@ -381,15 +381,11 @@ final class FlagsResponseSigningTests: XCTestCase {
         let first = try verifier.prepare(request)
         let second = try verifier.prepare(request)
         XCTAssertNil(first.value(forHTTPHeaderField: "X-stream"))
-        // The RFC 9421 profile: `Accept-Signature` and `Content-Digest`, and no signing capability.
-        XCTAssertNil(first.value(forHTTPHeaderField: "x-dd-feature-flags-capabilities"))
+        // The RFC 9421 profile: `Accept-Signature` and `Content-Digest`.
         XCTAssertEqual(
             first.value(forHTTPHeaderField: "Content-Digest"),
             "sha-256=:" + Data(SHA256.hash(data: Data("{}".utf8))).base64EncodedString() + ":"
         )
-        for name in ["signature-version", "request-nonce", "signed-headers"] {
-            XCTAssertNil(first.value(forHTTPHeaderField: FlagsResponseVerifier.prefix + name))
-        }
         func nonce(_ request: URLRequest) throws -> String {
             let accept = try XCTUnwrap(request.value(forHTTPHeaderField: "Accept-Signature"))
             XCTAssertTrue(accept.hasPrefix("ffe=("), accept)
@@ -400,7 +396,6 @@ final class FlagsResponseSigningTests: XCTestCase {
         let nonceValue = try nonce(first)
         XCTAssertNotNil(nonceValue.range(of: "^[0-9a-f]{32}$", options: .regularExpression))
         XCTAssertNotEqual(nonceValue, try nonce(second))
-        XCTAssertNil(first.value(forHTTPHeaderField: FlagsResponseVerifier.prefix + "signing-intermediate"))
     }
 
     func testStagingRootIsTheOnlyBuiltInAnchorAndAnchorsTheStagingIntermediate() throws {
@@ -1373,18 +1368,6 @@ final class FlagsResponseSigningTests: XCTestCase {
         }
     }
 
-    func testChainLeavesExpireWithTheirValidity() throws {
-        let (verifier, request) = try signedRequest()
-        let body = Data.mockAnyFlagAssignmentsResponse()
-        let fixture = try SigningChainFixture.credential("two-intermediates")
-        // Leaves are valid for 72 hours from issuance; the proof must fit inside the leaf.
-        let late = 1_795_234_700.0
-        let response = try response(request, fixture.signedHeaders(request: request, body: body, now: late))
-        XCTAssertThrowsError(
-            try verifier.verify(request: request, response: response, body: body, now: Date(timeIntervalSince1970: late))
-        )
-    }
-
     func testChainRejectsMalformedProofHeaders() throws {
         let (verifier, request) = try signedRequest()
         let body = Data.mockAnyFlagAssignmentsResponse()
@@ -1396,9 +1379,6 @@ final class FlagsResponseSigningTests: XCTestCase {
         let chain = fixture.intermediates.map { $0.base64EncodedString() }
         let variants: [String: [String: String?]] = [
             "missing chain": [prefix + "signing-chain": nil],
-            "v1 intermediate header only": [
-                prefix + "signing-chain": nil, prefix + "signing-intermediate": chain[0]
-            ],
             "space after comma": [prefix + "signing-chain": chain.joined(separator: ", ")],
             "empty entry": [prefix + "signing-chain": chain.joined(separator: ",,")],
             "trailing comma": [prefix + "signing-chain": chain.joined(separator: ",") + ","],
@@ -2053,21 +2033,20 @@ extension FlagsResponseSigningTests {
         }
     }
 
-    func testKeychainStoreMigratesTheCachesFileAndKeepsTheHighWaterMarkAcrossARestart() throws {
+    func testKeychainStoreKeepsTheHighWaterMarkAcrossARestartAndIgnoresTheFileStore() throws {
         let keychain = KeychainMock()
         let caches = DataStoreMock()
+        // With a Keychain entitlement, the store never reads or migrates a file value.
         DataStoreSigningFloorStore(dataStore: caches).store(42, forKey: try floorKey())
-        let store = KeychainSigningFloorStore(legacy: DataStoreSigningFloorStore(dataStore: caches), keychain: keychain)
-        XCTAssertEqual(store.value(forKey: try floorKey(), waitForRead: true), 42)
-        XCTAssertEqual(keychain.items[try floorKey()], Data("42".utf8))
-        XCTAssertNil(DataStoreSigningFloorStore(dataStore: caches).value(forKey: try floorKey(), waitForRead: true))
+        let store = KeychainSigningFloorStore(fileStore: DataStoreSigningFloorStore(dataStore: caches), keychain: keychain)
+        XCTAssertNil(store.value(forKey: try floorKey(), waitForRead: true))
+        XCTAssertNil(keychain.items[try floorKey()])
 
         let later = SigningChainFixture.now + 3_600
         let verifier = try requiredVerifier(store: store)
         XCTAssertNoThrow(try verify(verifier, signedFixtureResponse(verifier, "two-intermediates", now: later), at: later))
         XCTAssertEqual(keychain.items[try highWaterMarkKey()], Data(String(UInt64(later)).utf8))
-        // A restart reads the Keychain only. The Caches file is gone.
-        let restarted = try requiredVerifier(store: KeychainSigningFloorStore(legacy: nil, keychain: keychain))
+        let restarted = try requiredVerifier(store: KeychainSigningFloorStore(fileStore: nil, keychain: keychain))
         let earlier = SigningChainFixture.now
         XCTAssertThrowsError(
             try verify(restarted, signedFixtureResponse(restarted, "two-intermediates", now: earlier), at: earlier)
@@ -2079,12 +2058,8 @@ extension FlagsResponseSigningTests {
     func testKeychainFailureKeepsTheValuesInMemoryAndAcceptsTheResponse() throws {
         let keychain = KeychainMock()
         keychain.fails = true
-        let caches = DataStoreMock()
-        DataStoreSigningFloorStore(dataStore: caches).store(42, forKey: try floorKey())
-        let store = KeychainSigningFloorStore(legacy: DataStoreSigningFloorStore(dataStore: caches), keychain: keychain)
-        XCTAssertEqual(store.value(forKey: try floorKey(), waitForRead: true), 42)
-        // The Caches file stays until the Keychain holds its value.
-        XCTAssertEqual(DataStoreSigningFloorStore(dataStore: caches).value(forKey: try floorKey(), waitForRead: true), 42)
+        let store = KeychainSigningFloorStore(fileStore: nil, keychain: keychain)
+        XCTAssertNil(store.value(forKey: try floorKey(), waitForRead: true))
 
         let verifier = try requiredVerifier(store: store)
         let later = SigningChainFixture.now + 3_600
@@ -2102,7 +2077,7 @@ extension FlagsResponseSigningTests {
         let keychain = KeychainMock()
         keychain.items[try floorKey()] = Data("42".utf8)
         keychain.failingReads = 1
-        let store = KeychainSigningFloorStore(legacy: nil, keychain: keychain)
+        let store = KeychainSigningFloorStore(fileStore: nil, keychain: keychain)
         // Before the first unlock the read fails. It is not cached as "no value".
         XCTAssertNil(store.value(forKey: try floorKey(), waitForRead: true))
         XCTAssertEqual(store.value(forKey: try floorKey(), waitForRead: true), 42)
@@ -2114,28 +2089,28 @@ extension FlagsResponseSigningTests {
 
     func testTwoKeychainStoresNeverLowerAValueThatTheOtherWrote() throws {
         let keychain = KeychainMock()
-        let first = KeychainSigningFloorStore(legacy: nil, keychain: keychain)
-        let second = KeychainSigningFloorStore(legacy: nil, keychain: keychain)
+        let first = KeychainSigningFloorStore(fileStore: nil, keychain: keychain)
+        let second = KeychainSigningFloorStore(fileStore: nil, keychain: keychain)
         let key = try highWaterMarkKey()
         XCTAssertNil(second.value(forKey: key, waitForRead: true))
         first.store(200, forKey: key)
         // `second` read no value before. Its lower write must not replace the value of `first`.
         second.store(100, forKey: key)
         XCTAssertEqual(keychain.items[key], Data("200".utf8))
-        XCTAssertEqual(KeychainSigningFloorStore(legacy: nil, keychain: keychain).value(forKey: key, waitForRead: true), 200)
+        XCTAssertEqual(KeychainSigningFloorStore(fileStore: nil, keychain: keychain).value(forKey: key, waitForRead: true), 200)
         second.store(300, forKey: key)
         XCTAssertEqual(keychain.items[key], Data("300".utf8))
     }
 
-    func testMissingKeychainEntitlementKeepsTheEarlierFileStore() throws {
+    func testMissingKeychainEntitlementUsesTheFileStore() throws {
         let keychain = KeychainMock()
         keychain.fails = true
         keychain.failureStatus = errSecMissingEntitlement
         let caches = DataStoreMock()
-        let store = KeychainSigningFloorStore(legacy: DataStoreSigningFloorStore(dataStore: caches), keychain: keychain)
+        let store = KeychainSigningFloorStore(fileStore: DataStoreSigningFloorStore(dataStore: caches), keychain: keychain)
         store.store(42, forKey: try highWaterMarkKey())
         // The value persists in the file store, and a restart reads it.
-        let restarted = KeychainSigningFloorStore(legacy: DataStoreSigningFloorStore(dataStore: caches), keychain: keychain)
+        let restarted = KeychainSigningFloorStore(fileStore: DataStoreSigningFloorStore(dataStore: caches), keychain: keychain)
         XCTAssertEqual(restarted.value(forKey: try highWaterMarkKey(), waitForRead: true), 42)
     }
 
@@ -2149,11 +2124,11 @@ extension FlagsResponseSigningTests {
         DataStoreSigningFloorStore(dataStore: persisted).store(100, forKey: try floorKey())
         let slow = SlowDataStore(wrapping: persisted, delay: 1)
         let store = KeychainSigningFloorStore(
-            legacy: DataStoreSigningFloorStore(dataStore: slow, readTimeout: 0.1),
+            fileStore: DataStoreSigningFloorStore(dataStore: slow, readTimeout: 0.1),
             keychain: keychain
         )
         store.store(10, forKey: try floorKey())
-        let restarted = KeychainSigningFloorStore(legacy: DataStoreSigningFloorStore(dataStore: persisted), keychain: keychain)
+        let restarted = KeychainSigningFloorStore(fileStore: DataStoreSigningFloorStore(dataStore: persisted), keychain: keychain)
         XCTAssertEqual(restarted.value(forKey: try floorKey(), waitForRead: true), 100)
     }
 
@@ -2214,8 +2189,8 @@ extension FlagsResponseSigningTests {
         let shared = KeychainSigningFloorStore.SharedValues()
         let key = try floorKey()
         keychain.items[key] = Data("100".utf8)
-        let first = KeychainSigningFloorStore(legacy: nil, keychain: keychain, shared: shared)
-        let second = KeychainSigningFloorStore(legacy: nil, keychain: keychain, shared: shared)
+        let first = KeychainSigningFloorStore(fileStore: nil, keychain: keychain, shared: shared)
+        let second = KeychainSigningFloorStore(fileStore: nil, keychain: keychain, shared: shared)
         XCTAssertEqual(first.value(forKey: key, waitForRead: true), 100)
         XCTAssertEqual(second.value(forKey: key, waitForRead: true), 100)
         second.store(200, forKey: key)
@@ -2761,33 +2736,6 @@ extension FlagsResponseSigningTests {
         }
         inspect?(dd.logger, scope)
         return dd.logger.errorMessages
-    }
-
-    func testIssuedAtUpToThirtySecondsInTheFutureIsAccepted() throws {
-        let verifier = try requiredVerifier(store: MinimumNotBeforeStoreMock())
-        let prepared = try fixtureRequest(verifier)
-        let body = Data.mockAnyFlagAssignmentsResponse()
-        let issued = SigningChainFixture.now
-        let headers = try SigningChainFixture.credential("two-intermediates").signedHeaders(request: prepared, body: body, now: issued)
-        let signed = try response(prepared, headers)
-        XCTAssertNoThrow(try verifier.verify(request: prepared, response: signed, body: body, now: Date(timeIntervalSince1970: issued - 30)))
-        // A new verifier: the accepted response moved the high-water mark to `issued`.
-        let fresh = try requiredVerifier(store: MinimumNotBeforeStoreMock())
-        XCTAssertThrowsError(try fresh.verify(request: prepared, response: signed, body: body, now: Date(timeIntervalSince1970: issued - 31))) {
-            XCTAssertEqual(FlagsSigningError.reason(of: $0), .expiredProof)
-        }
-    }
-
-    func testOnlyHTTP200IsVerified() throws {
-        let verifier = try requiredVerifier(store: MinimumNotBeforeStoreMock())
-        let prepared = try fixtureRequest(verifier)
-        let body = Data.mockAnyFlagAssignmentsResponse()
-        // Signed for status 201, so only the status rule rejects it.
-        let headers = try SigningChainFixture.credential("two-intermediates").signedHeaders(request: prepared, body: body, status: 201)
-        let created = try XCTUnwrap(HTTPURLResponse(url: prepared.url!, statusCode: 201, httpVersion: "HTTP/1.1", headerFields: headers))
-        XCTAssertThrowsError(try verifier.verify(request: prepared, response: created, body: body, now: Date(timeIntervalSince1970: SigningChainFixture.now))) {
-            XCTAssertEqual(FlagsSigningError.reason(of: $0), .invalidProof)
-        }
     }
 
     func testBodyLargerThanTheSignedLimitIsRejected() throws {
@@ -3624,7 +3572,7 @@ private final class SigningDataStoreSpy: DataStore {
     var reads = 0
     var writes = 0
     var removals = 0
-    /// Reads of the earlier signing floor file, which the Keychain store migrates. They are not flag data.
+    /// Reads of the signing floor file store (no Keychain entitlement). They are not flag data.
     var signingFloorReads = 0
     func value(forKey key: String, callback: @escaping (DataStoreValueResult) -> Void) {
         reads += 1

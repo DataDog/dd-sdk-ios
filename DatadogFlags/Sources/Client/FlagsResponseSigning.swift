@@ -223,9 +223,9 @@ internal enum FlagsMonotonicClock {
 /// A store keeps the highest value for each key: a lower value never replaces a stored one.
 internal protocol FlagsSigningFloorStore: AnyObject {
     /// `waitForRead` (`required`) waits for the first persistent read with no time limit. If the Keychain read fails,
-    /// the result is only a value that is already in memory or in a not-yet-migrated file. Without `waitForRead`
-    /// (`observe`), the read of a not-yet-migrated file waits up to 0.5 s. If it is not done, the result is the highest
-    /// available Keychain or in-memory value, and a later lookup reads the file again.
+    /// the result is only a value that is already in memory. Without `waitForRead` (`observe`), a read of the file
+    /// store (no Keychain entitlement) waits up to 0.5 s. If it is not done, the result is the in-memory value,
+    /// and a later lookup reads the file again.
     func value(forKey key: String, waitForRead: Bool) -> UInt64?
     func store(_ value: UInt64, forKey key: String)
 }
@@ -242,8 +242,8 @@ internal final class InMemorySigningFloorStore: FlagsSigningFloorStore {
     }
 }
 
-/// The earlier store in the Flags feature data store, in `Library/Caches`. The OS can delete that folder,
-/// so the SDK now only migrates its values to the Keychain.
+/// The file store in the Flags feature data store, in `Library/Caches`. The OS can delete that folder, so the SDK uses
+/// it only when the app has no Keychain entitlement.
 internal final class DataStoreSigningFloorStore: FlagsSigningFloorStore {
     static let keyPrefix = "response-signing-"
     private let dataStore: any DataStore
@@ -310,13 +310,6 @@ internal final class DataStoreSigningFloorStore: FlagsSigningFloorStore {
         }
         values[key] = .some(value)
         dataStore.setValue(Data(String(value).utf8), forKey: Self.keyPrefix + key, version: dataStoreDefaultKeyVersion)
-    }
-
-    func removeValue(forKey key: String) {
-        lock.lock()
-        values[key] = .some(nil)
-        lock.unlock()
-        dataStore.removeValue(forKey: Self.keyPrefix + key)
     }
 }
 
@@ -386,12 +379,11 @@ internal struct SystemFlagsKeychain: FlagsKeychain {
 
 /// Persists the signing floors in the Keychain (service `com.datadoghq.flags.response-signing`, account = key,
 /// `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`). The items stay after a reinstall and a `Library/Caches` cleanup.
-/// - The first read of a key migrates a value of the earlier `Library/Caches` store, then deletes that file.
 /// - A failed Keychain read (for example before the first unlock) is retried on the next read. The values in memory
 ///   stay a lower bound in the meantime.
 /// - A write reads the stored value, compares and writes under one lock for all instances, so two SDK instances
 ///   never lower a value.
-/// - Without a Keychain entitlement (`errSecMissingEntitlement`), the store keeps using the earlier file store.
+/// - Without a Keychain entitlement (`errSecMissingEntitlement`), the store uses the file store from then on.
 /// - When another Keychain call fails, the store keeps the value in memory for the process.
 internal final class KeychainSigningFloorStore: FlagsSigningFloorStore {
     /// The highest value known for each key, shared by all stores over the same Keychain items. It is a lower bound
@@ -404,12 +396,13 @@ internal final class KeychainSigningFloorStore: FlagsSigningFloorStore {
     }
 
     private let keychain: any FlagsKeychain
-    private let legacy: DataStoreSigningFloorStore?
+    private let fileStore: DataStoreSigningFloorStore?
     private let shared: SharedValues
     private let lock = NSLock()
-    /// Keys whose stored value this store read completely. A failed or unfinished read is retried. Each store
-    /// reads once, because each SDK core has its own earlier file to migrate.
+    /// Keys whose stored value this store read completely. A failed read is retried.
     private var readKeys: Set<String> = []
+    /// `true` after a Keychain call returned `errSecMissingEntitlement`.
+    private var usesFileStore = false
     private var keychainLock: NSLock { shared.lock }
     private var values: [String: UInt64] {
         get { shared.values }
@@ -418,67 +411,55 @@ internal final class KeychainSigningFloorStore: FlagsSigningFloorStore {
 
     /// Production uses the system Keychain and the shared values of the process. A test Keychain gets its own values,
     /// unless the test gives shared values.
-    init(legacy: DataStoreSigningFloorStore?, keychain: (any FlagsKeychain)? = nil, shared: SharedValues? = nil) {
+    init(fileStore: DataStoreSigningFloorStore?, keychain: (any FlagsKeychain)? = nil, shared: SharedValues? = nil) {
         self.keychain = keychain ?? SystemFlagsKeychain()
-        self.legacy = legacy
+        self.fileStore = fileStore
         self.shared = shared ?? (keychain == nil ? .process : SharedValues())
     }
 
     func value(forKey key: String, waitForRead: Bool) -> UInt64? {
         lock.lock()
         let wasRead = readKeys.contains(key)
+        let useFile = usesFileStore
         lock.unlock()
+        if useFile {
+            return fileValue(forKey: key, waitForRead: waitForRead)
+        }
         keychainLock.lock()
-        defer { keychainLock.unlock() }
         if wasRead {
+            defer { keychainLock.unlock() }
             return values[key]
         }
-        var stored: UInt64?
-        var failure: OSStatus?
         do {
-            stored = try keychain.read(account: key).flatMap(Self.decode)
-        } catch {
-            failure = (error as? SystemFlagsKeychain.Failure)?.status ?? errSecInternalError
-        }
-        let fileStore = failure == errSecMissingEntitlement
-        var complete = failure == nil || fileStore
-        var migrated: UInt64?
-        if let legacy {
-            switch legacy.read(forKey: key, waitForRead: waitForRead) {
-            case .none:
-                // `observe` only: the earlier file was not read in time. Try again on the next read.
-                complete = false
-            case .some(let old?):
-                migrated = old
-                // Delete the earlier file only after the Keychain holds a value that is not lower.
-                if failure == nil {
-                    if stored.map({ $0 >= old }) == true || (try? keychain.write(Self.encode(old), account: key)) != nil {
-                        legacy.removeValue(forKey: key)
-                    }
-                }
-            case .some(nil):
-                break
+            let stored = try keychain.read(account: key).flatMap(Self.decode)
+            defer { keychainLock.unlock() }
+            let merged = [values[key], stored].compactMap { $0 }.max()
+            if let merged {
+                values[key] = merged
             }
-        }
-        let merged = [values[key], stored, migrated].compactMap { $0 }.max()
-        if let merged {
-            values[key] = merged
-        }
-        if complete {
             lock.lock()
             readKeys.insert(key)
             lock.unlock()
+            return merged
+        } catch let failure as SystemFlagsKeychain.Failure where failure.status == errSecMissingEntitlement {
+            keychainLock.unlock()
+            useFileStore()
+            return fileValue(forKey: key, waitForRead: waitForRead)
+        } catch {
+            defer { keychainLock.unlock() }
+            return values[key]
         }
-        return merged
     }
 
     func store(_ value: UInt64, forKey key: String) {
-        // The earlier file is a lower bound. `observe` waits for it at most the short read timeout.
-        let oldRead = legacy?.read(forKey: key, waitForRead: false)
-        let old = oldRead ?? nil
+        lock.lock()
+        let useFile = usesFileStore
+        lock.unlock()
+        if useFile {
+            return storeInFile(value, forKey: key)
+        }
         keychainLock.lock()
-        defer { keychainLock.unlock() }
-        var target = [values[key], old, value].compactMap { $0 }.max() ?? value
+        var target = max(values[key] ?? 0, value)
         do {
             let stored = try keychain.read(account: key).flatMap(Self.decode)
             // Never write a lower value: another instance or process can have written a higher one.
@@ -487,14 +468,42 @@ internal final class KeychainSigningFloorStore: FlagsSigningFloorStore {
             }
             target = max(target, stored ?? 0)
         } catch let failure as SystemFlagsKeychain.Failure where failure.status == errSecMissingEntitlement {
-            // The file is the store. Write it only after its value was read, so a lower value never replaces it.
-            if case .some = oldRead {
-                legacy?.store(target, forKey: key)
-            }
+            keychainLock.unlock()
+            useFileStore()
+            return storeInFile(value, forKey: key)
         } catch {
             // A failed Keychain call keeps the value in memory for this process. The response is still accepted.
         }
         values[key] = max(values[key] ?? 0, target)
+        keychainLock.unlock()
+    }
+
+    private func useFileStore() {
+        lock.lock()
+        usesFileStore = true
+        lock.unlock()
+    }
+
+    private func fileValue(forKey key: String, waitForRead: Bool) -> UInt64? {
+        let read = fileStore?.value(forKey: key, waitForRead: waitForRead)
+        keychainLock.lock()
+        defer { keychainLock.unlock() }
+        let merged = [values[key], read].compactMap { $0 }.max()
+        if let merged {
+            values[key] = merged
+        }
+        return merged
+    }
+
+    private func storeInFile(_ value: UInt64, forKey key: String) {
+        // The file is the store. Write it only after its value was read, so a lower value never replaces it.
+        // `observe` waits for that read at most the short read timeout.
+        if case .some = fileStore?.read(forKey: key, waitForRead: false) {
+            fileStore?.store(value, forKey: key)
+        }
+        keychainLock.lock()
+        values[key] = max(values[key] ?? 0, value)
+        keychainLock.unlock()
     }
 
     private static func encode(_ value: UInt64) -> Data { Data(String(value).utf8) }

@@ -245,7 +245,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
             : FlagsResponseVerifier(
                 configuration: responseSigning,
                 floorStore: floorStore
-                    ?? KeychainSigningFloorStore(legacy: DataStoreSigningFloorStore(dataStore: featureScope.dataStore))
+                    ?? KeychainSigningFloorStore(fileStore: DataStoreSigningFloorStore(dataStore: featureScope.dataStore))
             )
         self.signingSession = signingSession
         self.signingFetch = signingFetch
