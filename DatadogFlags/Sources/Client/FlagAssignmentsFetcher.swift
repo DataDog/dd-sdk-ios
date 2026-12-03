@@ -362,7 +362,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
         let prepared: URLRequest?
         do { prepared = try verifier.prepare(request) } catch {
             let reason = FlagsSigningError.reason(of: error) ?? .unsupportedRequest
-            reportSigning(reason, rule: (error as? FlagsSigningRuleFailure)?.rule, telemetry: telemetry)
+            reportSigning(reason, telemetry: telemetry, rule: (error as? FlagsSigningRuleFailure)?.rule)
             guard responseSigningMode == .observe else {
                 completion(.failure(.responseSigningFailed(reason: reason.rawValue)))
                 return
@@ -438,9 +438,9 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
                             let reason = FlagsSigningError.reason(of: error) ?? .invalidProof
                             self.reportSigning(
                                 reason,
+                                telemetry: telemetry,
                                 rule: (error as? FlagsSigningRuleFailure)?.rule,
-                                signingSkipped: Self.signingSkippedReason(response),
-                                telemetry: telemetry
+                                signingSkipped: Self.signingSkippedReason(response)
                             )
                             guard self.responseSigningMode == .observe else {
                                 completion(.failure(.responseSigningFailed(reason: reason.rawValue)))
@@ -490,9 +490,9 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
     /// `signingSkipped` is the edge reason for an unsigned response. It is unauthenticated: the SDK only reports it.
     private func reportSigning(
         _ error: FlagsSigningError?,
+        telemetry: SigningTelemetryContext,
         rule: String? = nil,
-        signingSkipped: String? = nil,
-        telemetry: SigningTelemetryContext
+        signingSkipped: String? = nil
     ) {
         if let signingSkipped {
             DD.logger.debug("Flag response signing: the edge did not sign the response. Signing skipped: \(signingSkipped).")
