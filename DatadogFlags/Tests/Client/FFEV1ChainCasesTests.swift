@@ -29,21 +29,44 @@ final class FFEV1ChainCasesTests: XCTestCase {
 
     /// The rule codes of the RC certificate profile, which the SDK reports with the reason `invalid-certificate`.
     private static let profileRuleCodes: Set<String> = [
-        "leaf-san", "name-constraints", "name-constraints-permitted", "leaf-site-host"
+        "leaf-san", "name-constraints", "name-constraints-permitted", "leaf-site-host", "intermediate-san"
     ]
 
-    /// nil for accept, else a short description of the reject.
-    private func verify(_ c: [String: Any], implementation: Flags.ResponseSigningConfiguration.VerifierImplementation) throws -> String? {
+    /// The SDK reason of each rule code (ffe-v1 README): `chain-count`, `certificate-size` and the signature encoding
+    /// codes are `invalid-proof`, `certificate-time` is `expired-proof`, `signature-mismatch` is `invalid-signature`,
+    /// and every other chain and certificate code is `invalid-certificate`.
+    private static func sdkReason(of ruleCode: String) -> String {
+        switch ruleCode {
+        case "chain-count", "certificate-size", "signature-length", "signature-encoding", "signature-high-s":
+            return "invalid-proof"
+        case "certificate-time":
+            return "expired-proof"
+        case "signature-mismatch":
+            return "invalid-signature"
+        default:
+            return "invalid-certificate"
+        }
+    }
+
+    /// A reject: the SDK reason, and the SDK rule code when the SDK reports one.
+    private struct Reject {
+        let reason: String
+        let rule: String?
+        var description: String { rule.map { "\(reason) \($0)" } ?? reason }
+    }
+
+    /// nil for accept, else the reject.
+    private func verify(_ c: [String: Any], implementation: Flags.ResponseSigningConfiguration.VerifierImplementation) throws -> Reject? {
         func bytes(_ key: String) throws -> Data { try XCTUnwrap(Data(base64Encoded: try XCTUnwrap(c[key] as? String))) }
         func seconds(_ key: String) throws -> UInt64 { try XCTUnwrap((c[key] as? NSNumber)?.uint64Value) }
         let intermediates = try (XCTUnwrap(c["intermediates_b64"] as? [String])).map { try XCTUnwrap(Data(base64Encoded: $0)) }
         let leafDER = try bytes("leaf_b64"), root = try bytes("root_b64")
         // The header rules of `signingChain` and `certificate`.
         guard (1...3).contains(intermediates.count) else {
-            return "chain-count"
+            return Reject(reason: "invalid-proof", rule: "chain-count")
         }
         guard ([leafDER] + intermediates).allSatisfy({ $0.count <= 4_096 }) else {
-            return "certificate-size"
+            return Reject(reason: "invalid-proof", rule: "certificate-size")
         }
         let site = try XCTUnwrap(c["site"] as? String)
         var configuration = Flags.ResponseSigningConfiguration(mode: .required, trustedRootCertificates: [root], trustedSite: site)
@@ -66,9 +89,9 @@ final class FFEV1ChainCasesTests: XCTestCase {
             )
             return nil
         } catch let failure as FlagsSigningRuleFailure {
-            return failure.rule
+            return Reject(reason: failure.reason.rawValue, rule: failure.rule)
         } catch {
-            return FlagsSigningError.reason(of: error)?.rawValue ?? "\(error)"
+            return Reject(reason: FlagsSigningError.reason(of: error)?.rawValue ?? "\(error)", rule: nil)
         }
     }
 
@@ -103,19 +126,23 @@ final class FFEV1ChainCasesTests: XCTestCase {
                 let wantAccept = expected["verdict"] as? String == "accept"
                 let got = try verify(c, implementation: implementation)
                 if got == nil { accepted += 1 }
-                let description = "\(name): expected \(expected["verdict"] ?? "?") \(expected["rule_code"] ?? ""), got \(got ?? "accept")"
+                let ruleCode = expected["rule_code"] as? String
+                let description = "\(name): expected \(expected["verdict"] ?? "?") \(ruleCode ?? ""), got \(got?.description ?? "accept")"
                 if (got == nil) != wantAccept {
                     groupDifferences += 1
                     differences[name] = description
-                } else if let got, Self.profileRuleCodes.contains(got), got != expected["rule_code"] as? String {
-                    differences[name] = description
+                } else if let got, let ruleCode {
+                    // The reason must be the reason of the rule code. A profile rule code must be the case rule code.
+                    if got.reason != Self.sdkReason(of: ruleCode) || (got.rule.map(Self.profileRuleCodes.contains) == true && got.rule != ruleCode) {
+                        differences[name] = description
+                    }
                 }
             }
             total += cases.count
             report.append("\(group["group"] ?? file): \(cases.count) cases, \(accepted) accepted, \(groupDifferences) verdict differences")
         }
         print("ffe-v1 chain cases (\(implementation)):\n" + report.joined(separator: "\n") + "\ntotal: \(total) cases, \(differences.count) differences")
-        XCTAssertEqual(total, 1_060)
+        XCTAssertEqual(total, 1_135)
         return differences
     }
 }

@@ -81,11 +81,11 @@ Every result other than `ACCEPTED` rejects. The map is the same in iOS and Andro
 
 ## Corpus results
 
-The tests run each corpus (ffe-system-test-data `60f8276`) against both implementations. Each implementation must give the corpus verdict, reason and rule code on every case. There is no known-gap list.
+The tests run each corpus (ffe-system-test-data `82c96bb`) against both implementations. Each implementation must give the corpus verdict, reason and rule code on every case. There is no known-gap list.
 
 | Corpus | `.native` | `.rust` |
 | --- | --- | --- |
-| ffe-v1 chain cases, 1,060 (180 accept) | 0 differences | 0 differences |
+| ffe-v1 chain cases, 1,135 (189 accept) | 0 differences | 0 differences |
 | RFC 9421 response corpus, 264 (59 accept, 205 reject) | 0 differences | 0 differences |
 
 The FFE profile follows the libdd-rc and webpki rules, so the two implementations agree:
@@ -93,6 +93,7 @@ The FFE profile follows the libdd-rc and webpki rules, so the two implementation
 - The leaf EKU contains codeSigning. An intermediate EKU is absent or contains codeSigning.
 - The leaf and each intermediate have an SKI and an AKI keyIdentifier of 16 to 64 bytes. The root has an SKI. Each AKI equals the SKI of its issuer. No other certificate of the chain has the leaf SKI.
 - A pathLenConstraint is 0 to 255.
+- The SAN and nameConstraints names, the intermediate SAN, strict DER and the time form run in Swift before the core. webpki allows `_` in a name, so Swift rejects it first.
 
 ## Size
 

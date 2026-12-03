@@ -741,6 +741,10 @@ internal final class FlagsResponseVerifier {
         at seconds: TimeInterval,
         verifySignatures: Bool = true
     ) throws -> VerifiedChain {
+        // Step 1 of the check order: the size of each certificate, the pinned root included (`certificate-size`).
+        guard roots.allSatisfy({ $0.count <= 4_096 }) else {
+            throw FlagsSigningRuleFailure(.invalidProof, "certificate-size")
+        }
         func link(_ child: FlagsSigningCertificate, to parent: FlagsSigningCertificate) throws {
             if verifySignatures {
                 try Self.verifyChild(child, parent: parent)

@@ -163,20 +163,36 @@ final class FlagsSigningCertificateHardeningTests: XCTestCase {
         }
         XCTAssertEqual(try seconds(23, "700101000000Z"), 0)
         XCTAssertEqual(try seconds(23, "491231235959Z"), 2_524_607_999)
-        XCTAssertEqual(try seconds(23, "500101000000Z"), -631_152_000)
         XCTAssertEqual(try seconds(24, "20261201000000Z"), 1_796_083_200)
         XCTAssertEqual(try seconds(24, "20240229120000Z"), 1_709_208_000)
         XCTAssertEqual(try seconds(24, "20000229000000Z"), 951_782_400)
         XCTAssertEqual(try seconds(24, "99991231235959Z"), 253_402_300_799)
-        XCTAssertEqual(try seconds(24, "00010101000000Z"), -62_135_596_800)
         let invalidTimes: [(UInt8, String)] = [
             (24, "21000229000000Z"), (24, "20230229000000Z"), (24, "20261201000060Z"),
             (24, "20261201240000Z"), (24, "20261301000000Z"), (24, "20261200000000Z"),
             (24, "00000101000000Z"), (24, "2026120100000Z"), (24, "20261201000000+"),
-            (23, "261201000000"), (23, "26120100000aZ"), (22, "261201000000Z")
+            (23, "261201000000"), (23, "26120100000aZ"), (22, "261201000000Z"),
+            // Before 1970, as in webpki.
+            (23, "500101000000Z"), (23, "691231235959Z"), (24, "19691231235959Z"), (24, "00010101000000Z"),
+            (24, "15810101000000Z")
         ]
         for (tag, text) in invalidTimes {
             XCTAssertThrowsError(try seconds(tag, text), text)
+        }
+    }
+
+    func testDNSNamesUseThePreferredNameSyntax() {
+        let label63 = String(repeating: "a", count: 63)
+        let name253 = [label63, label63, label63, String(repeating: "b", count: 61)].joined(separator: ".")
+        for valid in ["ff-cdn.datad0g.com", "FF-CDN.Datad0g.com", "a", "x1-2.y", label63, name253] {
+            XCTAssertTrue(FlagsSigningCertificate.isDNSName(valid), valid)
+        }
+        let invalid = [
+            "", "ff-cdn..datad0g.com", ".datad0g.com", "datad0g.com.", "*.datad0g.com", "ff_cdn.datad0g.com",
+            "ff cdn.datad0g.com", "-ff.datad0g.com", "ff-.datad0g.com", label63 + "a", name253 + "c", "caf\u{E9}.com"
+        ]
+        for name in invalid {
+            XCTAssertFalse(FlagsSigningCertificate.isDNSName(name), name)
         }
     }
 
