@@ -628,6 +628,75 @@ class RUMSessionScopeTests: XCTestCase {
         XCTAssertTrue(scope.viewScopes.isEmpty, "No new view scope should be created")
     }
 
+    func testGivenActiveViewNotEligibleForAutoStop_whenAppEntersBackgroundAndForeground_itKeepsTheViewRunning() throws {
+        let cases: [(instrumentationType: InstrumentationType, trackViewsAutomaticStopOnBackground: Bool)] = [
+            (.manual, false), // auto-stop disabled in configuration
+            (.uikit, true), // automatic views are stopped by `RUMViewsHandler`, not by the session scope
+        ]
+
+        for (instrumentationType, trackViewsAutomaticStopOnBackground) in cases {
+            // Given
+            let sessionStartTime = Date()
+            let scope: RUMSessionScope = .mockWith(
+                parent: parent,
+                startTime: sessionStartTime,
+                dependencies: .mockWith(trackViewsAutomaticStopOnBackground: trackViewsAutomaticStopOnBackground)
+            )
+
+            let viewIdentity = ViewIdentifier("view")
+            let startCommandTime = sessionStartTime.addingTimeInterval(1)
+            _ = scope.process(
+                command: RUMStartViewCommand.mockWith(time: startCommandTime, identity: viewIdentity, instrumentationType: instrumentationType),
+                context: context,
+                writer: writer
+            )
+            let startedView = try XCTUnwrap(scope.viewScopes.first)
+
+            // When
+            let backgroundCommandTime = startCommandTime.addingTimeInterval(1)
+            _ = scope.process(
+                command: RUMHandleAppLifecycleEventCommand(time: backgroundCommandTime, event: .didEnterBackground),
+                context: context,
+                writer: writer
+            )
+            _ = scope.process(
+                command: RUMHandleAppLifecycleEventCommand(time: backgroundCommandTime.addingTimeInterval(1), event: .willEnterForeground),
+                context: context,
+                writer: writer
+            )
+
+            // Then
+            XCTAssertTrue(startedView.isActiveView, "The \(instrumentationType) view should keep running")
+            XCTAssertEqual(scope.viewScopes.count, 1, "No view should be restarted")
+            XCTAssertTrue(scope.viewScopes.first === startedView)
+        }
+    }
+
+    func testGivenActiveView_whenStopActiveViewCommandIsProcessed_itStopsTheView() throws {
+        // Given
+        let sessionStartTime = Date()
+        let scope: RUMSessionScope = .mockWith(parent: parent, startTime: sessionStartTime)
+
+        let startCommandTime = sessionStartTime.addingTimeInterval(1)
+        _ = scope.process(
+            command: RUMStartViewCommand.mockWith(time: startCommandTime, identity: ViewIdentifier("view"), instrumentationType: .uikit),
+            context: context,
+            writer: writer
+        )
+        let startedView = try XCTUnwrap(scope.viewScopes.first)
+
+        // When
+        _ = scope.process(
+            command: RUMStopActiveViewCommand(time: startCommandTime.addingTimeInterval(1), attributes: [:]),
+            context: context,
+            writer: writer
+        )
+
+        // Then
+        XCTAssertFalse(startedView.isActiveView, "The active view should be stopped, whatever its instrumentation type")
+        XCTAssertTrue(scope.viewScopes.isEmpty)
+    }
+
     // MARK: - Sampling
 
     func testWhenSessionIsRejectedBySampler_itDoesNotCreateViewScopes() {
