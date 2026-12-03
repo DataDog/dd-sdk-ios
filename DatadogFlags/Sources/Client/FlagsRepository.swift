@@ -586,12 +586,13 @@ internal final class FlagsRepository {
         guard flagAssignmentsFetcher.responseSigningMode == .required, let verification = data.verification else {
             return
         }
-        let delay = max(0, verification.expiresAt - verification.effectiveTime(at: dateProvider.now))
-        scheduleExpiry(delay) { [weak self] in self?.applyVerifiedExpiry() }
+        let remaining = verification.expiresAt - verification.effectiveTime(at: dateProvider.now)
+        scheduleExpiry(max(0, remaining)) { [weak self] in self?.applyVerifiedExpiry() }
         // The end of the stale period. The effective time counts on the monotonic clock, so the delay is monotonic.
+        // A proof installed after expires-at has used part of the stale period already.
         let staleAge = flagAssignmentsFetcher.responseSigningStaleAge
         if staleAge > 0, staleAge.isFinite {
-            scheduleExpiry(delay + staleAge) { [weak self] in self?.applyVerifiedExpiry() }
+            scheduleExpiry(max(0, remaining + staleAge)) { [weak self] in self?.applyVerifiedExpiry() }
         }
     }
 

@@ -1604,6 +1604,34 @@ extension FlagsResponseSigningTests {
         repository.flush()
     }
 
+    /// A proof installed after `expires-at` has used part of the stale period: the final timer waits only for the rest.
+    func testRequiredProofInstalledAfterExpirySchedulesTheRemainingStalePeriod() {
+        let fetcher = SigningLifecycleFetcher(mode: .required)
+        fetcher.staleAge = 50
+        let clock = DateProviderMock(now: Date(timeIntervalSince1970: 120))
+        var scheduled: [(delay: TimeInterval, work: () -> Void)] = []
+        let repository = FlagsRepository(
+            clientName: "signed",
+            flagAssignmentsFetcher: fetcher,
+            dateProvider: clock,
+            featureScope: FeatureScopeMock(),
+            flagSelection: nil,
+            initializationTimeout: nil,
+            scheduleExpiry: { scheduled.append(($0, $1)) }
+        )
+        repository.setEvaluationContext(FlagsEvaluationContext(targetingKey: "subject")) { _ in }
+        fetcher.completeVerified(index: 0, expiry: 110)
+        XCTAssertEqual(repository.state.currentState, .stale)
+        // 10 s of the 50 s stale period passed before installation.
+        XCTAssertEqual(scheduled.map(\.delay), [0, 40])
+
+        clock.now = Date(timeIntervalSince1970: 160)
+        scheduled[1].work()
+        XCTAssertEqual(repository.state.currentState, .error)
+        XCTAssertNil(repository.flagAssignment(for: "flag"))
+        repository.flush()
+    }
+
     /// The stale period counts on the monotonic clock. A wall clock step back does not extend it.
     func testStaleAgeIsMeasuredOnTheMonotonicClock() {
         var proof = FlagsResponseVerification(scope: UUID(), verifiedAt: 100, expiresAt: 200)
