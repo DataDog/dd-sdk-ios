@@ -459,8 +459,8 @@ final class FlagsResponseSigningTests: XCTestCase {
                 flagSelection: nil,
                 featureScope: scope,
                 responseSigning: .init(mode: mode),
-                dateProvider: DateProviderMock(now: Date(timeIntervalSince1970: SigningChainFixture.now)),
                 floorStore: InMemorySigningFloorStore(),
+                dateProvider: DateProviderMock(now: Date(timeIntervalSince1970: SigningChainFixture.now)),
                 signingFetch: { request, complete in
                     signedRequests += 1
                     XCTAssertNotNil(request.value(forHTTPHeaderField: "Accept-Signature"))
@@ -580,8 +580,8 @@ final class FlagsResponseSigningTests: XCTestCase {
             flagSelection: nil,
             featureScope: scope,
             responseSigning: .init(mode: .required, trustedRootCertificates: [anchor]),
-            dateProvider: clock,
             floorStore: InMemorySigningFloorStore(),
+            dateProvider: clock,
             signingFetch: { request, completion in
                 do {
                     XCTAssertEqual(request.value(forHTTPHeaderField: "dd-client-token"), "effective-override")
@@ -789,8 +789,8 @@ final class FlagsResponseSigningTests: XCTestCase {
                 flagSelection: nil,
                 featureScope: FeatureScopeMock(dataStore: store),
                 responseSigning: .init(mode: .required, trustedRootCertificates: [anchor]),
-                dateProvider: clock,
                 floorStore: InMemorySigningFloorStore(),
+                dateProvider: clock,
                 signingFetch: { request, completion in
                     do {
                         // The proof signs `body`, but the edge returns other bytes.
@@ -871,8 +871,8 @@ final class FlagsResponseSigningTests: XCTestCase {
                 flagSelection: nil,
                 featureScope: FeatureScopeMock(),
                 responseSigning: .init(mode: mode, trustedRootCertificates: [anchor]),
-                dateProvider: clock,
                 floorStore: InMemorySigningFloorStore(),
+                dateProvider: clock,
                 signingFetch: { request, completion in
                     do {
                         calls += 1
@@ -1106,8 +1106,8 @@ final class FlagsResponseSigningTests: XCTestCase {
             flagSelection: nil,
             featureScope: FeatureScopeMock(context: appA),
             responseSigning: .init(mode: .required, trustedRootCertificates: [anchor]),
-            dateProvider: clock,
             floorStore: InMemorySigningFloorStore(),
+            dateProvider: clock,
             signingFetch: { request, complete in
                 // The transcript still binds the application ID of this request.
                 XCTAssertEqual(request.value(forHTTPHeaderField: "dd-application-id"), "app-a")
@@ -1150,8 +1150,8 @@ final class FlagsResponseSigningTests: XCTestCase {
                 flagSelection: nil,
                 featureScope: FeatureScopeMock(context: .mockWith(source: "ios")),
                 responseSigning: .init(mode: mode, trustedRootCertificates: [anchor]),
-                dateProvider: clock,
                 floorStore: InMemorySigningFloorStore(),
+                dateProvider: clock,
                 signingFetch: { request, complete in
                     do {
                         // Signed for a different body: the signature does not match.
@@ -2143,8 +2143,8 @@ extension FlagsResponseSigningTests {
                 flagSelection: nil,
                 featureScope: scope,
                 responseSigning: .init(mode: mode, trustedRootCertificates: [anchor]),
-                dateProvider: DateProviderMock(now: Date(timeIntervalSince1970: SigningChainFixture.now)),
                 floorStore: store,
+                dateProvider: DateProviderMock(now: Date(timeIntervalSince1970: SigningChainFixture.now)),
                 signingFetch: { request, complete in
                     do {
                         let headers = try SigningChainFixture.credential("two-intermediates").signedHeaders(request: request, body: body)
@@ -2201,8 +2201,8 @@ extension FlagsResponseSigningTests {
             flagSelection: nil,
             featureScope: scope,
             responseSigning: .init(mode: mode, trustedRootCertificates: [try SigningChainFixture.root("root-a")]),
-            dateProvider: DateProviderMock(now: Date(timeIntervalSince1970: SigningChainFixture.now)),
             floorStore: InMemorySigningFloorStore(),
+            dateProvider: DateProviderMock(now: Date(timeIntervalSince1970: SigningChainFixture.now)),
             signingFetch: { request, complete in
                 do {
                     let headers = try respond(request)
@@ -2519,8 +2519,8 @@ extension FlagsResponseSigningTests {
             flagSelection: CanonicalFlagSelection(tags: ["mobile"], keyPatterns: []),
             featureScope: scope,
             responseSigning: .init(mode: mode, trustedRootCertificates: [try SigningChainFixture.root("root-a")]),
-            dateProvider: DateProviderMock(now: Date(timeIntervalSince1970: now)),
             floorStore: InMemorySigningFloorStore(),
+            dateProvider: DateProviderMock(now: Date(timeIntervalSince1970: now)),
             signingFetch: { request, completion in
                 do {
                     let fields = try fixture.signedHeaders(request: request, body: body, now: now, responseHeaders: signed)
@@ -2810,8 +2810,8 @@ extension FlagsResponseSigningTests {
                 trustedRootCertificates: [try SigningChainFixture.root("root-a")],
                 expireVerifiedFlags: expireVerifiedFlags
             ),
-            dateProvider: clock,
             floorStore: MinimumNotBeforeStoreMock(),
+            dateProvider: clock,
             signingFetch: { request, complete in
                 if fails() {
                     return complete(.failure(URLError(.notConnectedToInternet)))
@@ -2875,8 +2875,8 @@ extension FlagsResponseSigningTests {
             flagSelection: nil,
             featureScope: FeatureScopeMock(context: .mockWith(source: "ios")),
             responseSigning: .init(mode: .observe, trustedRootCertificates: [try SigningChainFixture.root("root-a")]),
-            dateProvider: clock,
             floorStore: MinimumNotBeforeStoreMock(),
+            dateProvider: clock,
             signingFetch: { request, complete in
                 calls += 1
                 switch calls {
@@ -3510,8 +3510,8 @@ extension FlagAssignmentsFetcher {
         flagSelection: CanonicalFlagSelection?,
         featureScope: any FeatureScope,
         responseSigning: Flags.ResponseSigningConfiguration,
-        dateProvider: any DateProvider = SystemDateProvider(),
         floorStore: any FlagsSigningFloorStore,
+        dateProvider: any DateProvider = SystemDateProvider(),
         signingSession: URLSession? = nil,
         signingFetch: ((URLRequest, @escaping (Result<(Data, HTTPURLResponse), Error>) -> Void) -> Void)? = nil,
         fetch: @escaping (URLRequest, @escaping (Result<(Data, HTTPURLResponse), Error>) -> Void) -> Void
