@@ -961,7 +961,7 @@ extension FlagsResponseVerifier {
         signature: Data?
     ) throws -> (VerifiedChain, signatureIsValid: Bool) {
         guard let entry = FlagsRustVerifyCore.entry else {
-            throw FlagsSigningError.unavailableCrypto
+            throw FlagsSigningRuleFailure(.unavailableCrypto, "crypto-provider")
         }
         let chain = try checkChain(
             leafDER: leafDER,
@@ -973,7 +973,7 @@ extension FlagsResponseVerifier {
             at: seconds,
             verifySignatures: false
         )
-        let result = FlagsRustVerifyCore.verify(
+        let code = FlagsRustVerifyCore.verify(
             entry: entry,
             roots: roots.filter { parsedRoots[$0] != nil },
             certificates: [leafDER] + intermediateDERs,
@@ -983,9 +983,11 @@ extension FlagsResponseVerifier {
             certificateID: chain.leaf.subjectKeyID ?? Data(),
             signature: signature ?? Data()
         )
-        switch result.code {
+        // The shared map of the core results, the same in iOS and Android.
+        switch code {
         case FlagsRustVerifyCore.accepted, FlagsRustVerifyCore.signature:
-            return (chain, result.code == FlagsRustVerifyCore.accepted && result.messageWasChecked)
+            // 17 is `signature-mismatch`, after the digest and the signature encoding checks.
+            return (chain, code == FlagsRustVerifyCore.accepted)
         case FlagsRustVerifyCore.certExpired, FlagsRustVerifyCore.certFutureValidity:
             throw FlagsSigningError.expiredProof
         case FlagsRustVerifyCore.leafNameMismatch:
@@ -993,9 +995,9 @@ extension FlagsResponseVerifier {
         case FlagsRustVerifyCore.chainNameConstraint:
             throw FlagsSigningRuleFailure(.invalidCertificate, "name-constraints-permitted")
         case FlagsRustVerifyCore.invalidArgument, FlagsRustVerifyCore.internalError, FlagsRustVerifyCore.callbackMissing:
-            throw FlagsSigningError.unavailableCrypto
+            throw FlagsSigningRuleFailure(.unavailableCrypto, "crypto-provider")
         default:
-            throw FlagsSigningError.invalidCertificate
+            throw FlagsSigningRuleFailure(.invalidCertificate, "chain")
         }
     }
 }
@@ -1013,7 +1015,8 @@ internal enum FlagsRustVerifyCore {
         UnsafePointer<UInt8>?, Int, UnsafePointer<UInt8>?, Int, Callback?, UnsafeMutableRawPointer?
     ) -> Int32
 
-    /// The `DDRC_WEBPKI_*` results that the SDK maps (`ddrc_webpki.h`). Other values are `invalid-certificate`.
+    /// The `DDRC_WEBPKI_*` results that the SDK maps (`ddrc_webpki.h`). Other values are `invalid-certificate`, rule
+    /// `chain`.
     static let accepted: Int32 = 0
     static let certExpired: Int32 = 8
     static let certFutureValidity: Int32 = 9
@@ -1036,37 +1039,15 @@ internal enum FlagsRustVerifyCore {
         return unsafeBitCast(address, to: Entry.self)
     }()
 
-    /// The state of one call. The core calls `callback` on the calling thread only, during the call.
-    final class Call {
-        let message: UnsafeRawPointer?
-        let messageCount: Int
-        var messageWasChecked = false
-
-        init(message: UnsafeRawPointer?, messageCount: Int) {
-            self.message = message
-            self.messageCount = messageCount
-        }
-    }
-
-    /// A certificate signature is ASN.1 DER. The leaf signature over the message is raw `r || s` (RFC 9421).
-    static let callback: Callback = { context, _, key, keyCount, message, messageCount, signature, signatureCount in
-        guard let context, let key, let signature else {
+    /// Every signature is ASN.1 DER: the certificate signatures and the leaf signature over the message. The callback
+    /// applies the strict DER rules of the Swift verifier.
+    static let callback: Callback = { _, _, key, keyCount, message, messageCount, signature, signatureCount in
+        guard let key, let signature else {
             return false
         }
-        let call = Unmanaged<Call>.fromOpaque(context).takeUnretainedValue()
         let keyData = Data(bytes: key, count: keyCount)
         let messageData = message.map { Data(bytes: $0, count: messageCount) } ?? Data()
         let signatureData = Data(bytes: signature, count: signatureCount)
-        let isMessage = UnsafeRawPointer(message) == call.message || (call.messageCount == 0 && messageCount == 0)
-        if isMessage {
-            call.messageWasChecked = true
-            guard let publicKey = try? P256.Signing.PublicKey(x963Representation: keyData),
-                let parsed = try? P256.Signing.ECDSASignature(rawRepresentation: signatureData)
-            else {
-                return false
-            }
-            return publicKey.isValidSignature(parsed, for: messageData)
-        }
         return (try? FlagsResponseVerifier.verifySignature(signatureData, bytes: messageData, key: keyData)) != nil
     }
 
@@ -1081,11 +1062,12 @@ internal enum FlagsRustVerifyCore {
         return list
     }
 
-    /// `rc.x509.signature.v1.DetachedSignature { bytes cert_id = 1; bytes signature = 2; }`. The core requires a
-    /// signature of 1 to 120 bytes. A signature outside this range is replaced, and Swift rejects it later with
-    /// its own rule code.
-    static func envelope(certificateID: Data, signature: Data) -> Data {
-        let signature = (1...120).contains(signature.count) ? signature : Data(repeating: 0, count: 64)
+    /// `rc.x509.signature.v1.DetachedSignature { bytes cert_id = 1; bytes signature = 2; }`. The core takes an ASN.1
+    /// DER signature, so the raw `r || s` signature (RFC 9421) is converted. A signature that does not convert gets an
+    /// empty DER SEQUENCE in its place: the core reports 17, and Swift rejects it later with its own rule code.
+    static func envelope(certificateID: Data, signature raw: Data) -> Data {
+        let parsed = raw.count == 64 ? try? P256.Signing.ECDSASignature(rawRepresentation: raw) : nil
+        let signature = parsed?.derRepresentation ?? Data([0x30, 0x00])
         var envelope = Data()
         for (tag, value) in [(UInt8(0x0A), certificateID), (UInt8(0x12), signature)] where value.count < 128 {
             envelope.append(tag)
@@ -1105,33 +1087,26 @@ internal enum FlagsRustVerifyCore {
         message: Data,
         certificateID: Data,
         signature: Data
-    ) -> (code: Int32, messageWasChecked: Bool) {
+    ) -> Int32 {
         let rootList = [UInt8](certificateList(roots))
         let certificateBytes = [UInt8](certificateList(certificates))
         let hostBytes = [UInt8](host.utf8)
         let messageBytes = [UInt8](message)
         let envelopeBytes = [UInt8](envelope(certificateID: certificateID, signature: signature))
-        return messageBytes.withUnsafeBufferPointer { messagePointer in
-            let call = Call(message: messagePointer.baseAddress.map(UnsafeRawPointer.init), messageCount: messageBytes.count)
-            let context = Unmanaged.passUnretained(call).toOpaque()
-            let code = withExtendedLifetime(call) {
-                entry(
-                    rootList,
-                    rootList.count,
-                    certificateBytes,
-                    certificateBytes.count,
-                    hostBytes,
-                    hostBytes.count,
-                    now,
-                    messagePointer.baseAddress,
-                    messageBytes.count,
-                    envelopeBytes,
-                    envelopeBytes.count,
-                    callback,
-                    context
-                )
-            }
-            return (code, call.messageWasChecked)
-        }
+        return entry(
+            rootList,
+            rootList.count,
+            certificateBytes,
+            certificateBytes.count,
+            hostBytes,
+            hostBytes.count,
+            now,
+            messageBytes,
+            messageBytes.count,
+            envelopeBytes,
+            envelopeBytes.count,
+            callback,
+            nil
+        )
     }
 }

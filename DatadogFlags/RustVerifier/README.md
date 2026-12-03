@@ -45,15 +45,15 @@ Without the variable, `Package.swift` is the same as before. The Xcode project d
 
 The host crypto callback uses CryptoKit, ECDSA P-256 with SHA-256:
 
-- A certificate signature is ASN.1 DER. The callback applies the strict DER rules of the Swift verifier.
-- The leaf signature over the RFC 9421 signature base is raw `r || s`.
+- Every signature is ASN.1 DER, as the C entry point requires. The callback applies the strict DER rules of the Swift verifier.
+- The SDK converts the raw `r || s` signature of RFC 9421 to DER before it builds the envelope.
 
 The inputs:
 
 - `roots`: the pinned roots of the endpoint that the Swift anchor rules accept.
 - `certs`: the leaf and the intermediates from the response headers.
 - `host`: `ff-cdn.` + the site of the endpoint table.
-- `envelope`: `DetachedSignature { cert_id = leaf SKI, signature = raw r || s }`.
+- `envelope`: `DetachedSignature { cert_id = leaf SKI, signature = the DER form of the RFC 9421 signature }`.
 
 ## What Swift checks
 
@@ -67,7 +67,17 @@ Option A verifies the RC `DetachedSignature` protocol, not the FFE profile. So e
 
 Then the core checks the chain path, the chain signatures, the time, nameConstraints, the SAN host and the leaf signature. After the core, Swift checks the response digest and the raw signature encoding (length, range, low-S), then uses the leaf signature result of the core.
 
-Every result other than `ACCEPTED` rejects. `INVALID_ARGUMENT` (18), `INTERNAL_ERROR` (21) and `CALLBACK_MISSING` (22) are `unavailable-crypto`.
+Every result other than `ACCEPTED` rejects. The map is the same in iOS and Android:
+
+| Result | Reason | Rule |
+| --- | --- | --- |
+| 0 | accept | |
+| 17 `SIGNATURE` | `invalid-signature`, after the digest check | `signature-mismatch` |
+| 8, 9 | `expired-proof` | |
+| 10 `LEAF_NAME_MISMATCH` | `invalid-certificate` | `leaf-site-host` |
+| 11 `CHAIN_NAME_CONSTRAINT` | `invalid-certificate` | `name-constraints-permitted` |
+| 18, 21, 22, or the core is not linked | `unavailable-crypto` | `crypto-provider` |
+| Every other result | `invalid-certificate` | `chain` |
 
 ## Corpus results
 
