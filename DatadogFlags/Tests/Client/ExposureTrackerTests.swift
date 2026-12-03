@@ -15,76 +15,49 @@ final class ExposureTrackingConsentTests: XCTestCase {
     private let receiver = ExposureTrackingConsent()
     private let exposure = ExposureTracker.Exposure(targetingKey: "user", flagKey: "flag", allocationKey: "allocation", variationKey: "on", serialID: nil)
 
-    func testRegistrationAppliesTheLatestConsentWhenGrantOvertakesIt() {
-        let lock = PausingLock()
-        let tracker = ExposureTracker(lock: lock)
-        send(.notGranted, revision: 0)
+    func testDenialKeepsDeduplicatingAndLeavingDenialClearsTheCache() {
+        for nextConsent in [TrackingConsent.granted, .pending] {
+            // Given
+            let tracker = ExposureTracker()
+            receiver.register(tracker)
+            XCTAssertTrue(tracker.track(exposure))
 
-        whilePaused(lock, applying: { self.receiver.register(tracker) }) {
-            self.send(.granted, revision: 1)
+            // When
+            send(.notGranted)
+            let isNewOnDenial = tracker.track(exposure)
+            let newClient = ExposureTracker()
+            receiver.register(newClient)
+            let isNewWhileDenied = newClient.track(exposure)
+            let isRepeatNewWhileDenied = newClient.track(exposure)
+            send(nextConsent)
+
+            // Then
+            XCTAssertFalse(isNewOnDenial)
+            XCTAssertTrue(isNewWhileDenied)
+            XCTAssertFalse(isRepeatNewWhileDenied)
+            XCTAssertTrue(tracker.track(exposure))
+            XCTAssertTrue(newClient.track(exposure))
+            XCTAssertFalse(newClient.track(exposure))
         }
-
-        XCTAssertTrue(tracker.track(exposure))
-        XCTAssertFalse(tracker.track(exposure))
     }
 
-    func testGrantCarriesAnOutstandingDenialAndClearsOnlyOnce() {
-        let lock = PausingLock()
-        let tracker = ExposureTracker(lock: lock)
-        receiver.register(tracker)
-        XCTAssertTrue(tracker.track(exposure))
-
-        whilePaused(lock, applying: { self.send(.notGranted, revision: 1) }) {
-            self.send(.granted, revision: 2)
-            XCTAssertTrue(tracker.track(self.exposure))
-        }
-
-        XCTAssertFalse(tracker.track(exposure))
-    }
-
-    func testOlderContextCannotReenableRecordingForANewTracker() {
-        send(.notGranted, revision: 2)
-        send(.granted, revision: 1)
+    func testPendingToGrantedKeepsTheCache() {
+        // Given
+        send(.pending)
         let tracker = ExposureTracker()
         receiver.register(tracker)
         XCTAssertTrue(tracker.track(exposure))
-        XCTAssertTrue(tracker.track(exposure))
-        XCTAssertFalse(receiver.receive(message: .payload("unused"), from: NOPDatadogCore()))
+
+        // When
+        send(.granted)
+
+        // Then
+        XCTAssertFalse(tracker.track(exposure))
     }
 
-    private func send(_ consent: TrackingConsent, revision: UInt64) {
-        var context = DatadogContext.mockWith(trackingConsent: consent)
-        context.trackingConsentRevision = revision
+    private func send(_ consent: TrackingConsent) {
+        let context = DatadogContext.mockWith(trackingConsent: consent)
         XCTAssertTrue(receiver.receive(message: .context(context), from: NOPDatadogCore()))
-    }
-
-    private func whilePaused(_ lock: PausingLock, applying first: @escaping () -> Void, run second: @escaping () -> Void) {
-        let firstDone = expectation(description: "first update applied")
-        let secondDone = expectation(description: "second update applied while first is paused")
-        lock.arm.signal()
-        DispatchQueue.global().async { first(); firstDone.fulfill() }
-        XCTAssertEqual(lock.entered.wait(timeout: .now() + 2), .success)
-        DispatchQueue.global().async { second(); secondDone.fulfill() }
-        wait(for: [secondDone], timeout: 2)
-        lock.resume.signal()
-        wait(for: [firstDone], timeout: 2)
-    }
-
-    private final class PausingLock: NSLocking {
-        let arm = DispatchSemaphore(value: 0)
-        let entered = DispatchSemaphore(value: 0)
-        let resume = DispatchSemaphore(value: 0)
-        private let underlying = NSLock()
-
-        func lock() {
-            if arm.wait(timeout: .now()) == .success {
-                entered.signal()
-                resume.wait()
-            }
-            underlying.lock()
-        }
-
-        func unlock() { underlying.unlock() }
     }
 }
 

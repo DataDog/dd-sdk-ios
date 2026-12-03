@@ -61,26 +61,8 @@ internal final class ExposureTracker {
     // than object-size estimates.
     static let defaultCountLimit: Int = 5_000
 
-    struct RecordingConsent: Equatable {
-        var revision: UInt64 = 0
-        var lastDenial: UInt64?
-
-        var isEnabled: Bool { lastDenial != revision }
-
-        // A newer grant may reach the tracker before an older denial. Carry both revisions to preserve the clear.
-        func merging(_ other: Self) -> Self {
-            var merged = self
-            merged.revision = max(revision, other.revision)
-            if let denial = other.lastDenial {
-                merged.lastDenial = max(lastDenial ?? denial, denial)
-            }
-            return merged
-        }
-    }
-
     private let assignmentsByExposureKey = NSCache<ExposureKey, Assignment>()
     private let lock: NSLocking
-    private var consent = RecordingConsent()
 
     init(
         countLimit: Int = defaultCountLimit,
@@ -90,24 +72,16 @@ internal final class ExposureTracker {
         self.assignmentsByExposureKey.countLimit = countLimit
     }
 
-    func apply(_ update: RecordingConsent) {
+    func clear() {
         lock.lock()
         defer { lock.unlock() }
-
-        let merged = consent.merging(update)
-        if merged.lastDenial != consent.lastDenial {
-            assignmentsByExposureKey.removeAllObjects()
-        }
-        consent = merged
+        assignmentsByExposureKey.removeAllObjects()
     }
 
     func track(_ exposure: Exposure) -> Bool {
         lock.lock()
         defer { lock.unlock() }
 
-        guard consent.isEnabled else {
-            return true
-        }
         let key = ExposureKey(exposure)
         let assignment = Assignment(exposure)
         guard assignmentsByExposureKey.object(forKey: key)?.isEqual(to: assignment) != true else {

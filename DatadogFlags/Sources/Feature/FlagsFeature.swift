@@ -99,38 +99,29 @@ internal struct FlagsFeature: DatadogRemoteFeature {
 internal final class ExposureTrackingConsent: FeatureMessageReceiver {
     private struct State {
         let trackers = NSHashTable<ExposureTracker>.weakObjects()
-        // Evaluations can briefly see the previous consent while the core context update is in transit.
-        var consent = ExposureTracker.RecordingConsent()
+        // Evaluations can briefly use the previous cache while the core consent update is in transit.
+        var consent: TrackingConsent = .pending
     }
 
     @ReadWriteLock
     private var state = State()
 
     func register(_ tracker: ExposureTracker) {
-        var consent = ExposureTracker.RecordingConsent()
-        _state.mutate {
-            $0.trackers.add(tracker)
-            consent = $0.consent
-        }
-        tracker.apply(consent)
+        _state.mutate { $0.trackers.add(tracker) }
     }
 
     func receive(message: FeatureMessage, from core: DatadogCoreProtocol) -> Bool {
         guard case .context(let context) = message else {
             return false
         }
-        let revision = context.trackingConsentRevision
-        var consent = ExposureTracker.RecordingConsent(revision: revision, lastDenial: context.trackingConsent == .notGranted ? revision : nil)
         var trackers: [ExposureTracker] = []
-        _state.mutate {
-            consent = $0.consent.merging(consent)
-            guard $0.consent != consent else {
-                return
+        _state.mutate { state in
+            if state.consent == .notGranted, context.trackingConsent != .notGranted {
+                trackers = state.trackers.allObjects
             }
-            $0.consent = consent
-            trackers = $0.trackers.allObjects
+            state.consent = context.trackingConsent
         }
-        trackers.forEach { $0.apply(consent) }
+        trackers.forEach { $0.clear() }
         return true
     }
 }
