@@ -27,6 +27,8 @@ internal struct FlagsFeature: DatadogRemoteFeature {
     let makeRUMFlagEvaluationReporter: (any FeatureScope) -> any RUMFlagEvaluationReporting
     let performanceOverride: PerformancePresetOverride?
     let issueReporter: IssueReporter
+    /// Sends events for evaluations made without a `FlagsClient`. Its exposure cache loads on first use.
+    let tracker: FlagsTracker
     private let evaluationAggregator: EvaluationAggregator?
 
     init(
@@ -91,6 +93,17 @@ internal struct FlagsFeature: DatadogRemoteFeature {
         performanceOverride = PerformancePresetOverride(maxObjectsInFile: 50)
 
         issueReporter = IssueReporter.default(isGracefulModeEnabled: configuration.gracefulModeEnabled)
+
+        tracker = FlagsTracker(
+            featureScope: featureScope,
+            exposureCache: PersistentExposureCache(
+                featureScope: featureScope,
+                exposureEndpoint: configuration.customExposureEndpoint
+            ),
+            sendsExposures: configuration.trackExposures,
+            evaluationAggregator: evaluationAggregator,
+            rumFlagEvaluationReporter: makeRUMFlagEvaluationReporter(featureScope)
+        )
     }
 }
 
@@ -98,6 +111,7 @@ extension FlagsFeature: Flushable {
     func flush() {
         evaluationAggregator?.sendEvaluations()
         clientRegistry.flushClients()
+        tracker.flush()
     }
 }
 
