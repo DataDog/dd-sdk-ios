@@ -1498,8 +1498,9 @@ final class FlagsResponseSigningTests: XCTestCase {
         XCTAssertTrue(try Certificate.basicConstraints(Data([48, 3, 1, 1, 255])) == (true, nil))
         XCTAssertTrue(try Certificate.basicConstraints(Data([48, 6, 1, 1, 255, 2, 1, 0])) == (true, 0))
         XCTAssertTrue(try Certificate.basicConstraints(Data([48, 6, 1, 1, 255, 2, 1, 3])) == (true, 3))
-        XCTAssertTrue(try Certificate.basicConstraints(Data([48, 7, 1, 1, 255, 2, 2, 1, 0])) == (true, 256))
+        XCTAssertTrue(try Certificate.basicConstraints(Data([48, 7, 1, 1, 255, 2, 2, 0, 255])) == (true, 255))
         for invalid in [
+            Data([48, 7, 1, 1, 255, 2, 2, 1, 0]), // pathLen 256, above the webpki limit
             Data([48, 3, 1, 1, 0]), // cA FALSE must be omitted in DER
             Data([48, 6, 1, 1, 255, 2, 1, 255]), // negative pathLen
             Data([48, 3, 2, 1, 0]), // pathLen without cA

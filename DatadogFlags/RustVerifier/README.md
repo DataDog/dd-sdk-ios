@@ -81,23 +81,18 @@ Every result other than `ACCEPTED` rejects. The map is the same in iOS and Andro
 
 ## Corpus results
 
-The tests run each corpus (ffe-system-test-data `69afe5b`) against both implementations. A case where the core does not give the corpus verdict, reason or rule code is a known Rust gap in `RustVerifyCore` (`DatadogFlags/Tests/Client/FFEV1ChainCasesTests.swift`). The test fails if the list changes. The corpus and its expected values do not change.
+The tests run each corpus (ffe-system-test-data `60f8276`) against both implementations. Each implementation must give the corpus verdict, reason and rule code on every case. There is no known-gap list.
 
 | Corpus | `.native` | `.rust` |
 | --- | --- | --- |
-| ffe-v1 chain cases, 1,041 | 0 differences | 22 known gaps, all wrong rejects. All 851 rejects agree. |
-| RFC 9421 response corpus, 248 | 0 differences | 40 of 57 accepts. 18 known gaps: 17 wrong rejects, 1 reject with another reason. |
+| ffe-v1 chain cases, 1,060 (180 accept) | 0 differences | 0 differences |
+| RFC 9421 response corpus, 264 (59 accept, 205 reject) | 0 differences | 0 differences |
 
-Because Swift runs every profile rule first, the core can only add rejects. The causes:
+The FFE profile follows the libdd-rc and webpki rules, so the two implementations agree:
 
-| Cause (result code) | ffe-v1 | RFC 9421 |
-| --- | ---: | ---: |
-| webpki requires codeSigning on each certificate that has an EKU. The profile also accepts the FFE OID and anyEKU (13). | 6 | 13 |
-| webpki rejects a pathLen above 255 (4). | 8 | 0 |
-| The leaf SKI is missing or not 16 to 64 bytes (1). | 4 | 1 |
-| An SKI or AKI is missing or not 16 to 64 bytes (2). | 4 | 0 |
-| The leaf and an intermediate have the same SKI. The core selects the intermediate as the leaf (6). | 0 | 2 |
-| The root has no extensions, so the core cannot find it by SKI (19). | 0 | 2 |
+- The leaf EKU contains codeSigning. An intermediate EKU is absent or contains codeSigning.
+- The leaf and each intermediate have an SKI and an AKI keyIdentifier of 16 to 64 bytes. The root has an SKI. Each AKI equals the SKI of its issuer. No other certificate of the chain has the leaf SKI.
+- A pathLenConstraint is 0 to 255.
 
 ## Size
 

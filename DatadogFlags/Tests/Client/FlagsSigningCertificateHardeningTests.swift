@@ -135,16 +135,18 @@ final class FlagsSigningCertificateHardeningTests: XCTestCase {
 
     // MARK: - basicConstraints path length
 
-    func testPathLengthIsAnyNonNegativeInteger() throws {
+    func testPathLengthIsZeroTo255() throws {
         func pathLength(_ integer: [UInt8]) throws -> Int? {
             try FlagsSigningCertificate.basicConstraints(Data(tlv(48, [1, 1, 255] + tlv(2, integer)))).pathLength
         }
         XCTAssertEqual(try pathLength([0]), 0)
-        XCTAssertEqual(try pathLength([0x7F, 0xFF, 0xFF, 0xFF]), 2_147_483_647)
-        // Above 2^31 - 1, the value saturates: it is only a lower bound.
-        XCTAssertEqual(try pathLength([0, 0x80, 0, 0, 0]), Int(Int32.max))
-        XCTAssertEqual(try pathLength([1] + Array(repeating: 0, count: 8)), Int(Int32.max))
-        XCTAssertEqual(try pathLength([0x7F] + Array(repeating: 0xFF, count: 40)), Int(Int32.max))
+        XCTAssertEqual(try pathLength([0x7F]), 127)
+        XCTAssertEqual(try pathLength([0, 0xFF]), 255)
+        // Above 255 is a reject, as in webpki, which reads the value as one byte.
+        XCTAssertThrowsError(try pathLength([1, 0]))
+        XCTAssertThrowsError(try pathLength([0x7F, 0xFF, 0xFF, 0xFF]))
+        XCTAssertThrowsError(try pathLength([0, 0x80, 0, 0, 0]))
+        XCTAssertThrowsError(try pathLength([1] + Array(repeating: 0, count: 8)))
         // Negative and non-minimal values are still rejected.
         XCTAssertThrowsError(try pathLength([0xFF]))
         XCTAssertThrowsError(try pathLength([0x80, 0, 0, 0, 0]))

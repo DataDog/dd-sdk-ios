@@ -750,6 +750,10 @@ internal final class FlagsResponseVerifier {
         }
         let leaf = try FlagsSigningCertificate(der: leafDER, role: .leaf)
         let intermediates = try intermediateDERs.map { try FlagsSigningCertificate(der: $0, role: .intermediate) }
+        // libdd-rc finds the leaf by its SKI, so no other certificate of the chain can have the same SKI.
+        guard !intermediates.contains(where: { $0.subjectKeyID == leaf.subjectKeyID }) else {
+            throw FlagsSigningError.invalidCertificate
+        }
         // Path: leaf -> intermediate[0] -> ... -> intermediate[n-1] -> pinned root.
         var child = leaf
         for (index, intermediate) in intermediates.enumerated() {
@@ -773,6 +777,9 @@ internal final class FlagsResponseVerifier {
                 Double(issuedAt) >= root.notBefore, Double(expiresAt) <= root.notAfter
             else {
                 issuerOutsideWindow = true
+                continue
+            }
+            guard root.subjectKeyID != leaf.subjectKeyID else {
                 continue
             }
             anchor = data

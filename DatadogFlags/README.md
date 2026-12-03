@@ -80,10 +80,14 @@ Use required mode for the staging pilot; keep production signing off. Fresh sess
 
 The staging root remains fixed while responses carry the current leaf and intermediate certificates. The server rotates the leaf daily (previous, current and next leaves, each valid for 72 hours). The SDK never pins or caches a leaf or intermediate; any valid leaf under the root passes. An intermediate can rotate under the same parent without an SDK update. The SDK checks `notBefore <= now < notAfter` and validity nesting for every certificate, including the root. It adds no issuance freshness rule. Routine certificate rotation does not require an SDK update or a record of earlier rotations. Root validity still bounds support for unchanged SDKs. The restricted DER parser enforces the certificate profile and does not fetch issuer certificates, system roots, AIA or OCSP.
 
-The certificate profile is the RC certificate profile. The full text is in [`PROFILE.md`](https://github.com/DataDog/ffe-system-test-data/blob/69afe5bb965592daf87f8acfc625640e49bf57ac/response-signing/v1/PROFILE.md), "Chain and certificate rules". The main points:
+The certificate profile is the RC certificate profile. The full text is in [`PROFILE.md`](https://github.com/DataDog/ffe-system-test-data/blob/60f8276e3501fc05b616291ba5a477ca9c5ff50f/response-signing/v1/PROFILE.md), "Chain and certificate rules". The main points:
 - The chain has 1 to 3 intermediates under the pinned root.
-- The leaf EKU has only codeSigning or the FFE OID, or both. The FFE OID `1.3.6.1.4.1.99999.1.1` is a placeholder. Datadog must assign the production OID before this draft is released.
-- An issuer EKU is optional. When present, it must have codeSigning, the FFE OID or `anyExtendedKeyUsage`.
+- The profile follows the libdd-rc and webpki rules, so the Swift verifier and the Rust core give the same verdict.
+- The leaf EKU is required and contains codeSigning (webpki `required_if_present(codeSigning)`). Other OIDs are allowed. The earlier FFE OID `1.3.6.1.4.1.99999.1.1` alone or `anyExtendedKeyUsage` alone is a reject.
+- An intermediate EKU is optional. When present, it contains codeSigning.
+- webpki does not check the EKU of the root. When present, it has codeSigning, the earlier FFE OID or `anyExtendedKeyUsage`.
+- The leaf and each intermediate have an SKI and an AKI keyIdentifier of 16 to 64 bytes. The root has an SKI of 16 to 64 bytes, and its AKI is optional. Each AKI equals the SKI of its issuer. No other certificate of the chain has the SKI of the leaf.
+- A pathLenConstraint is 0 to 255.
 - The leaf basicConstraints is optional. When present, it has cA FALSE and no path length.
 - The leaf has a SAN with dNSName entries only (`leaf-san`). One entry equals `ff-cdn.` + the configured site, for example `ff-cdn.datad0g.com` (`leaf-site-host`). The SDK uses the site of the endpoint table, not the request host `preview.ff-cdn.datad0g.com`.
 - nameConstraints is allowed only on an intermediate, only critical, and only with permitted dNSName subtrees (`name-constraints`). Every leaf SAN entry is inside one permitted subtree of each name-constrained intermediate (`name-constraints-permitted`).
@@ -99,7 +103,7 @@ At signing cutover, the staging edge can serve unsigned 200 responses until the 
 
 ## The RFC 9421 profile
 
-The SDK has one signing protocol, v1. [`PROFILE.md`](https://github.com/DataDog/ffe-system-test-data/blob/69afe5bb965592daf87f8acfc625640e49bf57ac/response-signing/v1/PROFILE.md) in ffe-system-test-data defines the request, the verifier rules in their order, the rule codes, the covered headers and the signature base. The rule codes are the `rejection_reason` codes of the shared corpus. The user log adds `Rule: <code>.` to the message. The `flags.response_signing` telemetry event adds a `rule` field, and the event id ends with `:<rule>`. The rule code never carries a header value. The reason codes are in [Signing errors and reason codes](#signing-errors-and-reason-codes).
+The SDK has one signing protocol, v1. [`PROFILE.md`](https://github.com/DataDog/ffe-system-test-data/blob/60f8276e3501fc05b616291ba5a477ca9c5ff50f/response-signing/v1/PROFILE.md) in ffe-system-test-data defines the request, the verifier rules in their order, the rule codes, the covered headers and the signature base. The rule codes are the `rejection_reason` codes of the shared corpus. The user log adds `Rule: <code>.` to the message. The `flags.response_signing` telemetry event adds a `rule` field, and the event id ends with `:<rule>`. The rule code never carries a header value. The reason codes are in [Signing errors and reason codes](#signing-errors-and-reason-codes).
 
 iOS notes:
 
@@ -157,7 +161,7 @@ The verified-flags cache scope does not include the RUM application ID or the RU
 
 ## Covered headers
 
-The covered set, the allowed request headers and the act-on response headers (`dd-flag-selection-ignored` and `x-datadog-feature-flags-minimum-leaf-not-before`) are in [`PROFILE.md`](https://github.com/DataDog/ffe-system-test-data/blob/69afe5bb965592daf87f8acfc625640e49bf57ac/response-signing/v1/PROFILE.md). The SDK acts on an act-on response header only when the signature covers it. A response that fails verification in `observe` reports no ignored selection.
+The covered set, the allowed request headers and the act-on response headers (`dd-flag-selection-ignored` and `x-datadog-feature-flags-minimum-leaf-not-before`) are in [`PROFILE.md`](https://github.com/DataDog/ffe-system-test-data/blob/60f8276e3501fc05b616291ba5a477ca9c5ff50f/response-signing/v1/PROFILE.md). The SDK acts on an act-on response header only when the signature covers it. A response that fails verification in `observe` reports no ignored selection.
 
 ## Minimum leaf not-before revocation (draft wire)
 
@@ -187,7 +191,7 @@ Tests verify the shared fixtures at their own clock, which is before the build f
 
 ## Validation and shared fixtures
 
-The corpus is the `response-signing-v1` source, fetched into `DatadogFlags/Fixtures/response-signing-v1`. `FlagsResponseSigningCorpusTests` checks the manifest checksum and counts, and verifies all 245 response cases (56 accepted, 189 rejected). The signer cases are server-only, so the SDK skips them. For each accepted case, it compares the exact signature base and the verified act-on headers. For each rejected case, it compares the reason code, and the rule code when the case does not mark it informative. For the cases with repeated field lines (`rule_code_informative`), the test compares the reason code only. For `repeated-capabilities-request-lines` (`platform_dependent`), it checks only that the SDK rejects the response.
+The corpus is the `response-signing-v1` source, fetched into `DatadogFlags/Fixtures/response-signing-v1`. `FlagsResponseSigningCorpusTests` checks the manifest checksum and counts, and verifies all 264 response cases (59 accepted, 205 rejected), once with `.native` and once with `.rust`. The signer cases are server-only, so the SDK skips them. For each accepted case, it compares the exact signature base and the verified act-on headers. For each rejected case, it compares the reason code, and the rule code when the case does not mark it informative. For the cases with repeated field lines (`rule_code_informative`), the test compares the reason code only. For `repeated-capabilities-request-lines` (`platform_dependent`), it checks only that the SDK rejects the response.
 
 `ci/feature-flags-precomputed-fixtures.json` pins the signing sources from ffe-system-test-data, in the same pipeline as the precomputed corpus. `make feature-flags-fixtures-pull` fetches them into git-ignored folders outside every SwiftPM target:
 

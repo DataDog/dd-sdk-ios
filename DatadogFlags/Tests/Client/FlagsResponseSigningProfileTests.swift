@@ -700,13 +700,11 @@ final class FlagsResponseSigningCorpusTests: XCTestCase {
         XCTAssertEqual(differences, [:], differences.values.sorted().joined(separator: "\n"))
     }
 
-    /// The same cases through the libdd-rc verify core. A case where the core gives another verdict, reason or rule
-    /// code is a known Rust gap in `RustVerifyCore.knownCorpusGaps`. The test fails if the list changes.
+    /// The same cases through the libdd-rc verify core. It must give the same verdict, reason and rule code.
     func testEveryResponseCaseOfThePinnedCorpusWithTheRustCore() throws {
         try RustVerifyCore.load()
         let differences = try run(.rust)
-        let report = differences.sorted { $0.key < $1.key }.map(\.value).joined(separator: "\n")
-        XCTAssertEqual(Set(differences.keys), Set(RustVerifyCore.knownCorpusGaps.keys), report)
+        XCTAssertEqual(differences, [:], differences.values.sorted().joined(separator: "\n"))
     }
 
     /// The case ID of each difference from the corpus, with a description.
@@ -778,10 +776,8 @@ final class FlagsResponseSigningCorpusTests: XCTestCase {
             }
         }
         print("RFC 9421 corpus (\(implementation)): \(acceptedCount) accepted, \(rejected) rejected, \(differences.count) differences")
-        if implementation == .native {
-            XCTAssertEqual(acceptedCount, 57)
-            XCTAssertEqual(rejected, 191)
-        }
+        XCTAssertEqual(acceptedCount, 59)
+        XCTAssertEqual(rejected, 205)
         return differences
     }
 }

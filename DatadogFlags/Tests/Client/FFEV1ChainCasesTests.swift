@@ -77,13 +77,12 @@ final class FFEV1ChainCasesTests: XCTestCase {
         XCTAssertEqual(differences, [:], differences.values.sorted().joined(separator: "\n"))
     }
 
-    /// The same cases through the libdd-rc verify core. A case where the core gives another verdict or rule
-    /// code is a known Rust gap: it is in `RustVerifyCore.knownFFEV1Gaps`, and the test fails if the list changes.
+    /// The same cases through the libdd-rc verify core. The profile follows the libdd-rc and webpki rules, so the
+    /// core must give the same verdict and rule code on every case.
     func testEveryFFEV1ChainCaseWithTheRustCore() throws {
         try RustVerifyCore.load()
         let differences = try run(.rust)
-        let report = differences.sorted { $0.key < $1.key }.map(\.value).joined(separator: "\n")
-        XCTAssertEqual(Set(differences.keys), Set(RustVerifyCore.knownFFEV1Gaps.keys), report)
+        XCTAssertEqual(differences, [:], differences.values.sorted().joined(separator: "\n"))
     }
 
     /// The case name of each difference from the expected verdict or rule code, with a description.
@@ -116,7 +115,7 @@ final class FFEV1ChainCasesTests: XCTestCase {
             report.append("\(group["group"] ?? file): \(cases.count) cases, \(accepted) accepted, \(groupDifferences) verdict differences")
         }
         print("ffe-v1 chain cases (\(implementation)):\n" + report.joined(separator: "\n") + "\ntotal: \(total) cases, \(differences.count) differences")
-        XCTAssertEqual(total, 1_041)
+        XCTAssertEqual(total, 1_060)
         return differences
     }
 }
@@ -138,67 +137,4 @@ enum RustVerifyCore {
     }
 
     private static let isLoaded: Bool = dlopen(dylib.path, RTLD_NOW | RTLD_GLOBAL) != nil
-
-    // The causes of the known Rust gaps (libdd-rc `fb5bacc`).
-    static let rootWithoutSKI =
-        "SETUP_ROOT_REJECTED (19): the root has no extensions, so the core cannot find it by SKI."
-    static let leafSKI =
-        "MALFORMED_ENVELOPE (1): the leaf SKI is missing or not 16 to 64 bytes. The core finds the leaf by its SKI."
-    static let keyIdentifier =
-        "MISSING_LEAF_CERT (2): an SKI or AKI is missing or not 16 to 64 bytes. The core needs both on the leaf and each intermediate."
-    static let codeSigningOnly =
-        "REQUIRED_EKU (13): webpki requires codeSigning on each certificate that has an EKU. The profile also accepts the FFE OID and anyEKU."
-    static let pathLenAbove255 =
-        "CERT_MALFORMED (4): webpki rejects a pathLen above 255."
-    static let duplicateSKI =
-        "SIGNER_IS_CA (6): the leaf and an intermediate have the same SKI. The core selects the intermediate as the leaf."
-
-    /// The ffe-v1 cases where the core does not give the corpus verdict or rule code, with the cause. Reported to
-    /// the no_std core session. The corpus and its expected values do not change.
-    static let knownFFEV1Gaps: [String: String] = [
-        "v1-integers/intermediate_path_length_256": pathLenAbove255,
-        "v1-integers/intermediate_path_length_2_31": pathLenAbove255,
-        "v1-integers/intermediate_path_length_2_31_minus_1": pathLenAbove255,
-        "v1-integers/intermediate_path_length_2_32": pathLenAbove255,
-        "v1-integers/intermediate_path_length_2_32_plus_1": pathLenAbove255,
-        "v1-integers/intermediate_path_length_2_63": pathLenAbove255,
-        "v1-integers/intermediate_path_length_2_64": pathLenAbove255,
-        "v1-integers/intermediate_path_length_2_64_plus_1": pathLenAbove255,
-        "v1-integers/intermediate_ski_and_leaf_aki_15_bytes": keyIdentifier,
-        "v1-integers/intermediate_ski_and_leaf_aki_1_bytes": keyIdentifier,
-        "v1-integers/intermediate_ski_and_leaf_aki_65_bytes": keyIdentifier,
-        "v1-integers/leaf_ski_15_bytes": leafSKI,
-        "v1-integers/leaf_ski_1_bytes": leafSKI,
-        "v1-integers/leaf_ski_65_bytes": leafSKI,
-        "v1-integers/leaf_ski_missing": leafSKI,
-        "v1-rc-profile/rc_issuer_eku_any": codeSigningOnly,
-        "v1-rc-profile/rc_issuer_eku_ffe": codeSigningOnly,
-        "v1-rc-profile/rc_leaf_eku_ffe": codeSigningOnly,
-        "v1-rules/intermediate_eku_any": codeSigningOnly,
-        "v1-rules/intermediate_eku_ffe": codeSigningOnly,
-        "v1-rules/leaf_aki_missing": keyIdentifier,
-        "v1-rules/leaf_eku_ffe_only": codeSigningOnly
-    ]
-
-    /// The RFC 9421 corpus cases where the core does not give the corpus verdict, reason or rule code, with the cause.
-    static let knownCorpusGaps: [String: String] = [
-        "absent-optional-key-identifiers": leafSKI,
-        "canonical-subject-integer": duplicateSKI,
-        "chain-differs-from-signed-chain": codeSigningOnly,
-        "extension-profile-valid": duplicateSKI,
-        "intermediate-pathlen-one": codeSigningOnly,
-        "isolated-valid": rootWithoutSKI,
-        "leaf-expires-in-299-seconds": codeSigningOnly,
-        "leaf-expires-in-301-seconds": codeSigningOnly,
-        "valid-2032-rotated-intermediate-no-history": codeSigningOnly,
-        "valid-cross-issued-lower-intermediate": codeSigningOnly,
-        "valid-intermediate-eku-any": codeSigningOnly,
-        "valid-intermediate-eku-code-signing": codeSigningOnly,
-        "valid-intermediate-eku-ffe": codeSigningOnly,
-        "valid-leaf-lifetime-at-limit": codeSigningOnly,
-        "valid-nested-integer": rootWithoutSKI,
-        "valid-root-pathlen-equals-chain-length": codeSigningOnly,
-        "valid-rotated-leaf": codeSigningOnly,
-        "valid-three-intermediates": codeSigningOnly
-    ]
 }

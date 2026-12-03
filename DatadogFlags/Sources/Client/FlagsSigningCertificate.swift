@@ -289,9 +289,8 @@ internal struct FlagsSigningCertificate {
     private static let criticalTrue: [UInt8] = [1, 1, 255]
     private static let leafKeyUsage: [UInt8] = [3, 2, 7, 128]
     private static let issuerKeyUsage: [UInt8] = [3, 2, 1, 6]
-    /// FFE assignment-signing EKU OID `1.3.6.1.4.1.99999.1.1`, as OID content bytes.
-    /// PLACEHOLDER: the `1.3.6.1.4.1.99999` arc is not a Datadog-owned arc.
-    /// Datadog must assign the production OID before merge. Keep this the only copy of the OID.
+    /// The earlier FFE assignment-signing EKU OID `1.3.6.1.4.1.99999.1.1`, as OID content bytes. It is a placeholder
+    /// in an arc that Datadog does not own. It no longer replaces codeSigning on the leaf or an intermediate.
     static let assignmentSigningUsage = Data([43, 6, 1, 4, 1, 134, 141, 31, 1, 1])
     /// anyExtendedKeyUsage 2.5.29.37.0, OID content bytes.
     static let anyExtendedKeyUsage = Data([85, 29, 37, 0])
@@ -457,14 +456,21 @@ internal struct FlagsSigningCertificate {
         pathLength = decoded?.pathLength
         switch role {
         case .leaf:
-            // Only codeSigning or the FFE EKU, or both. No EKU, anyExtendedKeyUsage or another OID is a reject.
-            let allowed = [Self.assignmentSigningUsage, Self.codeSigningUsage]
+            // Required, and it contains codeSigning (webpki `required_if_present(codeSigning)`). Other OIDs are allowed.
             let usages = try purpose.map { try Self.extendedKeyUsages(bytes, $0) } ?? []
-            guard !usages.isEmpty, usages.allSatisfy({ allowed.contains($0) }) else {
+            guard usages.contains(Self.codeSigningUsage) else {
                 throw FlagsSigningError.invalidCertificate
             }
-        case .intermediate, .anchor:
-            // An issuer EKU is optional. When present, it must allow codeSigning or assignment signing.
+        case .intermediate:
+            // Optional. When present, it contains codeSigning, as webpki requires.
+            if let purpose {
+                guard try Self.extendedKeyUsages(bytes, purpose).contains(Self.codeSigningUsage) else {
+                    throw FlagsSigningError.invalidCertificate
+                }
+            }
+        case .anchor:
+            // webpki does not check the EKU of a trust anchor. When present, it allows codeSigning, the earlier FFE
+            // OID or anyExtendedKeyUsage.
             if let purpose {
                 let usages = try Self.extendedKeyUsages(bytes, purpose)
                 let allowed = [Self.assignmentSigningUsage, Self.codeSigningUsage, Self.anyExtendedKeyUsage]
@@ -493,7 +499,20 @@ internal struct FlagsSigningCertificate {
         } else {
             authorityKeyID = nil
         }
+        // The libdd-rc key identifier rules: the leaf and each intermediate have an SKI and an AKI keyIdentifier of
+        // 16 to 64 bytes. A root needs an SKI of 16 to 64 bytes. Its AKI is optional.
+        let keyIdentifierCounts = Self.minimumKeyIdentifierCount...Self.maximumKeyIdentifierCount
+        guard subjectKeyID.map({ keyIdentifierCounts.contains($0.count) }) == true,
+            role == .anchor || authorityKeyID.map({ keyIdentifierCounts.contains($0.count) }) == true
+        else {
+            throw FlagsSigningError.invalidCertificate
+        }
     }
+
+    static let minimumKeyIdentifierCount = 16
+    static let maximumKeyIdentifierCount = 64
+    /// The largest pathLenConstraint. webpki reads it as one byte.
+    static let maximumPathLength = 255
 
     private static func allZero(_ node: FlagsSigningDER) -> Bool {
         var index = node.contentStart
@@ -536,18 +555,18 @@ internal struct FlagsSigningCertificate {
             else {
                 throw FlagsSigningError.invalidCertificate
             }
-            // Any non-negative INTEGER. The rules use the path length only as a lower bound ("at least i"),
-            // so a value above 2^31 - 1 (more than 4 content bytes in minimal DER) saturates at Int32.max.
-            // This keeps the arithmetic fixed-width on 32-bit platforms.
-            if next.contentCount > 4 {
-                pathLength = Int(Int32.max)
-            } else {
-                var value: UInt32 = 0
-                for index in next.contentStart..<next.end {
-                    value = value << 8 | UInt32(bytes[index])
-                }
-                pathLength = Int(Int32(value))
+            // 0 to 255, as webpki. In minimal DER, 255 is two content bytes.
+            guard next.contentCount <= 2 else {
+                throw FlagsSigningError.invalidCertificate
             }
+            var value = 0
+            for index in next.contentStart..<next.end {
+                value = value << 8 | Int(bytes[index])
+            }
+            guard value <= maximumPathLength else {
+                throw FlagsSigningError.invalidCertificate
+            }
+            pathLength = value
         }
         return (isCA, pathLength)
     }
@@ -625,7 +644,8 @@ internal struct FlagsSigningCertificate {
         guard issuer == parent.subject, notBefore >= parent.notBefore, notAfter <= parent.notAfter else {
             throw FlagsSigningError.invalidCertificate
         }
-        if let authorityKeyID, let ski = parent.subjectKeyID, authorityKeyID != ski {
+        // Each certificate's AKI equals its issuer's SKI. A root has no issuer in the chain.
+        guard let authorityKeyID, authorityKeyID == parent.subjectKeyID else {
             throw FlagsSigningError.invalidCertificate
         }
     }
