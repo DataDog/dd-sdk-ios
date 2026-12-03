@@ -1,5 +1,7 @@
 # Unreleased
 
+- [FEATURE] Flags: Add experimental `Flags.Configuration.maxStaleAge` (`@_spi(Internal)`). It limits the age of served flags from their receipt; past the limit, evaluations return defaults until a new response arrives. Off by default. Adds `FlagsError.maxStaleAgeExceeded` (`@_spi(Internal)`); exhaustive switches over `FlagsError` need a `default` case. See [#3544][]
+
 # 3.23.0 / 24-11-2026
 
 - [FEATURE] Add the anonymous user ID to Trace spans as `meta.usr.anonymous_id`. See [#3480][]
@@ -1398,6 +1400,7 @@ Release `2.0` introduces breaking changes. Follow the [Migration Guide](MIGRATIO
 [#3489]: https://github.com/DataDog/dd-sdk-ios/pull/3489
 [#3492]: https://github.com/DataDog/dd-sdk-ios/pull/3492
 [#3463]: https://github.com/DataDog/dd-sdk-ios/pull/3463
+[#3544]: https://github.com/DataDog/dd-sdk-ios/pull/3544
 
 [@00fa9a]: https://github.com/00FA9A
 [@britton-earnin]: https://github.com/Britton-Earnin
