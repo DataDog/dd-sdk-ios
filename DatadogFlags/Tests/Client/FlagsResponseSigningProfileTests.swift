@@ -668,8 +668,8 @@ final class FlagsResponseSigningProfileTests: XCTestCase {
             flagSelection: nil,
             featureScope: scope,
             responseSigning: .init(mode: .observe, trustedRootCertificates: [try SigningChainFixture.root("root-a")]),
-            dateProvider: DateProviderMock(now: Date(timeIntervalSince1970: SigningChainFixture.now)),
             floorStore: InMemorySigningFloorStore(),
+            dateProvider: DateProviderMock(now: Date(timeIntervalSince1970: SigningChainFixture.now)),
             signingFetch: { [body] request, complete in
                 sent = request
                 var signer = Signer()

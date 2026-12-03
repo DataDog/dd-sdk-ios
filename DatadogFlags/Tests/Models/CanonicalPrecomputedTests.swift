@@ -142,8 +142,8 @@ final class CanonicalPrecomputedTests: XCTestCase {
             flagSelection: nil,
             featureScope: FeatureScopeMock(context: .mockWith(source: "ios")),
             responseSigning: .init(mode: .required, trustedRootCertificates: [anchor]),
-            dateProvider: DateProviderMock(now: Date(timeIntervalSince1970: now)),
             floorStore: InMemorySigningFloorStore(),
+            dateProvider: DateProviderMock(now: Date(timeIntervalSince1970: now)),
             signingFetch: { request, completion in
                 do {
                     let fields = try fixture.signedHeaders(request: request, body: body, now: now)
