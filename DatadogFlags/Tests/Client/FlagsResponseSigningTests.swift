@@ -2006,6 +2006,18 @@ extension FlagsResponseSigningTests {
         XCTAssertNoThrow(try verify(try requiredVerifier(store: MinimumNotBeforeStoreMock()), signed))
     }
 
+    func testLeafLifetimeLimitIs72HoursAnd5Minutes() throws {
+        XCTAssertEqual(FlagsResponseVerifier.maximumLeafLifetime, 259_500)
+        let notBefore: TimeInterval = 1_795_564_800
+        XCTAssertTrue(FlagsResponseVerifier.isAllowedLeafLifetime(notBefore: notBefore, notAfter: notBefore + 259_500))
+        XCTAssertFalse(FlagsResponseVerifier.isAllowedLeafLifetime(notBefore: notBefore, notAfter: notBefore + 259_501))
+        // Every fixture leaf is inside the limit.
+        for name in ["one-intermediate", "two-intermediates"] {
+            let leaf = try FlagsSigningCertificate(der: SigningChainFixture.credential(name).leaf, role: .leaf)
+            XCTAssertTrue(FlagsResponseVerifier.isAllowedLeafLifetime(notBefore: leaf.notBefore, notAfter: leaf.notAfter), name)
+        }
+    }
+
     func testHighWaterMarkRejectsAnOlderProofAfterAClockRollbackAndARestart() throws {
         let store = MinimumNotBeforeStoreMock()
         let verifier = try requiredVerifier(store: store)

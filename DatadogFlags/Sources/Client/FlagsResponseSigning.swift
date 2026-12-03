@@ -511,8 +511,13 @@ internal final class FlagsResponseVerifier {
     /// or shortly before it. It must never be later than the release build time.
     static let buildFloor: UInt64 = 1_795_564_800
 
-    /// The longest leaf validity, `notAfter - notBefore`: 120 hours and 5 minutes, as the edge and the issuance policy.
-    static let maximumLeafLifetime: TimeInterval = 432_300
+    /// The longest leaf validity, `notAfter - notBefore`: 72 hours and 5 minutes, as the edge and the issuance policy.
+    static let maximumLeafLifetime: TimeInterval = 259_500
+
+    /// F16: a leaf never spans more than the issuance policy, as the edge checks before it signs.
+    static func isAllowedLeafLifetime(notBefore: TimeInterval, notAfter: TimeInterval) -> Bool {
+        notAfter - notBefore <= maximumLeafLifetime
+    }
 
     static func leafFloorKey(_ anchorKey: String) -> String { "minimum-leaf-not-before-" + anchorKey }
     static func highWaterMarkKey(_ anchorKey: String) -> String { "issued-at-high-water-mark-" + anchorKey }
@@ -668,8 +673,7 @@ internal final class FlagsResponseVerifier {
         at seconds: TimeInterval
     ) throws -> VerifiedChain {
         let leaf = try FlagsSigningCertificate(der: leafDER, role: .leaf)
-        // F16: a leaf never spans more than the issuance policy, as the edge checks before it signs.
-        guard leaf.notAfter - leaf.notBefore <= Self.maximumLeafLifetime else {
+        guard Self.isAllowedLeafLifetime(notBefore: leaf.notBefore, notAfter: leaf.notAfter) else {
             throw FlagsSigningError.invalidCertificate
         }
         let intermediates = try intermediateDERs.map { try FlagsSigningCertificate(der: $0, role: .intermediate) }
