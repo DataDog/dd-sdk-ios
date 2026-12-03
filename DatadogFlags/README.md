@@ -68,6 +68,7 @@ Flags.enable(with: .init(
 ```
 
 The SDK pins one built-in anchor: `CN=Datadog Customer Signing Root CA - staging` (SHA-256 `0e469f3cecc9cd51fd64373879636540512d56e99eecd70361c78b98c47ea934`, key ID `aa5e91e52cdb130d175eed1010a501c0ef45d60d`). It applies only to `https://preview.ff-cdn.datad0g.com` on port 443.
+One table (`Flags.ResponseSigningConfiguration.environments`) maps each signing endpoint to its built-in roots and its configured site. An environment can have more than one root, so a new root can be added before the old root is removed. A custom or proxy endpoint has no entry: `observe` is a no-op, and `required` fails closed with `unsupported-site`.
 The application's `env` value does not select a root. There is no public API to add roots, and no roots are downloaded. Tests inject their own roots through an internal initializer.
 Use required mode for the staging pilot; keep production signing off. Fresh sessions provide observations across rotations without adding polling.
 
@@ -79,7 +80,16 @@ Use required mode for the staging pilot; keep production signing off. Fresh sess
 
 The staging root remains fixed while responses carry the current leaf and intermediate certificates. The server rotates the leaf daily (previous, current and next leaves, each valid for 72 hours). The SDK never pins or caches a leaf or intermediate; any valid leaf under the root passes. An intermediate can rotate under the same parent without an SDK update. The SDK checks `notBefore <= now < notAfter` and validity nesting for every certificate, including the root. It adds no issuance freshness rule. Routine certificate rotation does not require an SDK update or a record of earlier rotations. Root validity still bounds support for unchanged SDKs. The restricted DER parser enforces the certificate profile and does not fetch issuer certificates, system roots, AIA or OCSP.
 
-The certificate profile (extended key usage, path length, the 259500 s leaf lifetime and `@authority`) is in [`PROFILE.md`](https://github.com/DataDog/ffe-system-test-data/blob/2a3542ceb64cef7697c6a474accfbd106bffe640/response-signing/v1/PROFILE.md), "Chain and certificate rules". The FFE OID `1.3.6.1.4.1.99999.1.1` is a placeholder. Datadog must assign the production OID before this draft is released.
+The certificate profile is the RC certificate profile. The full text is in [`PROFILE.md`](https://github.com/DataDog/ffe-system-test-data/blob/69afe5bb965592daf87f8acfc625640e49bf57ac/response-signing/v1/PROFILE.md), "Chain and certificate rules". The main points:
+- The chain has 1 to 3 intermediates under the pinned root.
+- The leaf EKU has only codeSigning or the FFE OID, or both. The FFE OID `1.3.6.1.4.1.99999.1.1` is a placeholder. Datadog must assign the production OID before this draft is released.
+- An issuer EKU is optional. When present, it must have codeSigning, the FFE OID or `anyExtendedKeyUsage`.
+- The leaf basicConstraints is optional. When present, it has cA FALSE and no path length.
+- The leaf has a SAN with dNSName entries only (`leaf-san`). One entry equals `ff-cdn.` + the configured site, for example `ff-cdn.datad0g.com` (`leaf-site-host`). The SDK uses the site of the endpoint table, not the request host `preview.ff-cdn.datad0g.com`.
+- nameConstraints is allowed only on an intermediate, only critical, and only with permitted dNSName subtrees (`name-constraints`). Every leaf SAN entry is inside one permitted subtree of each name-constrained intermediate (`name-constraints-permitted`).
+- The leaf lifetime is at most 259500 s.
+
+These four rule codes have the reason `invalid-certificate`. The other chain rules report the reason only.
 
 Signing-enabled requests reject redirects, use a fresh 16-byte nonce and cover the exact emitted URL/query, the request body digest, the effective client token, the covered request and response headers, the response body digest and the complete public chain. Verification runs before JSON decoding and cache admission, with expiry checked again at admission and evaluation. Response verification is bounded to 2 MiB and request signing to 1 MiB. Responses are buffered application bytes after HTTP decompression; this draft does not add a signed streaming or critical-flags protocol.
 
@@ -87,7 +97,7 @@ At signing cutover, the staging edge can serve unsigned 200 responses until the 
 
 ## The RFC 9421 profile
 
-The SDK has one signing protocol, v1. [`PROFILE.md`](https://github.com/DataDog/ffe-system-test-data/blob/2a3542ceb64cef7697c6a474accfbd106bffe640/response-signing/v1/PROFILE.md) in ffe-system-test-data defines the request, the verifier rules in their order, the rule codes, the covered headers and the signature base. The rule codes are the `rejection_reason` codes of the shared corpus. The user log adds `Rule: <code>.` to the message. The `flags.response_signing` telemetry event adds a `rule` field, and the event id ends with `:<rule>`. The rule code never carries a header value. The reason codes are in [Signing errors and reason codes](#signing-errors-and-reason-codes).
+The SDK has one signing protocol, v1. [`PROFILE.md`](https://github.com/DataDog/ffe-system-test-data/blob/69afe5bb965592daf87f8acfc625640e49bf57ac/response-signing/v1/PROFILE.md) in ffe-system-test-data defines the request, the verifier rules in their order, the rule codes, the covered headers and the signature base. The rule codes are the `rejection_reason` codes of the shared corpus. The user log adds `Rule: <code>.` to the message. The `flags.response_signing` telemetry event adds a `rule` field, and the event id ends with `:<rule>`. The rule code never carries a header value. The reason codes are in [Signing errors and reason codes](#signing-errors-and-reason-codes).
 
 iOS notes:
 
@@ -145,7 +155,7 @@ The verified-flags cache scope does not include the RUM application ID or the RU
 
 ## Covered headers
 
-The covered set, the allowed request headers and the act-on response headers (`dd-flag-selection-ignored` and `x-datadog-feature-flags-minimum-leaf-not-before`) are in [`PROFILE.md`](https://github.com/DataDog/ffe-system-test-data/blob/2a3542ceb64cef7697c6a474accfbd106bffe640/response-signing/v1/PROFILE.md). The SDK acts on an act-on response header only when the signature covers it. A response that fails verification in `observe` reports no ignored selection.
+The covered set, the allowed request headers and the act-on response headers (`dd-flag-selection-ignored` and `x-datadog-feature-flags-minimum-leaf-not-before`) are in [`PROFILE.md`](https://github.com/DataDog/ffe-system-test-data/blob/69afe5bb965592daf87f8acfc625640e49bf57ac/response-signing/v1/PROFILE.md). The SDK acts on an act-on response header only when the signature covers it. A response that fails verification in `observe` reports no ignored selection.
 
 ## Minimum leaf not-before revocation (draft wire)
 

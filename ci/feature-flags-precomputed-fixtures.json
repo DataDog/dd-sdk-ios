@@ -18,7 +18,7 @@
       "kind": "files",
       "prefix": "response-signing/chain/",
       "destination": "DatadogFlags/Fixtures/response-signing-chain",
-      "commit": "2a3542ceb64cef7697c6a474accfbd106bffe640",
+      "commit": "69afe5bb965592daf87f8acfc625640e49bf57ac",
       "files": {
         "LICENSE": "LICENSE",
         "NOTICE": "NOTICE"
@@ -29,7 +29,7 @@
       "kind": "files",
       "prefix": "response-signing/v1/",
       "destination": "DatadogFlags/Fixtures/response-signing-v1",
-      "commit": "2a3542ceb64cef7697c6a474accfbd106bffe640",
+      "commit": "69afe5bb965592daf87f8acfc625640e49bf57ac",
       "files": {
         "LICENSE": "LICENSE",
         "NOTICE": "NOTICE"
@@ -40,7 +40,7 @@
       "kind": "files",
       "prefix": "response-signing/rc-detached/ffe-v1/",
       "destination": "DatadogFlags/Fixtures/ffe-v1-chain",
-      "commit": "2a3542ceb64cef7697c6a474accfbd106bffe640",
+      "commit": "69afe5bb965592daf87f8acfc625640e49bf57ac",
       "files": {
         "LICENSE": "LICENSE",
         "NOTICE": "NOTICE"

@@ -60,6 +60,7 @@ final class FlagsSigningCertificateHardeningTests: XCTestCase {
             leafDER: chain.leaf,
             intermediateDERs: chain.intermediates,
             roots: [chain.root],
+            expectedHost: "ff-cdn.datad0g.com",
             issuedAt: UInt64(now),
             expiresAt: UInt64(now) + 60,
             at: now

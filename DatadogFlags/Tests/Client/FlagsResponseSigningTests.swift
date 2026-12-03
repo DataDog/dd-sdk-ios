@@ -417,6 +417,64 @@ final class FlagsResponseSigningTests: XCTestCase {
         XCTAssertThrowsError(try FlagsResponseVerifier.verifyChild(intermediate, parent: other))
     }
 
+    func testTheEndpointTableGivesTheSiteHostAndACustomEndpointFailsClosed() throws {
+        let configuration = Flags.ResponseSigningConfiguration(mode: .required)
+        let staging = URL(string: "https://preview.ff-cdn.datad0g.com/precompute-assignments")
+        // The expected leaf SAN host is `ff-cdn.` + the site, not the request host.
+        XCTAssertEqual(configuration.signingHost(for: staging), "ff-cdn.datad0g.com")
+        XCTAssertEqual(configuration.signingHost(for: URL(string: "https://PREVIEW.ff-cdn.datad0g.com:443/x")), "ff-cdn.datad0g.com")
+        for custom in [
+            "https://flags-proxy.example.com/precompute-assignments",
+            "https://preview.ff-cdn.datadoghq.com/precompute-assignments",
+            "http://preview.ff-cdn.datad0g.com/precompute-assignments",
+            "https://preview.ff-cdn.datad0g.com:8443/precompute-assignments",
+            "https://user@preview.ff-cdn.datad0g.com/precompute-assignments"
+        ] {
+            let url = URL(string: custom)
+            XCTAssertNil(configuration.signingHost(for: url), custom)
+            XCTAssertEqual(configuration.roots(for: url), [], custom)
+            var request = URLRequest(url: try XCTUnwrap(url))
+            request.httpMethod = "POST"
+            XCTAssertThrowsError(try FlagsResponseVerifier(configuration: configuration).prepare(request), custom) {
+                XCTAssertEqual($0 as? FlagsSigningError, .unsupportedSite, custom)
+            }
+        }
+        // Test roots use the test site.
+        let test = Flags.ResponseSigningConfiguration(
+            mode: .required,
+            trustedRootCertificates: [try SigningChainFixture.root("root-a")],
+            trustedSite: "example.test"
+        )
+        XCTAssertEqual(test.signingHost(for: URL(string: "https://flags.example.test")), "ff-cdn.example.test")
+    }
+
+    func testRequestHostLeafIsLeafSiteHostAndCodeSigningLeafIsAccepted() throws {
+        let body = Data.mockAnyFlagAssignmentsResponse()
+        let verifier = FlagsResponseVerifier(
+            configuration: .init(mode: .required, trustedRootCertificates: [try SigningChainFixture.root("root-a")])
+        )
+        let now = Date(timeIntervalSince1970: SigningChainFixture.now)
+        func verify(_ credential: String) throws -> FlagsResponseVerification {
+            var request = URLRequest(url: URL(string: "https://flags.example.test/precompute-assignments")!)
+            request.httpMethod = "POST"
+            request.httpBody = Data("{}".utf8)
+            request.setValue("fixture-token", forHTTPHeaderField: "dd-client-token")
+            request.setValue("application/json", forHTTPHeaderField: "content-type")
+            let prepared = try verifier.prepare(request)
+            let fixture = try SigningChainFixture.credential(credential)
+            return try verifier.verify(
+                request: prepared,
+                response: try response(prepared, fixture.signedHeaders(request: prepared, body: body)),
+                body: body,
+                now: now
+            )
+        }
+        XCTAssertNoThrow(try verify("codesigning-leaf"))
+        XCTAssertThrowsError(try verify("request-host-leaf")) {
+            XCTAssertEqual($0 as? FlagsSigningRuleFailure, FlagsSigningRuleFailure(.invalidCertificate, "leaf-site-host"))
+        }
+    }
+
     func testRotatedLeavesAndIntermediatesUnderOneRootAllVerifyWithoutPinning() throws {
         // Previous, current and next leaves rotate on the server. One verifier must accept every valid leaf under
         // the pinned root, in any order, without remembering an earlier leaf or intermediate.
@@ -1337,7 +1395,9 @@ final class FlagsResponseSigningTests: XCTestCase {
             ("other-product", ["root-a"], false),
             ("missing-upper-intermediate", ["root-a"], false),
             ("one-intermediate", ["root-a"], true),
-            ("codesigning-leaf", ["root-a"], false),
+            ("codesigning-leaf", ["root-a"], true),
+            ("server-auth-leaf", ["root-a"], false),
+            ("request-host-leaf", ["root-a"], false),
             ("unrelated-root", ["root-a", "root-b"], false)
         ]
         for row in expected {
@@ -1475,7 +1535,8 @@ final class FlagsResponseSigningTests: XCTestCase {
             ("root-eku-ffe", true),
             ("root-eku-any", true),
             ("root-eku-codesigning-ffe", true),
-            ("root-eku-codesigning", false),
+            ("root-eku-codesigning", true),
+            ("root-eku-server-auth", false),
             ("root-pathlen-0", false)
         ]
         for row in expected {
@@ -1500,7 +1561,7 @@ final class FlagsResponseSigningTests: XCTestCase {
             }
         }
         XCTAssertThrowsError(
-            try FlagsSigningCertificate(der: SigningChainFixture.root("root-eku-codesigning"), role: .anchor)
+            try FlagsSigningCertificate(der: SigningChainFixture.root("root-eku-server-auth"), role: .anchor)
         )
         XCTAssertEqual(
             try FlagsSigningCertificate(der: SigningChainFixture.root("root-pathlen-0"), role: .anchor).pathLength,

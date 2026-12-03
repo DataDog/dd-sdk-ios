@@ -203,7 +203,7 @@ extension FlagsResponseVerifier {
             throw FlagsSigningError.responseTooLarge
         }
         let roots = configuration.roots(for: request.url)
-        guard !roots.isEmpty else {
+        guard !roots.isEmpty, let expectedHost = configuration.signingHost(for: request.url) else {
             throw FlagsSigningError.missingAnchor
         }
         let proof = try Self.signedProof(request: request, sent: sent, response: response)
@@ -219,6 +219,7 @@ extension FlagsResponseVerifier {
             leafDER: proof.leafDER,
             intermediateDERs: proof.intermediateDERs,
             roots: roots,
+            expectedHost: expectedHost,
             issuedAt: proof.created,
             expiresAt: proof.expires,
             at: clock.seconds

@@ -276,6 +276,10 @@ internal struct FlagsSigningCertificate {
     let authorityKeyID: Data?
     /// Decoded basicConstraints pathLenConstraint. Required for intermediates; optional for anchors.
     let pathLength: Int?
+    /// The leaf SAN dNSName entries, in ASCII lowercase. Empty for an issuer.
+    let dnsNames: [String]
+    /// The permitted dNSName subtrees of an intermediate nameConstraints, in ASCII lowercase. `nil` when absent.
+    let permittedSubtrees: [String]?
 
     private static let signatureAlgorithm: [UInt8] = [48, 10, 6, 8, 42, 134, 72, 206, 61, 4, 3, 2]
     private static let publicKeyAlgorithm: [UInt8] = [
@@ -285,24 +289,29 @@ internal struct FlagsSigningCertificate {
     private static let criticalTrue: [UInt8] = [1, 1, 255]
     private static let leafKeyUsage: [UInt8] = [3, 2, 7, 128]
     private static let issuerKeyUsage: [UInt8] = [3, 2, 1, 6]
-    private static let emptySequence: [UInt8] = [48, 0]
     /// FFE assignment-signing EKU OID `1.3.6.1.4.1.99999.1.1`, as OID content bytes.
     /// PLACEHOLDER: the `1.3.6.1.4.1.99999` arc is not a Datadog-owned arc.
     /// Datadog must assign the production OID before merge. Keep this the only copy of the OID.
     static let assignmentSigningUsage = Data([43, 6, 1, 4, 1, 134, 141, 31, 1, 1])
     /// anyExtendedKeyUsage 2.5.29.37.0, OID content bytes.
     static let anyExtendedKeyUsage = Data([85, 29, 37, 0])
+    /// id-kp-codeSigning 1.3.6.1.5.5.7.3.3, OID content bytes. The RC certificate profile leaf EKU.
+    static let codeSigningUsage = Data([43, 6, 1, 5, 5, 7, 3, 3])
 
     // id-ce extension numbers (2.5.29.x).
     private static let subjectKeyIdentifierID: UInt8 = 14
     private static let keyUsageID: UInt8 = 15
+    private static let subjectAltNameID: UInt8 = 17
     private static let basicConstraintsID: UInt8 = 19
+    private static let nameConstraintsID: UInt8 = 30
     private static let authorityKeyIdentifierID: UInt8 = 35
     private static let extendedKeyUsageID: UInt8 = 37
-    /// nameConstraints, policyMappings, policyConstraints and inhibitAnyPolicy: a reject, also when not critical.
-    private static let rejectedIDs: [UInt8] = [30, 33, 36, 54]
+    /// policyMappings, policyConstraints and inhibitAnyPolicy: a reject, also when not critical.
+    private static let rejectedIDs: [UInt8] = [33, 36, 54]
     /// The extensions that may be critical.
-    private static let understoodIDs: [UInt8] = [19, 15, 37, 14, 35]
+    private static let understoodIDs: [UInt8] = [19, 15, 37, 14, 35, 17, 30]
+    /// GeneralName `[2] dNSName`, implicit IA5String.
+    private static let dnsNameTag: UInt8 = 0x82
 
     init(der: Data, role: Role) throws {
         let outer = try FlagsSigningDER.parse(der)
@@ -360,6 +369,8 @@ internal struct FlagsSigningCertificate {
         var purpose: FlagsSigningDER?
         var skiValue: FlagsSigningDER?
         var akiValue: FlagsSigningDER?
+        var sanValue: FlagsSigningDER?
+        var constraints: (critical: Bool, value: FlagsSigningDER)?
         var seen: [FlagsSigningDER] = []
         for item in extensionItems {
             guard item.tag == 48, item.children.count == 2 || item.children.count == 3,
@@ -396,35 +407,68 @@ internal struct FlagsSigningCertificate {
             case Self.extendedKeyUsageID: purpose = value
             case Self.subjectKeyIdentifierID: skiValue = value
             case Self.authorityKeyIdentifierID: akiValue = value
+            case Self.subjectAltNameID: sanValue = value
+            case Self.nameConstraintsID: constraints = (critical, value)
             default: break
             }
         }
+        // The RC certificate profile: a leaf SAN with dNSName entries only, and a critical nameConstraints with
+        // permitted dNSName subtrees only, on an intermediate only.
+        if role == .leaf {
+            guard let sanValue, let names = Self.dnsNames(bytes, sanValue) else {
+                throw FlagsSigningRuleFailure(.invalidCertificate, "leaf-san")
+            }
+            dnsNames = names
+        } else {
+            dnsNames = []
+        }
+        if let constraints {
+            guard role == .intermediate, constraints.critical, let subtrees = Self.permittedSubtrees(bytes, constraints.value) else {
+                throw FlagsSigningRuleFailure(.invalidCertificate, "name-constraints")
+            }
+            permittedSubtrees = subtrees
+        } else {
+            permittedSubtrees = nil
+        }
         if role != .anchor {
-            guard let basic, basic.critical, let usage, usage.critical,
-                role == .intermediate || basic.value.contentEquals(Self.emptySequence),
+            guard let usage, usage.critical,
+                role == .leaf || basic?.critical == true,
                 usage.value.contentEquals(role == .leaf ? Self.leafKeyUsage : Self.issuerKeyUsage)
             else {
                 throw FlagsSigningError.invalidCertificate
             }
         }
-        let constraints = try basic.map { try Self.basicConstraints(bytes, $0.value) }
-        if role == .intermediate {
-            guard let constraints, constraints.isCA, constraints.pathLength != nil else {
-                throw FlagsSigningError.invalidCertificate
-            }
-        }
-        pathLength = constraints?.pathLength
+        let decoded = try basic.map { try Self.basicConstraints(bytes, $0.value) }
         switch role {
         case .leaf:
+            // basicConstraints is optional on the leaf. When present, critical or not: cA FALSE and no path length.
+            if let decoded {
+                guard !decoded.isCA, decoded.pathLength == nil else {
+                    throw FlagsSigningError.invalidCertificate
+                }
+            }
+        case .intermediate:
+            guard let decoded, decoded.isCA, decoded.pathLength != nil else {
+                throw FlagsSigningError.invalidCertificate
+            }
+        case .anchor:
+            break
+        }
+        pathLength = decoded?.pathLength
+        switch role {
+        case .leaf:
+            // Only codeSigning or the FFE EKU, or both. No EKU, anyExtendedKeyUsage or another OID is a reject.
+            let allowed = [Self.assignmentSigningUsage, Self.codeSigningUsage]
             let usages = try purpose.map { try Self.extendedKeyUsages(bytes, $0) } ?? []
-            guard usages.contains(Self.assignmentSigningUsage), !usages.contains(Self.anyExtendedKeyUsage) else {
+            guard !usages.isEmpty, usages.allSatisfy({ allowed.contains($0) }) else {
                 throw FlagsSigningError.invalidCertificate
             }
         case .intermediate, .anchor:
-            // An issuer EKU is optional. When present, it must allow assignment signing.
+            // An issuer EKU is optional. When present, it must allow codeSigning or assignment signing.
             if let purpose {
                 let usages = try Self.extendedKeyUsages(bytes, purpose)
-                guard usages.contains(Self.assignmentSigningUsage) || usages.contains(Self.anyExtendedKeyUsage) else {
+                let allowed = [Self.assignmentSigningUsage, Self.codeSigningUsage, Self.anyExtendedKeyUsage]
+                guard usages.contains(where: { allowed.contains($0) }) else {
                     throw FlagsSigningError.invalidCertificate
                 }
             }
@@ -520,6 +564,61 @@ internal struct FlagsSigningCertificate {
             throw FlagsSigningError.invalidCertificate
         }
         return sequence.children.map(\.content)
+    }
+
+    /// SubjectAltName ::= GeneralNames, SEQUENCE SIZE (1..MAX) OF GeneralName. Returns the entries in ASCII
+    /// lowercase, or `nil` when the SAN is empty or an entry is not a nonempty ASCII dNSName.
+    private static func dnsNames(_ bytes: [UInt8], _ value: FlagsSigningDER) -> [String]? {
+        guard let sequence = try? FlagsSigningDER.parse(bytes, value.contentStart, value.end),
+            sequence.tag == 48, !sequence.children.isEmpty
+        else {
+            return nil
+        }
+        var names: [String] = []
+        for name in sequence.children {
+            guard name.tag == dnsNameTag, let text = asciiLowercase(name) else {
+                return nil
+            }
+            names.append(text)
+        }
+        return names
+    }
+
+    /// NameConstraints ::= SEQUENCE { permittedSubtrees [0] GeneralSubtrees OPTIONAL, excludedSubtrees [1] ... }.
+    /// The profile accepts only permittedSubtrees, where each GeneralSubtree is a dNSName base with no minimum
+    /// or maximum. A name is a nonempty ASCII host with no leading dot and no wildcard.
+    private static func permittedSubtrees(_ bytes: [UInt8], _ value: FlagsSigningDER) -> [String]? {
+        guard let sequence = try? FlagsSigningDER.parse(bytes, value.contentStart, value.end),
+            sequence.tag == 48, sequence.children.count == 1,
+            let permitted = sequence.children.first, permitted.tag == 0xA0, !permitted.children.isEmpty
+        else {
+            return nil
+        }
+        var subtrees: [String] = []
+        for subtree in permitted.children {
+            guard subtree.tag == 48, subtree.children.count == 1, let base = subtree.children.first,
+                base.tag == dnsNameTag, let name = asciiLowercase(base),
+                !name.hasPrefix("."), !name.contains("*")
+            else {
+                return nil
+            }
+            subtrees.append(name)
+        }
+        return subtrees
+    }
+
+    /// The content of a primitive IA5String node in ASCII lowercase, or `nil` when it is empty or not ASCII.
+    private static func asciiLowercase(_ node: FlagsSigningDER) -> String? {
+        let content = [UInt8](node.content)
+        guard !content.isEmpty, node.children.isEmpty, content.allSatisfy({ $0 > 0 && $0 < 128 }) else {
+            return nil
+        }
+        return String(decoding: content.map { (65...90).contains($0) ? $0 + 32 : $0 }, as: UTF8.self)
+    }
+
+    /// RFC 5280 dNSName constraint: the name equals the subtree, or ends with "." + the subtree.
+    static func isInside(_ name: String, subtree: String) -> Bool {
+        name == subtree || name.hasSuffix("." + subtree)
     }
 
     func validateLink(to parent: FlagsSigningCertificate) throws {

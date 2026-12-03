@@ -10,8 +10,9 @@ import XCTest
 /// The chain-only ffe-v1 cases of ffe-system-test-data (`response-signing/rc-detached/ffe-v1/`), pinned in
 /// `ci/feature-flags-precomputed-fixtures.json`. Each case runs the v1 header limits (1 to 3 intermediates,
 /// 4,096 bytes for each certificate), the v1 chain rules (`checkChain`) and, when the case has one, the leaf
-/// signature (rule 11). The verdict is normative and must match. The rule code is informative here, because
-/// the chain rules report `invalid-certificate` or `expired-proof` without a rule code.
+/// signature (rule 11). The verdict is normative and must match. The expected leaf SAN host is `ff-cdn.` + the
+/// case `site`. Most chain rules report `invalid-certificate` or `expired-proof` without a rule code. When the SDK
+/// reports a rule code of the RC certificate profile, it must equal the case rule code.
 final class FFEV1ChainCasesTests: XCTestCase {
     private static func folder() throws -> URL {
         let url = URL(fileURLWithPath: #filePath)
@@ -24,6 +25,11 @@ final class FFEV1ChainCasesTests: XCTestCase {
         }
         return url
     }
+
+    /// The rule codes of the RC certificate profile, which the SDK reports with the reason `invalid-certificate`.
+    private static let profileRuleCodes: Set<String> = [
+        "leaf-san", "name-constraints", "name-constraints-permitted", "leaf-site-host"
+    ]
 
     /// nil for accept, else a short description of the reject.
     private func verify(_ c: [String: Any]) throws -> String? {
@@ -38,12 +44,16 @@ final class FFEV1ChainCasesTests: XCTestCase {
         guard ([leafDER] + intermediates).allSatisfy({ $0.count <= 4_096 }) else {
             return "certificate-size"
         }
-        let verifier = FlagsResponseVerifier(configuration: .init(mode: .required, trustedRootCertificates: [root]))
+        let site = try XCTUnwrap(c["site"] as? String)
+        let verifier = FlagsResponseVerifier(
+            configuration: .init(mode: .required, trustedRootCertificates: [root], trustedSite: site)
+        )
         do {
             let chain = try verifier.checkChain(
                 leafDER: leafDER,
                 intermediateDERs: intermediates,
                 roots: [root],
+                expectedHost: "ff-cdn." + site,
                 issuedAt: try seconds("created"),
                 expiresAt: try seconds("expires"),
                 at: TimeInterval(try seconds("now"))
@@ -64,7 +74,7 @@ final class FFEV1ChainCasesTests: XCTestCase {
     func testEveryFFEV1ChainCase() throws {
         let folder = try Self.folder()
         let files = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasPrefix("v1-") }.sorted()
-        XCTAssertEqual(files.count, 9)
+        XCTAssertEqual(files.count, 10)
         var total = 0, differences = 0
         var report: [String] = []
         for file in files {
@@ -77,6 +87,9 @@ final class FFEV1ChainCasesTests: XCTestCase {
                 let wantAccept = expected["verdict"] as? String == "accept"
                 let got = try verify(c)
                 if got == nil { accepted += 1 }
+                if let got, Self.profileRuleCodes.contains(got), wantAccept == false {
+                    XCTAssertEqual(got, expected["rule_code"] as? String, "\(group["group"] ?? file)/\(name)")
+                }
                 if (got == nil) != wantAccept {
                     groupDifferences += 1
                     XCTFail("\(group["group"] ?? file)/\(name): expected \(expected["verdict"] ?? "?") \(expected["rule_code"] ?? ""), got \(got ?? "accept")")
@@ -87,6 +100,6 @@ final class FFEV1ChainCasesTests: XCTestCase {
             report.append("\(group["group"] ?? file): \(cases.count) cases, \(accepted) accepted, \(groupDifferences) verdict differences")
         }
         print("ffe-v1 chain cases:\n" + report.joined(separator: "\n") + "\ntotal: \(total) cases, \(differences) verdict differences")
-        XCTAssertEqual(total, 988)
+        XCTAssertEqual(total, 1_041)
     }
 }

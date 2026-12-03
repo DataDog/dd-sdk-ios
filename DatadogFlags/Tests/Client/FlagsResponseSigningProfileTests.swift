@@ -758,8 +758,8 @@ final class FlagsResponseSigningCorpusTests: XCTestCase {
                 }
             }
         }
-        XCTAssertEqual(acceptedCount, 56)
-        XCTAssertEqual(rejected, 189)
+        XCTAssertEqual(acceptedCount, 57)
+        XCTAssertEqual(rejected, 191)
     }
 }
 

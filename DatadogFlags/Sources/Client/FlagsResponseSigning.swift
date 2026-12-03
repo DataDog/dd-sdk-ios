@@ -26,7 +26,7 @@ extension Flags {
     ///
     /// Optional response signing. Staging only; production is not supported yet.
     ///
-    /// The SDK pins one built-in root: the staging root. Production support comes in a later release.
+    /// The SDK pins the built-in staging roots. Production support comes in a later release.
     /// For any other endpoint, `observe` has no effect: the SDK logs a warning and sends the ordinary request.
     /// For any other endpoint, `required` fails closed: the SDK logs an error, sends no assignment request,
     /// and returns `FlagsError.responseSigningFailed(reason: .unsupportedSite)` on every fetch.
@@ -45,6 +45,8 @@ extension Flags {
         public var expireVerifiedFlags: Bool
         /// Test-only trust anchors in DER form. Production code never sets them, and a response never supplies them.
         internal var trustedRootCertificates: [Data]
+        /// Test-only site of `trustedRootCertificates`. The expected leaf SAN host is `ff-cdn.` + this site.
+        internal var trustedSite: String
         /// The lowest time, in Unix seconds, that the verifier uses as the device clock. See `FlagsResponseVerifier.buildFloor`.
         internal var buildFloor: UInt64
 
@@ -65,26 +67,48 @@ extension Flags {
         internal init(
             mode: ResponseSigningMode,
             trustedRootCertificates: [Data],
+            trustedSite: String = "datad0g.com",
             expireVerifiedFlags: Bool = false,
             buildFloor: UInt64 = 0
         ) {
             self.mode = mode
             self.expireVerifiedFlags = expireVerifiedFlags
             self.trustedRootCertificates = trustedRootCertificates
+            self.trustedSite = trustedSite
             self.buildFloor = buildFloor
         }
 
-        /// The only endpoint that serves signed assignments: the staging (`datad0g.com`) assignment edge.
-        /// `DatadogSite` has no staging case, so staging is selected with `customFlagsEndpoint`.
-        internal static func isStagingEndpoint(_ endpoint: URL?) -> Bool {
+        /// An environment that serves signed assignments: its assignment endpoint host, its configured site and
+        /// its built-in roots. The expected leaf SAN host is `ff-cdn.` + the site, not the endpoint host.
+        internal struct SigningEnvironment {
+            let endpointHost: String
+            let site: String
+            let roots: [Data]
+        }
+
+        /// One entry for each environment. Only staging (`datad0g.com`) serves signed assignments in this release.
+        /// `DatadogSite` has no staging case, so staging is selected with `customFlagsEndpoint`. A custom or proxy
+        /// endpoint has no entry: `required` fails closed with `unsupported-site`. An environment can have more
+        /// than one root, so a new root can be added before the old root is removed.
+        internal static let environments: [SigningEnvironment] = [
+            SigningEnvironment(endpointHost: "preview.ff-cdn.datad0g.com", site: "datad0g.com", roots: [stagingRoot])
+        ]
+
+        /// The environment of an `https` endpoint on the default port, with no user or password.
+        internal static func environment(for endpoint: URL?) -> SigningEnvironment? {
             guard let endpoint = endpoint,
                 let parts = URLComponents(url: endpoint, resolvingAgainstBaseURL: false),
-                parts.scheme?.lowercased() == "https", parts.host?.lowercased() == "preview.ff-cdn.datad0g.com",
+                parts.scheme?.lowercased() == "https", let host = parts.host?.lowercased(),
                 parts.port == nil || parts.port == 443, parts.user == nil, parts.password == nil
             else {
-                return false
+                return nil
             }
-            return true
+            return environments.first { $0.endpointHost == host }
+        }
+
+        /// The staging assignment edge, the only endpoint in `environments`.
+        internal static func isStagingEndpoint(_ endpoint: URL?) -> Bool {
+            environment(for: endpoint) != nil
         }
 
         /// Returns the configuration that the feature applies to `customFlagsEndpoint`.
@@ -129,10 +153,18 @@ extension Flags {
             if !trustedRootCertificates.isEmpty {
                 return trustedRootCertificates
             }
-            return Self.isStagingEndpoint(endpoint) ? [Self.stagingRoot] : []
+            return Self.environment(for: endpoint)?.roots ?? []
         }
 
-        /// `CN=Datadog Customer Signing Root CA - staging`, the only built-in anchor.
+        /// The host that one leaf SAN entry must equal: `ff-cdn.` + the configured site. `nil` with no environment.
+        internal func signingHost(for endpoint: URL?) -> String? {
+            if !trustedRootCertificates.isEmpty {
+                return "ff-cdn." + trustedSite
+            }
+            return Self.environment(for: endpoint).map { "ff-cdn." + $0.site }
+        }
+
+        /// `CN=Datadog Customer Signing Root CA - staging`, the built-in staging anchor.
         /// SHA-256 of the DER: `0e469f3cecc9cd51fd64373879636540512d56e99eecd70361c78b98c47ea934`.
         /// Subject key identifier: `aa5e91e52cdb130d175eed1010a501c0ef45d60d`. Valid until 2036-11-16.
         /// Leaf and intermediate certificates rotate on the server and are never pinned.
@@ -536,6 +568,8 @@ internal final class FlagsResponseVerifier {
     let uptime: () -> TimeInterval
     /// The configured and bundled roots, parsed once instead of on each verification.
     let parsedRoots: [Data: FlagsSigningCertificate]
+    /// The rule failure of a root that the anchor rules reject, for example a root with nameConstraints.
+    let rootFailures: [Data: FlagsSigningRuleFailure]
 
     init(
         configuration: Flags.ResponseSigningConfiguration,
@@ -546,10 +580,19 @@ internal final class FlagsResponseVerifier {
         self.floorStore = floorStore
         self.uptime = uptime
         var parsedRoots: [Data: FlagsSigningCertificate] = [:]
-        for data in configuration.trustedRootCertificates + [Flags.ResponseSigningConfiguration.stagingRoot] {
-            parsedRoots[data] = try? FlagsSigningCertificate(der: data, role: .anchor)
+        var rootFailures: [Data: FlagsSigningRuleFailure] = [:]
+        let builtIn = Flags.ResponseSigningConfiguration.environments.flatMap(\.roots)
+        for data in configuration.trustedRootCertificates + builtIn {
+            do {
+                parsedRoots[data] = try FlagsSigningCertificate(der: data, role: .anchor)
+            } catch let failure as FlagsSigningRuleFailure {
+                rootFailures[data] = failure
+            } catch {
+                continue
+            }
         }
         self.parsedRoots = parsedRoots
+        self.rootFailures = rootFailures
     }
 
     /// Hash only configuration/identity, excluding nonce and subject. Subject matching is a separate repository gate.
@@ -671,20 +714,19 @@ internal final class FlagsResponseVerifier {
         let anchor: Data
     }
 
-    /// The chain rules. A root that issued the chain but is outside its validity window is `expired-proof`,
-    /// as in the browser and Android.
+    /// The chain rules, in the corpus order: the certificate profiles, the chain links, the nameConstraints of
+    /// each intermediate, the site host, the leaf lifetime, then the time rules. A root that issued the chain but
+    /// is outside its validity window is `expired-proof`, as in the browser and Android.
     func checkChain(
         leafDER: Data,
         intermediateDERs: [Data],
         roots: [Data],
+        expectedHost: String,
         issuedAt: UInt64,
         expiresAt: UInt64,
         at seconds: TimeInterval
     ) throws -> VerifiedChain {
         let leaf = try FlagsSigningCertificate(der: leafDER, role: .leaf)
-        guard Self.isAllowedLeafLifetime(notBefore: leaf.notBefore, notAfter: leaf.notAfter) else {
-            throw FlagsSigningError.invalidCertificate
-        }
         let intermediates = try intermediateDERs.map { try FlagsSigningCertificate(der: $0, role: .intermediate) }
         // Path: leaf -> intermediate[0] -> ... -> intermediate[n-1] -> pinned root.
         var child = leaf
@@ -715,7 +757,23 @@ internal final class FlagsResponseVerifier {
             break
         }
         guard let anchor else {
+            if !issuerOutsideWindow, let failure = roots.lazy.compactMap({ self.rootFailures[$0] }).first {
+                throw failure
+            }
             throw issuerOutsideWindow ? FlagsSigningError.expiredProof : FlagsSigningError.invalidCertificate
+        }
+        // Each name-constrained intermediate applies. Its permitted subtrees are a union.
+        for subtrees in intermediates.compactMap(\.permittedSubtrees) {
+            guard leaf.dnsNames.allSatisfy({ name in subtrees.contains { FlagsSigningCertificate.isInside(name, subtree: $0) } }) else {
+                throw FlagsSigningRuleFailure(.invalidCertificate, "name-constraints-permitted")
+            }
+        }
+        let host = expectedHost.lowercased()
+        guard leaf.dnsNames.contains(host) else {
+            throw FlagsSigningRuleFailure(.invalidCertificate, "leaf-site-host")
+        }
+        guard Self.isAllowedLeafLifetime(notBefore: leaf.notBefore, notAfter: leaf.notAfter) else {
+            throw FlagsSigningError.invalidCertificate
         }
         for certificate in [leaf] + intermediates {
             guard certificate.notBefore <= seconds, seconds < certificate.notAfter,
