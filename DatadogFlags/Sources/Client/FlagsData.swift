@@ -12,6 +12,9 @@ internal struct FlagsData: Equatable, Codable {
     var keySpellings: [FlagKeySpelling]
     var context: FlagsEvaluationContext
     var date: Date
+    /// The monotonic time when this process received the flags (see `FlagsMonotonicClock`). Never encoded: `nil`
+    /// for flags loaded from the local cache, which use `date` only.
+    var receivedUptime: TimeInterval? = nil
     let obfuscation: FlagKeyObfuscation?
     let flagSelection: CanonicalFlagSelection?
     // Optional so snapshots written before opt-out support remain readable.

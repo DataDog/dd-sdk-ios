@@ -186,6 +186,7 @@ flowchart LR
 - Startup cache selection and failed-refresh fallback normally require an identical context (same targeting key and attributes). An active subject-authorization boundary permits eligible assignments for the same targeting key when other attributes differ. Experimentation opt-out modes still require the full context and policy to match.
 - When a later context replaces a context that already has fresh assignments, the previous assignments stay readable while the new fetch is in flight (state `.reconciling`). An experimentation opt-out mode or an active subject-authorization boundary can make them ineligible.
 - `initializationTimeout` applies only to the first `setEvaluationContext` call. On timeout, the completion receives `.initializationTimedOut`. If that request is still current, the state becomes `.stale` (eligible retained assignments) or `.error`. The request continues and can still move the client to `.ready`.
+- Experimental, `@_spi(Internal)`: `Flags.Configuration.maxStaleAge` (seconds, default `nil` = no limit) limits the age of served assignments from their receipt. Flags received in this process count monotonic time; cached flags count from their persisted `date`. Past the limit, the state becomes `.error` and evaluations return defaults until a new response arrives. A response already over the limit (for example, a limit of 0; negative values and NaN become 0) completes with `FlagsError.maxStaleAgeExceeded`.
 
 ### Client State
 

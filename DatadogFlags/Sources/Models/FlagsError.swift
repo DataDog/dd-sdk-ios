@@ -48,4 +48,12 @@ public enum FlagsError: Error {
     /// This is returned only for an HTTP 401 response containing the JSON:API error code
     /// `ASSIGNMENT_AUTHORIZATION_FAILED`. The assignment token and response body are never exposed.
     case assignmentAuthorizationFailed
+
+    /// Experimental. The flags reached `Flags.Configuration.maxStaleAge` from their receipt, so the client does not
+    /// serve them.
+    ///
+    /// For example, a context update that receives a response when `maxStaleAge` is 0 completes with this error.
+    /// Evaluations return defaults until a new response arrives.
+    @_spi(Internal)
+    case maxStaleAgeExceeded
 }

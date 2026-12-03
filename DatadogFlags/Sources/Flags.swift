@@ -79,6 +79,24 @@ public enum Flags {
         /// Default: `5` seconds.
         public var initializationTimeout: TimeInterval?
 
+        /// Experimental. The maximum age of the flags that a client serves, in seconds.
+        ///
+        /// The age counts from the time that the client received the flags from the server. The limit applies to flags
+        /// in memory and to flags loaded from the local cache, on every fetch path. When the age reaches the limit, the
+        /// client state changes to ``FlagsClientState/error`` and evaluations return defaults until a new response
+        /// arrives. This limits how long a network failure, or an attacker that blocks refreshes, keeps old flags in use.
+        ///
+        /// For flags received in this process, the monotonic clock also counts, so a step back of the device clock
+        /// cannot extend the age. For flags loaded from the local cache, the age uses the device clock.
+        ///
+        /// A context update whose response is already over the limit completes with `FlagsError.maxStaleAgeExceeded`.
+        ///
+        /// `nil` or `.infinity` is no limit. A negative value or NaN is 0: the client serves no flags.
+        ///
+        /// Default: `nil`.
+        @_spi(Internal)
+        public var maxStaleAge: TimeInterval? = nil
+
         /// Custom server url for sending Flags exposure data.
         ///
         /// Default: `nil`.
