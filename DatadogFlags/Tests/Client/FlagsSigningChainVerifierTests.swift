@@ -38,6 +38,31 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
         return failure
     }
 
+    private func tlv(_ tag: UInt8, _ content: Data) -> Data {
+        var length = Data()
+        var count = content.count
+        if count < 128 {
+            length.append(UInt8(count))
+        } else {
+            var bytes: [UInt8] = []
+            while count > 0 { bytes.insert(UInt8(count & 255), at: 0); count >>= 8 }
+            length.append(128 | UInt8(bytes.count))
+            length.append(contentsOf: bytes)
+        }
+        return Data([tag]) + length + content
+    }
+
+    /// Re-encodes `node`. `transform` replaces a node when it returns bytes. The signature is not updated.
+    private func rebuild(_ node: FlagsSigningDER, _ transform: (FlagsSigningDER) -> Data?) -> Data {
+        if let replaced = transform(node) {
+            return replaced
+        }
+        guard !node.children.isEmpty else {
+            return node.raw
+        }
+        return tlv(node.tag, node.children.map { rebuild($0, transform) }.reduce(Data(), +))
+    }
+
     // MARK: - Endpoint table
 
     func testOnlyTheExactStagingOriginHasBuiltInTrust() throws {
@@ -59,6 +84,7 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
             "https://preview.ff-cdn.datad0g.com:8443/precompute-assignments",
             "http://preview.ff-cdn.datad0g.com/precompute-assignments",
             "https://user@preview.ff-cdn.datad0g.com/precompute-assignments",
+            "blob:https://preview.ff-cdn.datad0g.com/precompute-assignments",
             "https://flags-proxy.example.com/precompute-assignments"
         ] {
             XCTAssertNil(Verifier.trust(for: URL(string: endpoint)), endpoint)
@@ -134,6 +160,13 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
             failure(verify(c, trust: .init(roots: [], site: c.site))),
             FlagsSigningRuleFailure(.missingAnchor)
         )
+        // The pinned root has the same 4,096-byte limit. Another root can still anchor the chain.
+        let largeRoot = Data(count: Verifier.maximumCertificateSize + 1)
+        XCTAssertEqual(
+            failure(verify(c, trust: .init(roots: [largeRoot], site: c.site))),
+            FlagsSigningRuleFailure(.invalidProof, "certificate-size")
+        )
+        XCTAssertEqual(try verify(c, trust: .init(roots: [largeRoot, c.root], site: c.site)).get().anchor, c.root)
     }
 
     func testTheLeafMustNameTheSiteHost() throws {
@@ -226,28 +259,6 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
     func testLeafKeyUsageMustBeCanonicalNamedBitList() throws {
         let leaf = try FFEV1ChainCorpus.case("v1-rules.json", "v1_valid").leaf
         XCTAssertNoThrow(try FlagsSigningCertificate(der: leaf, role: .leaf))
-        func tlv(_ tag: UInt8, _ content: Data) -> Data {
-            var length = Data()
-            var count = content.count
-            if count < 128 {
-                length.append(UInt8(count))
-            } else {
-                var bytes: [UInt8] = []
-                while count > 0 { bytes.insert(UInt8(count & 255), at: 0); count >>= 8 }
-                length.append(128 | UInt8(bytes.count))
-                length.append(contentsOf: bytes)
-            }
-            return Data([tag]) + length + content
-        }
-        func rebuild(_ node: FlagsSigningDER, _ transform: (FlagsSigningDER) -> Data?) -> Data {
-            if let replaced = transform(node) {
-                return replaced
-            }
-            guard !node.children.isEmpty else {
-                return node.raw
-            }
-            return tlv(node.tag, node.children.map { rebuild($0, transform) }.reduce(Data(), +))
-        }
         let keyUsage = Data([6, 3, 85, 29, 15])
         let mutated = rebuild(try FlagsSigningDER.parse(leaf)) { node in
             guard node.tag == 48, node.children.first?.raw == keyUsage, let value = node.children.last else {
@@ -270,8 +281,73 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
         }
         XCTAssertNoThrow(try FlagsSigningDER.parse(sequence(23, "261121000000Z")))
         XCTAssertNoThrow(try FlagsSigningDER.parse(sequence(24, "20261121000000Z")))
-        for (tag, value) in [(UInt8(23), "26112100000Z"), (23, "2611210000a0Z"), (23, "261321000000Z"), (24, "20261121000000"), (24, "2026112100000+Z")] {
+        for (tag, value) in [
+            (UInt8(23), "26112100000Z"), (23, "2611210000a0Z"), (23, "261321000000Z"), (24, "20261121000000"),
+            (24, "2026112100000+Z"), (23, "691231235959Z"), (24, "19691231235959Z")
+        ] {
             XCTAssertThrowsError(try FlagsSigningDER.parse(sequence(tag, value)), value)
+        }
+    }
+
+    func testDNSNamesUseRFC5280Syntax() {
+        let label63 = String(repeating: "a", count: 63)
+        let name253 = [label63, label63, label63, String(repeating: "b", count: 61)].joined(separator: ".")
+        XCTAssertEqual(name253.utf8.count, 253)
+        for valid in ["ff-cdn.datad0g.com", "a", "A-1.b", "0.0", label63, name253] {
+            XCTAssertTrue(FlagsSigningCertificate.isDNSName(valid), valid)
+        }
+        for invalid in [
+            "", "*.datad0g.com", "ff-cdn.datad0g.com.", ".datad0g.com", "a..b", "-a.com", "a-.com", "a_b.com",
+            "a b.com", "\u{e9}.com", label63 + "a.com", name253 + "b"
+        ] {
+            XCTAssertFalse(FlagsSigningCertificate.isDNSName(invalid), invalid)
+        }
+    }
+
+    func testAnIntermediateWithASubjectAltNameIsRejected() throws {
+        let intermediate = try XCTUnwrap(FFEV1ChainCorpus.case("v1-rules.json", "v1_valid").intermediates.first)
+        XCTAssertNoThrow(try FlagsSigningCertificate(der: intermediate, role: .intermediate))
+        func adding(_ extensionItem: Data) throws -> Data {
+            rebuild(try FlagsSigningDER.parse(intermediate)) { node in
+                guard node.tag == 0xA3, let extensions = node.children.first else {
+                    return nil
+                }
+                return tlv(0xA3, tlv(48, extensions.children.map(\.raw).reduce(Data(), +) + extensionItem))
+            }
+        }
+        let names = tlv(48, tlv(0x82, Data("ff-cdn.datad0g.com".utf8)))
+        // A SAN of dNSName entries or a DER NULL, critical or not.
+        for (critical, value) in [(Data(), names), (Data([1, 1, 255]), names), (Data([1, 1, 255]), Data([5, 0]))] {
+            let mutated = try adding(tlv(48, Data([6, 3, 85, 29, 17]) + critical + tlv(4, value)))
+            XCTAssertThrowsError(try FlagsSigningCertificate(der: mutated, role: .intermediate)) {
+                XCTAssertEqual(FlagsSigningRuleFailure(error: $0), FlagsSigningRuleFailure(.invalidCertificate, "intermediate-san"))
+            }
+        }
+        // DER omits a DEFAULT FALSE, so an explicit `critical FALSE` is not DER.
+        let explicitFalse = try adding(tlv(48, Data([6, 3, 85, 29, 99, 1, 1, 0]) + tlv(4, Data([5, 0]))))
+        XCTAssertThrowsError(try FlagsSigningCertificate(der: explicitFalse, role: .intermediate))
+        XCTAssertNoThrow(try FlagsSigningCertificate(der: try adding(tlv(48, Data([6, 3, 85, 29, 99]) + tlv(4, Data([5, 0])))), role: .intermediate))
+    }
+
+    func testNameConstraintsRunBeforeTheLeafSubjectAltName() throws {
+        let leaf = try FFEV1ChainCorpus.case("v1-rules.json", "v1_valid").leaf
+        let sanOID = Data([6, 3, 85, 29, 17])
+        let wildcard = tlv(48, sanOID + tlv(4, tlv(48, tlv(0x82, Data("*.datad0g.com".utf8)))))
+        let constraints = tlv(48, Data([6, 3, 85, 29, 30, 1, 1, 255]) + tlv(4, tlv(48, tlv(0xA0, tlv(48, tlv(0x82, Data("datad0g.com".utf8)))))))
+        func mutate(addingConstraints: Bool) throws -> Data {
+            rebuild(try FlagsSigningDER.parse(leaf)) { node in
+                guard node.tag == 0xA3, let extensions = node.children.first else {
+                    return nil
+                }
+                let items = extensions.children.map { $0.children.first?.raw == sanOID ? wildcard : $0.raw }
+                return tlv(0xA3, tlv(48, items.reduce(Data(), +) + (addingConstraints ? constraints : Data())))
+            }
+        }
+        XCTAssertThrowsError(try FlagsSigningCertificate(der: mutate(addingConstraints: false), role: .leaf)) {
+            XCTAssertEqual(FlagsSigningRuleFailure(error: $0), FlagsSigningRuleFailure(.invalidCertificate, "leaf-san"))
+        }
+        XCTAssertThrowsError(try FlagsSigningCertificate(der: mutate(addingConstraints: true), role: .leaf)) {
+            XCTAssertEqual(FlagsSigningRuleFailure(error: $0), FlagsSigningRuleFailure(.invalidCertificate, "name-constraints"))
         }
     }
 

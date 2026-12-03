@@ -182,6 +182,11 @@ internal enum FlagsSigningChainVerifier {
         var issuerOutsideWindow = false
         var rootFailure: FlagsSigningRuleFailure?
         for data in roots {
+            // The 4,096-byte limit applies to the pinned root too, and it is `invalid-proof` there as well.
+            guard data.count <= maximumCertificateSize else {
+                rootFailure = rootFailure ?? FlagsSigningRuleFailure(.invalidProof, "certificate-size")
+                continue
+            }
             let root: FlagsSigningCertificate
             do {
                 root = try FlagsSigningCertificate(der: data, role: .anchor)

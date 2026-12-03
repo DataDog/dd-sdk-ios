@@ -394,16 +394,9 @@ internal struct FlagsSigningCertificate {
             default: break
             }
         }
-        // The RC certificate profile: a leaf SAN with dNSName entries only, and a critical nameConstraints with
-        // permitted dNSName subtrees only, on an intermediate only.
-        if role == .leaf {
-            guard let sanValue, let names = Self.dnsNames(bytes, sanValue) else {
-                throw FlagsSigningRuleFailure(.invalidCertificate, "leaf-san")
-            }
-            dnsNames = names
-        } else {
-            dnsNames = []
-        }
+        // The RC certificate profile, in the profile check order: a critical nameConstraints with permitted dNSName
+        // subtrees only, on an intermediate only, then a leaf SAN with RFC 5280 dNSName entries only, then no SAN
+        // on an intermediate.
         if let constraints {
             guard role == .intermediate, constraints.critical, let subtrees = Self.permittedSubtrees(bytes, constraints.value) else {
                 throw FlagsSigningRuleFailure(.invalidCertificate, "name-constraints")
@@ -411,6 +404,17 @@ internal struct FlagsSigningCertificate {
             permittedSubtrees = subtrees
         } else {
             permittedSubtrees = nil
+        }
+        if role == .leaf {
+            guard let sanValue, let names = Self.dnsNames(bytes, sanValue) else {
+                throw FlagsSigningRuleFailure(.invalidCertificate, "leaf-san")
+            }
+            dnsNames = names
+        } else {
+            guard role != .intermediate || sanValue == nil else {
+                throw FlagsSigningRuleFailure(.invalidCertificate, "intermediate-san")
+            }
+            dnsNames = []
         }
         if role != .anchor {
             guard let usage, usage.critical,
@@ -569,7 +573,7 @@ internal struct FlagsSigningCertificate {
     }
 
     /// SubjectAltName ::= GeneralNames, SEQUENCE SIZE (1..MAX) OF GeneralName. Returns the entries in ASCII
-    /// lowercase, or `nil` when the SAN is empty or an entry is not a nonempty ASCII dNSName.
+    /// lowercase, or `nil` when the SAN is empty or an entry is not a dNSName with RFC 5280 DNS syntax.
     private static func dnsNames(_ bytes: [UInt8], _ value: FlagsSigningDER) -> [String]? {
         guard let sequence = try? FlagsSigningDER.parse(bytes, value.contentStart, value.end),
             sequence.tag == 48, !sequence.children.isEmpty
@@ -578,7 +582,7 @@ internal struct FlagsSigningCertificate {
         }
         var names: [String] = []
         for name in sequence.children {
-            guard name.tag == dnsNameTag, let text = asciiLowercase(name) else {
+            guard name.tag == dnsNameTag, let text = asciiLowercase(name), isDNSName(text) else {
                 return nil
             }
             names.append(text)
@@ -588,7 +592,7 @@ internal struct FlagsSigningCertificate {
 
     /// NameConstraints ::= SEQUENCE { permittedSubtrees [0] GeneralSubtrees OPTIONAL, excludedSubtrees [1] ... }.
     /// The profile accepts only permittedSubtrees, where each GeneralSubtree is a dNSName base with no minimum
-    /// or maximum. A name is a nonempty ASCII host with no leading dot and no wildcard.
+    /// or maximum. Each base has RFC 5280 DNS syntax, so it has no leading dot and no wildcard.
     private static func permittedSubtrees(_ bytes: [UInt8], _ value: FlagsSigningDER) -> [String]? {
         guard let sequence = try? FlagsSigningDER.parse(bytes, value.contentStart, value.end),
             sequence.tag == 48, sequence.children.count == 1,
@@ -599,8 +603,7 @@ internal struct FlagsSigningCertificate {
         var subtrees: [String] = []
         for subtree in permitted.children {
             guard subtree.tag == 48, subtree.children.count == 1, let base = subtree.children.first,
-                base.tag == dnsNameTag, let name = asciiLowercase(base),
-                !name.hasPrefix("."), !name.contains("*")
+                base.tag == dnsNameTag, let name = asciiLowercase(base), isDNSName(name)
             else {
                 return nil
             }
@@ -618,6 +621,26 @@ internal struct FlagsSigningCertificate {
         return String(decoding: content.map { (65...90).contains($0) ? $0 + 32 : $0 }, as: UTF8.self)
     }
 
+    /// RFC 5280 (RFC 1034 preferred name) syntax: 1 to 253 bytes, labels of 1 to 63 letters, digits and hyphens,
+    /// with no hyphen first or last. No wildcard, no empty label, and no trailing dot.
+    static func isDNSName(_ name: String) -> Bool {
+        let bytes = Array(name.utf8)
+        guard (1...maximumDNSNameCount).contains(bytes.count) else {
+            return false
+        }
+        return bytes.split(separator: 46, omittingEmptySubsequences: false).allSatisfy { label in
+            guard let first = label.first, let last = label.last, label.count <= maximumDNSLabelCount,
+                first != 45, last != 45
+            else {
+                return false
+            }
+            return label.allSatisfy { (97...122).contains($0) || (65...90).contains($0) || (48...57).contains($0) || $0 == 45 }
+        }
+    }
+
+    static let maximumDNSNameCount = 253
+    static let maximumDNSLabelCount = 63
+
     /// RFC 5280 dNSName constraint: the name equals the subtree, or ends with "." + the subtree.
     static func isInside(_ name: String, subtree: String) -> Bool {
         name == subtree || name.hasSuffix("." + subtree)
@@ -633,19 +656,21 @@ internal struct FlagsSigningCertificate {
         }
     }
 
+    /// The DER `Ecdsa-Sig-Value` of a certificate signature. A bad encoding is a chain failure (`chain-link`), so it
+    /// is `invalid-certificate`, not `invalid-signature`.
     static func validateSignature(_ data: Data) throws {
         guard data.count >= 8, data.count <= 72 else {
-            throw FlagsSigningError.invalidSignature
+            throw FlagsSigningError.invalidCertificate
         }
         let parsed = try FlagsSigningDER.parse(data)
         guard parsed.tag == 48, parsed.children.count == 2 else {
-            throw FlagsSigningError.invalidSignature
+            throw FlagsSigningError.invalidCertificate
         }
         for value in parsed.children {
             guard value.tag == 2, let first = value.firstContentByte, first & 128 == 0,
                 value.contentCount <= (first == 0 ? 33 : 32), !allZero(value)
             else {
-                throw FlagsSigningError.invalidSignature
+                throw FlagsSigningError.invalidCertificate
             }
         }
     }
@@ -668,7 +693,8 @@ internal struct FlagsSigningCertificate {
     }
 
     /// Parses a UTCTime (tag 23, YYMMDDHHMMSSZ) or GeneralizedTime (tag 24, YYYYMMDDHHMMSSZ) in the
-    /// strict DER `Z` form, as Unix seconds. The calendar is the proleptic Gregorian calendar, years 1 to 9999.
+    /// strict DER `Z` form, as Unix seconds. The calendar is the proleptic Gregorian calendar. The profile rejects
+    /// a time before 1970-01-01, so the years are 1970 to 9999.
     /// Integer arithmetic only: no `DateFormatter`, so no locale or calendar state and no allocation.
     static func time(tag: UInt8, content: Data) throws -> TimeInterval {
         let bytes = [UInt8](content)
@@ -709,12 +735,12 @@ internal struct FlagsSigningCertificate {
         case 4, 6, 9, 11: monthDays = 30
         default: monthDays = 31
         }
-        guard year >= 1, month >= 1, month <= 12, day >= 1, day <= monthDays,
+        guard year >= 1_970, month >= 1, month <= 12, day >= 1, day <= monthDays,
             hour <= 23, minute <= 59, second <= 59
         else {
             throw FlagsSigningError.invalidCertificate
         }
-        // Days since 1970-01-01 (Howard Hinnant's days_from_civil), in Int64: years 1 to 9999 fit easily.
+        // Days since 1970-01-01 (Howard Hinnant's days_from_civil), in Int64: years 1970 to 9999 fit easily.
         let y = Int64(month <= 2 ? year - 1 : year)
         let era = (y >= 0 ? y : y - 399) / 400
         let yearOfEra = y - era * 400
