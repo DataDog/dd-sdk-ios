@@ -4801,6 +4801,7 @@ final class FlagsMaxStaleAgeTests: XCTestCase {
         clock: DateProviderMock,
         scheduler: ExpiryScheduler,
         dataStore: any DataStore = DataStoreMock(),
+        notificationCenter: NotificationCenter = NotificationCenter(),
         uptime: @escaping () -> TimeInterval = { 0 }
     ) -> FlagsRepository {
         FlagsRepository(
@@ -4818,12 +4819,17 @@ final class FlagsMaxStaleAgeTests: XCTestCase {
             initializationTimeout: nil,
             maxStaleAge: maxStaleAge,
             uptime: uptime,
-            scheduleMaxStaleAgeCheck: scheduler.schedule
+            scheduleMaxStaleAgeCheck: scheduler.schedule,
+            notificationCenter: notificationCenter
         )
     }
 
-    private func cachedStore(date: Any?) throws -> DataStoreMock {
-        let cached = FlagsData(flags: ["flag": .mockAnyBoolean()], context: context, date: Date(timeIntervalSince1970: 0))
+    private func cachedStore(date: Any?, context: FlagsEvaluationContext? = nil) throws -> DataStoreMock {
+        let cached = FlagsData(
+            flags: ["flag": .mockAnyBoolean()],
+            context: context ?? self.context,
+            date: Date(timeIntervalSince1970: 0)
+        )
         var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(cached)) as? [String: Any])
         json["date"] = date
         return DataStoreMock(
@@ -5022,6 +5028,41 @@ final class FlagsMaxStaleAgeTests: XCTestCase {
         scheduler.calls[0].work()
         XCTAssertEqual(repository.state.currentState, .error)
         XCTAssertNil(repository.flagAssignment(for: "flag"))
+        repository.flush()
+    }
+
+    /// After a device clock set back, the device can sleep past the limit while neither timer deadline is due.
+    /// A clock change re-arms the timer from the monotonic clock.
+    func testAClockChangeReArmsTheTimerFromTheMonotonicClock() {
+        let clock = DateProviderMock(now: Date(timeIntervalSince1970: 1_000))
+        let scheduler = ExpiryScheduler()
+        let notificationCenter = NotificationCenter()
+        var uptime: TimeInterval = 0
+        let repository = makeRepository(
+            maxStaleAge: 60,
+            clock: clock,
+            scheduler: scheduler,
+            notificationCenter: notificationCenter
+        ) { uptime }
+        repository.setEvaluationContext(context) { _ in }
+        XCTAssertEqual(scheduler.delays, [60])
+
+        clock.now = Date(timeIntervalSince1970: 1_000 - 3_600)
+        uptime = 10
+        notificationCenter.post(name: .NSSystemClockDidChange, object: nil)
+        XCTAssertEqual(scheduler.delays, [60, 50])
+        XCTAssertEqual(scheduler.activeCount, 1)
+        XCTAssertEqual(repository.state.currentState, .ready)
+
+        uptime = 60
+        notificationCenter.post(name: .NSSystemClockDidChange, object: nil)
+        XCTAssertEqual(repository.state.currentState, .error)
+        XCTAssertNil(repository.flagAssignment(for: "flag"))
+        XCTAssertEqual(scheduler.activeCount, 0)
+
+        // With no timer, a clock change does nothing.
+        notificationCenter.post(name: .NSSystemClockDidChange, object: nil)
+        XCTAssertEqual(scheduler.calls.count, 2)
         repository.flush()
     }
 
@@ -5236,6 +5277,45 @@ final class FlagsMaxStaleAgeTests: XCTestCase {
             )
             XCTAssertNil(repository.flagAssignment(for: "flag"), "\(date)")
         }
+    }
+
+    /// The evaluation telemetry opt-out of cached flags outlives the flags, until the app requests a context.
+    func testCachedFlagsKeepTheTelemetryOptOutAfterTheLimit() throws {
+        let optedOut = FlagsEvaluationContext(
+            targetingKey: "subject",
+            attributes: ["dd_evaluation_telemetry_opt_out": .bool(true)]
+        )
+        // The timer retires the cached flags.
+        let clock = DateProviderMock(now: Date(timeIntervalSince1970: 1_000))
+        let scheduler = ExpiryScheduler()
+        var uptime: TimeInterval = 0
+        let retired = makeRepository(
+            maxStaleAge: 150,
+            clock: clock,
+            scheduler: scheduler,
+            dataStore: try cachedStore(date: storedDate(900), context: optedOut)
+        ) { uptime }
+        XCTAssertTrue(retired.evaluationSnapshot(for: "flag").telemetryOptedOut)
+        uptime = 50
+        scheduler.calls[0].work()
+        XCTAssertNil(retired.flagAssignment(for: "flag"))
+        XCTAssertTrue(retired.evaluationSnapshot(for: "flag").telemetryOptedOut)
+
+        // The load rejects the cached flags.
+        let rejected = makeRepository(
+            maxStaleAge: 150,
+            clock: clock,
+            scheduler: ExpiryScheduler(),
+            dataStore: try cachedStore(date: storedDate(800), context: optedOut)
+        )
+        XCTAssertNil(rejected.flagAssignment(for: "flag"))
+        XCTAssertTrue(rejected.evaluationSnapshot(for: "flag").telemetryOptedOut)
+
+        // A requested context replaces the kept decision.
+        rejected.setEvaluationContext(context) { _ in }
+        XCTAssertFalse(rejected.evaluationSnapshot(for: "flag").telemetryOptedOut)
+        retired.flush()
+        rejected.flush()
     }
 
     // MARK: - Configuration
