@@ -67,11 +67,15 @@ Both default to `true` and can only narrow the SDK-wide `Flags.Configuration` se
 Flags.enable(with: Flags.Configuration(maxStaleAge: 24 * 60 * 60))
 ```
 
-- The value is in seconds. The default is `nil`: no limit. `.infinity` is also no limit. A negative value or NaN is 0, and the client serves no flags.
-- The age counts from the receipt of the flags. For flags received in this process, the monotonic clock also counts, so a step back of the device clock cannot extend the age. For flags loaded from the local cache, the age uses the saved receipt time (device clock), and only the rest of the limit is left.
-- The limit applies to every fetch path: fresh flags, failed-refresh fallback, and flags loaded at startup.
+- The unit is seconds (`TimeInterval`). The default is `nil`: no limit. `.infinity` is also no limit. A negative value or NaN is 0, and the client serves no flags.
+- The client fetches flags only when the app calls `setEvaluationContext`. Past the limit, every flag returns its default until the app calls `setEvaluationContext` again and the fetch succeeds. Call it more often than the limit, for example when the app comes to the foreground.
+- The age counts from the start of the request that fetched the flags.
+- For flags fetched in this process, a timer on the monotonic clock retires them. A step back of the device clock cannot extend their age.
+- For flags loaded from the local cache, the age uses the stored request time on the device clock. The client keeps only the rest of the limit. A stored time after now (a device clock set back) counts as age 0. Cached flags with no stored time count from their load. A stored time that does not decode loads no flags.
+- The limit applies to every fetch path: fresh flags, failed-refresh fallback, and flags loaded at startup. After a context change, the client never serves the cached flags of the new context when they are over the limit.
 - When the age reaches the limit, the client state becomes `.error`, evaluations return the application defaults, and the SDK logs a warning. A failed refresh does not bring the old flags back. A new successful response returns the state to `.ready` and starts a new limit.
-- A context update whose response is already over the limit (for example, with a limit of 0) completes with `FlagsError.maxStaleAgeExceeded`. When a refresh fails and the fallback is over the limit, the completion keeps the network error.
+- A context update completes with `FlagsError.maxStaleAgeExceeded` when its response is already over the limit (for example, with a limit of 0), or when it fails after the limit retired the flags.
+- State listeners, and the OpenFeature provider events that they drive, can see `.error` more than once while the flags are over the limit. For example, each failed refresh moves the state from `.reconciling` back to `.error`. The `.error` provider event has no error code.
 
 ## Subject authorization for assignment downloads
 

@@ -79,17 +79,24 @@ public enum Flags {
         /// Default: `5` seconds.
         public var initializationTimeout: TimeInterval?
 
-        /// The maximum age of the flags that a client serves, in seconds.
+        /// The maximum age of the flags that a client serves, in seconds (`TimeInterval`).
         ///
-        /// The age counts from the time that the client received the flags from the server. The limit applies to flags
-        /// in memory and to flags loaded from the local cache, on every fetch path. When the age reaches the limit, the
-        /// client state changes to ``FlagsClientState/error`` and evaluations return defaults until a new response
-        /// arrives. This limits how long a network failure, or an attacker that blocks refreshes, keeps old flags in use.
+        /// The age counts from the start of the request that fetched the flags. The limit applies to flags in memory and
+        /// to flags loaded from the local cache, on every fetch path. When the age reaches the limit, the client state
+        /// changes to ``FlagsClientState/error`` and evaluations return defaults. This limits how long a network failure,
+        /// or an attacker that blocks refreshes, keeps old flags in use.
         ///
-        /// For flags received in this process, the monotonic clock also counts, so a step back of the device clock
-        /// cannot extend the age. For flags loaded from the local cache, the age uses the device clock.
+        /// The client fetches flags only when the app calls ``FlagsClientProtocol/setEvaluationContext(_:completion:)``.
+        /// Past the limit, every flag returns its default until the app calls it again and the fetch succeeds. Call it
+        /// more often than the limit.
         ///
-        /// A context update whose response is already over the limit completes with ``FlagsError/maxStaleAgeExceeded``.
+        /// For flags fetched in this process, a timer on the monotonic clock retires them, so a step back of the device
+        /// clock cannot extend the age. For flags loaded from the local cache, the age uses the stored request time on
+        /// the device clock. A stored time after now counts as age 0, and cached flags with no stored time count from
+        /// their load.
+        ///
+        /// A context update completes with ``FlagsError/maxStaleAgeExceeded`` when its response is already over the
+        /// limit, or when it fails after the limit retired the flags.
         ///
         /// `nil` or `.infinity` is no limit. A negative value or NaN is 0: the client serves no flags.
         ///
