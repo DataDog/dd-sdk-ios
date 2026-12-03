@@ -10,6 +10,7 @@ import TestUtilities
 import DatadogInternal
 
 @_spi(Internal)
+@_spi(Internal)
 @testable import DatadogFlags
 
 /// Response signing v1: the FFE profile of RFC 9421 (`PROFILE.md` in ffe-system-test-data). One test group for each
@@ -695,6 +696,22 @@ final class FlagsResponseSigningCorpusTests: XCTestCase {
     }
 
     func testEveryResponseCaseOfThePinnedCorpus() throws {
+        let differences = try run(.native)
+        XCTAssertEqual(differences, [:], differences.values.sorted().joined(separator: "\n"))
+    }
+
+    /// The same cases through the libdd-rc verify core. A case where the core gives another verdict, reason or rule
+    /// code is a known Rust gap in `RustVerifyCore.knownCorpusGaps`. The test fails if the list changes.
+    func testEveryResponseCaseOfThePinnedCorpusWithTheRustCore() throws {
+        try RustVerifyCore.load()
+        let differences = try run(.rust)
+        let report = differences.sorted { $0.key < $1.key }.map(\.value).joined(separator: "\n")
+        XCTAssertEqual(Set(differences.keys), Set(RustVerifyCore.knownCorpusGaps.keys), report)
+    }
+
+    /// The case ID of each difference from the corpus, with a description.
+    // swiftlint:disable:next function_body_length cyclomatic_complexity
+    private func run(_ implementation: Flags.ResponseSigningConfiguration.VerifierImplementation) throws -> [String: String] {
         let data = try Data(contentsOf: SharedSigningFixtures.url("response-signing-v1", "corpus", "json"))
         let manifest = try JSONSerialization.jsonObject(
             with: Data(contentsOf: SharedSigningFixtures.url("response-signing-v1", "manifest", "json"))
@@ -705,21 +722,23 @@ final class FlagsResponseSigningCorpusTests: XCTestCase {
         XCTAssertEqual(corpus.cases.count, entry?["response_cases"] as? Int)
         XCTAssertEqual(corpus.cases.filter(\.expected_accept).count, entry?["accepted"] as? Int)
 
+        var differences: [String: String] = [:]
         var acceptedCount = 0
         var rejected = 0
         for vector in corpus.cases {
+            func differ(_ description: String) { differences[vector.id] = "\(vector.id): \(description)" }
             let anchor = try XCTUnwrap(Data(base64Encoded: vector.anchor_der_base64 ?? corpus.anchor_der_base64))
-            let verifier = FlagsResponseVerifier(
-                configuration: .init(mode: .required, trustedRootCertificates: [anchor])
-            )
+            var configuration = Flags.ResponseSigningConfiguration(mode: .required, trustedRootCertificates: [anchor])
+            configuration.verifierImplementation = implementation
+            let verifier = FlagsResponseVerifier(configuration: configuration)
             let request = try request(vector.request)
             let response = try response(vector.response, url: try XCTUnwrap(request.url))
             let body = try XCTUnwrap(Data(base64Encoded: vector.response.body_base64))
             let now = Date(timeIntervalSince1970: vector.now)
             do {
                 let verification = try verifier.verify(request: request, response: response, body: body, now: now)
-                XCTAssertTrue(vector.expected_accept, "\(vector.id): accepted, expected \(vector.rejection_reason ?? "")")
                 guard vector.expected_accept else {
+                    differ("accepted, expected \(vector.sdk_reason ?? "") \(vector.rejection_reason ?? "")")
                     continue
                 }
                 acceptedCount += 1
@@ -728,15 +747,16 @@ final class FlagsResponseSigningCorpusTests: XCTestCase {
                     sent: FlagsResponseVerifier.signedRequest(request),
                     response: response
                 )
-                XCTAssertEqual(proof.signatureBase, vector.signature_base, vector.id)
                 var verified: [String: String] = [:]
                 for case let (name, value?) in verification.verifiedResponseHeaders {
                     verified[name] = value
                 }
-                XCTAssertEqual(verified, vector.verified_response_headers ?? [:], vector.id)
+                if proof.signatureBase != vector.signature_base || verified != vector.verified_response_headers ?? [:] {
+                    differ("the signature base or the verified headers differ")
+                }
             } catch {
-                XCTAssertFalse(vector.expected_accept, "\(vector.id): rejected with \(error)")
                 guard !vector.expected_accept else {
+                    differ("rejected with \(error), expected accept")
                     continue
                 }
                 rejected += 1
@@ -744,22 +764,25 @@ final class FlagsResponseSigningCorpusTests: XCTestCase {
                 guard vector.platform_dependent != true else {
                     continue
                 }
-                XCTAssertEqual(FlagsSigningError.reason(of: error)?.rawValue, vector.sdk_reason, vector.id)
-                if let failure = error as? FlagsSigningRuleFailure {
+                let reason = FlagsSigningError.reason(of: error)?.rawValue
+                if reason != vector.sdk_reason {
+                    differ("reason \(reason ?? "\(error)"), expected \(vector.sdk_reason ?? "") \(vector.rejection_reason ?? "")")
+                } else if let failure = error as? FlagsSigningRuleFailure {
                     // A repeated field line arrives joined, so its rule code is informative.
-                    if vector.rule_code_informative != true {
-                        XCTAssertEqual(failure.rule, vector.rejection_reason, vector.id)
+                    if vector.rule_code_informative != true, failure.rule != vector.rejection_reason {
+                        differ("rule \(failure.rule), expected \(vector.rejection_reason ?? "")")
                     }
-                } else {
-                    XCTAssertTrue(
-                        Self.chainRuleCodes.contains(vector.rejection_reason ?? ""),
-                        "\(vector.id): reason \(error) for rule \(vector.rejection_reason ?? "")"
-                    )
+                } else if !Self.chainRuleCodes.contains(vector.rejection_reason ?? "") {
+                    differ("reason \(error) for rule \(vector.rejection_reason ?? "")")
                 }
             }
         }
-        XCTAssertEqual(acceptedCount, 57)
-        XCTAssertEqual(rejected, 191)
+        print("RFC 9421 corpus (\(implementation)): \(acceptedCount) accepted, \(rejected) rejected, \(differences.count) differences")
+        if implementation == .native {
+            XCTAssertEqual(acceptedCount, 57)
+            XCTAssertEqual(rejected, 191)
+        }
+        return differences
     }
 }
 

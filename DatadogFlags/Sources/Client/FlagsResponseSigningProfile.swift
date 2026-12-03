@@ -214,25 +214,26 @@ extension FlagsResponseVerifier {
         } catch {
             throw FlagsSigningRuleFailure(.expiredProof, "response-time")
         }
-        // Step 9: rule 8, the v1 chain rules.
-        let chain = try checkChain(
+        // Step 9: rule 8, the v1 chain rules. Step 11: rule 11, the signature over the signature base.
+        let chain = try checkChainAndSignature(
             leafDER: proof.leafDER,
             intermediateDERs: proof.intermediateDERs,
             roots: roots,
             expectedHost: expectedHost,
             issuedAt: proof.created,
             expiresAt: proof.expires,
-            at: clock.seconds
-        )
-        // Step 10: rule 12. The SDK parses the same bytes that it hashed, after every check.
-        guard let responseDigest = try? Self.sha256Digest(proof.responseDigest) else {
-            throw FlagsSigningRuleFailure(.invalidProof, "response-digest-syntax")
+            at: clock.seconds,
+            message: Data(proof.signatureBase.utf8),
+            signature: proof.signature
+        ) {
+            // Step 10: rule 12. The SDK parses the same bytes that it hashed, after every check.
+            guard let responseDigest = try? Self.sha256Digest(proof.responseDigest) else {
+                throw FlagsSigningRuleFailure(.invalidProof, "response-digest-syntax")
+            }
+            guard responseDigest == Self.digest(body) else {
+                throw FlagsSigningRuleFailure(.invalidSignature, "response-digest")
+            }
         }
-        guard responseDigest == Self.digest(body) else {
-            throw FlagsSigningRuleFailure(.invalidSignature, "response-digest")
-        }
-        // Step 11: rule 11.
-        try Self.verifyRawSignature(proof.signature, base: proof.signatureBase, key: chain.leaf.publicKey)
         // Rule 10: the v1 leaf floor and high-water mark, with `created` in place of `issued-at`.
         return try admit(
             chain: chain,
@@ -504,12 +505,18 @@ extension FlagsResponseVerifier {
     /// Rule 11: `ecdsa-p256-sha256` with a raw `r || s` signature (RFC 9421 section 3.3.4). `r` and `s` are in
     /// `[1, n - 1]`, and `s` is at most `(n - 1) / 2` (low-S). A high-S signature is a second encoding of the same
     /// signature, so the verifier rejects it.
-    static func verifyRawSignature(_ signature: Data, base: String, key: Data) throws {
-        try verifyRawSignature(signature, message: Data(base.utf8), key: key)
+    static func verifyRawSignature(_ signature: Data, message: Data, key: Data) throws {
+        try checkRawSignatureEncoding(signature)
+        guard let publicKey = try? P256.Signing.PublicKey(x963Representation: key),
+            let parsed = try? P256.Signing.ECDSASignature(rawRepresentation: signature),
+            publicKey.isValidSignature(parsed, for: message)
+        else {
+            throw FlagsSigningRuleFailure(.invalidSignature, "signature-mismatch")
+        }
     }
 
-    /// Rule 11 for any message bytes (the chain-only ffe-v1 cases sign arbitrary bytes).
-    static func verifyRawSignature(_ signature: Data, message: Data, key: Data) throws {
+    /// The rule 11 checks before the signature math: the length, `r` and `s` in `[1, n - 1]`, and low-S.
+    static func checkRawSignatureEncoding(_ signature: Data) throws {
         guard signature.count == 64 else {
             throw FlagsSigningRuleFailure(.invalidProof, "signature-length")
         }
@@ -521,12 +528,6 @@ extension FlagsResponseVerifier {
         }
         guard !halfCurveOrder.lexicographicallyPrecedes(bytes[32..<64]) else {
             throw FlagsSigningRuleFailure(.invalidProof, "signature-high-s")
-        }
-        guard let publicKey = try? P256.Signing.PublicKey(x963Representation: key),
-            let parsed = try? P256.Signing.ECDSASignature(rawRepresentation: signature),
-            publicKey.isValidSignature(parsed, for: message)
-        else {
-            throw FlagsSigningRuleFailure(.invalidSignature, "signature-mismatch")
         }
     }
 

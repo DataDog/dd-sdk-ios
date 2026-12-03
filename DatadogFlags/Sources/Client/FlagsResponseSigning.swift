@@ -49,6 +49,9 @@ extension Flags {
         internal var trustedSite: String
         /// The lowest time, in Unix seconds, that the verifier uses as the device clock. See `FlagsResponseVerifier.buildFloor`.
         internal var buildFloor: UInt64
+        /// Experimental and not in the stable API. The verifier of the chain and the signatures. The default is `.native`.
+        @_spi(Internal)
+        public var verifierImplementation: VerifierImplementation = .native
 
         public init(
             mode: ResponseSigningMode = .off,
@@ -76,6 +79,16 @@ extension Flags {
             self.trustedRootCertificates = trustedRootCertificates
             self.trustedSite = trustedSite
             self.buildFloor = buildFloor
+        }
+
+        /// Experimental and not in the stable API. The verifier of the certificate chain and the signatures.
+        @_spi(Internal)
+        public enum VerifierImplementation {
+            /// The Swift verifier (CryptoKit). The default.
+            case native
+            /// The libdd-rc no_std verify core (Rust). The app must link `DDRCVerify.xcframework`. If the core is not
+            /// linked, every verification fails closed with `unavailable-crypto`.
+            case rust
         }
 
         /// An environment that serves signed assignments: its assignment endpoint host, its configured site and
@@ -864,5 +877,290 @@ internal final class FlagsResponseVerifier {
     static func appendInteger<T: FixedWidthInteger>(_ value: T, to output: inout Data) {
         var bigEndian = value.bigEndian
         withUnsafeBytes(of: &bigEndian) { output.append(contentsOf: $0) }
+    }
+}
+
+// MARK: - Experimental: the libdd-rc verify core
+
+extension FlagsResponseVerifier {
+    /// The chain rules (rule 8), then `beforeSignature`, then the leaf signature over `message` (rule 11). `message`
+    /// and `signature` are `nil` for a chain-only check. `configuration.verifierImplementation` selects the verifier.
+    func checkChainAndSignature(
+        leafDER: Data,
+        intermediateDERs: [Data],
+        roots: [Data],
+        expectedHost: String,
+        issuedAt: UInt64,
+        expiresAt: UInt64,
+        at seconds: TimeInterval,
+        message: Data?,
+        signature: Data?,
+        beforeSignature: () throws -> Void = {}
+    ) throws -> VerifiedChain {
+        switch configuration.verifierImplementation {
+        case .native:
+            let chain = try checkChain(
+                leafDER: leafDER,
+                intermediateDERs: intermediateDERs,
+                roots: roots,
+                expectedHost: expectedHost,
+                issuedAt: issuedAt,
+                expiresAt: expiresAt,
+                at: seconds
+            )
+            try beforeSignature()
+            if let message, let signature {
+                try Self.verifyRawSignature(signature, message: message, key: chain.leaf.publicKey)
+            }
+            return chain
+        case .rust:
+            let (chain, signatureIsValid) = try checkChainWithRustCore(
+                leafDER: leafDER,
+                intermediateDERs: intermediateDERs,
+                roots: roots,
+                expectedHost: expectedHost,
+                issuedAt: issuedAt,
+                expiresAt: expiresAt,
+                at: seconds,
+                message: message,
+                signature: signature
+            )
+            try beforeSignature()
+            if let signature {
+                try Self.checkRawSignatureEncoding(signature)
+                guard signatureIsValid else {
+                    throw FlagsSigningRuleFailure(.invalidSignature, "signature-mismatch")
+                }
+            }
+            return chain
+        }
+    }
+
+    /// The rules of the RC certificate profile that the Rust core does not check run in Swift, in the order of
+    /// `checkChain`:
+    /// - Before the core: the certificate profiles (`FlagsSigningCertificate`) and the chain links (issuer name,
+    ///   key identifiers, the validity of each certificate inside its issuer).
+    /// - The core: the chain signatures, basicConstraints and pathLen of the intermediates, EKU, nameConstraints,
+    ///   the SAN host, the validity of the leaf and the intermediates at `seconds`, and the leaf signature.
+    /// - After the core: the root pathLen and validity window, the leaf lifetime, and the `created` and `expires`
+    ///   time rules for each certificate.
+    func checkChainWithRustCore(
+        leafDER: Data,
+        intermediateDERs: [Data],
+        roots: [Data],
+        expectedHost: String,
+        issuedAt: UInt64,
+        expiresAt: UInt64,
+        at seconds: TimeInterval,
+        message: Data?,
+        signature: Data?
+    ) throws -> (VerifiedChain, signatureIsValid: Bool) {
+        guard let entry = FlagsRustVerifyCore.entry else {
+            throw FlagsSigningError.unavailableCrypto
+        }
+        let leaf = try FlagsSigningCertificate(der: leafDER, role: .leaf)
+        let intermediates = try intermediateDERs.map { try FlagsSigningCertificate(der: $0, role: .intermediate) }
+        guard let last = intermediates.last else {
+            throw FlagsSigningError.invalidProof
+        }
+        var child = leaf
+        for intermediate in intermediates {
+            try child.validateLink(to: intermediate)
+            child = intermediate
+        }
+        let anchors = roots.filter { parsedRoots[$0] != nil }
+        let kind = FlagsRustVerifyCore.verify(
+            entry: entry,
+            roots: anchors,
+            certificates: [leafDER] + intermediateDERs,
+            host: expectedHost.lowercased(),
+            now: Int64(seconds.rounded(.down)),
+            message: message ?? Data(),
+            certificateID: leaf.subjectKeyID ?? Data(),
+            signature: signature ?? Data()
+        )
+        switch kind.code {
+        case FlagsRustVerifyCore.accepted, FlagsRustVerifyCore.signature:
+            break
+        case FlagsRustVerifyCore.certExpired, FlagsRustVerifyCore.certFutureValidity:
+            throw FlagsSigningError.expiredProof
+        case FlagsRustVerifyCore.leafNameMismatch:
+            throw FlagsSigningRuleFailure(.invalidCertificate, "leaf-site-host")
+        case FlagsRustVerifyCore.chainNameConstraint:
+            throw FlagsSigningRuleFailure(.invalidCertificate, "name-constraints-permitted")
+        case FlagsRustVerifyCore.chainBuild, FlagsRustVerifyCore.chainBuildingMismatch:
+            if let failure = roots.lazy.compactMap({ self.rootFailures[$0] }).first {
+                throw failure
+            }
+            throw FlagsSigningError.invalidCertificate
+        case FlagsRustVerifyCore.invalidArgument:
+            throw FlagsSigningError.unavailableCrypto
+        default:
+            throw FlagsSigningError.invalidCertificate
+        }
+        // The core accepted the chain to one of `anchors`. Select it with the same rules as `checkChain`.
+        var anchor: Data?
+        var issuerOutsideWindow = false
+        for data in anchors {
+            guard let root = parsedRoots[data],
+                root.pathLength.map({ $0 >= intermediates.count }) ?? true,
+                (try? last.validateLink(to: root)) != nil
+            else { continue }
+            guard root.notBefore <= seconds, seconds < root.notAfter,
+                Double(issuedAt) >= root.notBefore, Double(expiresAt) <= root.notAfter
+            else {
+                issuerOutsideWindow = true
+                continue
+            }
+            anchor = data
+            break
+        }
+        guard let anchor else {
+            throw issuerOutsideWindow ? FlagsSigningError.expiredProof : FlagsSigningError.invalidCertificate
+        }
+        guard Self.isAllowedLeafLifetime(notBefore: leaf.notBefore, notAfter: leaf.notAfter) else {
+            throw FlagsSigningError.invalidCertificate
+        }
+        for certificate in [leaf] + intermediates {
+            guard certificate.notBefore <= seconds, seconds < certificate.notAfter,
+                Double(issuedAt) >= certificate.notBefore, Double(expiresAt) <= certificate.notAfter
+            else {
+                throw FlagsSigningError.expiredProof
+            }
+        }
+        return (VerifiedChain(leaf: leaf, anchor: anchor), kind.code == FlagsRustVerifyCore.accepted && kind.messageWasChecked)
+    }
+}
+
+/// Experimental. The C entry point `dd_verify` of the libdd-rc no_std verify core (`ddrc-webpki`, option A). See
+/// `DatadogFlags/RustVerifier/README.md`. DatadogFlags finds the symbol at run time, so it has no link dependency on
+/// the core. The host crypto callback uses CryptoKit, ECDSA P-256 with SHA-256.
+internal enum FlagsRustVerifyCore {
+    typealias Callback = @convention(c) (
+        UnsafeMutableRawPointer?, Int32, UnsafePointer<UInt8>?, Int, UnsafePointer<UInt8>?, Int, UnsafePointer<UInt8>?, Int
+    ) -> Bool
+    typealias Entry = @convention(c) (
+        UnsafePointer<UInt8>?, Int, UnsafePointer<UInt8>?, Int, UnsafePointer<UInt8>?, Int, Int64,
+        UnsafePointer<UInt8>?, Int, UnsafePointer<UInt8>?, Int, Callback?, UnsafeMutableRawPointer?
+    ) -> Int32
+
+    /// The `Kind` numbers of `ddrc-thin` that the SDK maps. Other numbers are `invalid-certificate`.
+    static let accepted: Int32 = 0
+    static let chainBuild: Int32 = 3
+    static let certExpired: Int32 = 8
+    static let certFutureValidity: Int32 = 9
+    static let leafNameMismatch: Int32 = 10
+    static let chainNameConstraint: Int32 = 11
+    static let chainBuildingMismatch: Int32 = 14
+    static let signature: Int32 = 17
+    static let invalidArgument: Int32 = 18
+
+    static let symbol = "dd_verify"
+
+    /// `dd_verify`, or `nil` when the app does not link the core. `RTLD_DEFAULT` is `(void *)-2` on Darwin.
+    static let entry: Entry? = {
+        guard let address = dlsym(UnsafeMutableRawPointer(bitPattern: -2), symbol) else {
+            return nil
+        }
+        return unsafeBitCast(address, to: Entry.self)
+    }()
+
+    /// The state of one call. The core calls `callback` on the calling thread only, during `dd_verify`.
+    final class Call {
+        let message: UnsafeRawPointer?
+        let messageCount: Int
+        var messageWasChecked = false
+
+        init(message: UnsafeRawPointer?, messageCount: Int) {
+            self.message = message
+            self.messageCount = messageCount
+        }
+    }
+
+    /// A certificate signature is ASN.1 DER. The leaf signature over the message is raw `r || s` (RFC 9421).
+    static let callback: Callback = { context, _, key, keyCount, message, messageCount, signature, signatureCount in
+        guard let context, let key, let signature else {
+            return false
+        }
+        let call = Unmanaged<Call>.fromOpaque(context).takeUnretainedValue()
+        let keyData = Data(bytes: key, count: keyCount)
+        let messageData = message.map { Data(bytes: $0, count: messageCount) } ?? Data()
+        let signatureData = Data(bytes: signature, count: signatureCount)
+        let isMessage = UnsafeRawPointer(message) == call.message || (call.messageCount == 0 && messageCount == 0)
+        if isMessage {
+            call.messageWasChecked = true
+            guard let publicKey = try? P256.Signing.PublicKey(x963Representation: keyData),
+                let parsed = try? P256.Signing.ECDSASignature(rawRepresentation: signatureData)
+            else {
+                return false
+            }
+            return publicKey.isValidSignature(parsed, for: messageData)
+        }
+        return (try? FlagsResponseVerifier.verifySignature(signatureData, bytes: messageData, key: keyData)) != nil
+    }
+
+    /// A list of (u32 little-endian length, DER), the `CertList` format of the core.
+    static func certificateList(_ certificates: [Data]) -> Data {
+        var list = Data()
+        for certificate in certificates {
+            var count = UInt32(certificate.count).littleEndian
+            withUnsafeBytes(of: &count) { list.append(contentsOf: $0) }
+            list.append(certificate)
+        }
+        return list
+    }
+
+    /// `rc.x509.signature.v1.DetachedSignature { bytes cert_id = 1; bytes signature = 2; }`. The core requires a
+    /// signature of 1 to 120 bytes. A signature outside this range is replaced, and Swift rejects it later with
+    /// its own rule code.
+    static func envelope(certificateID: Data, signature: Data) -> Data {
+        let signature = (1...120).contains(signature.count) ? signature : Data(repeating: 0, count: 64)
+        var envelope = Data()
+        for (tag, value) in [(UInt8(0x0A), certificateID), (UInt8(0x12), signature)] where value.count < 128 {
+            envelope.append(tag)
+            envelope.append(UInt8(value.count))
+            envelope.append(value)
+        }
+        return envelope
+    }
+
+    // swiftlint:disable:next function_parameter_count
+    static func verify(
+        entry: Entry,
+        roots: [Data],
+        certificates: [Data],
+        host: String,
+        now: Int64,
+        message: Data,
+        certificateID: Data,
+        signature: Data
+    ) -> (code: Int32, messageWasChecked: Bool) {
+        let rootList = [UInt8](certificateList(roots))
+        let certificateBytes = [UInt8](certificateList(certificates))
+        let hostBytes = [UInt8](host.utf8)
+        let messageBytes = [UInt8](message)
+        let envelopeBytes = [UInt8](envelope(certificateID: certificateID, signature: signature))
+        return messageBytes.withUnsafeBufferPointer { messagePointer in
+            let call = Call(message: messagePointer.baseAddress.map(UnsafeRawPointer.init), messageCount: messageBytes.count)
+            let context = Unmanaged.passUnretained(call).toOpaque()
+            let code = withExtendedLifetime(call) {
+                entry(
+                    rootList,
+                    rootList.count,
+                    certificateBytes,
+                    certificateBytes.count,
+                    hostBytes,
+                    hostBytes.count,
+                    now,
+                    messagePointer.baseAddress,
+                    messageBytes.count,
+                    envelopeBytes,
+                    envelopeBytes.count,
+                    callback,
+                    context
+                )
+            }
+            return (code, call.messageWasChecked)
+        }
     }
 }
