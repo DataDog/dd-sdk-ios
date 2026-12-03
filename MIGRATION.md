@@ -49,7 +49,7 @@ If you're on a pre-`4.0` version installed through CocoaPods or Carthage, this c
 
 ### Logs Product Changes
 
-The network information attached to Logs (when `networkInfoEnabled` is `true`) is now aligned with the Android SDK payload. This applies to Logs only: Trace is unchanged.
+The network information attached to Logs (when `networkInfoEnabled` is `true`) is now aligned with the Android SDK payload. This change applies only to Logs. Trace is unchanged.
 
 |`3.x`|`4.0`|
 |---|---|
@@ -58,9 +58,11 @@ The network information attached to Logs (when `networkInfoEnabled` is `true`) i
 |`network.client.sim_carrier.name`, `iso_country`, `technology`, `allows_voip`|unchanged|
 |`network.client.supports_ipv4`, `supports_ipv6`, `is_expensive`, `is_constrained`, `link_quality`|unchanged|
 
-`network.client.connectivity` is one of `network_not_connected`, `network_ethernet`, `network_wifi`, `network_2G`, `network_3G`, `network_4G`, `network_cellular` or `network_other`. On iOS 16 and later, every cellular connection is reported as `network_cellular` (`network_2G`, `network_3G` and `network_4G` are only reported on iOS 15). If you have facets, dashboards or monitors on the removed attributes, update them to use `network.client.connectivity`.
+If you have facets, dashboards, or monitors that use the removed attributes, update them to use `network.client.connectivity`.
 
-In Swift, `LogEvent.network` (`LogEvent.Network?`) replaces `LogEvent.networkConnectionInfo` and `LogEvent.mobileCarrierInfo`. The carrier details are available in `LogEvent.network?.simCarrier` (`name`, `isoCountry`, `technology` and `allowsVoIP`):
+`network.client.connectivity` is one of `network_not_connected`, `network_ethernet`, `network_wifi`, `network_2G`, `network_3G`, `network_4G`, `network_cellular`, or `network_other`. On iOS 16 and later, every cellular connection is reported as `network_cellular`. `network_2G`, `network_3G`, and `network_4G` are reported only on iOS 15.
+
+In Swift, `LogEvent.network` (`LogEvent.Network?`) replaces `LogEvent.networkConnectionInfo` and `LogEvent.mobileCarrierInfo`. The carrier details are available in `LogEvent.network?.simCarrier` (`name`, `isoCountry`, `technology`, and `allowsVoIP`):
 
 ```swift
 // 3.x
@@ -76,11 +78,11 @@ let eventMapper: (LogEvent) -> LogEvent? = { log in
 }
 ```
 
-In Objective-C, `DDLogEventNetworkInfo` (accessed through `DDLogEvent.network`) replaces `DDLogEventNetworkConnectionInfo` and `DDLogEventCarrierInfo`. `connectivity` is a `String` and the carrier details are available as `simCarrierName`, `simCarrierISOCountry`, `simCarrierTechnology` (a `String`) and `simCarrierAllowsVoIP`. The `DDLogEventReachability`, `DDLogEventInterface` and `DDLogEventRadioAccessTechnology` enums are removed.
+In Objective-C, `DDLogEventNetworkInfo` (accessed through `DDLogEvent.network`) replaces `DDLogEventNetworkConnectionInfo` and `DDLogEventCarrierInfo`. `connectivity` is a `String`, and the carrier details are available as `simCarrierName`, `simCarrierISOCountry`, `simCarrierTechnology` (a `String`), and `simCarrierAllowsVoIP`. The `DDLogEventReachability`, `DDLogEventInterface`, and `DDLogEventRadioAccessTechnology` enums are removed.
 
-Also:
+Additionally, note the following changes:
 - Attributes without a value are omitted from the payload (some were previously sent as `null`).
-- `network.client.sim_carrier.*` attributes are only reported on iOS 15, as Apple deprecated the Core Telephony APIs (`CTCarrier`) in iOS 16 without a replacement. It is also only reported when network connection info is available.
+- `network.client.sim_carrier.*` attributes are reported only on iOS 15, and only when network connection info is available. Apple deprecated the Core Telephony APIs (`CTCarrier`) in iOS 16 without a replacement.
 - 5G connections (and every cellular connection on iOS 16+) are reported as `network_cellular`: the SDK does not map 5G radio technology.
 - iOS does not expose SIM identifiers, signal strength or bandwidth (kbps), so these are not reported.
 
