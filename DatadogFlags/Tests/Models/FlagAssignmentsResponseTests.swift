@@ -704,6 +704,39 @@ extension FlagAssignmentsResponseTests {
         }
     }
 
+    /// Decodes each assignment under a flag key that the token tree does not hold. Some `JSONDecoder` versions
+    /// decode every member of two canonically equivalent keys, while the tree keeps one of them.
+    private struct HiddenTokenResponse: FlagNumericTokenRoot {
+        static var flagAssignmentsPath: [String] { ["flags"] }
+
+        var flags: [String: FlagAssignment] = [:]
+
+        init(from decoder: Decoder) throws {
+            let flagsContainer = try decoder.container(keyedBy: ShortCodingPathResponse.Key.self)
+                .nestedContainer(keyedBy: ShortCodingPathResponse.Key.self, forKey: .init(stringValue: "flags"))
+            for key in flagsContainer.allKeys {
+                let hidden = ShortCodingPathDecoder(
+                    base: try flagsContainer.superDecoder(forKey: key),
+                    codingPath: [ShortCodingPathResponse.Key(stringValue: "hidden-\(key.stringValue)")]
+                )
+                flags[key.stringValue] = try FlagAssignment(from: hidden)
+            }
+        }
+    }
+
+    /// Breaks if a number without its token reaches `JSONDecoder`, which rejects the whole response for `1e400`.
+    func testNumberWithoutItsTokenDoesNotRejectTheResponse() throws {
+        for literal in ["1e400", "-1e400"] {
+            let json = #"{"flags":{"flag":{"allocationKey":"a","variationKey":"v","variationType":"number","variationValue":\#(literal),"reason":"STATIC","doLog":false}}}"#
+            let response = try FlagsNumericJSON.decode(HiddenTokenResponse.self, from: Data(json.utf8))
+            let assignment = try XCTUnwrap(response.flags["flag"], literal)
+            XCTAssertEqual(assignment.variation, .unknown("number"), literal)
+        }
+        let json = #"{"flags":{"flag":{"allocationKey":"a","variationKey":"v","variationType":"number","variationValue":2.5,"reason":"STATIC","doLog":false}}}"#
+        let response = try FlagsNumericJSON.decode(HiddenTokenResponse.self, from: Data(json.utf8))
+        XCTAssertEqual(response.flags["flag"]?.variation(as: Double.self), 2.5)
+    }
+
     func testMalformedNumberTokensRejectTheResponse() {
         for literal in ["1e+", "1e", "1.", "1.e5", "-", "01", "-01", "1-2", "1e+-2", "0x10"] {
             let json = #"{"data":{"attributes":{"flags":{"flag":{"allocationKey":"a","variationKey":"v","variationType":"number","variationValue":\#(literal),"reason":"STATIC","doLog":false}}}}}"#
@@ -854,18 +887,60 @@ final class FlagKeySpellingsTests: XCTestCase {
         XCTAssertEqual(Set(keys.wrappedValue), [Array(composed.utf8), Array(decomposed.utf8)])
     }
 
+    /// Breaks if a failed spelling is dropped because a canonically equivalent spelling also failed.
+    func testEveryFailedSpellingReportsAParseErrorOnlineAndFromTheCache() throws {
+        let unknown = { (variant: String) in
+            #"{"allocationKey":"a","variationKey":"\#(variant)","variationType":"future-type","variationValue":1,"reason":"STATIC","doLog":true}"#
+        }
+        let other = #"{"allocationKey":"a","variationKey":"on","variationType":"boolean","variationValue":true,"reason":"STATIC","doLog":true}"#
+        let body = #"{"data":{"attributes":{"flags":{"caf\#u{00E9}":\#(unknown("composed")),"cafe\#u{0301}":\#(unknown("decomposed")),"other":\#(other)}}}}"#
+        let scope = FeatureScopeMock(context: .mockWith(source: "ios"))
+        let clientName = UUID().uuidString
+        let context = FlagsEvaluationContext(targetingKey: "subject")
+
+        let online = FlagsRepository(
+            clientName: clientName,
+            flagAssignmentsFetcher: FlagAssignmentsFetcher(
+                customEndpoint: nil,
+                customHeaders: nil,
+                flagSelection: nil,
+                featureScope: scope,
+                fetch: { _, complete in complete(.success((Data(body.utf8), .mockAny()))) }
+            ),
+            dateProvider: DateProviderMock(),
+            featureScope: scope,
+            flagSelection: nil,
+            initializationTimeout: nil
+        )
+        let loaded = expectation(description: "online configuration loaded")
+        online.setEvaluationContext(context) { _ in loaded.fulfill() }
+        wait(for: [loaded], timeout: 2)
+        online.flush()
+
+        let offline = FlagsRepository(
+            clientName: clientName,
+            flagAssignmentsFetcher: FlagAssignmentsFetcherMock { _, complete in
+                complete(.failure(.networkError(URLError(.notConnectedToInternet))))
+            },
+            dateProvider: DateProviderMock(),
+            featureScope: scope,
+            flagSelection: nil,
+            initializationTimeout: nil
+        )
+        let failed = expectation(description: "offline refresh finished")
+        offline.setEvaluationContext(context) { _ in failed.fulfill() }
+        wait(for: [failed], timeout: 5)
+
+        for (repository, pass) in [(online, "online"), (offline, "cached")] {
+            for key in [composed, decomposed] {
+                XCTAssertEqual(repository.evaluationSnapshot(for: key).error, .parseError, "\(pass) \(Array(key.utf8))")
+            }
+            XCTAssertEqual(repository.flagAssignment(for: "other")?.variationKey, "on", pass)
+        }
+    }
+
     /// Breaks if an assignment that collides with another spelling can reject the whole response.
     func testCollidingSpellingWithAnOverflowingNumberKeepsTheOtherFlags() throws {
-        // Foundation in Xcode 26 rejects the whole document: "Number 1e400 is not representable in Swift".
-        // Later Foundation versions decode it, and this test checks that the other flags stay.
-        func decode(_ data: Data) throws -> FlagAssignmentsResponse {
-            do {
-                return try FlagsNumericJSON.decode(FlagAssignmentsResponse.self, from: data).addingKeySpellings(from: data)
-            } catch DecodingError.dataCorrupted(let context)
-                where String(describing: context.underlyingError).contains("is not representable") {
-                throw XCTSkip("This Foundation rejects a JSON document with an out-of-range number")
-            }
-        }
         let boolean = #"{"allocationKey":"a","variationKey":"on","variationType":"boolean","variationValue":true,"reason":"STATIC","doLog":true}"#
         let overflow = #"{"allocationKey":"a","variationKey":"big","variationType":"number","variationValue":1e400,"reason":"STATIC","doLog":true}"#
         let other = #"{"allocationKey":"a","variationKey":"other","variationType":"string","variationValue":"x","reason":"STATIC","doLog":true}"#
@@ -879,7 +954,7 @@ final class FlagKeySpellingsTests: XCTestCase {
                 let secondKey = spelled.first { $0.0.utf8.elementsEqual(keys[1].utf8) }!.1[second]
                 let body = #"{"data":{"attributes":{"flags":{"\#(firstKey)":\#(values[0]),"\#(secondKey)":\#(values[1]),"other":\#(other)}}}}"#
                 let data = Data(body.utf8)
-                let response = try decode(data)
+                let response = try FlagsNumericJSON.decode(FlagAssignmentsResponse.self, from: data).addingKeySpellings(from: data)
                 let served = response.flags.map { ($0.key, $0.value) } + response.keySpellings.map { ($0.key, $0.assignment) }
                 let booleanKey = values[0] == boolean ? keys[0] : keys[1]
                 let numberKey = values[0] == boolean ? keys[1] : keys[0]
@@ -919,5 +994,250 @@ final class FlagKeySpellingsTests: XCTestCase {
             XCTAssertNil(plain.variation(as: Int.self), label)
             XCTAssertEqual(plain.variation(as: Double.self), 1, label)
         }
+    }
+}
+
+final class SplitFeatureParsingTests: XCTestCase {
+    private func decodeFlag(features: String?) throws -> FlagAssignment {
+        let field = features.map { #","features":\#($0)"# } ?? ""
+        let json = """
+            {"data":{"attributes":{"flags":{"flag":{
+                "allocationKey":"allocation","variationKey":"on","variationType":"boolean",
+                "variationValue":true,"reason":"TARGETING_MATCH","doLog":true\(field)
+            }}}}}
+            """
+        let response = try JSONDecoder().decode(FlagAssignmentsResponse.self, from: Data(json.utf8))
+        return try XCTUnwrap(response.flags["flag"], "the flag must survive any `features` value")
+    }
+
+    func testFeaturesWithMixedValueTypesParse() throws {
+        let assignment = try decodeFlag(features: """
+            [
+                {"key":"holdout.key","value":"h-1","destinations":["HOOK"]},
+                {"key":"holdout.should_include_in_holdout_analysis","value":false,"destinations":["HOOK","EXPOSURE"]},
+                {"key":"weight","value":2,"destinations":["EVALUATION"]},
+                {"key":"ratio","value":0.25,"destinations":["FUTURE","HOOK"]}
+            ]
+            """)
+
+        XCTAssertEqual(assignment.features, [
+            SplitFeature(key: "holdout.key", value: .string("h-1"), destinations: ["HOOK"]),
+            SplitFeature(key: "holdout.should_include_in_holdout_analysis", value: .bool(false), destinations: ["HOOK", "EXPOSURE"]),
+            SplitFeature(key: "weight", value: .double(2), destinations: ["EVALUATION"]),
+            SplitFeature(key: "ratio", value: .double(0.25), destinations: ["FUTURE", "HOOK"]),
+        ])
+    }
+
+    func testMalformedOrMissingFeaturesNeverFailTheFlag() throws {
+        for features in [nil, "null", "{}", #""HOOK""#, "1", "true", "[]", #"{"key":"k","value":"v","destinations":["HOOK"]}"#] {
+            XCTAssertEqual(try decodeFlag(features: features).features, [], features ?? "missing")
+        }
+    }
+
+    func testInvalidEntriesAreSkippedAndValidOnesKept() throws {
+        let invalid = [
+            "null", "1", #""text""#, "[]",
+            #"{"value":"v","destinations":["HOOK"]}"#,
+            #"{"key":"","value":"v","destinations":["HOOK"]}"#,
+            #"{"key":7,"value":"v","destinations":["HOOK"]}"#,
+            #"{"key":"k","destinations":["HOOK"]}"#,
+            #"{"key":"k","value":null,"destinations":["HOOK"]}"#,
+            #"{"key":"k","value":{"a":1},"destinations":["HOOK"]}"#,
+            #"{"key":"k","value":["a"],"destinations":["HOOK"]}"#,
+            #"{"key":"k","value":"v"}"#,
+            #"{"key":"k","value":"v","destinations":"HOOK"}"#,
+            #"{"key":"k","value":"v","destinations":[]}"#,
+            #"{"key":"k","value":"v","destinations":[1,null,"",{}]}"#,
+        ]
+        for entry in invalid {
+            let assignment = try decodeFlag(features: """
+                [\(entry),{"key":"valid","value":"v","destinations":["HOOK"]}]
+                """)
+            XCTAssertEqual(assignment.features, [SplitFeature(key: "valid", value: .string("v"), destinations: ["HOOK"])], entry)
+        }
+    }
+
+    func testInvalidDestinationNamesAreDroppedFromAValidFeature() throws {
+        let assignment = try decodeFlag(features: #"[{"key":"k","value":"v","destinations":[null,"HOOK",3,"","EXPOSURE"]}]"#)
+        XCTAssertEqual(assignment.features, [SplitFeature(key: "k", value: .string("v"), destinations: ["HOOK", "EXPOSURE"])])
+    }
+
+    func testFirstValidFeatureWinsOnARepeatedKey() throws {
+        let assignment = try decodeFlag(features: """
+            [
+                {"key":"holdout.key","value":null,"destinations":["HOOK"]},
+                {"key":"holdout.key","value":"first","destinations":["HOOK"]},
+                {"key":"holdout.key","value":"second","destinations":["HOOK","EXPOSURE","EVALUATION"]}
+            ]
+            """)
+        XCTAssertEqual(assignment.features, [SplitFeature(key: "holdout.key", value: .string("first"), destinations: ["HOOK"])])
+        XCTAssertEqual(assignment.features.values(for: .exposure), [:])
+        XCTAssertEqual(assignment.features.values(for: .evaluation), [:])
+    }
+
+    func testFeaturesArePersistedWithCachedAssignments() throws {
+        var assignment = FlagAssignment.mockAnyBoolean()
+        assignment.features = [
+            SplitFeature(key: "holdout.key", value: .string("h-1"), destinations: ["HOOK"]),
+            SplitFeature(key: "weight", value: .double(1.5), destinations: ["EVALUATION", "FUTURE"]),
+            SplitFeature(key: "flag", value: .bool(true), destinations: ["EXPOSURE"]),
+        ]
+        let data = FlagsData(flags: ["flag": assignment], context: .mockAny(), date: .mockAny())
+
+        let decoded = try JSONDecoder().decode(FlagsData.self, from: JSONEncoder().encode(data))
+
+        XCTAssertEqual(decoded.flags["flag"]?.features, assignment.features)
+        XCTAssertNotEqual(FlagAssignment.mockAnyBoolean(), assignment, "features are part of the cached assignment")
+    }
+
+    func testRoutingUsesOnlyKnownDestinations() {
+        let features = [
+            SplitFeature(key: "hook", value: .string("h"), destinations: ["HOOK"]),
+            SplitFeature(key: "exposure", value: .double(1), destinations: ["EXPOSURE"]),
+            SplitFeature(key: "evaluation", value: .bool(true), destinations: ["EVALUATION"]),
+            SplitFeature(key: "nowhere", value: .string("n"), destinations: ["FUTURE", "hook"]),
+        ]
+        XCTAssertEqual(features.values(for: .hook), ["hook": .string("h")])
+        XCTAssertEqual(features.values(for: .exposure), ["exposure": .double(1)])
+        XCTAssertEqual(features.values(for: .evaluation), ["evaluation": .bool(true)])
+        XCTAssertEqual(features.hookMetadata(), ["__dd_feature.hook": .string("h")])
+        XCTAssertEqual([SplitFeature]().hookMetadata(), [:])
+    }
+
+    func testUnknownDestinationsAreWarnedOncePerNameUpToTheCap() {
+        let dd = DD.mockWith(logger: CoreLoggerMock())
+        defer { dd.reset() }
+        let warnings = UnknownFeatureDestinationWarnings()
+        func flags(_ names: [String]) -> [String: FlagAssignment] {
+            var assignment = FlagAssignment.mockAnyBoolean()
+            assignment.features = [SplitFeature(key: "k", value: .string("v"), destinations: names)]
+            return ["flag": assignment]
+        }
+
+        warnings.warn(about: flags(["HOOK", "EXPOSURE", "EVALUATION"]))
+        XCTAssertEqual(dd.logger.warnMessages.count, 0)
+
+        warnings.warn(about: flags(["FUTURE", "HOOK"]))
+        warnings.warn(about: flags(["FUTURE"]))
+        XCTAssertEqual(dd.logger.warnMessages.count, 1)
+        XCTAssertTrue(dd.logger.warnMessages[0].contains("FUTURE"))
+
+        warnings.warn(about: flags((0..<100).map { "UNKNOWN_\($0)" }))
+        XCTAssertEqual(dd.logger.warnMessages.count, UnknownFeatureDestinationWarnings.maxWarnedNames)
+    }
+
+    func testFetcherWarnsAboutUnknownDestinations() throws {
+        let dd = DD.mockWith(logger: CoreLoggerMock())
+        defer { dd.reset() }
+        let bytes = Data("""
+            {"data":{"attributes":{"flags":{"flag":{
+                "allocationKey":"a","variationKey":"on","variationType":"boolean","variationValue":true,
+                "reason":"TARGETING_MATCH","doLog":true,
+                "features":[{"key":"k","value":"v","destinations":["FUTURE"]}]
+            }}}}}
+            """.utf8)
+        let fetcher = FlagAssignmentsFetcher(
+            customEndpoint: nil,
+            customHeaders: nil,
+            flagSelection: nil,
+            featureScope: FeatureScopeMock(),
+            fetch: { _, complete in complete(.success((bytes, .mockAny()))) }
+        )
+        for _ in 0..<2 {
+            let completed = expectation(description: "fetched")
+            fetcher.flagAssignments(for: .mockAny()) { _ in completed.fulfill() }
+            wait(for: [completed], timeout: 1)
+        }
+        XCTAssertEqual(dd.logger.warnMessages.filter { $0.contains("FUTURE") }.count, 1)
+    }
+}
+
+final class SnapshotFeatureBridgeTests: XCTestCase {
+    private func decodedAssignment() throws -> FlagAssignment {
+        let json = """
+            {"data":{"attributes":{"observeFullEvaluationData":true,"flags":{"flag":{
+                "allocationKey":"allocation","variationKey":"on","variationType":"boolean",
+                "variationValue":true,"reason":"TARGETING_MATCH","doLog":true,"serialId":0,
+                "features":[
+                    {"key":"holdout.should_include_in_holdout_analysis","value":false,"destinations":["HOOK"]},
+                    {"key":"weight","value":2026,"destinations":["EXPOSURE","EVALUATION"]},
+                    {"key":"holdout.key","value":"2026","destinations":["HOOK","FUTURE"]}
+                ]
+            }}}}}
+            """
+        let response = try JSONDecoder().decode(FlagAssignmentsResponse.self, from: Data(json.utf8))
+        return try XCTUnwrap(response.flags["flag"])
+    }
+
+    private func rebuilt(_ assignment: FlagAssignment, serialID: Int?) -> FlagAssignment {
+        FlagAssignment(
+            allocationKey: assignment.allocationKey,
+            variationKey: assignment.variationKey,
+            variation: assignment.variation,
+            reason: assignment.reason,
+            doLog: assignment.doLog,
+            serialID: serialID,
+            observeFullEvaluationData: assignment.observeFullEvaluationData,
+            snapshotFeatures: assignment.snapshotFeatures
+        )
+    }
+
+    func testSnapshotFeaturesRoundTripThroughTheBridgeInitializer() throws {
+        let native = try decodedAssignment()
+
+        XCTAssertEqual(native.snapshotFeatures, [
+            FlagSnapshotFeature(key: "holdout.should_include_in_holdout_analysis", value: .bool(false), destinations: ["HOOK"]),
+            FlagSnapshotFeature(key: "weight", value: .number(2_026), destinations: ["EXPOSURE", "EVALUATION"]),
+            FlagSnapshotFeature(key: "holdout.key", value: .string("2026"), destinations: ["HOOK", "FUTURE"]),
+        ])
+        XCTAssertEqual(rebuilt(native, serialID: 0), native)
+        XCTAssertTrue(rebuilt(native, serialID: 0).observeFullEvaluationData)
+
+        for serialID in [nil, 0, Int.max] {
+            var expected = native
+            expected.serialID = serialID
+            XCTAssertEqual(rebuilt(expected, serialID: serialID), expected, "serial ID \(String(describing: serialID))")
+        }
+
+        var protected = native
+        protected.observeFullEvaluationData = false
+        XCTAssertFalse(rebuilt(protected, serialID: 0).observeFullEvaluationData)
+    }
+
+    func testBridgeInitializerNormalizesFeaturesLikeDecoding() {
+        let assignment = FlagAssignment(
+            allocationKey: "allocation",
+            variationKey: "on",
+            variation: .boolean(true),
+            reason: "TARGETING_MATCH",
+            doLog: true,
+            serialID: nil,
+            observeFullEvaluationData: false,
+            snapshotFeatures: [
+                FlagSnapshotFeature(key: "", value: .string("no key"), destinations: ["HOOK"]),
+                FlagSnapshotFeature(key: "k", value: .number(.nan), destinations: ["HOOK"]),
+                FlagSnapshotFeature(key: "k", value: .number(.infinity), destinations: ["HOOK"]),
+                FlagSnapshotFeature(key: "k", value: .string("no destination"), destinations: ["", ""]),
+                FlagSnapshotFeature(key: "k", value: .string("first"), destinations: ["", "HOOK", "FUTURE"]),
+                FlagSnapshotFeature(key: "k", value: .bool(true), destinations: ["EXPOSURE"]),
+                FlagSnapshotFeature(key: "n", value: .number(-0.5), destinations: ["EVALUATION"]),
+            ]
+        )
+
+        XCTAssertEqual(assignment.features, [
+            SplitFeature(key: "k", value: .string("first"), destinations: ["HOOK", "FUTURE"]),
+            SplitFeature(key: "n", value: .double(-0.5), destinations: ["EVALUATION"]),
+        ])
+        XCTAssertEqual(assignment.features.values(for: .hook), ["k": .string("first")])
+        XCTAssertEqual(assignment.features.values(for: .exposure), [:])
+        XCTAssertEqual(assignment.features.values(for: .evaluation), ["n": .double(-0.5)])
+    }
+
+    func testPublicInitializerBuildsNoFeaturesAndProtectedConsent() {
+        let assignment = FlagAssignment(allocationKey: "a", variationKey: "v", variation: .boolean(true), reason: "STATIC", doLog: true)
+
+        XCTAssertEqual(assignment.features, [])
+        XCTAssertEqual(assignment.snapshotFeatures, [])
+        XCTAssertFalse(assignment.observeFullEvaluationData)
     }
 }

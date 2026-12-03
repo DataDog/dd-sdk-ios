@@ -56,6 +56,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
     private let featureScope: any FeatureScope
     private let assignmentFetchQueue: DispatchQueue
     private let fetch: (URLRequest, @escaping (Result<(Data, HTTPURLResponse), Error>) -> Void) -> Void
+    private let unknownDestinationWarnings = UnknownFeatureDestinationWarnings()
 
     private static let flagSelectionIgnoredHeader = "DD-Flag-Selection-Ignored"
     // The reasons the server sends in `DD-Flag-Selection-Ignored`. Any other value, for example one set by a proxy
@@ -329,7 +330,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
                 )
                 return
             }
-            fetch(request) { [assignmentFetchQueue, featureScope, flagSelection] result in
+            fetch(request) { [assignmentFetchQueue, featureScope, flagSelection, unknownDestinationWarnings] result in
                 assignmentFetchQueue.async {
                     Self.handleFetchResult(
                         result,
@@ -338,6 +339,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
                         requestCarriedFlagSelection: flagSelection != nil,
                         requestCarriedAssignmentToken: assignmentToken != nil,
                         featureScope: featureScope,
+                        unknownDestinationWarnings: unknownDestinationWarnings,
                         completion: completion
                     )
                 }
@@ -397,6 +399,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
                         requestCarriedFlagSelection: self.flagSelection != nil,
                         requestCarriedAssignmentToken: requestCarriedAssignmentToken,
                         featureScope: self.featureScope,
+                        unknownDestinationWarnings: self.unknownDestinationWarnings,
                         completion: completion
                     )
                 case .success(let (data, response)):
@@ -415,6 +418,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
                             requestCarriedFlagSelection: self.flagSelection != nil,
                             requestCarriedAssignmentToken: requestCarriedAssignmentToken,
                             featureScope: self.featureScope,
+                            unknownDestinationWarnings: self.unknownDestinationWarnings,
                             completion: completion
                         )
                         return
@@ -455,6 +459,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
                         requestCarriedFlagSelection: self.flagSelection != nil,
                         requestCarriedAssignmentToken: requestCarriedAssignmentToken,
                         featureScope: self.featureScope,
+                        unknownDestinationWarnings: self.unknownDestinationWarnings,
                         verification: proof,
                         signedRequest: prepared != nil,
                         cacheScope: cacheScope,
@@ -583,6 +588,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
         requestCarriedFlagSelection: Bool,
         requestCarriedAssignmentToken: Bool,
         featureScope: any FeatureScope,
+        unknownDestinationWarnings: UnknownFeatureDestinationWarnings,
         verification: FlagsResponseVerification? = nil,
         signedRequest: Bool = false,
         cacheScope: String? = nil,
@@ -654,6 +660,10 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
                             )
                         }
                     }
+                }
+
+                if !requestCarriedAssignmentToken {
+                    unknownDestinationWarnings.warn(about: response.flags)
                 }
 
                 completion(.success(response))
@@ -804,5 +814,36 @@ internal final class FlagsSigningLifetime {
 
     deinit {
         fetcher.invalidateResponseSigningLifetime()
+    }
+}
+
+/// Warns once for each distinct unknown feature destination, for a bounded number of names.
+internal final class UnknownFeatureDestinationWarnings {
+    static let maxWarnedNames = 64
+
+    @ReadWriteLock
+    private var warnedNames: Set<String> = []
+
+    func warn(about flags: [String: FlagAssignment]) {
+        for assignment in flags.values {
+            for feature in assignment.features {
+                for name in feature.destinations where SplitFeature.Destination(rawValue: name) == nil {
+                    warnOnce(about: name)
+                }
+            }
+        }
+    }
+
+    private func warnOnce(about name: String) {
+        var isNew = false
+        _warnedNames.mutate { names in
+            guard names.count < Self.maxWarnedNames else {
+                return
+            }
+            isNew = names.insert(name).inserted
+        }
+        if isNew {
+            DD.logger.warn("Ignoring unknown feature destination '\(name)' in flag assignments.")
+        }
     }
 }

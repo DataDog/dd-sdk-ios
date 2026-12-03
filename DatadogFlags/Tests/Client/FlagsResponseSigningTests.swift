@@ -186,7 +186,7 @@ final class FlagsResponseSigningTests: XCTestCase {
         // The default feature configuration installs no signing component.
         let feature = FlagsFeature(configuration: .init(), featureScope: FeatureScopeMock(), core: FeatureRegistrationCoreMock())
         XCTAssertEqual(feature.flagAssignmentsFetcher.responseSigningMode, .off)
-        XCTAssertTrue(feature.messageReceiver is NOPFeatureMessageReceiver)
+        XCTAssertTrue((feature.messageReceiver as? TrackingConsentObserver) === feature.trackingConsentObserver)
     }
 
     private let nonStagingEndpoints: [URL?] = [
@@ -216,7 +216,7 @@ final class FlagsResponseSigningTests: XCTestCase {
                 core: FeatureRegistrationCoreMock()
             )
             XCTAssertEqual(feature.flagAssignmentsFetcher.responseSigningMode, .off)
-            XCTAssertTrue(feature.messageReceiver is NOPFeatureMessageReceiver)
+            XCTAssertTrue((feature.messageReceiver as? TrackingConsentObserver) === feature.trackingConsentObserver)
             // The gated configuration sends exactly the opted-out request.
             let gated = try capturedRequest(responseSigning: configuration.effective(customFlagsEndpoint: endpoint), endpoint: endpoint)
             let today = try capturedRequest(responseSigning: nil, endpoint: endpoint)
@@ -365,7 +365,12 @@ final class FlagsResponseSigningTests: XCTestCase {
                 core: FeatureRegistrationCoreMock()
             )
             XCTAssertEqual(feature.flagAssignmentsFetcher.responseSigningMode, mode)
-            XCTAssertTrue(feature.messageReceiver is FlagsSigningScopeReceiver)
+            let receivers = try XCTUnwrap(feature.messageReceiver as? FlagsContextReceivers)
+            XCTAssertTrue(receivers.receivers.contains { $0 is FlagsSigningScopeReceiver })
+            XCTAssertTrue(receivers.receivers.contains { ($0 as? TrackingConsentObserver) === feature.trackingConsentObserver })
+            // Both receivers get the context message.
+            XCTAssertTrue(receivers.receive(message: .context(.mockWith(trackingConsent: .granted)), from: PassthroughCoreMock()))
+            XCTAssertEqual(feature.trackingConsentObserver.trackingConsent, .granted)
         }
         var request = URLRequest(url: staging)
         request.httpMethod = "POST"

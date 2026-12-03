@@ -20,6 +20,7 @@ internal struct FlagsFeature: DatadogRemoteFeature {
     let initializationTimeout: TimeInterval?
     let requestBuilder: any FeatureRequestBuilder
     let messageReceiver: any FeatureMessageReceiver
+    let trackingConsentObserver: TrackingConsentObserver
     let clientRegistry: FlagsClientRegistry
     let makeExposureLogger: (any FeatureScope) -> any ExposureLogging
     let makeEvaluationLogger: (any FeatureScope) -> any EvaluationLogging
@@ -52,19 +53,18 @@ internal struct FlagsFeature: DatadogRemoteFeature {
             customIntakeURL: configuration.customExposureEndpoint,
             telemetry: featureScope.telemetry
         )
+        trackingConsentObserver = TrackingConsentObserver()
         if responseSigning.mode == .off {
-            messageReceiver = NOPFeatureMessageReceiver()
+            messageReceiver = trackingConsentObserver
         } else {
-            messageReceiver = FlagsSigningScopeReceiver(fetcher: fetcher)
+            messageReceiver = FlagsContextReceivers(trackingConsentObserver, FlagsSigningScopeReceiver(fetcher: fetcher))
         }
         clientRegistry = FlagsClientRegistry()
         makeExposureLogger = { featureScope in
-            guard configuration.trackExposures else {
-                return NOPExposureLogger()
-            }
-            return ExposureLogger(
+            ExposureLogger(
                 dateProvider: SystemDateProvider(),
-                featureScope: featureScope
+                featureScope: featureScope,
+                sendsExposures: configuration.trackExposures
             )
         }
 
@@ -108,5 +108,34 @@ extension FlagsFeature: Flushable {
     func flush() {
         evaluationAggregator?.sendEvaluations()
         clientRegistry.flushClients()
+    }
+}
+
+/// Gives each message to every receiver. `CombinedFeatureMessageReceiver` stops at the first receiver that consumes a
+/// message, and the tracking consent observer and the signing scope receiver both consume the context message.
+internal struct FlagsContextReceivers: FeatureMessageReceiver {
+    let receivers: [any FeatureMessageReceiver]
+
+    init(_ receivers: any FeatureMessageReceiver...) {
+        self.receivers = receivers
+    }
+
+    func receive(message: FeatureMessage, from core: DatadogCoreProtocol) -> Bool {
+        receivers.reduce(false) { consumed, receiver in receiver.receive(message: message, from: core) || consumed }
+    }
+}
+
+/// Keeps the tracking consent of the latest core context, so a bridge call reads it without waiting on the core.
+internal final class TrackingConsentObserver: FeatureMessageReceiver {
+    /// `nil` until the core publishes a context.
+    @ReadWriteLock
+    private(set) var trackingConsent: TrackingConsent?
+
+    func receive(message: FeatureMessage, from core: DatadogCoreProtocol) -> Bool {
+        guard case .context(let context) = message else {
+            return false
+        }
+        trackingConsent = context.trackingConsent
+        return true
     }
 }
