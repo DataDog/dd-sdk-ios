@@ -107,6 +107,11 @@ RUM.enable(
         // Warning: May increase session count and billing
         trackBackgroundEvents: false,
         
+        // Stop the active manually tracked view when the app leaves the foreground
+        // (on macOS, when the system sleeps) and restart it with the same identity on return
+        // Default: true
+        trackViewsAutomaticStopOnBackground: true,
+        
         // Long task threshold: report tasks on main thread exceeding duration
         // Default: 0.1 (100ms)
         // Set to nil or 0 to disable
@@ -238,7 +243,7 @@ monitor.stopView(key: "ProductList")
 ### Public API
 - **`DatadogRUM/Sources/RUMMonitor.swift`** - Access point for manual RUM tracking via `RUMMonitor.shared()`. Both `RUM.enable(with:in:)` and `RUMMonitor.shared(in:)` accept an optional Core instance and use the default instance when omitted.
 - **`DatadogRUM/Sources/RUMMonitorProtocol.swift`** - Full API for manual RUM instrumentation
-  - Views (inherited from `RUMMonitorViewProtocol`): `startView()`, `stopView()` by string key on all platforms, or by view controller except on watchOS; `addTiming(name:)`; experimental SPI `addViewLoadingTime(overwrite:)`
+  - Views (inherited from `RUMMonitorViewProtocol`): `startView()`, `stopView()` by string key on all platforms, or by view controller except on watchOS, or with no argument to stop the active view; `addTiming(name:)`; experimental SPI `addViewLoadingTime(overwrite:)`
   - View attributes: `addViewAttribute(forKey:value:)`, `addViewAttributes(_:)`, `removeViewAttribute(forKey:)`, `removeViewAttributes(forKeys:)` affect the current view
   - Global attributes: `addAttribute(forKey:value:)`, `addAttributes(_:)`, `removeAttribute(forKey:)`, `removeAttributes(forKeys:)` affect subsequent RUM events
   - Errors: `addError()` accepts a message or an `Error`; `RUMErrorSource` cases are `.source`, `.network`, `.webview`, `.console`, `.logger`, and `.custom`. Use a string value for `RUM.Attributes.errorFingerprint` to supply a custom error fingerprint.
@@ -366,6 +371,7 @@ WebView RUM events are linked to the most recent native view with Session Replay
 
 - RUM uses sampling decisions at session start - once a session is sampled out, no events from that session are sent
 - Background event tracking (`trackBackgroundEvents`) creates "fake" background views and may increase session count. The option does not exist on macOS, where apps have no background state: once a view was tracked, events with no active view go to a "NoActiveView" view
+- Manually tracked views are stopped when the app leaves the foreground and restarted with the same identity when it returns, like automatically tracked views. Set `trackViewsAutomaticStopOnBackground: false` to keep them running
 - View tracking involves method swizzling of UIViewController lifecycle methods
 - All automatic tracking can be disabled by not setting predicates; manual tracking always available via `RUMMonitor.shared()`
 - If an automatically tracked URLSession transfer fails after receiving HTTP headers, RUM reports one network Error with the received status and no completed Resource. Complete responses, including empty HEAD/204 and HTTP error-status responses without a transport error, keep the Resource path. Use `errorEventMapper` to modify or drop the failed-transfer Error.
