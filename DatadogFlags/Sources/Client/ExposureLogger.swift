@@ -43,6 +43,21 @@ extension ExposureLogging {
     }
 }
 
+/// The exposure logger of a client with `FlagsClient.Configuration.trackExposures` set to `false`.
+///
+/// Unlike the SDK-wide setting, which keeps the cache so the provider's hook still receives verdicts, such a client
+/// reads flags before the user sees them. Its evaluations are not exposures: nothing is sent, cached, or given to the hook.
+internal final class NOPExposureLogger: ExposureLogging {
+    func logExposure(
+        for flagKey: String,
+        assignment: FlagAssignment,
+        evaluationContext: FlagsEvaluationContext,
+        sendsToDatadog: Bool
+    ) -> ExposureDecision {
+        .notAnExposure
+    }
+}
+
 internal final class ExposureLogger: ExposureLogging {
     private let dateProvider: any DateProvider
     private let featureScope: any FeatureScope
