@@ -595,8 +595,17 @@ final class FlagsResponseSignatureTests: XCTestCase {
         assertRejects("certificate-base64", .invalidProof) {
             try verify(request, signer { $0.tamper = { $0["x-datadog-feature-flags-signing-certificate"] = "AAA" } })
         }
+        // `certificate-size` and `chain-count` are `invalid-proof` for the leaf and for each intermediate.
         assertRejects("certificate-size", .invalidProof) { try verify(request, signer { $0.leaf = Data(count: 4_097) }) }
+        for index in 0..<3 {
+            var intermediates = Array(repeating: Data([1]), count: 3)
+            intermediates[index] = Data(count: 4_097)
+            assertRejects("certificate-size", .invalidProof) { try verify(request, signer { $0.intermediates = intermediates }) }
+        }
+        XCTAssertNoThrow(try verify(request, signer { $0.leaf = Data(count: 4_096) }))
+        XCTAssertNoThrow(try verify(request, signer { $0.intermediates = Array(repeating: Data(count: 4_096), count: 3) }))
         assertRejects("chain-count", .invalidProof) { try verify(request, signer { $0.intermediates = Array(repeating: Data([1]), count: 4) }) }
+        assertRejects("chain-count", .invalidProof) { try verify(request, signer { $0.tamper = { $0["x-datadog-feature-flags-signing-chain"] = "AQ==,AQ==,AQ==,AQ==" } }) }
         assertRejects("chain-encoding", .invalidProof) {
             try verify(request, signer { $0.tamper = { $0["x-datadog-feature-flags-signing-chain"] = "AQ==,," } })
         }
