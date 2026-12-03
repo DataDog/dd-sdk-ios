@@ -554,6 +554,8 @@ internal enum StatsUtils {
 /// Thread-safety: All mutations are dispatched onto a dedicated serial queue.
 /// `add()` dispatches asynchronously so the caller's thread is never blocked.
 /// `flush()` dispatches synchronously to drain pending adds before collecting results.
+/// `clearAllData()` and `performUnlessCleared(since:consentRevision:_:)` use a lock instead, so they
+/// never wait for an export.
 internal final class StatsConcentrator: @unchecked Sendable {
     /// Default bucket duration: 10 seconds in nanoseconds.
     static let defaultBucketDuration: Nanoseconds = 10_000_000_000
@@ -608,7 +610,7 @@ internal final class StatsConcentrator: @unchecked Sendable {
     private let metricController: TraceClientStatsMetricController
 
     /// Serial queue protecting `buckets` and `oldestTs`.
-    private let queue = DispatchQueue(label: "com.datadoghq.stats-concentrator", qos: .utility)
+    private let queue: DispatchQueue
 
     private var buckets: [UInt64: StatsBucket] = [:] {
         didSet { suddenTerminationHold.isHeld = !buckets.isEmpty }
@@ -618,9 +620,20 @@ internal final class StatsConcentrator: @unchecked Sendable {
     /// Keeps sudden termination disabled while buckets hold stats, so they are written when the app terminates.
     /// Confined to `queue`, like `buckets`.
     private let suddenTerminationHold: SuddenTerminationHold
-    /// Incremented by `clearAllData()` and by consent revocation, so buckets exported before either
-    /// can be told apart.
-    private var clearGeneration: UInt64 = 0
+    /// What a write is checked against. Kept under a lock rather than on `queue`, so that neither the
+    /// write check nor `clearAllData()` waits for an export.
+    private struct WriteState {
+        /// Incremented by `clearAllData()` and by consent revocation, so buckets exported before either
+        /// can be told apart.
+        var clearGeneration: UInt64 = 0
+        /// The `DatadogContext.trackingConsentRevision` of the last consent received, or `nil` before the first.
+        var receivedConsentRevision: UInt64?
+    }
+    @ReadWriteLock
+    private var writeState = WriteState()
+    /// The clear generation `buckets` were collected in. Behind `writeState.clearGeneration` until
+    /// `applyPendingClear()` drops the buckets of an earlier one. Confined to `queue`.
+    private var appliedClearGeneration: UInt64 = 0
     // TODO: RUM-19013 This only moves forward, and bucketing uses the device wall clock. After the clock
     // moves backward, new spans go into the bucket from before the change, which the periodic flush does
     // not export until the clock catches up, and which a forced flush exports with that earlier window.
@@ -638,8 +651,6 @@ internal final class StatsConcentrator: @unchecked Sendable {
     /// than `.notGranted`) avoids dropping spans that are stamped `_dd.compute_stats=0`, which would
     /// otherwise leave the backend with no stats and no client bucket for that window.
     private var currentConsent: TrackingConsent
-    /// The `DatadogContext.trackingConsentRevision` of the last consent received, or `nil` before the first.
-    private var receivedConsentRevision: UInt64?
 
     /// Creates a concentrator.
     ///
@@ -660,6 +671,7 @@ internal final class StatsConcentrator: @unchecked Sendable {
     ///   - maxOverflowGroupsPerBucket: Maximum overflow groups per time bucket, clamped to at least one.
     ///   - telemetry: Receives collapsed and dropped span counts when an overflowing bucket is flushed.
     ///   - suddenTermination: Disables sudden termination while stats are buffered.
+    ///   - queue: The serial queue that aggregates and exports. Defaults to a new queue.
     init(
         now: Nanoseconds,
         initialConsent: TrackingConsent = .pending,
@@ -669,8 +681,10 @@ internal final class StatsConcentrator: @unchecked Sendable {
         maxGroupsPerBucket: Int = StatsConcentrator.defaultMaxGroupsPerBucket,
         maxOverflowGroupsPerBucket: Int = StatsConcentrator.defaultMaxOverflowGroupsPerBucket,
         telemetry: Telemetry = NOPTelemetry(),
-        suddenTermination: SuddenTerminationControl = ProcessSuddenTerminationControl()
+        suddenTermination: SuddenTerminationControl = ProcessSuddenTerminationControl(),
+        queue: DispatchQueue = DispatchQueue(label: "com.datadoghq.stats-concentrator", qos: .utility)
     ) {
+        self.queue = queue
         self.suddenTermination = suddenTermination
         self.suddenTerminationHold = SuddenTerminationHold(control: suddenTermination)
         self.bucketDuration = bucketDuration
@@ -706,11 +720,18 @@ internal final class StatsConcentrator: @unchecked Sendable {
         let matchingPeerTags = self.matchingPeerTags(for: snapshot)
         let aggregationKey = makeAggregationKey(from: snapshot, peerTags: matchingPeerTags)
         let peerTagStrings = matchingPeerTags.map { "\($0.key):\($0.value)" }
+        // A clear applied before this block runs must still drop the span, which finished before it.
+        let clearGeneration = writeState.clearGeneration
 
         suddenTermination.disableSuddenTermination()
         queue.async { [self] in
             // The bucket holds sudden termination from here.
             defer { suddenTermination.enableSuddenTermination() }
+
+            applyPendingClear()
+            guard clearGeneration == appliedClearGeneration else {
+                return
+            }
 
             // Drop the span when consent is not granted. Checking on the serial queue (rather than
             // off-queue) keeps the decision ordered with consent changes and the revoke clear, so a
@@ -777,13 +798,14 @@ internal final class StatsConcentrator: @unchecked Sendable {
     }
 
     /// Flushes like `flush(now:force:)`, and returns the clear generation the buckets were exported in,
-    /// for `performUnlessCleared(since:_:)`.
+    /// for `performUnlessCleared(since:consentRevision:_:)`.
     func flushForStorage(now: Nanoseconds, force: Bool) -> (buckets: [ExportedBucket], clearGeneration: UInt64) {
         return queue.sync {
+            applyPendingClear()
             // Never export while consent is not granted. The storage writer already drops these
             // writes, but returning early avoids needlessly serializing the sketches.
             guard currentConsent != .notGranted else {
-                return ([], clearGeneration)
+                return ([], appliedClearGeneration)
             }
 
             // A bucket is complete once it is older than the retention window ending at `now`, i.e.
@@ -856,7 +878,7 @@ internal final class StatsConcentrator: @unchecked Sendable {
                 oldestTs = newOldestTs
             }
 
-            return (flushed, clearGeneration)
+            return (flushed, appliedClearGeneration)
         }
     }
 
@@ -864,21 +886,23 @@ internal final class StatsConcentrator: @unchecked Sendable {
 
     /// Drops every buffered bucket, for `Datadog.clearAllData()`. Spans recorded afterwards are kept.
     ///
-    /// Synchronous, so the core clears storage only after it. Buckets already exported but not yet
-    /// written are discarded through `performUnlessCleared(since:_:)`.
+    /// Does not wait for the concentrator's queue, which may be exporting. Buckets and spans from before
+    /// the clear are dropped there before anything else is exported, and buckets already exported but
+    /// not yet written are discarded through `performUnlessCleared(since:consentRevision:_:)`.
     func clearAllData() {
-        queue.sync {
-            clearGeneration &+= 1
-            buckets.removeAll()
+        _writeState.mutate { $0.clearGeneration &+= 1 }
+        // Free the memory now rather than at the next span or flush.
+        queue.async { [self] in
+            applyPendingClear()
         }
     }
 
-    /// Runs `block` on the concentrator's queue unless the exported data must no longer be stored.
+    /// Runs `block` unless the exported data must no longer be stored.
     ///
     /// A flush writes its exported buckets through this, with the consent revision of the context it
     /// writes under. The block is skipped when, since `clearGeneration`:
-    /// - data was cleared: a clear runs on the same queue, so a write that runs is queued before the core
-    ///   queues the storage deletion;
+    /// - data was cleared: a clear waits for a running block, so a write that runs is queued before the
+    ///   core queues the storage deletion. The block must therefore only queue its writes;
     /// - consent was revoked: buckets collected before a revocation must never be uploaded, even if
     ///   consent is granted again before they are written.
     ///
@@ -888,8 +912,8 @@ internal final class StatsConcentrator: @unchecked Sendable {
     /// concentrator last received. The stats of a flush racing a consent change are dropped rather than
     /// risk storing them.
     func performUnlessCleared(since clearGeneration: UInt64, consentRevision: UInt64, _ block: () -> Void) {
-        queue.sync {
-            if clearGeneration == self.clearGeneration && consentRevision == receivedConsentRevision {
+        _writeState.mutate { state in
+            if clearGeneration == state.clearGeneration && consentRevision == state.receivedConsentRevision {
                 block()
             }
         }
@@ -908,16 +932,28 @@ internal final class StatsConcentrator: @unchecked Sendable {
     func updateConsent(_ consent: TrackingConsent, revision: UInt64) {
         queue.async { [self] in
             currentConsent = consent
-            receivedConsentRevision = revision
             // Revoking consent discards everything buffered in memory so spans aggregated before
             // the revocation are never uploaded, even if consent is later granted again. Running on
             // the queue orders this clear with any in-flight `add` and `flush` work, and the new
             // generation discards buckets already exported but not yet written.
-            if consent == .notGranted {
-                clearGeneration &+= 1
-                buckets.removeAll()
+            _writeState.mutate { state in
+                state.receivedConsentRevision = revision
+                if consent == .notGranted {
+                    state.clearGeneration &+= 1
+                }
             }
+            applyPendingClear()
         }
+    }
+
+    /// Drops the buckets collected before the latest clear or revocation. Must run on `queue`.
+    private func applyPendingClear() {
+        let clearGeneration = writeState.clearGeneration
+        guard clearGeneration != appliedClearGeneration else {
+            return
+        }
+        appliedClearGeneration = clearGeneration
+        buckets.removeAll()
     }
 
     // MARK: - Eligibility
