@@ -97,6 +97,8 @@
 - [IMPROVEMENT] Stop resolving `dd-sdk-swift-testing` when integrating the SDK through Swift Package Manager. See [#3282][]
 - [IMPROVEMENT] Stop uploading RUM view update events that a newer full view event in the same batch already covers. This reduces view update payload size. See [#3285][]
 - [FIX] Report failed URLSession body transfers as network errors with their received HTTP status, and keep late Resource completions from changing another view's action counters. See [#3218][]
+- [IMPROVEMENT] Remove CocoaPods support. See [#3254][]
+- [IMPROVEMENT] Automatically stop manually tracked RUM views when the app leaves the foreground and restart them with the same identity when it returns, as for automatically tracked views. Set `RUM.Configuration.trackViewsAutomaticStopOnBackground` to `false` to keep the previous behavior. Add a no-argument `stopView()` to `RUMMonitorProtocol` to stop the active view. See [#3122][]
 
 # 3.19.0 / 30-09-2026
 
@@ -1457,6 +1459,7 @@ Release `2.0` introduces breaking changes. Follow the [Migration Guide](MIGRATIO
 [#3601]: https://github.com/DataDog/dd-sdk-ios/pull/3601
 [#3513]: https://github.com/DataDog/dd-sdk-ios/pull/3513
 [#3254]: https://github.com/DataDog/dd-sdk-ios/pull/3254
+[#3122]: https://github.com/DataDog/dd-sdk-ios/pull/3122
 
 [@00fa9a]: https://github.com/00FA9A
 [@britton-earnin]: https://github.com/Britton-Earnin
