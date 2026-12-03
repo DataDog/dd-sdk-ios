@@ -127,7 +127,7 @@ enum RustVerifyCore {
         .deletingLastPathComponent() // Client
         .deletingLastPathComponent() // Tests
         .deletingLastPathComponent() // DatadogFlags
-        .appendingPathComponent("RustVerifier/build/sim/libddrc_verify.dylib")
+        .appendingPathComponent("RustVerifier/build/sim/libddrc_webpki.dylib")
 
     /// Loads the core before the first `.rust` verification. Skips the test when the dylib is not built.
     static func load() throws {
@@ -139,19 +139,19 @@ enum RustVerifyCore {
 
     private static let isLoaded: Bool = dlopen(dylib.path, RTLD_NOW | RTLD_GLOBAL) != nil
 
-    // The causes of the known Rust gaps.
-    static let rootWithoutAKI =
-        "SetupRootRejected: the root has no AKI. The core loads only certificates with an SKI and an AKI of 16 to 64 bytes."
+    // The causes of the known Rust gaps (libdd-rc `fb5bacc`).
+    static let rootWithoutSKI =
+        "SETUP_ROOT_REJECTED (19): the root has no extensions, so the core cannot find it by SKI."
     static let leafSKI =
-        "MalformedEnvelope: the leaf SKI is missing or not 16 to 64 bytes. The core finds the leaf by its SKI."
+        "MALFORMED_ENVELOPE (1): the leaf SKI is missing or not 16 to 64 bytes. The core finds the leaf by its SKI."
     static let keyIdentifier =
-        "MissingLeafCert: an SKI or AKI is missing or not 16 to 64 bytes. The core loads only certificates with both."
+        "MISSING_LEAF_CERT (2): an SKI or AKI is missing or not 16 to 64 bytes. The core needs both on the leaf and each intermediate."
     static let codeSigningOnly =
-        "RequiredEku: webpki requires codeSigning on each certificate that has an EKU. The profile also accepts the FFE OID and anyEKU."
+        "REQUIRED_EKU (13): webpki requires codeSigning on each certificate that has an EKU. The profile also accepts the FFE OID and anyEKU."
     static let pathLenAbove255 =
-        "CertMalformed: webpki rejects a pathLen above 255."
+        "CERT_MALFORMED (4): webpki rejects a pathLen above 255."
     static let duplicateSKI =
-        "SignerIsCa: the leaf and an intermediate have the same SKI. The core selects the intermediate as the leaf."
+        "SIGNER_IS_CA (6): the leaf and an intermediate have the same SKI. The core selects the intermediate as the leaf."
 
     /// The ffe-v1 cases where the core does not give the corpus verdict or rule code, with the cause. Reported to
     /// the no_std core session. The corpus and its expected values do not change.
@@ -171,24 +171,9 @@ enum RustVerifyCore {
         "v1-integers/leaf_ski_1_bytes": leafSKI,
         "v1-integers/leaf_ski_65_bytes": leafSKI,
         "v1-integers/leaf_ski_missing": leafSKI,
-        "v1-rc-profile/rc_issuer_eku_any": rootWithoutAKI,
-        "v1-rc-profile/rc_issuer_eku_code_signing": rootWithoutAKI,
-        "v1-rc-profile/rc_issuer_eku_ffe": rootWithoutAKI,
-        "v1-rc-profile/rc_leaf_bc_critical": rootWithoutAKI,
-        "v1-rc-profile/rc_leaf_bc_not_critical": rootWithoutAKI,
-        "v1-rc-profile/rc_leaf_eku_code_signing_and_ffe": rootWithoutAKI,
-        "v1-rc-profile/rc_leaf_eku_ffe": rootWithoutAKI,
-        "v1-rc-profile/rc_nc_absent": rootWithoutAKI,
-        "v1-rc-profile/rc_nc_parent_domain": rootWithoutAKI,
-        "v1-rc-profile/rc_nc_s1_parent": rootWithoutAKI,
-        "v1-rc-profile/rc_nc_two_permitted": rootWithoutAKI,
-        "v1-rc-profile/rc_nc_uppercase": rootWithoutAKI,
-        "v1-rc-profile/rc_one_intermediate": rootWithoutAKI,
-        "v1-rc-profile/rc_san_critical": rootWithoutAKI,
-        "v1-rc-profile/rc_san_host_and_request_host": rootWithoutAKI,
-        "v1-rc-profile/rc_san_uppercase": rootWithoutAKI,
-        "v1-rc-profile/rc_three_intermediates": rootWithoutAKI,
-        "v1-rc-profile/rc_valid": rootWithoutAKI,
+        "v1-rc-profile/rc_issuer_eku_any": codeSigningOnly,
+        "v1-rc-profile/rc_issuer_eku_ffe": codeSigningOnly,
+        "v1-rc-profile/rc_leaf_eku_ffe": codeSigningOnly,
         "v1-rules/intermediate_eku_any": codeSigningOnly,
         "v1-rules/intermediate_eku_ffe": codeSigningOnly,
         "v1-rules/leaf_aki_missing": keyIdentifier,
@@ -198,102 +183,22 @@ enum RustVerifyCore {
     /// The RFC 9421 corpus cases where the core does not give the corpus verdict, reason or rule code, with the cause.
     static let knownCorpusGaps: [String: String] = [
         "absent-optional-key-identifiers": leafSKI,
-        "added-flag-selection-ignored": rootWithoutAKI,
         "canonical-subject-integer": duplicateSKI,
         "chain-differs-from-signed-chain": codeSigningOnly,
-        "changed-application-id": rootWithoutAKI,
-        "changed-authority": rootWithoutAKI,
-        "changed-authorization": rootWithoutAKI,
-        "changed-capabilities": rootWithoutAKI,
-        "changed-content-type": rootWithoutAKI,
-        "changed-effective-token": rootWithoutAKI,
-        "changed-flag-selection-ignored": rootWithoutAKI,
-        "changed-listed-content-type": rootWithoutAKI,
-        "changed-query-order": rootWithoutAKI,
-        "changed-request-body": rootWithoutAKI,
-        "changed-request-path": rootWithoutAKI,
-        "changed-response-bytes": rootWithoutAKI,
-        "changed-x-rkyv": rootWithoutAKI,
-        "cryptographic-signature-tampering": rootWithoutAKI,
-        "expired-leaf": rootWithoutAKI,
         "extension-profile-valid": duplicateSKI,
-        "future-leaf": rootWithoutAKI,
         "intermediate-pathlen-one": codeSigningOnly,
-        "isolated-valid": rootWithoutAKI,
-        "leaf-expires-in-1-seconds": rootWithoutAKI,
+        "isolated-valid": rootWithoutSKI,
         "leaf-expires-in-299-seconds": codeSigningOnly,
-        "leaf-expires-in-300-seconds": rootWithoutAKI,
         "leaf-expires-in-301-seconds": codeSigningOnly,
-        "leaf-not-before-after-issued-at": rootWithoutAKI,
-        "leaf-san-request-host": rootWithoutAKI,
-        "minimum-leaf-not-before-not-covered": rootWithoutAKI,
-        "proof-outlives-leaf-by-one-second": rootWithoutAKI,
-        "query-signed-as-empty-string": rootWithoutAKI,
-        "response-digest-hex": rootWithoutAKI,
-        "response-digest-mismatch": rootWithoutAKI,
-        "response-digest-nonzero-pad-bits": rootWithoutAKI,
-        "response-digest-of-wire-bytes": rootWithoutAKI,
-        "response-digest-parameter": rootWithoutAKI,
-        "response-digest-sha512-only": rootWithoutAKI,
-        "response-digest-short": rootWithoutAKI,
-        "response-digest-unpadded": rootWithoutAKI,
-        "root-eku-codesigning": rootWithoutAKI,
-        "selection-ignored-not-covered": rootWithoutAKI,
-        "signature-63-bytes": rootWithoutAKI,
-        "signature-65-bytes": rootWithoutAKI,
-        "signature-72-bytes": rootWithoutAKI,
-        "signature-bit-flip": rootWithoutAKI,
-        "signature-der-in-place-of-raw": rootWithoutAKI,
-        "signature-empty": rootWithoutAKI,
-        "signature-high-s": rootWithoutAKI,
-        "signature-r-equals-n": rootWithoutAKI,
-        "signature-r-zero": rootWithoutAKI,
-        "signature-s-all-ones": rootWithoutAKI,
-        "signature-s-equals-n": rootWithoutAKI,
-        "signature-s-zero": rootWithoutAKI,
         "valid-2032-rotated-intermediate-no-history": codeSigningOnly,
-        "valid-backup-root": rootWithoutAKI,
-        "valid-both-act-on-headers-covered": rootWithoutAKI,
-        "valid-capabilities-with-comma": rootWithoutAKI,
-        "valid-components-in-other-order": rootWithoutAKI,
         "valid-cross-issued-lower-intermediate": codeSigningOnly,
-        "valid-current": rootWithoutAKI,
-        "valid-effective-token-and-authorization": rootWithoutAKI,
-        "valid-empty-query": rootWithoutAKI,
-        "valid-flag-selection-ignored-absent": rootWithoutAKI,
-        "valid-flag-selection-ignored-present": rootWithoutAKI,
-        "valid-gate-and-telemetry-headers": rootWithoutAKI,
-        "valid-gzip-application-bytes": rootWithoutAKI,
         "valid-intermediate-eku-any": codeSigningOnly,
         "valid-intermediate-eku-code-signing": codeSigningOnly,
         "valid-intermediate-eku-ffe": codeSigningOnly,
-        "valid-ipv6-and-absent-optional-headers": rootWithoutAKI,
-        "valid-issued-at-1-second-ahead": rootWithoutAKI,
-        "valid-issued-at-30-seconds-ahead": rootWithoutAKI,
         "valid-leaf-lifetime-at-limit": codeSigningOnly,
-        "valid-minimum-leaf-not-before-covered": rootWithoutAKI,
-        "valid-mixed-case-header-names": rootWithoutAKI,
-        "valid-nested-integer": rootWithoutAKI,
-        "valid-no-query": rootWithoutAKI,
-        "valid-other-label-ignored": rootWithoutAKI,
-        "valid-other-label-on-second-line": rootWithoutAKI,
-        "valid-proof-aged-299-seconds": rootWithoutAKI,
-        "valid-req-explicit-true": rootWithoutAKI,
-        "valid-root-eku-any": rootWithoutAKI,
-        "valid-root-eku-codesigning-ffe": rootWithoutAKI,
-        "valid-root-eku-ffe": rootWithoutAKI,
-        "valid-root-eku-none": rootWithoutAKI,
+        "valid-nested-integer": rootWithoutSKI,
         "valid-root-pathlen-equals-chain-length": codeSigningOnly,
         "valid-rotated-leaf": codeSigningOnly,
-        "valid-rotated-lower-intermediate-no-history": rootWithoutAKI,
-        "valid-signature-input-extra-whitespace": rootWithoutAKI,
-        "valid-signature-input-other-member-whitespace": rootWithoutAKI,
-        "valid-signing-skipped-header-ignored": rootWithoutAKI,
-        "valid-three-intermediates": codeSigningOnly,
-        "valid-trimmed-header-value": rootWithoutAKI,
-        "valid-two-intermediates": rootWithoutAKI,
-        "valid-unlisted-staging-header": rootWithoutAKI,
-        "valid-uppercase-host": rootWithoutAKI,
-        "valid-x-rkyv-present": rootWithoutAKI
+        "valid-three-intermediates": codeSigningOnly
     ]
 }

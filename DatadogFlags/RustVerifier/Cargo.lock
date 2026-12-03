@@ -16,6 +16,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "ddrc-webpki-capi"
+version = "0.1.0"
+dependencies = [
+ "ddrc-thin",
+ "ddrc-webpki",
+ "rustls-pki-types",
+]
+
+[[package]]
+name = "ddrc-webpki-jni"
+version = "0.1.0"
+dependencies = [
+ "ddrc-thin",
+ "ddrc-webpki",
+ "rustls-pki-types",
+]
+
+[[package]]
 name = "rustls-pki-types"
 version = "1.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -29,22 +47,6 @@ checksum = "e3a0760a887c14823fca5a1c970b01d47c328c696c0c64829d1df50e8f853fd5"
 dependencies = [
  "rustls-pki-types",
  "untrusted",
-]
-
-[[package]]
-name = "size-thin"
-version = "0.0.0"
-dependencies = [
- "ddrc-thin",
-]
-
-[[package]]
-name = "size-webpki"
-version = "0.0.0"
-dependencies = [
- "ddrc-thin",
- "ddrc-webpki",
- "rustls-pki-types",
 ]
 
 [[package]]

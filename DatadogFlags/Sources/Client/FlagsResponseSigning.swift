@@ -729,7 +729,8 @@ internal final class FlagsResponseVerifier {
 
     /// The chain rules, in the corpus order: the certificate profiles, the chain links, the nameConstraints of
     /// each intermediate, the site host, the leaf lifetime, then the time rules. A root that issued the chain but
-    /// is outside its validity window is `expired-proof`, as in the browser and Android.
+    /// is outside its validity window is `expired-proof`, as in the browser and Android. With `verifySignatures`
+    /// set to `false`, every rule runs except the certificate signatures (the Rust core checks them).
     func checkChain(
         leafDER: Data,
         intermediateDERs: [Data],
@@ -737,8 +738,16 @@ internal final class FlagsResponseVerifier {
         expectedHost: String,
         issuedAt: UInt64,
         expiresAt: UInt64,
-        at seconds: TimeInterval
+        at seconds: TimeInterval,
+        verifySignatures: Bool = true
     ) throws -> VerifiedChain {
+        func link(_ child: FlagsSigningCertificate, to parent: FlagsSigningCertificate) throws {
+            if verifySignatures {
+                try Self.verifyChild(child, parent: parent)
+            } else {
+                try child.validateLink(to: parent)
+            }
+        }
         let leaf = try FlagsSigningCertificate(der: leafDER, role: .leaf)
         let intermediates = try intermediateDERs.map { try FlagsSigningCertificate(der: $0, role: .intermediate) }
         // Path: leaf -> intermediate[0] -> ... -> intermediate[n-1] -> pinned root.
@@ -747,7 +756,7 @@ internal final class FlagsResponseVerifier {
             guard let pathLength = intermediate.pathLength, pathLength >= index else {
                 throw FlagsSigningError.invalidCertificate
             }
-            try Self.verifyChild(child, parent: intermediate)
+            try link(child, to: intermediate)
             child = intermediate
         }
         guard let last = intermediates.last else {
@@ -758,7 +767,7 @@ internal final class FlagsResponseVerifier {
         for data in roots {
             guard let root = parsedRoots[data],
                 root.pathLength.map({ $0 >= intermediates.count }) ?? true,
-                (try? Self.verifyChild(last, parent: root)) != nil
+                (try? link(last, to: root)) != nil
             else { continue }
             guard root.notBefore <= seconds, seconds < root.notAfter,
                 Double(issuedAt) >= root.notBefore, Double(expiresAt) <= root.notAfter
@@ -936,14 +945,10 @@ extension FlagsResponseVerifier {
         }
     }
 
-    /// The rules of the RC certificate profile that the Rust core does not check run in Swift, in the order of
-    /// `checkChain`:
-    /// - Before the core: the certificate profiles (`FlagsSigningCertificate`) and the chain links (issuer name,
-    ///   key identifiers, the validity of each certificate inside its issuer).
-    /// - The core: the chain signatures, basicConstraints and pathLen of the intermediates, EKU, nameConstraints,
-    ///   the SAN host, the validity of the leaf and the intermediates at `seconds`, and the leaf signature.
-    /// - After the core: the root pathLen and validity window, the leaf lifetime, and the `created` and `expires`
-    ///   time rules for each certificate.
+    /// Option A of the Rust core verifies the RC `DetachedSignature` protocol, not the FFE profile. So every rule of
+    /// `checkChain` runs in Swift first, in the same order, without the certificate signatures. Then the core
+    /// checks the chain path, the chain signatures, the time, nameConstraints, the SAN host and the leaf signature.
+    /// A reject of the core is a reject. The SDK never falls back to `.native`.
     func checkChainWithRustCore(
         leafDER: Data,
         intermediateDERs: [Data],
@@ -958,83 +963,47 @@ extension FlagsResponseVerifier {
         guard let entry = FlagsRustVerifyCore.entry else {
             throw FlagsSigningError.unavailableCrypto
         }
-        let leaf = try FlagsSigningCertificate(der: leafDER, role: .leaf)
-        let intermediates = try intermediateDERs.map { try FlagsSigningCertificate(der: $0, role: .intermediate) }
-        guard let last = intermediates.last else {
-            throw FlagsSigningError.invalidProof
-        }
-        var child = leaf
-        for intermediate in intermediates {
-            try child.validateLink(to: intermediate)
-            child = intermediate
-        }
-        let anchors = roots.filter { parsedRoots[$0] != nil }
-        let kind = FlagsRustVerifyCore.verify(
+        let chain = try checkChain(
+            leafDER: leafDER,
+            intermediateDERs: intermediateDERs,
+            roots: roots,
+            expectedHost: expectedHost,
+            issuedAt: issuedAt,
+            expiresAt: expiresAt,
+            at: seconds,
+            verifySignatures: false
+        )
+        let result = FlagsRustVerifyCore.verify(
             entry: entry,
-            roots: anchors,
+            roots: roots.filter { parsedRoots[$0] != nil },
             certificates: [leafDER] + intermediateDERs,
             host: expectedHost.lowercased(),
             now: Int64(seconds.rounded(.down)),
             message: message ?? Data(),
-            certificateID: leaf.subjectKeyID ?? Data(),
+            certificateID: chain.leaf.subjectKeyID ?? Data(),
             signature: signature ?? Data()
         )
-        switch kind.code {
+        switch result.code {
         case FlagsRustVerifyCore.accepted, FlagsRustVerifyCore.signature:
-            break
+            return (chain, result.code == FlagsRustVerifyCore.accepted && result.messageWasChecked)
         case FlagsRustVerifyCore.certExpired, FlagsRustVerifyCore.certFutureValidity:
             throw FlagsSigningError.expiredProof
         case FlagsRustVerifyCore.leafNameMismatch:
             throw FlagsSigningRuleFailure(.invalidCertificate, "leaf-site-host")
         case FlagsRustVerifyCore.chainNameConstraint:
             throw FlagsSigningRuleFailure(.invalidCertificate, "name-constraints-permitted")
-        case FlagsRustVerifyCore.chainBuild, FlagsRustVerifyCore.chainBuildingMismatch:
-            if let failure = roots.lazy.compactMap({ self.rootFailures[$0] }).first {
-                throw failure
-            }
-            throw FlagsSigningError.invalidCertificate
-        case FlagsRustVerifyCore.invalidArgument:
+        case FlagsRustVerifyCore.invalidArgument, FlagsRustVerifyCore.internalError, FlagsRustVerifyCore.callbackMissing:
             throw FlagsSigningError.unavailableCrypto
         default:
             throw FlagsSigningError.invalidCertificate
         }
-        // The core accepted the chain to one of `anchors`. Select it with the same rules as `checkChain`.
-        var anchor: Data?
-        var issuerOutsideWindow = false
-        for data in anchors {
-            guard let root = parsedRoots[data],
-                root.pathLength.map({ $0 >= intermediates.count }) ?? true,
-                (try? last.validateLink(to: root)) != nil
-            else { continue }
-            guard root.notBefore <= seconds, seconds < root.notAfter,
-                Double(issuedAt) >= root.notBefore, Double(expiresAt) <= root.notAfter
-            else {
-                issuerOutsideWindow = true
-                continue
-            }
-            anchor = data
-            break
-        }
-        guard let anchor else {
-            throw issuerOutsideWindow ? FlagsSigningError.expiredProof : FlagsSigningError.invalidCertificate
-        }
-        guard Self.isAllowedLeafLifetime(notBefore: leaf.notBefore, notAfter: leaf.notAfter) else {
-            throw FlagsSigningError.invalidCertificate
-        }
-        for certificate in [leaf] + intermediates {
-            guard certificate.notBefore <= seconds, seconds < certificate.notAfter,
-                Double(issuedAt) >= certificate.notBefore, Double(expiresAt) <= certificate.notAfter
-            else {
-                throw FlagsSigningError.expiredProof
-            }
-        }
-        return (VerifiedChain(leaf: leaf, anchor: anchor), kind.code == FlagsRustVerifyCore.accepted && kind.messageWasChecked)
     }
 }
 
-/// Experimental. The C entry point `dd_verify` of the libdd-rc no_std verify core (`ddrc-webpki`, option A). See
-/// `DatadogFlags/RustVerifier/README.md`. DatadogFlags finds the symbol at run time, so it has no link dependency on
-/// the core. The host crypto callback uses CryptoKit, ECDSA P-256 with SHA-256.
+/// Experimental. The C entry point `ddrc_webpki_verify` of the libdd-rc no_std verify core (`ddrc-webpki`, option A,
+/// `lib/rc-x509-thin/webpki-ffi/capi`). See `DatadogFlags/RustVerifier/README.md`. DatadogFlags finds the symbol at
+/// run time, so the `DatadogFlags` product links no Rust. The optional `DatadogFlagsRustVerifier` target links the
+/// core. The host crypto callback uses CryptoKit, ECDSA P-256 with SHA-256.
 internal enum FlagsRustVerifyCore {
     typealias Callback = @convention(c) (
         UnsafeMutableRawPointer?, Int32, UnsafePointer<UInt8>?, Int, UnsafePointer<UInt8>?, Int, UnsafePointer<UInt8>?, Int
@@ -1044,20 +1013,22 @@ internal enum FlagsRustVerifyCore {
         UnsafePointer<UInt8>?, Int, UnsafePointer<UInt8>?, Int, Callback?, UnsafeMutableRawPointer?
     ) -> Int32
 
-    /// The `Kind` numbers of `ddrc-thin` that the SDK maps. Other numbers are `invalid-certificate`.
+    /// The `DDRC_WEBPKI_*` results that the SDK maps (`ddrc_webpki.h`). Other values are `invalid-certificate`.
     static let accepted: Int32 = 0
-    static let chainBuild: Int32 = 3
     static let certExpired: Int32 = 8
     static let certFutureValidity: Int32 = 9
     static let leafNameMismatch: Int32 = 10
     static let chainNameConstraint: Int32 = 11
-    static let chainBuildingMismatch: Int32 = 14
     static let signature: Int32 = 17
+    /// An argument error, also a clock outside 0 to 253402300799 s.
     static let invalidArgument: Int32 = 18
+    /// The core panicked. The panic does not cross the C boundary.
+    static let internalError: Int32 = 21
+    static let callbackMissing: Int32 = 22
 
-    static let symbol = "dd_verify"
+    static let symbol = "ddrc_webpki_verify"
 
-    /// `dd_verify`, or `nil` when the app does not link the core. `RTLD_DEFAULT` is `(void *)-2` on Darwin.
+    /// `ddrc_webpki_verify`, or `nil` when the app does not link the core. `RTLD_DEFAULT` is `(void *)-2` on Darwin.
     static let entry: Entry? = {
         guard let address = dlsym(UnsafeMutableRawPointer(bitPattern: -2), symbol) else {
             return nil
@@ -1065,7 +1036,7 @@ internal enum FlagsRustVerifyCore {
         return unsafeBitCast(address, to: Entry.self)
     }()
 
-    /// The state of one call. The core calls `callback` on the calling thread only, during `dd_verify`.
+    /// The state of one call. The core calls `callback` on the calling thread only, during the call.
     final class Call {
         let message: UnsafeRawPointer?
         let messageCount: Int

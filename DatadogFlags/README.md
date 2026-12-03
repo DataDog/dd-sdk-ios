@@ -91,7 +91,7 @@ The certificate profile is the RC certificate profile. The full text is in [`PRO
 
 These four rule codes have the reason `invalid-certificate`. The other chain rules report the reason only.
 
-Experimental: `verifierImplementation` (`@_spi(Internal)`, not in the stable API) selects the verifier of the chain and the signatures. `.native` (default) is the Swift verifier. `.rust` is the libdd-rc no_std verify core. The header parsing, the endpoint table, the floors and the gate stay in Swift for both. See `DatadogFlags/RustVerifier/README.md` for the build, the rules that Swift checks around the core, the known Rust gaps and the size.
+Experimental: `verifierImplementation` (`@_spi(Internal)`, not in the stable API) selects the verifier of the chain and the signatures. `.native` (default) is the Swift verifier. `.rust` is the libdd-rc no_std verify core, linked only by the optional `DatadogFlagsRustVerifier` target. The header parsing, the endpoint table, the floors and the gate stay in Swift for both. See `DatadogFlags/RustVerifier/README.md` for the build, the rules that Swift checks around the core, the known Rust gaps and the size.
 
 Signing-enabled requests reject redirects, use a fresh 16-byte nonce and cover the exact emitted URL/query, the request body digest, the effective client token, the covered request and response headers, the response body digest and the complete public chain. Verification runs before JSON decoding and cache admission, with expiry checked again at admission and evaluation. Response verification is bounded to 2 MiB and request signing to 1 MiB. Responses are buffered application bytes after HTTP decompression; this draft does not add a signed streaming or critical-flags protocol.
 
