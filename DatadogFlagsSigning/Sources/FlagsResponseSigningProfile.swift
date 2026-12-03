@@ -251,7 +251,7 @@ extension FlagsResponseVerifier {
         var inputs: [(items: [StructuredFields.Item], parameters: StructuredFields.Parameters)] = []
         for member in inputMembers {
             guard case let .innerList(items, parameters) = member,
-                items.allSatisfy({ if case .string = $0.value { return true } else { return false } }),
+                items.allSatisfy(isStringItem),
                 hasUniqueKeys(parameters), items.allSatisfy({ hasUniqueKeys($0.parameters) })
             else {
                 throw fail("signature-input-syntax")
@@ -527,6 +527,13 @@ extension FlagsResponseVerifier {
 
     private static func parameter(_ key: String, _ parameters: StructuredFields.Parameters) -> StructuredFields.BareItem? {
         parameters.first { $0.key == key }?.value
+    }
+
+    private static func isStringItem(_ item: StructuredFields.Item) -> Bool {
+        guard case .string = item.value else {
+            return false
+        }
+        return true
     }
 
     private static func hasUniqueKeys(_ parameters: StructuredFields.Parameters) -> Bool {

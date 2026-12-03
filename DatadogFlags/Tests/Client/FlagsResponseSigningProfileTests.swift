@@ -345,8 +345,11 @@ final class FlagsResponseSigningProfileTests: XCTestCase {
         let base = Signer().defaultComponents(request, headers: [:])
         // `;req=?1` is the same parsed value as `;req`.
         XCTAssertNoThrow(try verify(verifier, request, Signer(components: base.map { $0.replacingOccurrences(of: ";req", with: ";req=?1") })))
-        for extra in [#""@scheme";req"#, #""x-use-cache";req"#, #""@status";req"#, #""@method""#, #""dd-client-token""#,
-                      #""content-type";sf"#, #""content-type";req;bs"#, #""Content-Type""#, #""signature""#] {
+        let extras = [
+            #""@scheme";req"#, #""x-use-cache";req"#, #""@status";req"#, #""@method""#, #""dd-client-token""#,
+            #""content-type";sf"#, #""content-type";req;bs"#, #""Content-Type""#, #""signature""#
+        ]
+        for extra in extras {
             assertRejects("component-not-allowed", .invalidProof) { try verify(verifier, request, Signer(components: base + [extra])) }
         }
         assertRejects("component-duplicate", .invalidProof) {
@@ -358,8 +361,11 @@ final class FlagsResponseSigningProfileTests: XCTestCase {
 
     func testRule3EverySentAllowedRequestHeaderMustBeCoveredWithReq() throws {
         let verifier = try makeVerifier()
-        for name in ["dd-service", "dd-assignment-token", "dd-application-id", "authorization", "x-rkyv",
-                     "x-dd-feature-flags-capabilities"] {
+        let names = [
+            "dd-service", "dd-assignment-token", "dd-application-id", "authorization", "x-rkyv",
+            "x-dd-feature-flags-capabilities"
+        ]
+        for name in names {
             let request = try makeRequest(verifier, headers: [name: "value"])
             XCTAssertNoThrow(try verify(verifier, request), name)
             assertRejects("request-header-not-covered", .invalidProof) {
@@ -443,12 +449,20 @@ final class FlagsResponseSigningProfileTests: XCTestCase {
         let requestNonce = try Self.nonce(request)
         let now = UInt64(SigningChainFixture.now)
         func params(
-            created: String? = "\(now)", expires: String? = "\(now + 300)", nonce: String? = nil, keyid: String? = nil,
-            alg: String? = #""ecdsa-p256-sha256""#, tag: String? = #""datadog.feature-flags.precomputed-assignments.v1""#
+            created: String? = "\(now)",
+            expires: String? = "\(now + 300)",
+            nonce: String? = nil,
+            keyid: String? = nil,
+            alg: String? = #""ecdsa-p256-sha256""#,
+            tag: String? = #""datadog.feature-flags.precomputed-assignments.v1""#
         ) -> String {
-            [("created", created), ("expires", expires), ("nonce", nonce ?? "\"\(requestNonce)\""), ("keyid", keyid ?? "\"\(keyID)\""),
-             ("alg", alg), ("tag", tag)]
-                .compactMap { key, value in value.map { ";\(key)=\($0)" } }.joined()
+            let pairs = [
+                ("created", created), ("expires", expires), ("nonce", nonce ?? "\"\(requestNonce)\""), ("keyid", keyid ?? "\"\(keyID)\""),
+                ("alg", alg), ("tag", tag)
+            ]
+            return pairs
+                .compactMap { key, value in value.map { ";\(key)=\($0)" } }
+                .joined()
         }
         let cases: [(String, String)] = [
             (params(alg: nil), "parameter-alg"),
@@ -551,7 +565,8 @@ final class FlagsResponseSigningProfileTests: XCTestCase {
         assertRejects("response-time", .expiredProof) { try verify(verifier, request, at: now - 31) }
         XCTAssertNoThrow(try verify(verifier, request, at: now - 30))
         let keyID = SHA256.hash(data: try SigningChainFixture.credential("two-intermediates").leaf)
-            .map { String(format: "%02x", $0) }.joined()
+            .map { String(format: "%02x", $0) }
+            .joined()
         let created = UInt64(now)
         let longLived = ";created=\(created);expires=\(created + 301);nonce=\"\(try Self.nonce(request))\";keyid=\"\(keyID)\""
             + #";alg="ecdsa-p256-sha256";tag="datadog.feature-flags.precomputed-assignments.v1""#
@@ -826,14 +841,16 @@ final class FlagsStructuredFieldsTests: XCTestCase {
     private typealias SF = FlagsStructuredFields
 
     private func roundTrip(_ value: String) throws -> String {
-        try SF.parseDictionary(value).map { key, member in
-            switch member {
-            case .item(let item):
-                return item.value == .boolean(true) ? key + SF.serialize(parameters: item.parameters) : key + "=" + SF.serialize(item: item)
-            case let .innerList(items, parameters):
-                return key + "=" + SF.serialize(innerList: items, parameters: parameters)
+        try SF.parseDictionary(value)
+            .map { key, member in
+                switch member {
+                case .item(let item):
+                    return item.value == .boolean(true) ? key + SF.serialize(parameters: item.parameters) : key + "=" + SF.serialize(item: item)
+                case let .innerList(items, parameters):
+                    return key + "=" + SF.serialize(innerList: items, parameters: parameters)
+                }
             }
-        }.joined(separator: ", ")
+            .joined(separator: ", ")
     }
 
     func testParsesAndSerializesEveryBareItemType() throws {

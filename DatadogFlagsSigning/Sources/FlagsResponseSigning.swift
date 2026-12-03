@@ -433,14 +433,13 @@ internal final class FlagsResponseVerifier: FlagsResponseSigningEngine {
         }
         // The RUM application ID is not in the scope: RUM can start, stop or change during a session.
         // Each response signature still covers `dd-application-id` when the request has it.
-        let names = Set(
-            customHeaderNames.map { $0.lowercased() } + [
-                "dd-client-token", "authorization", "content-type", "x-rkyv", "x-use-cache",
-                "x-dd-feature-flags-capabilities"
-            ]
-        ).subtracting([
-            "dd-application-id", "accept-signature", "content-digest"
-        ]).sorted()
+        let candidateNames = customHeaderNames.map { $0.lowercased() } + [
+            "dd-client-token", "authorization", "content-type", "x-rkyv", "x-use-cache",
+            "x-dd-feature-flags-capabilities"
+        ]
+        let names = Set(candidateNames)
+            .subtracting(["dd-application-id", "accept-signature", "content-digest"])
+            .sorted()
         for name in names {
             append(Data(name.utf8))
             if let value = request.value(forHTTPHeaderField: name) {

@@ -58,9 +58,11 @@ internal enum FlagsStructuredFields {
     }
 
     static func serialize(parameters: Parameters) -> String {
-        parameters.map { key, value in
-            value == .boolean(true) ? ";" + key : ";" + key + "=" + serialize(bareItem: value)
-        }.joined()
+        parameters
+            .map { key, value in
+                value == .boolean(true) ? ";" + key : ";" + key + "=" + serialize(bareItem: value)
+            }
+            .joined()
     }
 
     static func serialize(bareItem: BareItem) -> String {
