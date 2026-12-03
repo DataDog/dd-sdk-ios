@@ -187,17 +187,27 @@ final class FlagsResponseSigningProfileTests: XCTestCase {
 
     // MARK: - Request
 
-    func testMaxStaleAgeDefaultsToEightHoursAndAppliesOnlyInRequiredMode() {
-        let required = Flags.ResponseSigningConfiguration(mode: .required)
-        XCTAssertEqual(required.maxStaleAge, 8 * 60 * 60)
-        XCTAssertEqual(required.effectiveStaleAge, 8 * 60 * 60)
-        XCTAssertEqual(Flags.ResponseSigningConfiguration(mode: .required, maxStaleAge: 60).effectiveStaleAge, 60)
+    func testPublicFailureReasonsUseTheSharedCodes() {
+        let reasons: [(FlagsSigningError, Flags.ResponseSigningFailureReason)] = [
+            (.unsupportedRequest, .unsupportedRequest), (.unavailableCrypto, .unavailableCrypto),
+            (.missingAnchor, .missingAnchor), (.missingProof, .missingProof), (.invalidProof, .invalidProof),
+            (.responseTooLarge, .responseTooLarge), (.invalidCertificate, .invalidCertificate),
+            (.invalidSignature, .invalidSignature), (.expiredProof, .expiredProof),
+            (.unsupportedSite, .unsupportedSite), (.revokedCertificate, .revokedCertificate)
+        ]
+        for (internalReason, publicReason) in reasons {
+            XCTAssertEqual(internalReason.publicReason, publicReason)
+            XCTAssertEqual(publicReason.rawValue, internalReason.rawValue)
+        }
+        XCTAssertEqual(Flags.ResponseSigningFailureReason(rawValue: "missing-proof"), .missingProof)
+    }
+
+    func testRequiredStaleHasNoLimitOfItsOwn() {
+        // `Flags.Configuration.maxStaleAge` limits the age from receipt. The signing configuration has no stale limit.
+        XCTAssertEqual(Flags.ResponseSigningConfiguration(mode: .required).effectiveStaleAge, .infinity)
         XCTAssertEqual(Flags.ResponseSigningConfiguration(mode: .required, expireVerifiedFlags: true).effectiveStaleAge, 0)
         XCTAssertEqual(Flags.ResponseSigningConfiguration(mode: .observe).effectiveStaleAge, 0)
         XCTAssertEqual(Flags.ResponseSigningConfiguration(mode: .off).effectiveStaleAge, 0)
-        XCTAssertEqual(Flags.ResponseSigningConfiguration(mode: .required, maxStaleAge: -1).effectiveStaleAge, 0)
-        XCTAssertEqual(Flags.ResponseSigningConfiguration(mode: .required, maxStaleAge: .nan).effectiveStaleAge, 0)
-        XCTAssertEqual(Flags.ResponseSigningConfiguration(mode: .required, maxStaleAge: .infinity).effectiveStaleAge, .infinity)
     }
 
     func testPrepareSendsAcceptSignatureAndContentDigestInPlaceOfTheV1Headers() throws {

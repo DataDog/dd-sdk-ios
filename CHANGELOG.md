@@ -1,6 +1,6 @@
 # Unreleased
 
-- [FEATURE] Flags: Add experimental response signing through `Flags.Configuration.experimentalResponseSigning`. It is staging only and off by default; `off` sends no extra headers. Adds `FlagsError.responseSigningFailed(reason:)`; exhaustive switches need the new case. See [#3357][]
+- [FEATURE] Flags: Add experimental response signing through `Flags.Configuration.experimentalResponseSigning`. It is staging only and off by default; `off` sends no extra headers. Adds `FlagsError.responseSigningFailed(reason:)` with a typed `Flags.ResponseSigningFailureReason`, and `FlagsError.maxStaleAgeExceeded`; exhaustive switches need the new cases. Adds `Flags.Configuration.maxStaleAge`, an optional limit on the age of served flags from their receipt, in every signing mode (no limit by default). See [#3357][]
 # 3.23.0 / 24-11-2026
 
 - [FEATURE] Add the anonymous user ID to Trace spans as `meta.usr.anonymous_id`. See [#3480][]

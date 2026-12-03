@@ -10,12 +10,15 @@ import DatadogInternal
 internal protocol FlagAssignmentsFetching {
     var responseSigningMode: Flags.ResponseSigningMode { get }
     var responseSigningCacheScope: String? { get }
-    /// The time after proof expiry that an expired proof stays trusted. See `ResponseSigningConfiguration.maxStaleAge`.
+    /// The time after proof expiry that an expired proof stays trusted. `.infinity` in `required` mode without `expireVerifiedFlags`.
     var responseSigningStaleAge: TimeInterval { get }
     func resolveResponseSigningCacheScope(_ completion: @escaping (String?) -> Void)
     func isVerified(_ proof: FlagsResponseVerification?, at now: Date) -> Bool
     /// Like `isVerified`, but in `required` mode an expired proof stays usable for `responseSigningStaleAge`.
     func isTrusted(_ proof: FlagsResponseVerification?, at now: Date) -> Bool
+    /// Logs and reports `expired-proof` for a verified response that the repository rejects or stops serving because
+    /// of its proof time. It uses the telemetry context of the request of that response, not of the last request.
+    func reportExpiredProof(_ proof: FlagsResponseVerification?)
     func flagAssignments(
         for evaluationContext: FlagsEvaluationContext,
         experimentationOptOut: ExperimentationOptOut?,
@@ -34,6 +37,7 @@ internal extension FlagAssignmentsFetching {
     }
     func isVerified(_ proof: FlagsResponseVerification?, at now: Date) -> Bool { false }
     func isTrusted(_ proof: FlagsResponseVerification?, at now: Date) -> Bool { isVerified(proof, at: now) }
+    func reportExpiredProof(_ proof: FlagsResponseVerification?) {}
     func flagAssignments(
         for evaluationContext: FlagsEvaluationContext,
         completion: @escaping (Result<FlagAssignmentsResponse, FlagsError>) -> Void
@@ -183,7 +187,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
         guard let current = responseSigningCacheScope, proof?.cacheScope == current else {
             return false
         }
-        // `expireVerifiedFlags` and `maxStaleAge` are required-mode settings. Observe never trusts an expired proof.
+        // `expireVerifiedFlags` is a required-mode setting. Observe never trusts an expired proof.
         return proof?.isValid(at: now, scope: verifier.scope, staleAge: responseSigningStaleAge) == true
     }
 
@@ -366,7 +370,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
             let reason = FlagsSigningError.reason(of: error) ?? .unsupportedRequest
             reportSigning(reason, telemetry: telemetry, rule: (error as? FlagsSigningRuleFailure)?.rule)
             guard responseSigningMode == .observe else {
-                completion(.failure(.responseSigningFailed(reason: reason.rawValue)))
+                completion(.failure(.responseSigningFailed(reason: reason.publicReason)))
                 return
             }
             prepared = nil
@@ -433,6 +437,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
                                 now: self.dateProvider.now
                             )
                             proof?.cacheScope = cacheScope
+                            proof?.telemetry = telemetry
                             self.reportSigning(nil, telemetry: telemetry)
                             if proof?.ignoredMinimumNotBefore == true {
                                 // Not a failure, so it is not a signing telemetry reason.
@@ -447,7 +452,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
                                 signingSkipped: Self.signingSkippedReason(response)
                             )
                             guard self.responseSigningMode == .observe else {
-                                completion(.failure(.responseSigningFailed(reason: reason.rawValue)))
+                                completion(.failure(.responseSigningFailed(reason: reason.publicReason)))
                                 return
                             }
                         }
@@ -471,9 +476,21 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
     }
 
     /// The SDK version and the Datadog site of a signed request, for signing telemetry.
-    struct SigningTelemetryContext {
+    struct SigningTelemetryContext: Equatable {
         let sdkVersion: String
         let site: String
+    }
+
+    func reportExpiredProof(_ proof: FlagsResponseVerification?) {
+        guard let telemetry = proof?.telemetry else {
+            return
+        }
+        assignmentFetchQueue.async { [weak self] in
+            guard let self, !self.hasStoppedSigning else {
+                return
+            }
+            self.reportSigning(.expiredProof, telemetry: telemetry)
+        }
     }
 
     /// The Datadog site of a flags endpoint, for example `datad0g.com`. Other hosts report `custom`,

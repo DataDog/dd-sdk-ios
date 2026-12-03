@@ -302,6 +302,7 @@ public final class FlagsClient {
                 featureScope: featureScope,
                 flagSelection: feature.flagSelection,
                 initializationTimeout: feature.initializationTimeout,
+                maxStaleAge: feature.maxStaleAge,
                 experimentationOptOutMode: configuration.experimentationOptOutMode
             ),
             exposureLogger: feature.makeExposureLogger(featureScope),

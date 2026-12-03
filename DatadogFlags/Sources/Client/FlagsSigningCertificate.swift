@@ -59,6 +59,9 @@ internal enum FlagsSigningError: String, Error {
         }
     }
 
+    /// The public reason of `FlagsError.responseSigningFailed`, with the same code.
+    var publicReason: Flags.ResponseSigningFailureReason { .init(rawValue: rawValue) }
+
     /// `Flag response signing failed (<code>): <what failed>. <fix hint>.`
     var logMessage: String { "Flag response signing failed (\(rawValue)): \(failure). \(hint)." }
 }

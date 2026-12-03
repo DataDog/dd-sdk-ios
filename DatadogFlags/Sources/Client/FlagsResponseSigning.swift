@@ -29,28 +29,20 @@ extension Flags {
     /// The SDK pins one built-in root: the staging root. Production support comes in a later release.
     /// For any other endpoint, `observe` has no effect: the SDK logs a warning and sends the ordinary request.
     /// For any other endpoint, `required` fails closed: the SDK logs an error, sends no assignment request,
-    /// and returns `FlagsError.responseSigningFailed(reason: "unsupported-site")` on every fetch.
+    /// and returns `FlagsError.responseSigningFailed(reason: .unsupportedSite)` on every fetch.
     public struct ResponseSigningConfiguration {
         public var mode: ResponseSigningMode
         /// Experimental. Controls what `required` mode does when the proof of the last verified response expires.
         ///
-        /// - `false` (default): the client keeps serving the last verified flags for at most `maxStaleAge`, and its
-        ///   state changes to `stale`. A network attacker can block refreshes and keep the flags at their last verified
-        ///   values for that time. The attacker cannot forge values. The guarantee is "verified once", not "fresh".
-        ///   After `maxStaleAge`, the state changes to `error`, and evaluations return defaults.
+        /// - `false` (default): the client keeps serving the last verified flags, and its state changes to `stale`.
+        ///   A network attacker can block refreshes and keep the flags at their last verified values. The attacker
+        ///   cannot forge values. The guarantee is "verified once", not "fresh". To limit this time, set
+        ///   `Flags.Configuration.maxStaleAge`: it applies from the time that the client received the flags.
         /// - `true`: the client state changes to `error`, and evaluations return defaults. This is the strict guarantee.
-        ///   It is the same as a `maxStaleAge` of 0.
         ///
         /// A new verified response returns the state to `ready` in both settings. `required` mode persists no flag data,
         /// so after a restart evaluations return defaults until the first verified response. No effect in `observe` or `off`.
         public var expireVerifiedFlags: Bool
-        /// Experimental. In `required` mode, the longest time after proof expiry that the client serves the last
-        /// verified flags as `stale`. The default is 8 hours. The SDK measures it on the monotonic clock, so a change
-        /// of the device clock cannot extend it. `.infinity` removes the limit. A negative value or NaN is 0.
-        /// No effect when `expireVerifiedFlags` is `true`, or in `observe` or `off`.
-        public var maxStaleAge: TimeInterval
-        /// The default `maxStaleAge`: 8 hours.
-        public static let defaultMaxStaleAge: TimeInterval = 8 * 60 * 60
         /// Test-only trust anchors in DER form. Production code never sets them, and a response never supplies them.
         internal var trustedRootCertificates: [Data]
         /// The lowest time, in Unix seconds, that the verifier uses as the device clock. See `FlagsResponseVerifier.buildFloor`.
@@ -58,14 +50,12 @@ extension Flags {
 
         public init(
             mode: ResponseSigningMode = .off,
-            expireVerifiedFlags: Bool = false,
-            maxStaleAge: TimeInterval = defaultMaxStaleAge
+            expireVerifiedFlags: Bool = false
         ) {
             self.init(
                 mode: mode,
                 trustedRootCertificates: [],
                 expireVerifiedFlags: expireVerifiedFlags,
-                maxStaleAge: maxStaleAge,
                 buildFloor: FlagsResponseVerifier.buildFloor
             )
         }
@@ -76,12 +66,10 @@ extension Flags {
             mode: ResponseSigningMode,
             trustedRootCertificates: [Data],
             expireVerifiedFlags: Bool = false,
-            maxStaleAge: TimeInterval = defaultMaxStaleAge,
             buildFloor: UInt64 = 0
         ) {
             self.mode = mode
             self.expireVerifiedFlags = expireVerifiedFlags
-            self.maxStaleAge = maxStaleAge
             self.trustedRootCertificates = trustedRootCertificates
             self.buildFloor = buildFloor
         }
@@ -127,13 +115,14 @@ extension Flags {
             return ResponseSigningConfiguration()
         }
 
-        /// The time after proof expiry that `required` mode serves the last verified flags: 0 in `observe` and `off`,
-        /// and 0 when `expireVerifiedFlags` is set.
+        /// The time after proof expiry that `required` mode serves the last verified flags: no limit, unless
+        /// `expireVerifiedFlags` is set. 0 in `observe` and `off`. `Flags.Configuration.maxStaleAge` is a separate
+        /// limit from receipt, which the repository applies in every mode.
         internal var effectiveStaleAge: TimeInterval {
-            guard mode == .required, !expireVerifiedFlags, maxStaleAge > 0 else {
+            guard mode == .required, !expireVerifiedFlags else {
                 return 0
             }
-            return maxStaleAge
+            return .infinity
         }
 
         internal func roots(for endpoint: URL?) -> [Data] {
@@ -168,13 +157,16 @@ internal struct FlagsResponseVerification: Equatable {
     let verifiedAt: TimeInterval
     let expiresAt: TimeInterval
     var cacheScope: String? = nil
+    /// The telemetry context of the request of this response, for an `expired-proof` that the repository decides.
+    var telemetry: FlagAssignmentsFetcher.SigningTelemetryContext? = nil
     /// The verified response carried a minimum leaf not-before value that the SDK ignored.
     var ignoredMinimumNotBefore = false
     /// The response headers that the signed response list names, with their verified values. `nil` is an absent header.
     /// The SDK acts on these values only, never on a second read of the raw response headers.
     var verifiedResponseHeaders: [String: String?] = [:]
 
-    /// The effective time at the verification (`max(now, timeFloor)`), and the monotonic time of the verification.
+    /// The later of the effective time at the verification (`max(now, timeFloor)`) and `issued-at`, and the monotonic
+    /// time of the verification.
     /// A wall clock step back during the process cannot extend the proof: its time is at least `monotonicBaseline`
     /// plus the monotonic time since. The baseline keeps the age that the proof had at the verification.
     var monotonicBaseline: TimeInterval? = nil
@@ -230,7 +222,10 @@ internal enum FlagsMonotonicClock {
 /// This is the only data that `required` mode persists. It holds no flag data.
 /// A store keeps the highest value for each key: a lower value never replaces a stored one.
 internal protocol FlagsSigningFloorStore: AnyObject {
-    /// `waitForRead` waits for the first persistent read with no time limit, so a floor is never skipped.
+    /// `waitForRead` (`required`) waits for the first persistent read with no time limit. If the Keychain read fails,
+    /// the result is only a value that is already in memory or in a not-yet-migrated file. Without `waitForRead`
+    /// (`observe`), the read of a not-yet-migrated file waits up to 0.5 s. If it is not done, the result is the highest
+    /// available Keychain or in-memory value, and a later lookup reads the file again.
     func value(forKey key: String, waitForRead: Bool) -> UInt64?
     func store(_ value: UInt64, forKey key: String)
 }
@@ -743,7 +738,9 @@ internal final class FlagsResponseVerifier {
             floorStore.store(min(issuedAt, UInt64(deviceNow + 30)), forKey: Self.highWaterMarkKey(anchorKey))
         }
         var verification = FlagsResponseVerification(scope: scope, verifiedAt: deviceNow, expiresAt: Double(expiresAt))
-        verification.monotonicBaseline = clock.seconds
+        // A proof that arrives late in its window keeps its deadline: `verify` accepts `issued-at` up to 30 s after
+        // the effective time, and the proof is never fresh longer than `expires-at - issued-at`.
+        verification.monotonicBaseline = max(clock.seconds, Double(issuedAt))
         verification.verifiedUptime = uptime()
         verification.timeFloor = clock.timeFloor
         for (name, value) in responseHeaders {

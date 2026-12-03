@@ -71,6 +71,24 @@ public enum Flags {
         /// Required mode keeps verified flags in memory only and returns defaults after a restart. At proof expiry it keeps them as stale, unless expireVerifiedFlags is true.
         public var experimentalResponseSigning: ResponseSigningConfiguration
 
+        /// The maximum age of the flags that a client serves, in seconds.
+        ///
+        /// The age counts from the time that the client received the flags from the server. The limit applies to flags
+        /// in memory and to flags loaded from the local cache, in every response signing mode. When the age reaches the
+        /// limit, the client state changes to ``FlagsClientState/error`` and evaluations return defaults until a new
+        /// response arrives. This limits how long a network failure, or an attacker that blocks refreshes, keeps old
+        /// flags in use.
+        ///
+        /// For flags received in this process, the monotonic clock also counts, so a step back of the device clock
+        /// cannot extend the age. For flags loaded from the local cache, the age uses the device clock.
+        ///
+        /// A context update whose response is already over the limit completes with ``FlagsError/maxStaleAgeExceeded``.
+        ///
+        /// `nil` or `.infinity` is no limit. A negative value or NaN is 0: the client serves no flags.
+        ///
+        /// Default: `nil`.
+        public var maxStaleAge: TimeInterval?
+
         /// The maximum time to wait for the first evaluation context to become ready.
         ///
         /// This timeout covers the complete initialization operation. It includes loading cached data,
@@ -152,6 +170,7 @@ public enum Flags {
         ///   - evaluationFlushInterval: The interval for flushing aggregated evaluation data. Default: `10.0` seconds.
         ///   - rumIntegrationEnabled: Enables the RUM integration for flag evaluations. Default: `true`.
         ///   - flagSelection: Loads only the flags that match these tags or key patterns. Default: `nil`.
+        ///   - maxStaleAge: The maximum age of served flags from their receipt, in seconds. Default: `nil` (no limit).
         ///   - experimentalResponseSigning: Experimental. Optional verification. Staging only; production is not supported yet. Default: off.
         public init(
             gracefulModeEnabled: Bool = true,
@@ -165,6 +184,7 @@ public enum Flags {
             evaluationFlushInterval: TimeInterval = 10.0,
             rumIntegrationEnabled: Bool = true,
             flagSelection: FlagSelection? = nil,
+            maxStaleAge: TimeInterval? = nil,
             experimentalResponseSigning: ResponseSigningConfiguration = .init()
         ) {
             self.gracefulModeEnabled = gracefulModeEnabled
@@ -179,6 +199,7 @@ public enum Flags {
             self.rumIntegrationEnabled = rumIntegrationEnabled
             self.experimentalResponseSigning = experimentalResponseSigning
             self.flagSelection = flagSelection
+            self.maxStaleAge = maxStaleAge
         }
 
         /// Creates a configuration for the Datadog Flags feature without response signing.

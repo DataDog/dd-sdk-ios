@@ -161,6 +161,10 @@ internal final class FlagsRepository {
         target: .global(qos: .utility)
     )
     private let initializationTimeout: TimeInterval?
+    /// `Flags.Configuration.maxStaleAge`, with a negative value or NaN as 0. `nil` is no limit.
+    private let maxStaleAge: TimeInterval?
+    /// The monotonic clock for the age of flags received in this process. Tests inject it.
+    private let uptime: () -> TimeInterval
     private let scheduleInitializationTimeout: FlagsInitializationTimeoutScheduler
     private let scheduleExpiry: (TimeInterval, @escaping () -> Void) -> Void
     private let experimentationOptOutMode: FlagsClient.ExperimentationOptOutMode
@@ -362,6 +366,8 @@ internal final class FlagsRepository {
         flagSelection: CanonicalFlagSelection?,
         readTimeout: TimeInterval = 0.1,
         initializationTimeout: TimeInterval? = Flags.Configuration.defaultInitializationTimeout,
+        maxStaleAge: TimeInterval? = nil,
+        uptime: @escaping () -> TimeInterval = FlagsMonotonicClock.now,
         scheduleInitializationTimeout: FlagsInitializationTimeoutScheduler? = nil,
         experimentationOptOutMode: FlagsClient.ExperimentationOptOutMode = .disabled,
         scheduleExpiry: ((TimeInterval, @escaping () -> Void) -> Void)? = nil
@@ -373,6 +379,8 @@ internal final class FlagsRepository {
         self.flagSelection = flagSelection
         self.readTimeout = readTimeout
         self.initializationTimeout = initializationTimeout
+        self.maxStaleAge = maxStaleAge.map { $0.isNaN ? 0 : max(0, $0) }
+        self.uptime = uptime
         self.experimentationOptOutMode = experimentationOptOutMode
         self.repositoryState = RepositoryState(experimentationOptOutMode: experimentationOptOutMode)
         self.scheduleInitializationTimeout = scheduleInitializationTimeout ?? Self.scheduleInitializationTimeout
@@ -465,7 +473,12 @@ internal final class FlagsRepository {
         return initializationCompletion
     }
 
-    private func canUseSigned(_ data: FlagsData?, matching context: FlagsEvaluationContext?, at now: Date? = nil) -> Bool {
+    /// `true` when the client can serve `data` for `context`: `data` is inside `maxStaleAge`, and in a signing mode
+    /// its proof and cache scope allow it.
+    private func canServe(_ data: FlagsData?, matching context: FlagsEvaluationContext?, at now: Date? = nil) -> Bool {
+        if let data, !isWithinMaxStaleAge(data, at: now ?? dateProvider.now) {
+            return false
+        }
         guard flagAssignmentsFetcher.responseSigningMode != .off else {
             return true
         }
@@ -485,7 +498,7 @@ internal final class FlagsRepository {
     }
 
     /// Required mode only. When the installed proof expires, `ready` becomes `stale`, or `ready` and `stale`
-    /// become `error` when `expireVerifiedFlags` is set. After `maxStaleAge`, `stale` becomes `error`.
+    /// become `error` when `expireVerifiedFlags` is set. `applyMaxStaleAge` applies the age limit from receipt.
     /// Reads and two expiry timers call this.
     ///
     /// It also applies while a refresh is reconciling, and keeps the pending request. When the clock returns into
@@ -506,6 +519,7 @@ internal final class FlagsRepository {
             return
         }
         var notifyListeners: (() -> Void)?
+        var expiredState: FlagsClientState?
         _repositoryState.mutate { state in
             let current = stateManager.currentState
             guard let data = state.flagsData, data.verification != nil else {
@@ -520,7 +534,7 @@ internal final class FlagsRepository {
                 } else if verified {
                     // The clock returned into the proof window: restore the state from before this rule changed it.
                     state.stateBeforeVerifiedExpiry = nil
-                    guard canUseSigned(data, matching: state.latestRequestedContext) else {
+                    guard canServe(data, matching: state.latestRequestedContext) else {
                         return
                     }
                     notifyListeners = stateManager.updateStateWithoutNotifying(before.state)
@@ -540,7 +554,7 @@ internal final class FlagsRepository {
                 }
             case .error:
                 // Recover only the installed, trusted proof of the requested context.
-                guard trusted, canUseSigned(data, matching: state.latestRequestedContext) else {
+                guard trusted, canServe(data, matching: state.latestRequestedContext) else {
                     return
                 }
                 newState = verified ? .ready : .stale
@@ -551,11 +565,18 @@ internal final class FlagsRepository {
                 return
             }
             notifyListeners = stateManager.updateStateWithoutNotifying(newState)
+            // Log only a move down that the proof time caused, not a signing scope change or a recovery.
+            if current != .error, data.verification?.cacheScope == flagAssignmentsFetcher.responseSigningCacheScope {
+                expiredState = newState
+            }
             state.stateBeforeVerifiedExpiry = current == .error ? nil : StateBeforeVerifiedExpiry(
                 state: current,
                 updateCount: stateManager.updateCount,
                 flagsDataVersion: state.flagsDataVersion
             )
+        }
+        if let expiredState {
+            DD.logger.warn("Flag response signing: the verified proof is no longer valid. The client is now \(expiredState).")
         }
         notifyListeners?()
     }
@@ -576,7 +597,7 @@ internal final class FlagsRepository {
             return !verified && !flagAssignmentsFetcher.isTrusted(data.verification, at: now)
         case .error:
             return flagAssignmentsFetcher.isTrusted(data.verification, at: now)
-                && canUseSigned(data, matching: state.latestRequestedContext)
+                && canServe(data, matching: state.latestRequestedContext)
         case .notReady:
             return false
         }
@@ -588,12 +609,94 @@ internal final class FlagsRepository {
         }
         let remaining = verification.expiresAt - verification.effectiveTime(at: dateProvider.now)
         scheduleExpiry(max(0, remaining)) { [weak self] in self?.applyVerifiedExpiry() }
-        // The end of the stale period. The effective time counts on the monotonic clock, so the delay is monotonic.
-        // A proof installed after expires-at has used part of the stale period already.
-        let staleAge = flagAssignmentsFetcher.responseSigningStaleAge
-        if staleAge > 0, staleAge.isFinite {
-            scheduleExpiry(max(0, remaining + staleAge)) { [weak self] in self?.applyVerifiedExpiry() }
+    }
+
+    /// Required mode: `true` when the installed proof of the still-current update is no longer trusted because of its
+    /// time (with `expireVerifiedFlags`). A changed signing scope is not proof expiry.
+    private func hasProofExpiredSinceInstall(_ data: FlagsData, contextUpdateID: UInt64, version: UInt64) -> Bool {
+        let fetcher = flagAssignmentsFetcher
+        guard fetcher.responseSigningMode == .required,
+            data.verification?.cacheScope == fetcher.responseSigningCacheScope
+        else {
+            return false
         }
+        let state = repositoryState
+        guard state.contextUpdateID == contextUpdateID, state.flagsDataVersion == version else {
+            return false
+        }
+        return !fetcher.isTrusted(data.verification, at: dateProvider.now)
+    }
+
+    /// The age of `data` from its receipt. For flags received in this process, the monotonic time since the receipt
+    /// also counts, so a step back of the device clock cannot lower the age.
+    private func age(of data: FlagsData, at now: Date) -> TimeInterval {
+        let age = now.timeIntervalSince(data.date)
+        guard let receivedUptime = data.receivedUptime else {
+            return age
+        }
+        return max(age, uptime() - receivedUptime)
+    }
+
+    private func isWithinMaxStaleAge(_ data: FlagsData, at now: Date) -> Bool {
+        guard let maxStaleAge else {
+            return true
+        }
+        return age(of: data, at: now) < maxStaleAge
+    }
+
+    /// Every signing mode. When the served flags reach `maxStaleAge` from their receipt, `ready`, `stale` and
+    /// `reconciling` become `error`, and reads return defaults. A new response returns the state to `ready`.
+    /// In `required` mode, proof expiry keeps its own rule (`applyVerifiedExpiry`). Reads and a timer call this.
+    private func applyMaxStaleAge() {
+        guard maxStaleAge != nil else {
+            return
+        }
+        let now = dateProvider.now
+        func hasExpired(_ state: RepositoryState) -> Bool {
+            guard let data = state.flagsData else {
+                return false
+            }
+            switch stateManager.currentState {
+            case .ready, .stale, .reconciling:
+                return !isWithinMaxStaleAge(data, at: now)
+            case .error, .notReady:
+                return false
+            }
+        }
+        // Most reads change nothing: decide under the read lock first, and take the write lock only for a change.
+        guard hasExpired(repositoryState) else {
+            return
+        }
+        var notifyListeners: (() -> Void)?
+        _repositoryState.mutate { state in
+            guard hasExpired(state) else {
+                return
+            }
+            notifyListeners = stateManager.updateStateWithoutNotifying(.error)
+        }
+        guard let notifyListeners else {
+            return
+        }
+        DD.logger.warn(
+            "Flags reached `maxStaleAge` from their receipt. The client serves defaults until a new response arrives."
+        )
+        notifyListeners()
+    }
+
+    /// Schedules `applyMaxStaleAge` for the rest of the age limit of `data`. Flags loaded from the local cache
+    /// have used part of the limit already.
+    private func scheduleMaxStaleAge(for data: FlagsData) {
+        guard let maxStaleAge, maxStaleAge.isFinite else {
+            return
+        }
+        let remaining = maxStaleAge - age(of: data, at: dateProvider.now)
+        scheduleExpiry(max(0, remaining)) { [weak self] in self?.applyMaxStaleAge() }
+    }
+
+    /// The read-time rules: proof expiry in `required` mode, then the age limit in every mode.
+    private func applyExpiryRules() {
+        applyVerifiedExpiry()
+        applyMaxStaleAge()
     }
 
     private func readState() {
@@ -601,7 +704,7 @@ internal final class FlagsRepository {
         let store = featureScope.flagsDataStore
         let clientName = clientName
         // Retain the read lifecycle, not the repository, so the group is balanced after deallocation.
-        let finish: (FlagsData?) -> Void = { [_repositoryState, weak firstFlags, flagSelection] data in
+        let finish: (FlagsData?) -> Void = { [weak self, _repositoryState, weak firstFlags, flagSelection] data in
             var cachedData = data?.flagSelection == flagSelection ? data : nil
             if let context = cachedData?.context {
                 cachedData?.context = context.extractingAssignmentAuthorization().context
@@ -627,6 +730,9 @@ internal final class FlagsRepository {
                 }
                 callbacks = state.applyInitialFlagsData(cachedData)
                 publish = state.readableFlagsData.flatMap { firstFlags?.reserve(keys: $0.allFlagKeys) }
+            }
+            if let cachedData {
+                self?.scheduleMaxStaleAge(for: cachedData)
             }
             let pendingCompletions = callbacks.map { $0.prepare() }
             Self.publishFirstFlags(publish)
@@ -720,7 +826,7 @@ internal final class FlagsRepository {
         }
 
         cachePersistenceQueue.async { [weak self] in
-            guard let self, self.canUseSigned(flagsData, matching: flagsData.context),
+            guard let self, self.canServe(flagsData, matching: flagsData.context),
                 self.repositoryState.flagsDataVersion == version,
                 self.flagAssignmentsFetcher.responseSigningMode == .off
                     || self.repositoryState.contextUpdateID == contextUpdateID
@@ -732,7 +838,7 @@ internal final class FlagsRepository {
                 return
             }
 
-            guard self.canUseSigned(flagsData, matching: flagsData.context),
+            guard self.canServe(flagsData, matching: flagsData.context),
                 self.repositoryState.flagsDataVersion == version,
                 self.flagAssignmentsFetcher.responseSigningMode == .off
                     || self.repositoryState.contextUpdateID == contextUpdateID
@@ -785,7 +891,7 @@ internal final class FlagsRepository {
                 matching: context,
                 allowingSameSubject: state.assignmentSubjectIsolationRequired
             ),
-                canUseSigned(matchingFlagsData, matching: context),
+                canServe(matchingFlagsData, matching: context),
                 matchingFlagsData.obfuscation == nil || state.supportsFlagKeyObfuscation {
                 state.flagsData = matchingFlagsData
                 // An eligible fallback re-establishes a usable assignment set.
@@ -815,12 +921,12 @@ extension FlagsRepository: FlagsRepositoryProtocol {
 
     var context: FlagsEvaluationContext? {
         waitForFlagsDataRead()
-        applyVerifiedExpiry()
+        applyExpiryRules()
         guard stateManager.currentState != .error else {
             return nil
         }
         let state = repositoryState
-        guard canUseSigned(state.readableFlagsData, matching: state.latestRequestedContext) else {
+        guard canServe(state.readableFlagsData, matching: state.latestRequestedContext) else {
             return nil
         }
         return state.readableFlagsData?.context
@@ -832,13 +938,13 @@ extension FlagsRepository: FlagsRepositoryProtocol {
 
     func evaluationSnapshot(for key: String) -> FlagEvaluationSnapshot {
         waitForFlagsDataRead()
-        applyVerifiedExpiry()
+        applyExpiryRules()
         let hasError = stateManager.currentState == .error
         let snapshot = repositoryState
 
         func result(from state: RepositoryState, assignment: FlagAssignment?, unparsed: Bool = false) -> FlagEvaluationSnapshot {
             let readable = !hasError && state.readableFlagsData != nil
-                && canUseSigned(state.readableFlagsData, matching: state.latestRequestedContext)
+                && canServe(state.readableFlagsData, matching: state.latestRequestedContext)
             let context = readable ? state.flagsData?.context : nil
             let authorizationError = state.assignmentSubjectIsolationRequired && !readable
             // Until a context is requested, a pending cache read may still contain an opt-out.
@@ -908,11 +1014,11 @@ extension FlagsRepository: FlagsRepositoryProtocol {
 
     func assignmentsSnapshot() -> FlagsData? {
         waitForFlagsDataRead()
-        applyVerifiedExpiry()
+        applyExpiryRules()
         let snapshot = repositoryState
         guard stateManager.currentState != .error,
             let data = snapshot.readableFlagsData,
-            canUseSigned(data, matching: snapshot.latestRequestedContext),
+            canServe(data, matching: snapshot.latestRequestedContext),
             data.obfuscation == nil
         else {
             return nil
@@ -1058,8 +1164,11 @@ extension FlagsRepository: FlagsRepositoryProtocol {
                 let expired = self.flagAssignmentsFetcher.responseSigningMode == .required
                     && response.verification != nil
                     && response.responseSigningCacheScope == self.flagAssignmentsFetcher.responseSigningCacheScope
+                if expired {
+                    self.flagAssignmentsFetcher.reportExpiredProof(response.verification)
+                }
                 admittedResult = .failure(
-                    expired ? .responseSigningFailed(reason: FlagsSigningError.expiredProof.rawValue) : .invalidResponse
+                    expired ? .responseSigningFailed(reason: .expiredProof) : .invalidResponse
                 )
             } else {
                 admittedResult = validated
@@ -1109,8 +1218,10 @@ extension FlagsRepository: FlagsRepositoryProtocol {
                 )
                 flagsData.verification = response.verification
                 flagsData.responseSigningCacheScope = response.responseSigningCacheScope
+                flagsData.receivedUptime = self.uptime()
                 var versionAfterSuccess: UInt64?
                 var expiredBeforeAdmission = false
+                var exceededMaxStaleAge = false
                 var expiredAtInstall = false
                 var staleAtInstall = false
                 var isServingRequestedContext = false
@@ -1141,8 +1252,9 @@ extension FlagsRepository: FlagsRepositoryProtocol {
                         expiredAtInstall = true
                         return
                     }
-                    guard self.canUseSigned(flagsData, matching: context, at: installNow) else {
+                    guard self.canServe(flagsData, matching: context, at: installNow) else {
                         expiredBeforeAdmission = true
+                        exceededMaxStaleAge = !self.isWithinMaxStaleAge(flagsData, at: installNow)
                         state.flagsData = nil
                         notifyListeners = self.stateManager.updateStateWithoutNotifying(.error)
                         return
@@ -1163,14 +1275,15 @@ extension FlagsRepository: FlagsRepositoryProtocol {
                     notifyListeners = self.stateManager.updateStateWithoutNotifying(staleAtInstall ? .stale : .ready)
                 }
                 if expiredAtInstall {
-                    fail(.responseSigningFailed(reason: FlagsSigningError.expiredProof.rawValue)) { operationCompletion }
+                    self.flagAssignmentsFetcher.reportExpiredProof(flagsData.verification)
+                    fail(.responseSigningFailed(reason: .expiredProof)) { operationCompletion }
                     return
                 }
                 guard let versionAfterSuccess else {
                     let canComplete = !expiredBeforeAdmission
                         && (self.experimentationOptOutMode == .disabled || isServingRequestedContext)
                     complete(
-                        canComplete ? .success(()) : .failure(.invalidResponse),
+                        canComplete ? .success(()) : .failure(exceededMaxStaleAge ? .maxStaleAgeExceeded : .invalidResponse),
                         notifyListeners: notifyListeners,
                         completion: operationCompletion
                     )
@@ -1179,7 +1292,22 @@ extension FlagsRepository: FlagsRepositoryProtocol {
                 let pendingCompletions = callbacks.map { $0.prepare() }
                 Self.publishFirstFlags(publish)
                 self.scheduleVerifiedExpiry(for: flagsData)
+                self.scheduleMaxStaleAge(for: flagsData)
                 self.writeState(flagsData, version: versionAfterSuccess, contextUpdateID: contextUpdateID)
+                // With `expireVerifiedFlags`, the proof can expire after the install and before this completion, and
+                // the expiry timer can already have moved the client to `error`. Check the still-current update again.
+                if self.hasProofExpiredSinceInstall(flagsData, contextUpdateID: contextUpdateID, version: versionAfterSuccess) {
+                    self.flagAssignmentsFetcher.reportExpiredProof(flagsData.verification)
+                    notifyListeners?()
+                    self.applyVerifiedExpiry()
+                    complete(
+                        .failure(.responseSigningFailed(reason: .expiredProof)),
+                        notifyListeners: {},
+                        completion: operationCompletion,
+                        pendingCompletions: pendingCompletions
+                    )
+                    return
+                }
                 complete(
                     .success(()),
                     notifyListeners: notifyListeners,

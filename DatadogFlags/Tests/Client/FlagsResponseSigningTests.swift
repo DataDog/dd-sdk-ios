@@ -267,7 +267,7 @@ final class FlagsResponseSigningTests: XCTestCase {
                 let done = expectation(description: "fetch")
                 fetcher.flagAssignments(for: FlagsEvaluationContext(targetingKey: "subject")) { result in
                     defer { done.fulfill() }
-                    guard case .failure(.responseSigningFailed(reason: "unsupported-site")) = result else {
+                    guard case .failure(.responseSigningFailed(reason: .unsupportedSite)) = result else {
                         return XCTFail("Expected unsupported-site, got \(result)")
                     }
                 }
@@ -285,7 +285,7 @@ final class FlagsResponseSigningTests: XCTestCase {
             let contextSet = expectation(description: "context")
             repository.setEvaluationContext(FlagsEvaluationContext(targetingKey: "subject")) { result in
                 defer { contextSet.fulfill() }
-                guard case .failure(.responseSigningFailed(reason: "unsupported-site")) = result else {
+                guard case .failure(.responseSigningFailed(reason: .unsupportedSite)) = result else {
                     return XCTFail("Expected unsupported-site, got \(result)")
                 }
             }
@@ -494,7 +494,7 @@ final class FlagsResponseSigningTests: XCTestCase {
             case (.observe, .success(let response)):
                 XCTAssertFalse(response.flags.isEmpty)
                 XCTAssertNil(response.verification, "An unsigned response is never verified")
-            case (.required, .failure(.responseSigningFailed(reason: "missing-proof"))):
+            case (.required, .failure(.responseSigningFailed(reason: .missingProof))):
                 break
             default:
                 XCTFail("Unexpected \(mode) outcome: \(String(describing: result))")
@@ -1172,7 +1172,7 @@ final class FlagsResponseSigningTests: XCTestCase {
                 fetcher.flagAssignments(for: FlagsEvaluationContext(targetingKey: "subject")) { result in
                     defer { done.fulfill() }
                     switch (mode, result) {
-                    case (.required, .failure(.responseSigningFailed(let reason))): XCTAssertEqual(reason, "invalid-signature")
+                    case (.required, .failure(.responseSigningFailed(let reason))): XCTAssertEqual(reason, .invalidSignature)
                     case (.observe, .success(let response)): XCTAssertNil(response.verification)
                     default: XCTFail("\(mode): \(result)")
                     }
@@ -1417,6 +1417,41 @@ final class FlagsResponseSigningTests: XCTestCase {
         }
     }
 
+    /// Each of the five proof headers, when absent, is `missing-proof` with the rule `missing-proof`. An empty value
+    /// is a present header: an empty `Signature-Input` or `Signature` is an empty dictionary with no `ffe` member, so it
+    /// is also `missing-proof`. An empty certificate, chain or digest value fails a later syntax rule (`invalid-proof`).
+    func testEachAbsentProofHeaderIsMissingProof() throws {
+        let (verifier, request) = try signedRequest()
+        let body = Data.mockAnyFlagAssignmentsResponse()
+        let prefix = FlagsResponseVerifier.prefix
+        let valid = try SigningChainFixture.credential("two-intermediates").signedHeaders(request: request, body: body)
+        let now = Date(timeIntervalSince1970: SigningChainFixture.now)
+        XCTAssertNoThrow(try verifier.verify(request: request, response: response(request, valid), body: body, now: now))
+        let expectedForEmpty: [String: FlagsSigningError] = [
+            "signature-input": .missingProof,
+            "signature": .missingProof,
+            prefix + "signing-certificate": .invalidProof,
+            prefix + "signing-chain": .invalidProof,
+            prefix + "content-digest": .invalidProof
+        ]
+        for (name, emptyReason) in expectedForEmpty {
+            for value in [nil, ""] as [String?] {
+                var headers = valid
+                headers[name] = value
+                let label = "\(name): \(value == nil ? "absent" : "empty")"
+                XCTAssertThrowsError(
+                    try verifier.verify(request: request, response: response(request, headers), body: body, now: now),
+                    label
+                ) { error in
+                    XCTAssertEqual(FlagsSigningError.reason(of: error), value == nil ? .missingProof : emptyReason, label)
+                    if value == nil {
+                        XCTAssertEqual((error as? FlagsSigningRuleFailure)?.rule, "missing-proof", label)
+                    }
+                }
+            }
+        }
+    }
+
     func testChainProfileDecodesBasicConstraintsAndExtendedKeyUsage() throws {
         typealias Certificate = FlagsSigningCertificate
         XCTAssertTrue(try Certificate.basicConstraints(Data([48, 0])) == (false, nil))
@@ -1558,10 +1593,11 @@ extension FlagsResponseSigningTests {
         }
     }
 
-    /// F8: after proof expiry, `required` serves the last verified flags as `stale` for `maxStaleAge` only.
-    func testRequiredStaleFlagsBecomeErrorAfterTheMaximumStaleAge() {
+    /// F8: after proof expiry, `required` serves the last verified flags as `stale`. `maxStaleAge` of the flags cache
+    /// limits that time from the receipt of the flags.
+    func testRequiredStaleFlagsBecomeErrorAtTheMaximumStaleAge() {
         let fetcher = SigningLifecycleFetcher(mode: .required)
-        fetcher.staleAge = 50
+        fetcher.trustExpired = true
         let clock = DateProviderMock(now: Date(timeIntervalSince1970: 100))
         let recorder = SigningStateRecorder()
         var scheduled: [(delay: TimeInterval, work: () -> Void)] = []
@@ -1572,6 +1608,8 @@ extension FlagsResponseSigningTests {
             featureScope: FeatureScopeMock(),
             flagSelection: nil,
             initializationTimeout: nil,
+            maxStaleAge: 150,
+            uptime: { 0 },
             scheduleExpiry: { scheduled.append(($0, $1)) }
         )
         repository.state.addListener(recorder)
@@ -1579,7 +1617,7 @@ extension FlagsResponseSigningTests {
         repository.setEvaluationContext(FlagsEvaluationContext(targetingKey: "subject")) { _ in }
         fetcher.completeVerified(index: 0, expiry: 200)
         XCTAssertEqual(repository.state.currentState, .ready)
-        // One timer at `expires-at`, and one at the end of the stale period.
+        // One timer at `expires-at`, and one at the maximum stale age from the receipt.
         XCTAssertEqual(scheduled.map(\.delay), [100, 150])
 
         clock.now = Date(timeIntervalSince1970: 200)
@@ -1587,13 +1625,13 @@ extension FlagsResponseSigningTests {
         XCTAssertEqual(repository.state.currentState, .stale)
         XCTAssertNotNil(repository.flagAssignment(for: "flag"))
         clock.now = Date(timeIntervalSince1970: 249)
-        XCTAssertNotNil(repository.flagAssignment(for: "flag"), "Still inside the stale period")
+        XCTAssertNotNil(repository.flagAssignment(for: "flag"), "Still inside the maximum stale age")
         XCTAssertEqual(repository.state.currentState, .stale)
 
         clock.now = Date(timeIntervalSince1970: 250)
         scheduled[1].work()
         XCTAssertEqual(repository.state.currentState, .error)
-        XCTAssertNil(repository.flagAssignment(for: "flag"), "Evaluations return defaults after the stale period")
+        XCTAssertNil(repository.flagAssignment(for: "flag"), "Evaluations return defaults after the maximum stale age")
 
         // A new verified response returns the state to ready.
         repository.setEvaluationContext(FlagsEvaluationContext(targetingKey: "subject")) { _ in }
@@ -1604,11 +1642,53 @@ extension FlagsResponseSigningTests {
         repository.flush()
     }
 
-    /// A proof installed after `expires-at` has used part of the stale period: the final timer waits only for the rest.
-    func testRequiredProofInstalledAfterExpirySchedulesTheRemainingStalePeriod() {
+    /// The proof expires after the install and before the context completion, and the expiry timer fires first. With
+    /// `expireVerifiedFlags`, the completion gets `expired-proof` and the repository reports it. With the default
+    /// setting, the completion gets `.success`, and the state is `stale`.
+    func testProofThatExpiresBeforeTheCompletionIsCheckedAgain() {
+        for strict in [true, false] {
+            let fetcher = SigningLifecycleFetcher(mode: .required)
+            fetcher.trustExpired = !strict
+            let clock = DateProviderMock(now: Date(timeIntervalSince1970: 150))
+            let repository = FlagsRepository(
+                clientName: "signed",
+                flagAssignmentsFetcher: fetcher,
+                dateProvider: clock,
+                featureScope: FeatureScopeMock(),
+                flagSelection: nil,
+                initializationTimeout: nil,
+                scheduleExpiry: { _, work in
+                    clock.now = Date(timeIntervalSince1970: 200)
+                    work()
+                }
+            )
+            var result: Result<Void, FlagsError>?
+            repository.setEvaluationContext(FlagsEvaluationContext(targetingKey: "subject")) { result = $0 }
+            fetcher.completeVerified(index: 0, expiry: 200)
+            if strict {
+                guard case .failure(.responseSigningFailed(reason: .expiredProof))? = result else {
+                    return XCTFail("Expected expired-proof, got \(String(describing: result))")
+                }
+                XCTAssertEqual(repository.state.currentState, .error)
+                XCTAssertNil(repository.flagAssignment(for: "flag"))
+                XCTAssertEqual(fetcher.expiredProofReports, 1)
+            } else {
+                guard case .success? = result else {
+                    return XCTFail("Expected success, got \(String(describing: result))")
+                }
+                XCTAssertEqual(repository.state.currentState, .stale)
+                XCTAssertNotNil(repository.flagAssignment(for: "flag"))
+                XCTAssertEqual(fetcher.expiredProofReports, 0)
+            }
+            repository.flush()
+        }
+    }
+
+    /// Without `maxStaleAge`, `required` serves the last verified flags as `stale` with no limit.
+    func testRequiredStaleFlagsHaveNoLimitByDefault() {
         let fetcher = SigningLifecycleFetcher(mode: .required)
-        fetcher.staleAge = 50
-        let clock = DateProviderMock(now: Date(timeIntervalSince1970: 120))
+        fetcher.trustExpired = true
+        let clock = DateProviderMock(now: Date(timeIntervalSince1970: 100))
         var scheduled: [(delay: TimeInterval, work: () -> Void)] = []
         let repository = FlagsRepository(
             clientName: "signed",
@@ -1620,13 +1700,69 @@ extension FlagsResponseSigningTests {
             scheduleExpiry: { scheduled.append(($0, $1)) }
         )
         repository.setEvaluationContext(FlagsEvaluationContext(targetingKey: "subject")) { _ in }
+        fetcher.completeVerified(index: 0, expiry: 200)
+        XCTAssertEqual(scheduled.map(\.delay), [100])
+        clock.now = Date(timeIntervalSince1970: 100 + 365 * 24 * 60 * 60)
+        scheduled[0].work()
+        XCTAssertEqual(repository.state.currentState, .stale)
+        XCTAssertNotNil(repository.flagAssignment(for: "flag"))
+        repository.flush()
+    }
+
+    /// The maximum stale age counts from the receipt, not from proof expiry. A proof installed after `expires-at`
+    /// is `stale` at once, and its flags keep the full limit from their receipt.
+    func testRequiredMaximumStaleAgeCountsFromTheReceipt() {
+        let fetcher = SigningLifecycleFetcher(mode: .required)
+        fetcher.trustExpired = true
+        let clock = DateProviderMock(now: Date(timeIntervalSince1970: 120))
+        var scheduled: [(delay: TimeInterval, work: () -> Void)] = []
+        let repository = FlagsRepository(
+            clientName: "signed",
+            flagAssignmentsFetcher: fetcher,
+            dateProvider: clock,
+            featureScope: FeatureScopeMock(),
+            flagSelection: nil,
+            initializationTimeout: nil,
+            maxStaleAge: 50,
+            uptime: { 0 },
+            scheduleExpiry: { scheduled.append(($0, $1)) }
+        )
+        repository.setEvaluationContext(FlagsEvaluationContext(targetingKey: "subject")) { _ in }
         fetcher.completeVerified(index: 0, expiry: 110)
         XCTAssertEqual(repository.state.currentState, .stale)
-        // 10 s of the 50 s stale period passed before installation.
-        XCTAssertEqual(scheduled.map(\.delay), [0, 40])
+        XCTAssertEqual(scheduled.map(\.delay), [0, 50])
 
-        clock.now = Date(timeIntervalSince1970: 160)
+        clock.now = Date(timeIntervalSince1970: 169)
+        XCTAssertNotNil(repository.flagAssignment(for: "flag"))
+        clock.now = Date(timeIntervalSince1970: 170)
         scheduled[1].work()
+        XCTAssertEqual(repository.state.currentState, .error)
+        XCTAssertNil(repository.flagAssignment(for: "flag"))
+        repository.flush()
+    }
+
+    /// `maxStaleAge` also applies in `observe`, which has no proof expiry rule.
+    func testObserveFlagsBecomeErrorAtTheMaximumStaleAge() {
+        let fetcher = SigningLifecycleFetcher(mode: .observe)
+        let clock = DateProviderMock(now: Date(timeIntervalSince1970: 100))
+        var scheduled: [(delay: TimeInterval, work: () -> Void)] = []
+        let repository = FlagsRepository(
+            clientName: "signed",
+            flagAssignmentsFetcher: fetcher,
+            dateProvider: clock,
+            featureScope: FeatureScopeMock(),
+            flagSelection: nil,
+            initializationTimeout: nil,
+            maxStaleAge: 150,
+            uptime: { 0 },
+            scheduleExpiry: { scheduled.append(($0, $1)) }
+        )
+        repository.setEvaluationContext(FlagsEvaluationContext(targetingKey: "subject")) { _ in }
+        fetcher.completeVerified(index: 0, expiry: 200)
+        XCTAssertEqual(repository.state.currentState, .ready)
+        XCTAssertEqual(scheduled.map(\.delay), [150])
+        clock.now = Date(timeIntervalSince1970: 250)
+        scheduled[0].work()
         XCTAssertEqual(repository.state.currentState, .error)
         XCTAssertNil(repository.flagAssignment(for: "flag"))
         repository.flush()
@@ -1649,7 +1785,7 @@ extension FlagsResponseSigningTests {
         XCTAssertFalse(proof.isValid(at: Date(timeIntervalSince1970: 201), scope: UUID(), staleAge: .infinity, uptime: 1_101))
     }
 
-    func testFetcherStaleAgeIsTheConfiguredMaximumInRequiredMode() {
+    func testFetcherTrustsAnExpiredProofOnlyInRequiredModeWithoutStrictExpiry() {
         func staleAge(_ configuration: Flags.ResponseSigningConfiguration) -> TimeInterval {
             FlagAssignmentsFetcher(
                 customEndpoint: URL(string: "https://preview.ff-cdn.datad0g.com/precompute-assignments"),
@@ -1659,10 +1795,9 @@ extension FlagsResponseSigningTests {
                 responseSigning: configuration
             ).responseSigningStaleAge
         }
-        XCTAssertEqual(staleAge(.init(mode: .required)), 8 * 60 * 60)
-        XCTAssertEqual(staleAge(.init(mode: .required, maxStaleAge: 60)), 60)
-        XCTAssertEqual(staleAge(.init(mode: .required, expireVerifiedFlags: true, maxStaleAge: 60)), 0)
-        XCTAssertEqual(staleAge(.init(mode: .observe, maxStaleAge: 60)), 0)
+        XCTAssertEqual(staleAge(.init(mode: .required)), .infinity)
+        XCTAssertEqual(staleAge(.init(mode: .required, expireVerifiedFlags: true)), 0)
+        XCTAssertEqual(staleAge(.init(mode: .observe)), 0)
         XCTAssertEqual(staleAge(.init(mode: .off)), 0)
     }
 
@@ -1899,7 +2034,8 @@ extension FlagsResponseSigningTests {
             let proof = try verify(verifier, signedFixtureResponse(verifier, "two-intermediates", now: now + 30), at: now)
             XCTAssertEqual(store.values[try highWaterMarkKey()], UInt64(now + 30))
             XCTAssertEqual(proof.verifiedAt, now, "verifiedAt is the device clock")
-            XCTAssertEqual(proof.monotonicBaseline, attempt == 0 ? now : now + 30)
+            // The baseline is the later of the effective time and `issued-at`.
+            XCTAssertEqual(proof.monotonicBaseline, now + 30)
             // The mark of a response applies from the next verification.
             XCTAssertEqual(proof.timeFloor, attempt == 0 ? 0 : now + 30)
         }
@@ -2191,7 +2327,7 @@ extension FlagsResponseSigningTests {
             fetcher.flagAssignments(for: FlagsEvaluationContext(targetingKey: "subject")) { result in
                 defer { done.fulfill() }
                 switch (mode, result) {
-                case (.required, .failure(.responseSigningFailed(reason: "revoked-certificate"))): break
+                case (.required, .failure(.responseSigningFailed(reason: .revokedCertificate))): break
                 case (.observe, .success(let response)): XCTAssertNil(response.verification)
                 default: XCTFail("\(mode): \(result)")
                 }
@@ -2253,6 +2389,38 @@ extension FlagsResponseSigningTests {
         let done = expectation(description: "fetch")
         fetcher.flagAssignments(for: FlagsEvaluationContext(targetingKey: "subject")) { _ in done.fulfill() }
         wait(for: [done], timeout: 2)
+    }
+
+    /// The repository decides some `expired-proof` failures after the fetcher verified the response. The fetcher logs and
+    /// reports them with the telemetry context of the request of that response.
+    func testRepositoryDecidedExpiredProofIsReportedWithTheContextOfItsRequest() throws {
+        let scope = FeatureScopeMock(context: .mockWith(source: "ios", sdkVersion: "1.2.3"))
+        let fixture = try SigningChainFixture.credential("two-intermediates")
+        let body = Data.mockAnyFlagAssignmentsResponse()
+        let fetcher = try telemetryFetcher(mode: .required, scope: scope, body: body) {
+            try fixture.signedHeaders(request: $0, body: body)
+        }
+        var proof: FlagsResponseVerification?
+        let done = expectation(description: "fetch")
+        fetcher.flagAssignments(for: FlagsEvaluationContext(targetingKey: "subject")) { result in
+            proof = try? result.get().verification
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 2)
+        XCTAssertEqual(proof?.telemetry, .init(sdkVersion: "1.2.3", site: "datad0g.com"))
+        XCTAssertTrue(signingEvents(scope).isEmpty, "`required` reports no verified result")
+
+        // A proof without a telemetry context reports nothing.
+        fetcher.reportExpiredProof(FlagsResponseVerification(scope: UUID(), verifiedAt: 0, expiresAt: 0))
+        fetcher.reportExpiredProof(proof)
+        let reported = expectation(for: NSPredicate { _, _ in !self.signingEvents(scope).isEmpty }, evaluatedWith: nil)
+        wait(for: [reported], timeout: 2)
+        let events = signingEvents(scope)
+        XCTAssertEqual(events.map(\.id), ["flags.response_signing:required:unverified:expired-proof"])
+        XCTAssertEqual(
+            events.first?.attributes,
+            ["mode": "required", "result": "unverified", "reason": "expired-proof", "sdk_version": "1.2.3", "site": "datad0g.com"]
+        )
     }
 
     /// The SDK keeps no dedupe set: RUM telemetry deduplicates by id for each session, after its sampling.
@@ -2333,7 +2501,7 @@ extension FlagsResponseSigningTests {
             // The header changes nothing: the response is still an unsigned response.
             switch (mode, try XCTUnwrap(result)) {
             case (.observe, .success(let response)): XCTAssertNil(response.verification)
-            case (.required, .failure(.responseSigningFailed(reason: "missing-proof"))): break
+            case (.required, .failure(.responseSigningFailed(reason: .missingProof))): break
             default: XCTFail("Unexpected \(mode) outcome: \(String(describing: result))")
             }
             XCTAssertTrue(dd.logger.debugMessages.contains { $0.contains("Signing skipped: \(reported).") }, value)
@@ -2536,7 +2704,7 @@ extension FlagsResponseSigningTests {
         mode: Flags.ResponseSigningMode,
         signed: [(name: String, value: String?)],
         added: [String: String] = [:],
-        expectedFailureReason: String? = nil,
+        expectedFailureReason: Flags.ResponseSigningFailureReason? = nil,
         inspect: ((CoreLoggerMock, FeatureScopeMock) -> Void)? = nil
     ) throws -> [String] {
         let dd = DD.mockWith(logger: CoreLoggerMock())
@@ -2641,7 +2809,7 @@ extension FlagsResponseSigningTests {
             fetcher.flagAssignments(for: FlagsEvaluationContext(targetingKey: "subject")) { result in
                 defer { done.fulfill() }
                 switch (mode, result) {
-                case (.required, .failure(.responseSigningFailed(reason: "invalid-certificate"))): XCTAssertTrue(sent.isEmpty)
+                case (.required, .failure(.responseSigningFailed(reason: .invalidCertificate))): XCTAssertTrue(sent.isEmpty)
                 case (.observe, .success(let response)):
                     XCTAssertNil(response.verification)
                     // observe sends the ordinary request, with no signing headers.
@@ -2829,6 +2997,7 @@ extension FlagsResponseSigningTests {
         expireVerifiedFlags: Bool,
         clock: DateProviderMock,
         body: Data,
+        scope: FeatureScopeMock = FeatureScopeMock(context: .mockWith(source: "ios")),
         fails: @escaping () -> Bool = { false }
     ) throws -> FlagAssignmentsFetcher {
         let fixture = try SigningChainFixture.credential("two-intermediates")
@@ -2836,7 +3005,7 @@ extension FlagsResponseSigningTests {
             customEndpoint: URL(string: "https://flags.example.test/precompute-assignments"),
             customHeaders: nil,
             flagSelection: nil,
-            featureScope: FeatureScopeMock(context: .mockWith(source: "ios")),
+            featureScope: scope,
             responseSigning: .init(
                 mode: .required,
                 trustedRootCertificates: [try SigningChainFixture.root("root-a")],
@@ -2962,7 +3131,13 @@ extension FlagsResponseSigningTests {
             let repositoryClock = DateProviderMock(now: Date(timeIntervalSince1970: SigningChainFixture.now + 400))
             let body = Data.mockAnyFlagAssignmentsResponse()
             var offline = false
-            let fetcher = try realSigningFetcher(expireVerifiedFlags: strict, clock: fetcherClock, body: body) { offline }
+            let fetcherScope = FeatureScopeMock(context: .mockWith(source: "ios"))
+            let fetcher = try realSigningFetcher(
+                expireVerifiedFlags: strict,
+                clock: fetcherClock,
+                body: body,
+                scope: fetcherScope
+            ) { offline }
             let repository = FlagsRepository(
                 clientName: "signed",
                 flagAssignmentsFetcher: fetcher,
@@ -2978,7 +3153,7 @@ extension FlagsResponseSigningTests {
             repository.setEvaluationContext(context) { result in
                 defer { done.fulfill() }
                 switch (strict, result) {
-                case (false, .success), (true, .failure(.responseSigningFailed(reason: "expired-proof"))): break
+                case (false, .success), (true, .failure(.responseSigningFailed(reason: .expiredProof))): break
                 default: XCTFail("strict \(strict): \(result)")
                 }
             }
@@ -2986,8 +3161,13 @@ extension FlagsResponseSigningTests {
             if strict {
                 XCTAssertNil(repository.flagAssignments())
                 XCTAssertEqual(repository.state.currentState, .error)
+                // The repository decided `expired-proof`, and the fetcher reports it once.
+                let reported = expectation(for: NSPredicate { _, _ in !self.signingEvents(fetcherScope).isEmpty }, evaluatedWith: nil)
+                wait(for: [reported], timeout: 2)
+                XCTAssertEqual(signingEvents(fetcherScope).map(\.id), ["flags.response_signing:required:unverified:expired-proof"])
                 continue
             }
+            XCTAssertTrue(signingEvents(fetcherScope).isEmpty)
             XCTAssertEqual(repository.state.currentState, .stale, "Not ready: the proof expired before admission")
             XCTAssertEqual(repository.flagAssignments(), .mockAny())
             // The response is the verified fallback: a failed refresh of the same context keeps serving it.
@@ -3011,7 +3191,13 @@ extension FlagsResponseSigningTests {
                 then: Date(timeIntervalSince1970: SigningChainFixture.now + 400)
             )
             let body = Data.mockAnyFlagAssignmentsResponse()
-            let fetcher = try realSigningFetcher(expireVerifiedFlags: strict, clock: fetcherClock, body: body) {
+            let fetcherScope = FeatureScopeMock(context: .mockWith(source: "ios"))
+            let fetcher = try realSigningFetcher(
+                expireVerifiedFlags: strict,
+                clock: fetcherClock,
+                body: body,
+                scope: fetcherScope
+            ) {
                 // The next repository read is the admission check. Every later read is after `expires-at`.
                 repositoryClock.step()
                 return false
@@ -3034,7 +3220,7 @@ extension FlagsResponseSigningTests {
             repository.setEvaluationContext(FlagsEvaluationContext(targetingKey: "subject")) { result in
                 defer { done.fulfill() }
                 switch (strict, result) {
-                case (false, .success), (true, .failure(.responseSigningFailed(reason: "expired-proof"))): break
+                case (false, .success), (true, .failure(.responseSigningFailed(reason: .expiredProof))): break
                 default: XCTFail("strict \(strict): \(result)")
                 }
             }
@@ -3044,6 +3230,9 @@ extension FlagsResponseSigningTests {
                 XCTAssertEqual(repository.state.currentState, .error)
                 XCTAssertFalse(listener.states.contains(.ready) || listener.states.contains(.stale), "\(listener.states)")
                 XCTAssertEqual(timers, 0, "No proof timer for a snapshot that was not installed")
+                let reported = expectation(for: NSPredicate { _, _ in !self.signingEvents(fetcherScope).isEmpty }, evaluatedWith: nil)
+                wait(for: [reported], timeout: 2)
+                XCTAssertEqual(signingEvents(fetcherScope).map(\.id), ["flags.response_signing:required:unverified:expired-proof"])
             } else {
                 XCTAssertEqual(repository.state.currentState, .stale)
                 XCTAssertFalse(listener.states.contains(.ready), "\(listener.states)")
@@ -3386,6 +3575,8 @@ private final class SigningLifecycleFetcher: FlagAssignmentsFetching {
     }
     var staleAge: TimeInterval = 0
     var responseSigningStaleAge: TimeInterval { staleAge }
+    var expiredProofReports = 0
+    func reportExpiredProof(_ proof: FlagsResponseVerification?) { expiredProofReports += 1 }
     func isVerified(_ proof: FlagsResponseVerification?, at now: Date) -> Bool {
         proof?.cacheScope == responseSigningCacheScope && proof?.isValid(at: now, scope: scope) == true
     }
