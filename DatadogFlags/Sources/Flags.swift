@@ -84,7 +84,8 @@ public enum Flags {
         ///
         /// A context update whose response is already over the limit completes with ``FlagsError/maxStaleAgeExceeded``.
         ///
-        /// `nil` or `.infinity` is no limit. A negative value or NaN is 0: the client serves no flags.
+        /// The value is in seconds. `nil` is no limit. The SDK ignores a value that is 0 or less, or that is not finite
+        /// (NaN or `.infinity`): it logs a warning, and there is no limit, as with `nil`.
         ///
         /// Default: `nil`.
         public var maxStaleAge: TimeInterval?

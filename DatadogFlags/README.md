@@ -40,12 +40,12 @@ Flags.enable(with: .init(maxStaleAge: 24 * 60 * 60))
 ```
 
 - When the age reaches the limit, the client state changes to `error`, and evaluations return defaults until a new response arrives. A failed refresh does not bring the old flags back.
-- A context update whose response is already over the limit (for example with a limit of 0) completes with `FlagsError.maxStaleAgeExceeded`.
+- A context update whose response reaches the limit before the SDK installs it completes with `FlagsError.maxStaleAgeExceeded`.
 - A new response returns the state to `ready`, and its limit counts from its own receipt.
 - For flags received in this process, the monotonic clock also counts, so a step back of the device clock cannot extend the age. For flags loaded from the local cache, the age uses the device clock and the stored receipt time.
 - Flags loaded from the local cache have only the rest of the limit. Cached flags over the limit are not served.
 - The SDK schedules a timer at the end of the limit, and it checks again when the application reads a flag.
-- `.infinity` is no limit. A negative value or NaN is 0: the client serves no flags.
+- The value is in seconds. The SDK ignores a value that is 0 or less, or that is not finite (NaN or `.infinity`). It logs one warning when Flags is enabled, and there is no limit, as with `nil`.
 - In `required` mode, proof expiry keeps its own rule (`expireVerifiedFlags`). The two rules apply together: the first one that ends the flags wins.
 
 ## Response signing (experimental)

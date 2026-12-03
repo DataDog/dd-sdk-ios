@@ -50,7 +50,12 @@ internal struct FlagsFeature: DatadogRemoteFeature {
         signingLifetime = responseSigning.mode == .off ? nil : FlagsSigningLifetime(fetcher: fetcher)
         self.flagAssignmentsFetcher = flagAssignmentsFetcher ?? fetcher
         initializationTimeout = configuration.initializationTimeout
-        maxStaleAge = configuration.maxStaleAge
+        if let value = configuration.maxStaleAge, !(value.isFinite && value > 0) {
+            DD.logger.warn("`Flags.Configuration.maxStaleAge` must be a finite value greater than 0. The SDK ignores \(value), and flags have no maximum stale age.")
+            maxStaleAge = nil
+        } else {
+            maxStaleAge = configuration.maxStaleAge
+        }
         requestBuilder = ExposureRequestBuilder(
             customIntakeURL: configuration.customExposureEndpoint,
             telemetry: featureScope.telemetry

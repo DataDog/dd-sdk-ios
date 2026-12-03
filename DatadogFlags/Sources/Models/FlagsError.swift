@@ -59,7 +59,8 @@ public enum FlagsError: Error {
 
     /// The flags reached ``Flags/Configuration/maxStaleAge`` from their receipt, so the client does not serve them.
     ///
-    /// For example, a context update that receives a response when `maxStaleAge` is 0 completes with this error.
+    /// For example, a context update completes with this error when the flags reach the limit before the response
+    /// is installed.
     /// Evaluations return defaults until a new response arrives.
     case maxStaleAgeExceeded
 }

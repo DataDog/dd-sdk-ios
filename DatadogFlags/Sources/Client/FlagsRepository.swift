@@ -161,7 +161,7 @@ internal final class FlagsRepository {
         target: .global(qos: .utility)
     )
     private let initializationTimeout: TimeInterval?
-    /// `Flags.Configuration.maxStaleAge`, with a negative value or NaN as 0. `nil` is no limit.
+    /// `Flags.Configuration.maxStaleAge`. `nil` is no limit, and so is a value that is 0 or less, or not finite.
     private let maxStaleAge: TimeInterval?
     /// The monotonic clock for the age of flags received in this process. Tests inject it.
     private let uptime: () -> TimeInterval
@@ -379,7 +379,7 @@ internal final class FlagsRepository {
         self.flagSelection = flagSelection
         self.readTimeout = readTimeout
         self.initializationTimeout = initializationTimeout
-        self.maxStaleAge = maxStaleAge.map { $0.isNaN ? 0 : max(0, $0) }
+        self.maxStaleAge = maxStaleAge.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
         self.uptime = uptime
         self.experimentationOptOutMode = experimentationOptOutMode
         self.repositoryState = RepositoryState(experimentationOptOutMode: experimentationOptOutMode)
@@ -686,7 +686,7 @@ internal final class FlagsRepository {
     /// Schedules `applyMaxStaleAge` for the rest of the age limit of `data`. Flags loaded from the local cache
     /// have used part of the limit already.
     private func scheduleMaxStaleAge(for data: FlagsData) {
-        guard let maxStaleAge, maxStaleAge.isFinite else {
+        guard let maxStaleAge else {
             return
         }
         let remaining = maxStaleAge - age(of: data, at: dateProvider.now)
