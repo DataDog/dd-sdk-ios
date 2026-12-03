@@ -1487,7 +1487,6 @@ final class FlagsResponseSigningTests: XCTestCase {
             0
         )
     }
-
 }
 
 extension FlagsResponseSigningTests {
