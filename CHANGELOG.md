@@ -1,6 +1,6 @@
 # Unreleased
 
-- [FEATURE] Flags: Add experimental `Flags.Configuration.maxStaleAge` (`@_spi(Internal)`). It limits the age of served flags from their receipt; past the limit, evaluations return defaults until a new response arrives. Off by default. Adds `FlagsError.maxStaleAgeExceeded` (`@_spi(Internal)`); exhaustive switches over `FlagsError` need a `default` case. See [#3544][]
+- [FEATURE] Flags: Add `Flags.Configuration.maxStaleAge` to limit the age of served flags from their receipt. Past the limit, the client state becomes `.error` and evaluations return defaults until a new response arrives. Off by default. Adds `FlagsError.maxStaleAgeExceeded`; exhaustive switches need the new case. See [#3544][]
 
 # 3.23.0 / 24-11-2026
 

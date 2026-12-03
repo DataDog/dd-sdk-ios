@@ -59,6 +59,20 @@ _ = client.getStringValue(key: "notification-copy", defaultValue: "control")
 
 Both default to `true` and can only narrow the SDK-wide `Flags.Configuration` settings `trackExposures`, `trackEvaluations` and `rumIntegrationEnabled`; they never re-enable tracking turned off there. Flag values and assignments are unchanged. Each client fetches its own assignments, so give both clients the same evaluation context. The second client makes one more request, and its variant can differ if the flag changes between the two fetches. If a client name already exists, `create` returns that client and keeps its original configuration.
 
+## Maximum stale age
+
+`Flags.Configuration.maxStaleAge` limits how long a client serves flags without a fresh response. This protects against a freeze attack: an attacker who blocks or drops fresh flag responses cannot make the client use old flags without limit.
+
+```swift
+Flags.enable(with: Flags.Configuration(maxStaleAge: 24 * 60 * 60))
+```
+
+- The value is in seconds. The default is `nil`: no limit. `.infinity` is also no limit. A negative value or NaN is 0, and the client serves no flags.
+- The age counts from the receipt of the flags. For flags received in this process, the monotonic clock also counts, so a step back of the device clock cannot extend the age. For flags loaded from the local cache, the age uses the saved receipt time (device clock), and only the rest of the limit is left.
+- The limit applies to every fetch path: fresh flags, failed-refresh fallback, and flags loaded at startup.
+- When the age reaches the limit, the client state becomes `.error`, evaluations return the application defaults, and the SDK logs a warning. A failed refresh does not bring the old flags back. A new successful response returns the state to `.ready` and starts a new limit.
+- A context update whose response is already over the limit (for example, with a limit of 0) completes with `FlagsError.maxStaleAgeExceeded`. When a refresh fails and the fallback is over the limit, the completion keeps the network error.
+
 ## Subject authorization for assignment downloads
 
 Subject authorization prevents the SDK from returning retained assignments for one subject while the app requests assignments for another subject. If your environment requires subject authorization, obtain a JWT for the subject from your backend and include it in the complete evaluation context update:

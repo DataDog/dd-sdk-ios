@@ -79,7 +79,7 @@ public enum Flags {
         /// Default: `5` seconds.
         public var initializationTimeout: TimeInterval?
 
-        /// Experimental. The maximum age of the flags that a client serves, in seconds.
+        /// The maximum age of the flags that a client serves, in seconds.
         ///
         /// The age counts from the time that the client received the flags from the server. The limit applies to flags
         /// in memory and to flags loaded from the local cache, on every fetch path. When the age reaches the limit, the
@@ -89,13 +89,12 @@ public enum Flags {
         /// For flags received in this process, the monotonic clock also counts, so a step back of the device clock
         /// cannot extend the age. For flags loaded from the local cache, the age uses the device clock.
         ///
-        /// A context update whose response is already over the limit completes with `FlagsError.maxStaleAgeExceeded`.
+        /// A context update whose response is already over the limit completes with ``FlagsError/maxStaleAgeExceeded``.
         ///
         /// `nil` or `.infinity` is no limit. A negative value or NaN is 0: the client serves no flags.
         ///
         /// Default: `nil`.
-        @_spi(Internal)
-        public var maxStaleAge: TimeInterval? = nil
+        public var maxStaleAge: TimeInterval?
 
         /// Custom server url for sending Flags exposure data.
         ///
@@ -162,6 +161,7 @@ public enum Flags {
         ///   - evaluationFlushInterval: The interval for flushing aggregated evaluation data. Default: `10.0` seconds.
         ///   - rumIntegrationEnabled: Enables the RUM integration for flag evaluations. Default: `true`.
         ///   - flagSelection: Loads only the flags that match these tags or key patterns. Default: `nil`.
+        ///   - maxStaleAge: The maximum age of served flags from their receipt, in seconds. Default: `nil` (no limit).
         public init(
             gracefulModeEnabled: Bool = true,
             customFlagsEndpoint: URL? = nil,
@@ -173,7 +173,8 @@ public enum Flags {
             trackEvaluations: Bool = true,
             evaluationFlushInterval: TimeInterval = 10.0,
             rumIntegrationEnabled: Bool = true,
-            flagSelection: FlagSelection? = nil
+            flagSelection: FlagSelection? = nil,
+            maxStaleAge: TimeInterval? = nil
         ) {
             self.gracefulModeEnabled = gracefulModeEnabled
             self.customFlagsEndpoint = customFlagsEndpoint
@@ -186,6 +187,38 @@ public enum Flags {
             self.evaluationFlushInterval = evaluationFlushInterval
             self.rumIntegrationEnabled = rumIntegrationEnabled
             self.flagSelection = flagSelection
+            self.maxStaleAge = maxStaleAge
+        }
+
+        // Kept so binaries built against earlier releases still link.
+        /// Creates a configuration for the Datadog Flags feature without a maximum stale age.
+        public init(
+            gracefulModeEnabled: Bool,
+            customFlagsEndpoint: URL?,
+            customFlagsHeaders: [String: String]?,
+            initializationTimeout: TimeInterval?,
+            customExposureEndpoint: URL?,
+            trackExposures: Bool,
+            customEvaluationEndpoint: URL?,
+            trackEvaluations: Bool,
+            evaluationFlushInterval: TimeInterval,
+            rumIntegrationEnabled: Bool,
+            flagSelection: FlagSelection?
+        ) {
+            self.init(
+                gracefulModeEnabled: gracefulModeEnabled,
+                customFlagsEndpoint: customFlagsEndpoint,
+                customFlagsHeaders: customFlagsHeaders,
+                initializationTimeout: initializationTimeout,
+                customExposureEndpoint: customExposureEndpoint,
+                trackExposures: trackExposures,
+                customEvaluationEndpoint: customEvaluationEndpoint,
+                trackEvaluations: trackEvaluations,
+                evaluationFlushInterval: evaluationFlushInterval,
+                rumIntegrationEnabled: rumIntegrationEnabled,
+                flagSelection: flagSelection,
+                maxStaleAge: nil
+            )
         }
 
         /// Creates a configuration for the Datadog Flags feature without a flag selection.
