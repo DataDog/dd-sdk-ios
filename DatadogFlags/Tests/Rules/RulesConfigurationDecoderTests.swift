@@ -127,6 +127,19 @@ final class RulesConfigurationDecoderTests: XCTestCase {
         XCTAssertEqual(flag.allocations.flatMap(\.splits).map(\.reason), [UFCReason(rawValue: 77)])
     }
 
+    func testDecodesTheIndexesThatAreZeroInTheAllFieldsFixture() throws {
+        // Protobuf does not encode a scalar field that is 0. So the fixture cannot show that the decoder reads these fields.
+        func decode<M: UFCMessage>(_: M.Type, _ bytes: [UInt8]) throws -> M { try bytes.withUnsafeBytes { try M($0) } }
+        let regex = try decode(UFCRegexCondition.self, field(1, varint: 7) + field(2, varint: 9))
+        XCTAssertEqual(regex.attributeIndex, 7)
+        XCTAssertEqual(regex.regexIndex, 9)
+        XCTAssertEqual(try decode(UFCVersionCondition.self, field(3, varint: 11)).versionIndex, 11)
+        XCTAssertEqual(try decode(UFCFlagEvaluationStringMembershipCondition.self, field(1, varint: 13)).flagKeyStringIndex, 13)
+        XCTAssertEqual(try decode(UFCMD5ShardPartitionKey.self, field(2, varint: 15)).attributeIndex, 15)
+        XCTAssertEqual(try decode(UFCSHA256MembershipCondition.self, field(1, varint: 17)).attributeIndex, 17)
+        XCTAssertEqual(try decode(UFCSHA256StringComparisonCondition.self, field(1, varint: 19)).attributeIndex, 19)
+    }
+
     func testSkipsUnknownFieldsOfEveryWireType() throws {
         // Fields 1000 to 1004, unknown to the schema: a varint, a fixed64, 3 length-delimited bytes, a fixed32 and a group.
         let unknownFields: [UInt8] = [0xC0, 0x3E, 0x01, 0xC9, 0x3E, 1, 2, 3, 4, 5, 6, 7, 8, 0xD2, 0x3E, 0x03, 1, 2, 3, 0xDD, 0x3E, 1, 2, 3, 4]
@@ -149,8 +162,16 @@ final class RulesConfigurationDecoderTests: XCTestCase {
 
     // MARK: - proto3 merge
 
-    /// A length-delimited field (wire type 2) with a field number below 16 and a body shorter than 128 bytes.
-    private func field(_ number: UInt8, _ body: [UInt8]) -> [UInt8] { [number << 3 | 2, UInt8(body.count)] + body }
+    /// A length-delimited field (wire type 2) with a field number below 16. The length is a varint.
+    private func field(_ number: UInt8, _ body: [UInt8]) -> [UInt8] {
+        var length: [UInt8] = []
+        var rest = body.count
+        repeat {
+            length.append(UInt8(rest & 0x7F) | (rest > 0x7F ? 0x80 : 0))
+            rest >>= 7
+        } while rest > 0
+        return [number << 3 | 2] + length + body
+    }
     /// A varint field (wire type 0) with a field number below 16 and a value below 128.
     private func field(_ number: UInt8, varint value: UInt8) -> [UInt8] { [number << 3, value] }
 
@@ -209,6 +230,78 @@ final class RulesConfigurationDecoderTests: XCTestCase {
         XCTAssertEqual(replaced.variationType, .numeric)
     }
 
+    func testDecodesAMissingMapKeyOrValueAsItsDefault() throws {
+        // As in SwiftProtobuf, an entry without a key has the key "", and an entry without a value has an empty flag.
+        let empty = try RulesConfigurationDecoder.decode(Data(field(3, [])))
+        XCTAssertEqual(Set(empty.flags.keys), [""])
+        XCTAssertEqual(empty.flags[""]?.minimumFeatureLevel, 0)
+        XCTAssertEqual(empty.flags[""]?.variationType, .unspecified)
+        XCTAssertEqual(empty.flags[""]?.variations.count, 0)
+
+        let keyOnly = try RulesConfigurationDecoder.decode(Data(field(3, field(1, Array("f".utf8)))))
+        XCTAssertEqual(Set(keyOnly.flags.keys), ["f"])
+        XCTAssertEqual(keyOnly.flags["f"]?.minimumFeatureLevel, 0)
+
+        let valueOnly = try RulesConfigurationDecoder.decode(Data(field(3, field(2, field(1, varint: 7)))))
+        XCTAssertEqual(Set(valueOnly.flags.keys), [""])
+        XCTAssertEqual(valueOnly.flags[""]?.minimumFeatureLevel, 7)
+    }
+
+    func testMergesAMessageSplitOverManyOccurrencesInLinearTime() throws {
+        // Each message below appears many times with one item, and each occurrence merges into the current value.
+        // A merge that copied the items of the current value would make the time quadratic: about 10 seconds for each
+        // input below in a debug build, instead of some milliseconds.
+        func repeated(_ bytes: [UInt8], _ count: Int) -> [UInt8] {
+            var result: [UInt8] = []
+            for _ in 0..<count {
+                result += bytes
+            }
+            return result
+        }
+        func decodeQuickly(_ bytes: [UInt8], _ name: String) throws -> RulesConfiguration {
+            let start = Date()
+            let configuration = try RulesConfigurationDecoder.decode(Data(bytes))
+            XCTAssertLessThan(Date().timeIntervalSince(start), 1, "The \(name) takes too long to decode")
+            return configuration
+        }
+        // The value (2) of one map entry, with one allocation (4) each time.
+        let mapValue = field(3, field(1, Array("f".utf8)) + repeated(field(2, field(4, [])), 30_000))
+        XCTAssertEqual(try decodeQuickly(mapValue, "map value").flags["f"]?.allocations.count, 30_000)
+
+        // The `sha256_membership` case (6) of one condition, with one 32-byte hash (3) each time.
+        let condition = field(9, repeated(field(6, field(3, [UInt8](repeating: 0xAB, count: 32))), 30_000))
+        guard case .sha256Membership(let membership)? = try decodeQuickly(condition, "condition").conditions.first?.kind else {
+            return XCTFail("The condition is not a SHA-256 membership")
+        }
+        XCTAssertEqual(membership.sha256.count, 30_000)
+
+        // The `attribute_path` case (2) of one attribute, with one segment (1) each time.
+        // A segment is small and fast to copy, so this input has more of them.
+        let attribute = field(4, repeated(field(2, field(1, [])), 150_000))
+        guard case .attributePath(let path)? = try decodeQuickly(attribute, "attribute path").attributes.first?.kind else {
+            return XCTFail("The attribute is not an attribute path")
+        }
+        XCTAssertEqual(path.segments.count, 150_000)
+    }
+
+    func testSkipsAWrongWireTypeWithoutClearingTheCurrentMessage() throws {
+        // Between two parts of each message, its field (and, for the condition, another oneof case) comes as a varint.
+        // The decoder skips these fields, so the two parts still merge.
+        let condition = field(9, field(1, field(1, varint: 1)) + field(1, varint: 7) + field(2, varint: 8) + field(1, field(1, varint: 2)))
+        let attribute = field(4, field(2, field(1, field(1, varint: 4))) + field(2, varint: 7) + field(2, field(1, field(2, varint: 5))))
+        let entry = field(3, field(1, Array("f".utf8)) + field(2, field(1, varint: 1)) + field(2, varint: 7) + field(2, field(2, varint: 2)))
+        let configuration = try RulesConfigurationDecoder.decode(Data(condition + attribute + entry))
+
+        guard case .all(let operands)? = configuration.conditions.first?.kind,
+              case .attributePath(let path)? = configuration.attributes.first?.kind else {
+            return XCTFail("A field with the wrong wire type changed the oneof case: \(configuration)")
+        }
+        XCTAssertEqual(operands.conditionIndexes, [1, 2])
+        XCTAssertEqual(path.segments.map(\.kind), [.objectKeyStringIndex(4), .arrayIndex(5)])
+        XCTAssertEqual(configuration.flags["f"]?.minimumFeatureLevel, 1)
+        XCTAssertEqual(configuration.flags["f"]?.variationType, .integer)
+    }
+
     func testDecodesConcatenatedConfigurationsAsOneMergedConfiguration() throws {
         // Protobuf defines the merge of two messages as the decoding of their concatenated bytes.
         let browser = try RulesConfigurationDecoder.decode(browserFixture)
@@ -248,6 +341,19 @@ final class RulesConfigurationDecoderTests: XCTestCase {
             let decoded = try? RulesConfigurationDecoder.decode(Data(testCase.bytes))
             XCTAssertEqual(decoded != nil, testCase.accepted, testCase.name)
         }
+    }
+
+    func testCountsNestedMessagesButNotMapEntriesInTheDepthLimit() throws {
+        // The configuration, the flag, the allocation and its timestamp are 4 levels. As in SwiftProtobuf, the map entry
+        // is not a level. So the timestamp can hold 96 nested groups (field 15) before the limit of 100 levels.
+        func groups(_ depth: Int) -> [UInt8] { [UInt8](repeating: 0x7B, count: depth) + [UInt8](repeating: 0x7C, count: depth) }
+        func configuration(_ depth: Int) -> Data { Data(field(3, field(2, field(4, field(6, groups(depth)))))) }
+        XCTAssertNoThrow(try RulesConfigurationDecoder.decode(configuration(96)))
+        XCTAssertThrowsError(try RulesConfigurationDecoder.decode(configuration(97))) {
+            XCTAssertEqual($0 as? RulesConfigurationDecodingError, .invalidData)
+        }
+        // A group gives its level back at its end tag, so two runs of 99 nested groups fit in one message.
+        XCTAssertNoThrow(try (groups(99) + groups(99)).withUnsafeBytes { try UFCTimestamp($0) })
     }
 
     func testCorruptedDataNeverCrashes() {
