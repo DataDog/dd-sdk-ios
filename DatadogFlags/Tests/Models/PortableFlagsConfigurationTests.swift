@@ -307,6 +307,18 @@ final class PortableFlagsConfigurationTests: XCTestCase {
         XCTAssertEqual(parsed.failure, .invalidPrecomputed)
     }
 
+    func testKeepsDistinctUnicodeKeysAcrossAssignmentsAndEvaluationErrors() throws {
+        // Swift `String` equality treats these two spellings as equal, but they are different flag keys.
+        let composed = "caf\u{00E9}", decomposed = "cafe\u{0301}"
+        let attributes = ["flagEvaluationErrors": [decomposed: evaluationError]]
+        let parsed = PortableFlagsConfiguration.fromString(try wire(flags: [composed: flag()], attributes: attributes))
+        let precomputed = try XCTUnwrap(parsed.precomputed)
+        XCTAssertNil(parsed.failure)
+        XCTAssertEqual(precomputed.assignments.flags.count, 1)
+        XCTAssertEqual(precomputed.evaluationErrors.count, 1)
+        XCTAssertTrue(precomputed.assignments.failedFlags.isEmpty)
+    }
+
     func testRejectsEvaluationErrorKeyThatIsNotADigestInEncodedResponse() throws {
         func parse(errorKey: String) throws -> PortableFlagsConfiguration {
             let attributes = encoding.merging(["flagEvaluationErrors": [errorKey: evaluationError]]) { _, replacement in replacement }
@@ -368,6 +380,17 @@ final class PortableFlagsConfigurationTests: XCTestCase {
             XCTAssertEqual(Array(assignments.flags.keys), ["good"], "\(dependencies)")
             XCTAssertEqual(assignments.failedFlags, ["bad": "Invalid precomputed flag configuration"], "\(dependencies)")
         }
+    }
+
+    func testKeepsDistinctUnicodeDependencyKeys() throws {
+        // Swift `String` equality treats these two spellings as equal, but they are different flag keys.
+        let dependencies = [dependency("caf\u{00E9}"), dependency("cafe\u{0301}")]
+        let parsed = PortableFlagsConfiguration.fromString(try wire(flags: ["flag": flag(dependencies: dependencies)]))
+        let precomputed = try XCTUnwrap(parsed.precomputed)
+        XCTAssertNil(parsed.failure)
+        XCTAssertNotNil(precomputed.assignments.flags["flag"])
+        XCTAssertTrue(precomputed.assignments.failedFlags.isEmpty)
+        XCTAssertEqual(precomputed.dependencyEvaluations["flag"]?.count, 2)
     }
 
     func testEncodedResponseRequiresEncryptedDependencyKeys() throws {
