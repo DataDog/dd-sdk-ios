@@ -41,6 +41,9 @@ extension FlagsResponseVerifier {
     static let certificateHeader = prefix + "signing-certificate"
     static let chainHeader = prefix + "signing-chain"
     static let minimumNotBeforeHeader = prefix + "minimum-leaf-not-before"
+    /// The request hint of the profiles and the pinned roots of this build. It is not a covered component.
+    static let signingHintHeader = "x-dd-feature-flags-signing"
+    static let signingProfiles = ["ffe-v1"]
 
     /// A covered component: a name, and `request` for the `;req` parameter.
     struct SignatureComponent: Hashable {
@@ -98,6 +101,45 @@ extension FlagsResponseVerifier {
         )
     }
 
+    /// The `x-dd-feature-flags-signing` value, an RFC 9651 dictionary: `profiles=("ffe-v1"), anchors=(:<base64>:)`. `anchors` has
+    /// one `anchorID` for each pinned root, in pin order. The value is the same for every install of one build.
+    /// `nil` when no root has an anchor id, so the SDK does not send the header.
+    static func signingHintHeaderValue(roots: [Data]) -> String? {
+        guard let anchors = anchorsValue(roots: roots) else {
+            return nil
+        }
+        let profiles = StructuredFields.serialize(
+            innerList: signingProfiles.map { StructuredFields.Item(value: .string($0), parameters: []) },
+            parameters: []
+        )
+        return "profiles=" + profiles + ", anchors=" + anchors
+    }
+
+    /// The `anchors` member of `x-dd-feature-flags-signing`, an inner list of byte sequences. It also goes to telemetry.
+    static func anchorsValue(roots: [Data]) -> String? {
+        let anchors = roots.compactMap(anchorID)
+        guard !anchors.isEmpty else {
+            return nil
+        }
+        return StructuredFields.serialize(
+            innerList: anchors.map { StructuredFields.Item(value: .bytes($0), parameters: []) },
+            parameters: []
+        )
+    }
+
+    /// The SHA-256 of the DER SubjectPublicKeyInfo of a root, the HPKP `pin-sha256` form. `nil` when the DER is not
+    /// a certificate.
+    static func anchorID(_ rootDER: Data) -> Data? {
+        guard let outer = try? FlagsSigningDER.parse(rootDER), outer.tag == 48, outer.children.count == 3 else {
+            return nil
+        }
+        let fields = outer.children[0].children
+        guard outer.children[0].tag == 48, fields.count >= 7, fields[0].tag == 0xA0, fields[6].tag == 48 else {
+            return nil
+        }
+        return digest(fields[6].raw)
+    }
+
     /// `sha-256=:<base64>:`, the RFC 9530 syntax.
     static func contentDigest(_ body: Data) -> String {
         "sha-256=" + StructuredFields.serialize(bareItem: .bytes(digest(body)))
@@ -117,6 +159,10 @@ extension FlagsResponseVerifier {
         // The SDK does not compress the request body, so this is the digest of the bytes on the wire.
         request.setValue(Self.contentDigest(request.httpBody ?? Data()), forHTTPHeaderField: "Content-Digest")
         _ = try Self.signedRequest(request)
+        // Not a covered component: the SDK verifies against its own pins, so a changed hint can only fail closed.
+        if let hint = Self.signingHintHeaderValue(roots: configuration.roots(for: request.url)) {
+            request.setValue(hint, forHTTPHeaderField: Self.signingHintHeader)
+        }
         return request
     }
 

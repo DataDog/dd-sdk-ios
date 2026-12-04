@@ -329,7 +329,11 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
                     cacheScope: cacheScope,
                     supportsObfuscation: FlagKeyObfuscation.isSupported(source: context.source),
                     requestCarriedAssignmentToken: assignmentToken != nil,
-                    telemetry: SigningTelemetryContext(sdkVersion: context.sdkVersion, site: Self.signingSite(request.url)),
+                    telemetry: SigningTelemetryContext(
+                        sdkVersion: context.sdkVersion,
+                        site: Self.signingSite(request.url),
+                        anchors: FlagsResponseVerifier.anchorsValue(roots: verifier.configuration.roots(for: request.url))
+                    ),
                     completion: completion
                 )
                 return
@@ -438,7 +442,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
                             )
                             proof?.cacheScope = cacheScope
                             proof?.telemetry = telemetry
-                            self.reportSigning(nil, telemetry: telemetry)
+                            self.reportSigning(nil, telemetry: telemetry, anchor: proof?.anchor)
                             if proof?.ignoredMinimumNotBefore == true {
                                 // Not a failure, so it is not a signing telemetry reason.
                                 DD.logger.debug("Flag response signing: minimum-not-before-ignored.")
@@ -479,6 +483,8 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
     struct SigningTelemetryContext: Equatable {
         let sdkVersion: String
         let site: String
+        /// The `anchors` value of the `x-dd-feature-flags-signing` header. The same for every install of one build.
+        var anchors: String? = nil
     }
 
     func reportExpiredProof(_ proof: FlagsResponseVerification?) {
@@ -514,7 +520,8 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
         _ error: FlagsSigningError?,
         telemetry: SigningTelemetryContext,
         rule: String? = nil,
-        signingSkipped: String? = nil
+        signingSkipped: String? = nil,
+        anchor: String? = nil
     ) {
         if let signingSkipped {
             DD.logger.debug("Flag response signing: the edge did not sign the response. Signing skipped: \(signingSkipped).")
@@ -555,6 +562,13 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
         }
         if let rule {
             attributes["rule"] = rule
+        }
+        if let anchors = telemetry.anchors {
+            attributes["anchors"] = anchors
+        }
+        // The pinned root that validated the chain. Only a verified result has one.
+        if let anchor {
+            attributes["anchor"] = anchor
         }
         // Observe only: `required` mode sends no reason that a network attacker can choose.
         if responseSigningMode == .observe, let signingSkipped {

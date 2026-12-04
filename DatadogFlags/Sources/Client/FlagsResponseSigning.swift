@@ -204,6 +204,8 @@ internal struct FlagsResponseVerification: Equatable {
     var cacheScope: String? = nil
     /// The telemetry context of the request of this response, for an `expired-proof` that the repository decides.
     var telemetry: FlagAssignmentsFetcher.SigningTelemetryContext? = nil
+    /// The base64 anchor id (`anchorID`) of the pinned root that validated the chain, for telemetry.
+    var anchor: String? = nil
     /// The verified response carried a minimum leaf not-before value that the SDK ignored.
     var ignoredMinimumNotBefore = false
     /// The response headers that the signed response list names, with their verified values. `nil` is an absent header.
@@ -847,6 +849,7 @@ internal final class FlagsResponseVerifier {
         verification.monotonicBaseline = max(clock.seconds, Double(issuedAt))
         verification.verifiedUptime = uptime()
         verification.timeFloor = clock.timeFloor
+        verification.anchor = Self.anchorID(chain.anchor)?.base64EncodedString()
         for (name, value) in responseHeaders {
             verification.verifiedResponseHeaders[name] = .some(value)
         }

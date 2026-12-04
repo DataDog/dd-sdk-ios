@@ -182,6 +182,7 @@ final class FlagsResponseSigningTests: XCTestCase {
         XCTAssertFalse(headers.keys.contains { $0.lowercased().hasPrefix(FlagsResponseVerifier.prefix) })
         XCTAssertNil(today.request.value(forHTTPHeaderField: "Accept-Signature"))
         XCTAssertNil(today.request.value(forHTTPHeaderField: "Content-Digest"))
+        XCTAssertNil(today.request.value(forHTTPHeaderField: "x-dd-feature-flags-signing"))
 
         // The default feature configuration installs no signing component.
         let feature = FlagsFeature(configuration: .init(), featureScope: FeatureScopeMock(), core: FeatureRegistrationCoreMock())
@@ -417,6 +418,30 @@ final class FlagsResponseSigningTests: XCTestCase {
         XCTAssertThrowsError(try FlagsResponseVerifier.verifyChild(intermediate, parent: other))
     }
 
+    /// D-anchors: the exact `x-dd-feature-flags-signing` value for the built-in staging root. The anchor id is the base64 SHA-256 of
+    /// the root DER SubjectPublicKeyInfo (`openssl x509 -pubkey | openssl pkey -pubin -outform der | sha256`).
+    func testSigningHintHeaderHasTheExactValueForTheStagingRoot() throws {
+        let staging = "profiles=(\"ffe-v1\"), anchors=(:3ujO5rUEw4vgI4KKr00NYc9q4ZJJszrtzCNUt9HQzQc=:)"
+        XCTAssertEqual(FlagsResponseVerifier.signingHintHeaderValue(roots: [Flags.ResponseSigningConfiguration.stagingRoot]), staging)
+        // Pin order, one anchor for each root. No pinned root sends no header.
+        let rootA = try SigningChainFixture.root("root-a")
+        let two = try XCTUnwrap(FlagsResponseVerifier.signingHintHeaderValue(roots: [Flags.ResponseSigningConfiguration.stagingRoot, rootA]))
+        XCTAssertTrue(two.hasPrefix("profiles=(\"ffe-v1\"), anchors=(:3ujO5rUEw4vgI4KKr00NYc9q4ZJJszrtzCNUt9HQzQc=: :"))
+        XCTAssertNil(FlagsResponseVerifier.signingHintHeaderValue(roots: []))
+
+        // Every mode that sends `Accept-Signature` sends the hint. It is not a covered component.
+        var request = URLRequest(url: URL(string: "https://preview.ff-cdn.datad0g.com/precompute-assignments")!)
+        request.httpMethod = "POST"
+        request.httpBody = Data("{}".utf8)
+        request.setValue("test", forHTTPHeaderField: "dd-client-token")
+        for mode in [Flags.ResponseSigningMode.observe, .required] {
+            let prepared = try FlagsResponseVerifier(configuration: .init(mode: mode)).prepare(request)
+            XCTAssertEqual(prepared.value(forHTTPHeaderField: "x-dd-feature-flags-signing"), staging)
+            let accept = try XCTUnwrap(prepared.value(forHTTPHeaderField: "Accept-Signature"))
+            XCTAssertFalse(accept.contains("x-dd-feature-flags-signing"))
+        }
+    }
+
     func testTheEndpointTableGivesTheSiteHostAndACustomEndpointFailsClosed() throws {
         let configuration = Flags.ResponseSigningConfiguration(mode: .required)
         let staging = URL(string: "https://preview.ff-cdn.datad0g.com/precompute-assignments")
@@ -609,6 +634,8 @@ final class FlagsResponseSigningTests: XCTestCase {
         let prepared = try observing.prepare(request)
         XCTAssertNotNil(prepared.value(forHTTPHeaderField: "Content-Digest"))
         XCTAssertNotNil(prepared.value(forHTTPHeaderField: "Accept-Signature"))
+        // An unsupported site has no pinned root, so the SDK sends no `x-dd-feature-flags-signing` hint.
+        XCTAssertNil(prepared.value(forHTTPHeaderField: "x-dd-feature-flags-signing"))
         XCTAssertNotEqual(
             try observing.prepare(request).value(forHTTPHeaderField: "Accept-Signature"),
             prepared.value(forHTTPHeaderField: "Accept-Signature")
@@ -2395,6 +2422,11 @@ extension FlagsResponseSigningTests {
 extension FlagsResponseSigningTests {
     // MARK: - Signing telemetry (`flags.response_signing`)
 
+    /// The `anchors` telemetry value of `telemetryFetcher`, which pins `root-a` only.
+    private func rootAAnchors() throws -> String {
+        try XCTUnwrap(FlagsResponseVerifier.anchorsValue(roots: [SigningChainFixture.root("root-a")]))
+    }
+
     private func signingEvents(_ scope: FeatureScopeMock) -> [(id: String, attributes: [String: String])] {
         scope.telemetryMock.messages.compactMap { message in
             guard case let .debug(id, text, attributes) = message, text == "flags.response_signing" else {
@@ -2456,7 +2488,7 @@ extension FlagsResponseSigningTests {
             done.fulfill()
         }
         wait(for: [done], timeout: 2)
-        XCTAssertEqual(proof?.telemetry, .init(sdkVersion: "1.2.3", site: "datad0g.com"))
+        XCTAssertEqual(proof?.telemetry, .init(sdkVersion: "1.2.3", site: "datad0g.com", anchors: try rootAAnchors()))
         XCTAssertTrue(signingEvents(scope).isEmpty, "`required` reports no verified result")
 
         // A proof without a telemetry context reports nothing.
@@ -2468,7 +2500,10 @@ extension FlagsResponseSigningTests {
         XCTAssertEqual(events.map(\.id), ["flags.response_signing:required:unverified:expired-proof"])
         XCTAssertEqual(
             events.first?.attributes,
-            ["mode": "required", "result": "unverified", "reason": "expired-proof", "sdk_version": "1.2.3", "site": "datad0g.com"]
+            [
+                "mode": "required", "result": "unverified", "reason": "expired-proof", "sdk_version": "1.2.3", "site": "datad0g.com",
+                "anchors": try rootAAnchors()
+            ]
         )
     }
 
@@ -2485,7 +2520,7 @@ extension FlagsResponseSigningTests {
             events.first?.attributes,
             [
                 "mode": "observe", "result": "unverified", "reason": "missing-proof", "rule": "missing-proof",
-                "sdk_version": "1.2.3", "site": "datad0g.com"
+                "sdk_version": "1.2.3", "site": "datad0g.com", "anchors": try rootAAnchors()
             ]
         )
     }
@@ -2509,7 +2544,15 @@ extension FlagsResponseSigningTests {
             "flags.response_signing:observe:unverified:invalid-signature:response-digest",
             "flags.response_signing:observe:verified:",
         ])
-        XCTAssertEqual(events.last?.attributes, ["mode": "observe", "result": "verified", "sdk_version": "1.2.3", "site": "datad0g.com"])
+        // A verified result also names the pinned root that validated the chain.
+        let anchors = try rootAAnchors()
+        XCTAssertEqual(
+            events.last?.attributes,
+            [
+                "mode": "observe", "result": "verified", "sdk_version": "1.2.3", "site": "datad0g.com",
+                "anchors": anchors, "anchor": String(anchors.dropFirst(2).dropLast(2))
+            ]
+        )
     }
 
     func testSigningTelemetryInRequiredSendsFailuresOnly() throws {
