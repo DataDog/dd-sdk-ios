@@ -32,6 +32,21 @@ extension FlagAssignmentsFetching {
     }
 }
 
+/// How a fetch reads the response body.
+///
+/// `FlagsClient` reads it with the network parser, which fails the whole response when one flag does not decode.
+/// The standalone fetch reads it with the codec of the portable configuration, which fails only that flag.
+internal struct FlagAssignmentsReader<Entry> {
+    /// Reads the body. `etag` is the `ETag` response header, or `nil` when it is absent or empty.
+    let read: (_ body: Data, _ etag: String?) throws -> Entry
+    /// The assignments of an entry, which the response checks use.
+    let assignments: (Entry) -> FlagAssignmentsResponse
+    /// Whether the assignments acknowledge the requested opt-out policy.
+    let acknowledgesOptOut: (FlagAssignmentsResponse, ExperimentationOptOut?) -> Bool
+    /// Whether to log the flags that failed to decode. `FlagsClient` drops them, so it logs them.
+    let logsFailedFlags: Bool
+}
+
 internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
     let customEndpoint: URL?
     let customHeaders: [String: String]?
@@ -43,6 +58,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
 
     private static let decoder = JSONDecoder()
     private static let flagSelectionIgnoredHeader = "DD-Flag-Selection-Ignored"
+    private static let etagHeader = "ETag"
     // The reasons the server sends in `DD-Flag-Selection-Ignored`. Any other value, for example one set by a proxy
     // behind `customFlagsEndpoint`, is reported as `unknown`, so header content never reaches logs or telemetry.
     private static let flagSelectionIgnoredReasons = [
@@ -100,6 +116,39 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
         assignmentToken: String? = nil,
         completion: @escaping (Result<FlagAssignmentsResponse, FlagsError>) -> Void
     ) {
+        fetchedFlagAssignments(
+            for: evaluationContext,
+            experimentationOptOut: experimentationOptOut,
+            diagnostics: diagnostics,
+            assignmentToken: assignmentToken,
+            attributeValues: .typed,
+            reader: Self.networkReader,
+            completion: completion
+        )
+    }
+
+    /// `FlagsClient`'s reader: the network parser, and `FlagsClient`'s opt-out check. A flag that does not decode fails
+    /// the whole response.
+    private static var networkReader: FlagAssignmentsReader<FlagAssignmentsResponse> {
+        FlagAssignmentsReader(
+            read: { body, _ in try Self.decoder.decode(FlagAssignmentsResponse.self, from: body) },
+            assignments: { $0 },
+            acknowledgesOptOut: ExperimentationOptOut.accepts,
+            logsFailedFlags: true
+        )
+    }
+
+    /// Same request and checks as `flagAssignments`, but `reader` reads the response body, and `attributeValues` sets
+    /// how the request writes the context.
+    func fetchedFlagAssignments<Entry>(
+        for evaluationContext: FlagsEvaluationContext,
+        experimentationOptOut: ExperimentationOptOut?,
+        diagnostics: FlagsRequestDiagnostics.Snapshot?,
+        assignmentToken: String?,
+        attributeValues: FlagAssignmentsRequestBody.AttributeValues,
+        reader: FlagAssignmentsReader<Entry>,
+        completion: @escaping (Result<Entry, FlagsError>) -> Void
+    ) {
         let authorization = evaluationContext.extractingAssignmentAuthorization()
         let evaluationContext = authorization.context
         let suppliedToken = assignmentToken ?? authorization.token
@@ -108,7 +157,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
             DD.logger.warn(AssignmentAuthorization.unusableTokenWarning)
         }
         // Repository callbacks can invoke application code; keep them off shared SDK work queues.
-        let completion: (Result<FlagAssignmentsResponse, FlagsError>) -> Void = { result in
+        let completion: (Result<Entry, FlagsError>) -> Void = { result in
             DispatchQueue.global(qos: .utility).async {
                 completion(result)
             }
@@ -125,6 +174,8 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
                     experimentationOptOut: experimentationOptOut,
                     diagnostics: diagnostics,
                     assignmentToken: assignmentToken,
+                    attributeValues: attributeValues,
+                    reader: reader,
                     context: context,
                     completion: completion
                 )
@@ -132,13 +183,15 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
         }
     }
 
-    private func fetchAssignments(
+    private func fetchAssignments<Entry>(
         for evaluationContext: FlagsEvaluationContext,
         experimentationOptOut: ExperimentationOptOut?,
         diagnostics: FlagsRequestDiagnostics.Snapshot?,
         assignmentToken: String?,
+        attributeValues: FlagAssignmentsRequestBody.AttributeValues,
+        reader: FlagAssignmentsReader<Entry>,
         context: DatadogContext,
-        completion: @escaping (Result<FlagAssignmentsResponse, FlagsError>) -> Void
+        completion: @escaping (Result<Entry, FlagsError>) -> Void
     ) {
         do {
             let request = try URLRequest.flagAssignmentsRequest(
@@ -150,7 +203,8 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
                 flagSelection: flagSelection,
                 experimentationOptOut: experimentationOptOut,
                 diagnostics: diagnostics,
-                assignmentToken: assignmentToken
+                assignmentToken: assignmentToken,
+                attributeValues: attributeValues
             )
             fetch(request) { [assignmentFetchQueue, featureScope, flagSelection] result in
                 assignmentFetchQueue.async {
@@ -161,6 +215,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
                         requestCarriedFlagSelection: flagSelection != nil,
                         requestCarriedAssignmentToken: assignmentToken != nil,
                         featureScope: featureScope,
+                        reader: reader,
                         completion: completion
                     )
                 }
@@ -188,14 +243,15 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
         return reason
     }
 
-    private static func handleFetchResult(
+    private static func handleFetchResult<Entry>(
         _ result: Result<(Data, HTTPURLResponse), Error>,
         experimentationOptOut: ExperimentationOptOut?,
         supportsObfuscation: Bool,
         requestCarriedFlagSelection: Bool,
         requestCarriedAssignmentToken: Bool,
         featureScope: any FeatureScope,
-        completion: @escaping (Result<FlagAssignmentsResponse, FlagsError>) -> Void
+        reader: FlagAssignmentsReader<Entry>,
+        completion: @escaping (Result<Entry, FlagsError>) -> Void
     ) {
         switch result {
         case let .success((data, httpResponse)):
@@ -221,12 +277,14 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
                 return
             }
             do {
-                let response = try decoder.decode(FlagAssignmentsResponse.self, from: data)
+                let etag = httpResponse.value(forHTTPHeaderField: etagHeader).flatMap { $0.isEmpty ? nil : $0 }
+                let entry = try reader.read(data, etag)
+                let response = reader.assignments(entry)
                 guard response.obfuscation == nil || supportsObfuscation else {
                     throw FlagsError.invalidResponse
                 }
 
-                guard ExperimentationOptOut.accepts(response, for: experimentationOptOut) else {
+                guard reader.acknowledgesOptOut(response, experimentationOptOut) else {
                     throw FlagsError.invalidResponse
                 }
 
@@ -242,7 +300,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
                 }
 
                 // Log any flags that failed to decode to telemetry
-                if !response.failedFlags.isEmpty {
+                if reader.logsFailedFlags && !response.failedFlags.isEmpty {
                     for (flagKey, errorDescription) in response.failedFlags {
                         if requestCarriedAssignmentToken {
                             // Do not reflect server-controlled response details when a credential was sent.
@@ -261,7 +319,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
                     }
                 }
 
-                completion(.success(response))
+                completion(.success(entry))
             } catch {
                 let message = "Failed to decode \(FlagAssignmentsResponse.self) from flag assignments response"
                 if requestCarriedAssignmentToken {

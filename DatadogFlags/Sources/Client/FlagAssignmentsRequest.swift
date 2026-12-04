@@ -16,7 +16,8 @@ extension URLRequest {
         flagSelection: CanonicalFlagSelection?,
         experimentationOptOut: ExperimentationOptOut? = nil,
         diagnostics: FlagsRequestDiagnostics.Snapshot? = nil,
-        assignmentToken: String? = nil
+        assignmentToken: String? = nil,
+        attributeValues: FlagAssignmentsRequestBody.AttributeValues = .typed
     ) throws -> URLRequest {
         let authorization = evaluationContext.extractingAssignmentAuthorization()
         let evaluationContext = authorization.context
@@ -66,7 +67,7 @@ extension URLRequest {
             ),
             subject: FlagAssignmentsRequestBody.Subject(
                 targetingKey: evaluationContext.targetingKey,
-                targetingAttributes: evaluationContext.attributes
+                targetingAttributes: attributeValues.targetingAttributes(of: evaluationContext)
             ),
             flagSelection: flagSelection,
             experimentationOptOut: experimentationOptOut,
@@ -81,6 +82,24 @@ extension URLRequest {
 }
 
 internal struct FlagAssignmentsRequestBody {
+    /// How the request writes the context in `targeting_attributes`.
+    enum AttributeValues {
+        /// The attributes as typed JSON values, as `FlagsClient` sends them.
+        case typed
+        /// Every value of the whole context, `targetingKey` included, as a string, as the browser's
+        /// `fetchPrecomputedConfiguration` sends it: `typeof value === 'string' ? value : JSON.stringify(value)`.
+        case strings
+
+        func targetingAttributes(of context: FlagsEvaluationContext) -> [String: AnyValue] {
+            switch self {
+            case .typed:
+                return context.attributes
+            case .strings:
+                return context.portableContext.mapValues { .string($0.browserRequestText) }
+            }
+        }
+    }
+
     struct Subject: Encodable {
         private enum CodingKeys: String, CodingKey {
             case targetingKey = "targeting_key"
@@ -254,5 +273,106 @@ extension CanonicalFlagSelection: Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.tags.elementsEqual(rhs.tags) { $0.utf8.elementsEqual($1.utf8) }
             && lhs.keyPatterns.elementsEqual(rhs.keyPatterns) { $0.utf8.elementsEqual($1.utf8) }
+    }
+}
+
+extension AnyValue {
+    /// The text that the browser sends for a context value: `typeof value === 'string' ? value : JSON.stringify(value)`.
+    var browserRequestText: String {
+        if case .string(let string) = self {
+            return string
+        }
+        return javaScriptJSON
+    }
+
+    /// The text that `JSON.stringify` writes for this value. A dictionary has no order, so its keys are sorted by their
+    /// UTF-8 bytes, where the browser keeps the object's own order.
+    private var javaScriptJSON: String {
+        switch self {
+        case .string(let string):
+            return Self.javaScriptQuoted(string)
+        case .bool(let bool):
+            return bool ? "true" : "false"
+        case .int(let int):
+            // A JavaScript number is a Double, and the server stores every numeric attribute as a Double too. So an
+            // integer above 2^53 is written as its nearest Double: 9007199254740993 is "9007199254740992".
+            return Self.javaScriptNumber(Double(int))
+        case .double(let double):
+            return Self.javaScriptNumber(double)
+        case .dictionary(let dictionary):
+            let members = dictionary
+                .sorted { $0.key.utf8.lexicographicallyPrecedes($1.key.utf8) }
+                .map { Self.javaScriptQuoted($0.key) + ":" + $0.value.javaScriptJSON }
+            return "{" + members.joined(separator: ",") + "}"
+        case .array(let array):
+            return "[" + array.map { $0.javaScriptJSON }.joined(separator: ",") + "]"
+        case .null:
+            return "null"
+        }
+    }
+
+    /// ECMAScript's `Number::toString`, which `JSON.stringify` uses: the shortest digits that read back as the same Double,
+    /// with an exponent only below 1e-6 or from 1e21. NaN and the infinities are `null`, and -0 is `0`.
+    private static func javaScriptNumber(_ number: Double) -> String {
+        guard number.isFinite else {
+            return "null"
+        }
+        guard number != 0 else {
+            return "0"
+        }
+        // Swift's `description` also has the shortest digits that read back as the same Double, but in another form,
+        // for example "30.0", "1e-07" or "1.5e+16". Read the digits and the exponent from it.
+        let description = number.magnitude.description
+        let exponentIndex = description.firstIndex(of: "e")
+        let mantissa = exponentIndex.map { description[..<$0] } ?? description[...]
+        let exponent = exponentIndex.flatMap { Int(description[description.index(after: $0)...]) } ?? 0
+        let parts = mantissa.split(separator: ".", omittingEmptySubsequences: false)
+        let integerPart = parts.first.map(String.init) ?? ""
+        var digits = Array(integerPart + (parts.count > 1 ? String(parts[1]) : ""))
+        // The number is 0.<digits> times 10 to the power of `point`.
+        var point = integerPart.count + exponent
+        while digits.first == "0" {
+            digits.removeFirst()
+            point -= 1
+        }
+        while digits.last == "0" {
+            digits.removeLast()
+        }
+
+        let written: String
+        if digits.count <= point && point <= 21 {
+            written = String(digits) + String(repeating: "0", count: point - digits.count)
+        } else if 0 < point && point <= 21 {
+            written = String(digits[..<point]) + "." + String(digits[point...])
+        } else if -6 < point && point <= 0 {
+            written = "0." + String(repeating: "0", count: -point) + String(digits)
+        } else {
+            let power = point - 1
+            let significand = digits.count == 1 ? String(digits) : String(digits[0]) + "." + String(digits[1...])
+            written = significand + "e" + (power < 0 ? "-" : "+") + String(power.magnitude)
+        }
+        return number < 0 ? "-" + written : written
+    }
+
+    /// `JSON.stringify` of a string: it escapes the quote, the backslash and the control characters, and nothing else.
+    private static func javaScriptQuoted(_ string: String) -> String {
+        var quoted = "\""
+        for scalar in string.unicodeScalars {
+            switch scalar {
+            case "\"": quoted += "\\\""
+            case "\\": quoted += "\\\\"
+            case "\u{8}": quoted += "\\b"
+            case "\u{C}": quoted += "\\f"
+            case "\n": quoted += "\\n"
+            case "\r": quoted += "\\r"
+            case "\t": quoted += "\\t"
+            case _ where scalar.value < 0x20:
+                let hex = String(scalar.value, radix: 16)
+                quoted += "\\u" + String(repeating: "0", count: 4 - hex.count) + hex
+            default:
+                quoted.unicodeScalars.append(scalar)
+            }
+        }
+        return quoted + "\""
     }
 }

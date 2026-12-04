@@ -166,6 +166,32 @@ internal enum ExperimentationOptOut: Equatable, Codable {
             return instant == cutoff
         }
     }
+
+    /// The browser's `acknowledgesExperimentationOptOut`, for portable configurations: the response must have been
+    /// filtered with the requested policy. It is less strict than `accepts(_:for:)`, which `FlagsClient` uses:
+    /// - With opt-out disabled, it rejects only a response that acknowledges an opt-out. A cutoff, an unknown mode or
+    ///   malformed options do not matter.
+    /// - For an immediate opt-out, it does not read the cutoff.
+    static func browserAccepts(_ response: FlagAssignmentsResponse, for policy: ExperimentationOptOut?) -> Bool {
+        let immediate = ExperimentationOptOut.immediate.wireMode
+        let futureExperimentsOnly = "future_experiments_only"
+        switch policy {
+        case nil:
+            return response.experimentationOptOut != true
+                && response.experimentationOptOutMode != immediate
+                && response.experimentationOptOutMode != futureExperimentsOnly
+        case .immediate:
+            return response.experimentationOptOut == true
+                && (response.experimentationOptOutMode == nil || response.experimentationOptOutMode == immediate)
+        case .futureExperimentsOnly(let cutoff):
+            guard response.experimentationOptOutMode == futureExperimentsOnly,
+                  let acknowledged = response.experimentationOptOutAt,
+                  let instant = try? OptOutInstant(rfc3339: acknowledged) else {
+                return false
+            }
+            return instant == cutoff
+        }
+    }
 }
 
 /// An RFC3339 instant with nanosecond precision.
