@@ -338,6 +338,7 @@ internal struct CanonicalFlagSelection: Codable {
 extension URL {
     /// The URL with its `dd_env` query parameter set to `environment`, as the browser's `url.searchParams.set('dd_env', …)`
     /// does: the first `dd_env` parameter takes the value and the others are removed, or the parameter is added at the end.
+    /// As in the browser, a parameter is `dd_env` when its decoded name is `dd_env`, so `%64d_env` is `dd_env` too.
     /// The value is written as `URLSearchParams` writes it: a space is `+`, and every byte but letters, digits and `*-._`
     /// is percent-encoded. The other parameters keep their encoding, where the browser writes them again in its own.
     func settingDatadogEnvironment(_ environment: String) -> URL {
@@ -350,7 +351,7 @@ extension URL {
         var parameters: [String] = []
         var isSet = false
         for existing in (components.percentEncodedQuery ?? "").split(separator: "&") {
-            guard existing.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).first == "dd_env" else {
+            guard formDecodedName(of: existing) == "dd_env" else {
                 parameters.append(String(existing))
                 continue
             }
@@ -365,6 +366,13 @@ extension URL {
         components.percentEncodedQuery = parameters.joined(separator: "&")
         return components.url ?? self
     }
+}
+
+/// The name of a query parameter, decoded as `URLSearchParams` decodes it: a `+` is a space, then percent-decoding.
+/// Returns `nil` when the name has an invalid percent-encoding, or is not UTF-8. Such a name is never `dd_env`.
+private func formDecodedName(of parameter: Substring) -> String? {
+    let name = parameter.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).first ?? ""
+    return name.replacingOccurrences(of: "+", with: " ").removingPercentEncoding
 }
 
 /// Percent-encodes the UTF-8 bytes of `value` that `keeps` rejects, with uppercase hexadecimal digits.

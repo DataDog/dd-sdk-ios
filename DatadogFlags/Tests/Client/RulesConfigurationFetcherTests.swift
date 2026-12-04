@@ -205,6 +205,26 @@ final class RulesConfigurationFetcherTests: XCTestCase {
         }
     }
 
+    func testFetchMatchesDDEnvByItsDecodedNameAsURLSearchParamsDoes() {
+        // `URLSearchParams` decodes a name before it compares it: `+` is a space, then percent-decoding. So `%64d_env` and
+        // `dd%5Fenv` are `dd_env`, and the first of them takes the value where it is. `dd+env` is `dd env`, and
+        // `%2564d_env` is `%64d_env`: they are other parameters. The other parameters keep their encoding.
+        let cases: [(query: String, expected: String)] = [
+            ("%64d_env=old", "dd_env=test"),
+            ("a=1&dd_env=old&%64d_env=other&b=%2F%7e", "a=1&dd_env=test&b=%2F%7e"),
+            ("a=1&dd%5Fenv=old&dd_env=other&b=%2F%7e", "a=1&dd_env=test&b=%2F%7e"),
+            ("%64%64%5F%65%6E%76&dd_env=other", "dd_env=test"),
+            ("dd+env=old&%2564d_env=old", "dd+env=old&%2564d_env=old&dd_env=test"),
+        ]
+        for (query, expected) in cases {
+            // When
+            _ = fetch(makeFetcher(customEndpoint: URL(string: "https://proxy.example.com/rules?" + query)))
+
+            // Then
+            XCTAssertEqual(requests.last?.url?.absoluteString, "https://proxy.example.com/rules?" + expected, query)
+        }
+    }
+
     func testOnlyTheCustomEndpointReceivesTheCustomHeaders() throws {
         // Given
         let customHeaders = ["X-Custom-Header": "custom-value", "DD-Assignment-Token": "secret"]
