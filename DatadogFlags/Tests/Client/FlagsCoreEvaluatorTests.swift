@@ -11,6 +11,9 @@ import XCTest
 final class FlagsCoreEvaluatorTests: XCTestCase {
     private let user = FlagsEvaluationContext(targetingKey: "user", attributes: ["plan": .string("pro")])
     private let savedUser: [String: Any] = ["targetingKey": "user", "plan": "pro"]
+    /// Two spellings of the same text. Swift `String` equality treats them as equal, but the browser compares them exactly.
+    private let composed = "caf\u{00E9}"
+    private let decomposed = "cafe\u{0301}"
 
     func testNotReadyBeforeAnyConfiguration() {
         var events: [FlagsCoreEvaluator.Event] = []
@@ -123,11 +126,33 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         }
     }
 
+    func testContextStringsAndKeysCompareExactly() throws {
+        let evaluator = FlagsCoreEvaluator { _ in }
+        try evaluator.setConfiguration(wire(context: ["targetingKey": composed, "city": composed, composed: "key"]))
+        let saved = FlagsEvaluationContext(targetingKey: composed, attributes: ["city": .string(composed), composed: .string("key")])
+        XCTAssertNoThrow(try evaluator.setContext(saved))
+        XCTAssertTrue(evaluator.details(key: "flag", defaultValue: false).value)
+
+        // Each context spells the targeting key, a string value or an attribute name in the other way.
+        let mismatches = [
+            FlagsEvaluationContext(targetingKey: decomposed, attributes: saved.attributes),
+            FlagsEvaluationContext(targetingKey: composed, attributes: ["city": .string(decomposed), composed: .string("key")]),
+            FlagsEvaluationContext(targetingKey: composed, attributes: ["city": .string(composed), decomposed: .string("key")]),
+        ]
+        for context in mismatches {
+            XCTAssertThrowsError(try evaluator.setContext(context), "\(context)") {
+                XCTAssertEqual($0 as? FlagEvaluationError, .invalidContext, "\(context)")
+            }
+            XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false), .init(key: "flag", value: false, error: .invalidContext), "\(context)")
+        }
+    }
+
     func testContextValueEquality() {
         let equal: [(AnyValue, AnyValue)] = [
             (.int(30), .double(30)), (.double(-0.0), .int(0)), (.double(-0.0), .double(0)), (.null, .null),
             (.string("2024-01-01T12:00:00.000Z"), .string("2024-01-01T12:00:00.000Z")),
             (.array([.int(1), .dictionary(["a": .int(2)])]), .array([.double(1), .dictionary(["a": .double(2)])])),
+            (.string(composed), .string(composed)), (.dictionary([composed: .int(30)]), .dictionary([composed: .double(30)])),
         ]
         let different: [(AnyValue, AnyValue)] = [
             (.double(.nan), .double(.nan)), (.double(.nan), .int(0)), (.int(1), .bool(true)), (.int(30), .string("30")),
@@ -135,6 +160,8 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
             (.string("2024-01-01T12:00:00.000Z"), .string("2024-01-01T13:00:00.000Z")),
             (.array([.int(1), .int(2)]), .array([.int(2), .int(1)])), (.array([.int(1)]), .array([.int(1), .int(1)])),
             (.dictionary(["a": .null]), .dictionary([:])), (.dictionary(["a": .int(1)]), .dictionary(["b": .int(1)])), (.null, .bool(false)),
+            (.string(composed), .string(decomposed)), (.array([.string(composed)]), .array([.string(decomposed)])),
+            (.dictionary([composed: .int(30)]), .dictionary([decomposed: .int(30)])),
         ]
         for (lhs, rhs) in equal {
             XCTAssertTrue(FlagsCoreEvaluator.contextValuesEqual(lhs, rhs), "\(lhs) \(rhs)")
