@@ -303,7 +303,7 @@ final class FlagsTrackerTests: XCTestCase {
     func testTheFeatureAppliesTheConfigurationSwitches() throws {
         for (trackExposures, trackEvaluations, rumIntegrationEnabled) in [(true, true, true), (false, false, false)] {
             let featureScope = FeatureScopeMock()
-            let core = PassthroughCoreMock()
+            let core = PassthroughCoreMock(dataStore: ExposureCacheDataStoreMock())
             let feature = FlagsFeature(
                 configuration: .init(
                     trackExposures: trackExposures,
@@ -321,7 +321,9 @@ final class FlagsTrackerTests: XCTestCase {
             XCTAssertEqual(featureScope.eventsWritten(ofType: ExposureEvent.self).count, trackExposures ? 1 : 0)
             XCTAssertEqual(core.events(ofType: FlagEvaluationEvent.self).count, trackEvaluations ? 1 : 0)
             XCTAssertEqual(featureScope.messagesSent().compactMap { $0.asPayload as? RUMFlagEvaluationMessage }.count, rumIntegrationEnabled ? 1 : 0)
-            XCTAssertNotNil(featureScope.dataStoreMock.value(forKey: PersistentExposureCache.Constants.storageKey), "Flush saves the cache")
+            let cacheDataStore = try XCTUnwrap(core.dataStore as? ExposureCacheDataStoreMock)
+            XCTAssertEqual(cacheDataStore.savedEntries(forKey: PersistentExposureCache.Constants.storageKey)?.count, 1, "Flush saves the cache")
+            XCTAssertNil(featureScope.dataStoreMock.value(forKey: PersistentExposureCache.Constants.storageKey), "The cache keeps its own data store")
         }
     }
 
@@ -337,10 +339,13 @@ final class FlagsTrackerTests: XCTestCase {
 
     func testTheTrackerStartsLoadingTheCache() throws {
         let dataStore = ExposureCacheDataStoreMock()
-        let core = SingleFeatureCoreMock<FlagsFeature>(dataStore: dataStore)
-        core.featureScopeOverride = FeatureScopeMock(dataStore: dataStore)
-        Flags.enable(with: .init(trackEvaluations: false), in: core)
-        XCTAssertEqual(dataStore.readCount, 0, "Flags.enable() does not read the exposure cache")
+        let feature = FlagsFeature(
+            configuration: .init(trackEvaluations: false),
+            featureScope: FeatureScopeMock(),
+            core: PassthroughCoreMock(dataStore: dataStore)
+        )
+        let core = SingleFeatureCoreMock<FlagsFeature>(feature: feature)
+        XCTAssertEqual(dataStore.readCount, 0, "Enabling Flags does not read the exposure cache")
 
         let tracker = try XCTUnwrap(Flags.tracker(in: core))
         XCTAssertEqual(dataStore.readCount, 1)
@@ -371,10 +376,35 @@ final class FlagsTrackerTests: XCTestCase {
         XCTAssertTrue(tracker.sendFlagExposure(evaluation(key: "before-clear")).shouldSend)
     }
 
+    func testTheExposureCacheKeepsTheSavedFlagsOfEveryClient() throws {
+        let core = DatadogCoreProxy(context: .mockWith(trackingConsent: .granted))
+        defer { XCTAssertNoThrow(try core.flushAndTearDown()) }
+        Flags.enable(with: .init(trackEvaluations: false), in: core)
+        let clientName = PersistentExposureCache.Constants.storageKey
+        let flagsDataStore = core.scope(for: FlagsFeature.self).flagsDataStore
+        flagsDataStore.setFlagsData(FlagsData(flags: ["flag": assignment()], context: subject, date: .mockAny()), forClientNamed: clientName)
+        XCTAssertNotNil(savedFlagsData(in: flagsDataStore, forClientNamed: clientName))
+
+        let tracker = try XCTUnwrap(Flags.tracker(in: core))
+        let loaded = expectation(description: "loaded")
+        tracker.loadExposureCache { loaded.fulfill() }
+        wait(for: [loaded], timeout: 5)
+        XCTAssertTrue(tracker.sendFlagExposure(evaluation()).shouldSend)
+        tracker.flush()
+
+        XCTAssertEqual(savedExposureEntries(in: core), [cacheEntry(key: "flag")])
+        XCTAssertNotNil(savedFlagsData(in: flagsDataStore, forClientNamed: clientName), "The client keeps its saved flags")
+    }
+
     // MARK: - FlagsClient path
 
     func testTheFlagsClientPathKeepsItsRule() {
-        let feature = FlagsFeature(configuration: .init(trackEvaluations: false), featureScope: featureScope, core: FeatureRegistrationCoreMock())
+        let cacheDataStore = ExposureCacheDataStoreMock()
+        let feature = FlagsFeature(
+            configuration: .init(trackEvaluations: false),
+            featureScope: featureScope,
+            core: PassthroughCoreMock(dataStore: cacheDataStore)
+        )
         let flagsClientLogger = feature.makeExposureLogger(featureScope)
 
         XCTAssertTrue(flagsClientLogger.logExposure(for: "flag", assignment: assignment(), evaluationContext: subject).shouldSend)
@@ -386,7 +416,7 @@ final class FlagsTrackerTests: XCTestCase {
         feature.flush()
 
         XCTAssertEqual(exposures().count, 1)
-        XCTAssertNil(featureScope.dataStoreMock.value(forKey: PersistentExposureCache.Constants.storageKey), "FlagsClient exposures stay in memory")
+        XCTAssertNil(cacheDataStore.storage[PersistentExposureCache.Constants.storageKey], "FlagsClient exposures stay in memory")
     }
 
     func testThePathsKeepSeparateCaches() {
@@ -467,7 +497,7 @@ final class FlagsTrackerTests: XCTestCase {
         let read = expectation(description: "read")
         var entries: [ExposureCacheEntry]?
         // The data store reads only while its scope exists.
-        let scope = core.scope(for: FlagsFeature.self)
+        let scope = core.scope(for: FlagsExposureCacheFeature.self)
         scope.dataStore.value(forKey: PersistentExposureCache.Constants.storageKey) { result in
             if case .value(let data, _) = result {
                 entries = PersistentExposureCache.decode(data)?.entries
@@ -478,6 +508,19 @@ final class FlagsTrackerTests: XCTestCase {
             wait(for: [read], timeout: 5)
         }
         return entries
+    }
+
+    private func savedFlagsData(in flagsDataStore: FlagsDataStore, forClientNamed clientName: String) -> FlagsData? {
+        let read = expectation(description: "read")
+        var flagsData: FlagsData?
+        flagsDataStore.flagsData(forClientNamed: clientName) {
+            flagsData = $0
+            read.fulfill()
+        }
+        withExtendedLifetime(flagsDataStore) {
+            wait(for: [read], timeout: 5)
+        }
+        return flagsData
     }
 
     private func exposures() -> [ExposureEvent] {

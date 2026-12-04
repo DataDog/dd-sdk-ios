@@ -73,6 +73,7 @@ final class FlagsTests: XCTestCase {
 
         // Then
         XCTAssertNotNil(core.get(feature: FlagsFeature.self))
+        XCTAssertNotNil(core.get(feature: FlagsExposureCacheFeature.self))
     }
 
     func testCustomConfiguration() throws {
