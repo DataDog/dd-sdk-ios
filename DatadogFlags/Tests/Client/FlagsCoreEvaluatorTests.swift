@@ -141,9 +141,13 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         ]
         for context in mismatches {
             XCTAssertThrowsError(try evaluator.setContext(context), "\(context)") {
-                XCTAssertEqual($0 as? FlagEvaluationError, .invalidContext, "\(context)")
+                XCTAssertEqual(($0 as? FlagsCoreEvaluator.ConfigurationError)?.error, .invalidContext, "\(context)")
             }
-            XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false), .init(key: "flag", value: false, error: .invalidContext), "\(context)")
+            XCTAssertEqual(
+                evaluator.details(key: "flag", defaultValue: false),
+                .init(key: "flag", value: false, reason: "ERROR", error: .invalidContext),
+                "\(context)"
+            )
         }
     }
 
