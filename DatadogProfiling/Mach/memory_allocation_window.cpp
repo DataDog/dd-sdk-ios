@@ -134,7 +134,7 @@ public:
         // In particular, unsampled deallocations never acquire recorder_lock.
         return dd_memory_live_set_remove(live_set, token, address);
     }
-    bool close(uint64_t token);
+    bool capture(uint64_t token, bool close_window);
     dd_memory_aggregation_view_t view() const {
         return {storage.aggregates.data(), aggregate_count};
     }
@@ -152,8 +152,8 @@ public:
 
 private:
     // Lock order is recorder_lock -> the live set's state lock. Deallocation
-    // only takes the latter. Successful close captures the live set before
-    // swapping logs, while records cannot cross that boundary.
+    // only takes the latter. Capture freezes the allocation prefix and live
+    // set together. Closing also swaps logs before admitting more records.
     os_unfair_lock recorder_lock = OS_UNFAIR_LOCK_INIT;
     dd_memory_live_set_t *live_set = nullptr;
     dd_memory_live_snapshot_t *live_snapshot = nullptr;
@@ -283,33 +283,36 @@ dd_memory_live_insert_result_t dd_memory_allocation_window::record(
     return dd_memory_live_set_insert(live_set, token, sample);
 }
 
-bool dd_memory_allocation_window::close(uint64_t token) {
+bool dd_memory_allocation_window::capture(uint64_t token, bool close_window) {
     aggregate_count = 0;
     closed = {};
-    bool drained_log = false;
-    size_t drained_count = 0;
+    bool captured_log = false;
+    size_t captured_count = 0;
     {
         RecorderLockGuard lock(*this);
         if (!active || token != generation ||
             !dd_memory_live_set_snapshot(live_set, token, live_snapshot)) {
             return false;
         }
-        drained_log = active_log;
-        drained_count = recorded_count;
+        captured_log = active_log;
+        captured_count = recorded_count;
         closed.recorded_allocations = recorded_count;
         closed.peak_recorded_allocations = peak_recorded_count;
         closed.dropped_alloc_records = dropped_alloc_records;
         closed.omitted_class_names = omitted_class_names;
         closed.live_set = dd_memory_live_snapshot_diagnostics(live_snapshot);
-        active_log = !active_log;
-        clear_counters();
+        if (close_window) {
+            active_log = !active_log;
+            clear_counters();
+        }
     }
 
-    // No producer accesses the drained log or snapshot. Keying, aggregation
-    // and all eventual Swift name resolution happen outside recorder_lock.
+    // Records are append-only until the owner closes the window. Producers
+    // cannot modify this prefix, even when capture leaves the log active.
+    // Keying, aggregation and Swift name resolution stay outside recorder_lock.
     storage.hash_index.fill(0);
-    for (size_t i = 0; i < drained_count; ++i) {
-        aggregate(storage.allocations[drained_log][i].sample, true);
+    for (size_t i = 0; i < captured_count; ++i) {
+        aggregate(storage.allocations[captured_log][i].sample, true);
     }
     const dd_memory_live_snapshot_view_t live = dd_memory_live_snapshot_view(live_snapshot);
     for (size_t i = 0; i < live.count; ++i) {
@@ -404,7 +407,12 @@ extern "C" bool dd_memory_allocation_window_remove(
 
 extern "C" bool dd_memory_allocation_window_close(
     dd_memory_allocation_window_t *window, uint64_t generation) {
-    return window != nullptr && window->close(generation);
+    return window != nullptr && window->capture(generation, true);
+}
+
+extern "C" bool dd_memory_allocation_window_snapshot(
+    dd_memory_allocation_window_t *window, uint64_t generation) {
+    return window != nullptr && window->capture(generation, false);
 }
 
 extern "C" dd_memory_aggregation_view_t dd_memory_allocation_window_view(

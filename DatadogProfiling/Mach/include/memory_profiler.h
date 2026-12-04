@@ -34,7 +34,8 @@ typedef struct {
 } dd_memory_capture_t;
 
 /// Numeric diagnostics consumed at capture/stop boundaries on the owner queue.
-/// Consumption resets reporting counters without clearing the live set.
+/// Consumption resets reporting counters without clearing allocation records or
+/// the live set. Repeated snapshots report only newly recorded/dropped allocations.
 typedef struct {
     uint64_t sampled_allocations;
     uint64_t reentrant_skips;
@@ -78,12 +79,16 @@ void dd_memory_profiler_resume(void);
 /// Capture and serialize any final window first. Repeated stops are harmless.
 void dd_memory_profiler_stop(void);
 
-/// Closes the allocation window and captures the surviving live objects.
-/// IDLE means no sampled allocation attempt and unchanged live occupancy since
-/// the preceding capture; READY may contain no samples after the last free.
+/// Captures window allocation totals and the surviving live objects.
+/// close_window also resets allocation records and advances the window origin.
+/// Otherwise, allocation totals overlap subsequent captures of this window.
+/// IDLE means no allocation records or dropped records in the window and
+/// unchanged live occupancy since the preceding capture; READY may contain no
+/// samples after the last free.
 /// Start, pause, resume, capture, view consumption and stop must be serialized
 /// by the background profiler owner, outside native observation callbacks.
-dd_memory_capture_status_t dd_memory_profiler_capture(dd_memory_capture_t *capture);
+dd_memory_capture_status_t dd_memory_profiler_capture(dd_memory_capture_t *capture,
+                                                     bool close_window);
 
 /// Serializes the current capture using the profiler's reusable native encoder.
 /// The capture must still be valid; serialize before another capture, start or

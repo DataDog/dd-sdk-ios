@@ -2732,6 +2732,7 @@ final class MemoryProfilerTests: XCTestCase {
         receive(context: context(), on: profiler)
         drain()
         record()
+        let origin = dd_memory_profiler_window_start_time_nanos()
         let warning = DurationEvent(id: "periodic-warning", type: .error, start: Date().timeIntervalSince1970.dd.toInt64Nanoseconds, duration: 0)
         let task = DurationEvent(id: "periodic-task", type: .longTask, start: warning.start, duration: 0)
         _ = profiler.receive(message: .payload(LongTaskMessage(attributes: [RUMCoreContext.IDs.viewID: ["task-view"]], longTask: task)), from: core)
@@ -2753,6 +2754,10 @@ final class MemoryProfilerTests: XCTestCase {
         XCTAssertEqual(event.additionalAttributes?[RUMCoreContext.IDs.longTaskID] as? [String], [])
         XCTAssertEqual(event.additionalAttributes?[RUMCoreContext.IDs.viewID] as? [String], ["warning-view"])
         XCTAssertTrue(event.tags.contains("operation:trigger"))
+        XCTAssertGreaterThan(dd_memory_profiler_window_start_time_nanos(), origin)
+        profiler.captureWindow()
+        drain()
+        XCTAssertEqual(diagnostics.alloc_space, 0)
         withExtendedLifetime(profiler) {}
     }
 
@@ -2945,10 +2950,12 @@ final class MemoryProfilerTests: XCTestCase {
         withExtendedLifetime(profiler) {}
     }
 
-    func testSpacedTriggersCaptureSeparateWindowsWithoutRepeatingAllocations() throws {
+    func testSpacedTriggersPreserveAllocationsUntilPeriodicCapture() throws {
         let profiler = makeRuntimeProfiler()
         receive(context: context(), on: profiler)
         drain()
+        let origin = dd_memory_profiler_window_start_time_nanos()
+        let scheduled = DispatchTime.now()
         let written = expectation(description: "Each spaced trigger writes a heap profile")
         written.expectedFulfillmentCount = 3
         written.assertForOverFulfill = true
@@ -2978,11 +2985,58 @@ final class MemoryProfilerTests: XCTestCase {
 
         XCTAssertEqual(core.events.count, 3)
         XCTAssertEqual(diagnostics.captures_count, 3)
-        XCTAssertEqual(captures.wrappedValue.map(\.alloc_space), [16, 8, 4])
+        XCTAssertEqual(captures.wrappedValue.map(\.alloc_space), [16, 24, 28])
         XCTAssertEqual(captures.wrappedValue.map(\.inuse_space), [16, 24, 28])
+        XCTAssertEqual(captures.wrappedValue.map(\.time_nanos), [origin, origin, origin])
+        XCTAssertEqual(dd_memory_profiler_window_start_time_nanos(), origin)
         for index in sizes.indices {
             XCTAssertEqual(try rumEventIDs(at: index), ["spaced-warning-\(index)"])
         }
+        // A periodic tick queued before the triggers must still close their window.
+        let completed = expectation(description: "Periodic capture closes the cumulative window")
+        profiler.captureSnapshot(scheduledFor: scheduled) { snapshot in
+            XCTAssertNotNil(snapshot)
+            XCTAssertEqual(snapshot?.memoryDiagnostics?.recordedAllocations, 0)
+            completed.fulfill()
+        }
+        wait(for: [completed], timeout: 2)
+        drain()
+        XCTAssertEqual(diagnostics.captures_count, 4)
+        XCTAssertEqual(diagnostics.time_nanos, origin)
+        XCTAssertEqual(diagnostics.alloc_space, 28)
+        XCTAssertGreaterThan(dd_memory_profiler_window_start_time_nanos(), origin)
+        XCTAssertEqual(memoryMetrics.reduce(0) { $0 + $1.recordedAllocations }, 3)
+        record(address: 0x40000, size: 2)
+        profiler.captureWindow()
+        drain()
+        XCTAssertEqual(diagnostics.alloc_space, 2)
+        XCTAssertEqual(diagnostics.inuse_space, 30)
+        withExtendedLifetime(profiler) {}
+    }
+
+    func testSessionChangeClosesAllocationWindowAfterTriggeredSnapshot() {
+        let profiler = makeRuntimeProfiler()
+        receive(context: context(), on: profiler)
+        drain()
+        let origin = dd_memory_profiler_window_start_time_nanos()
+        record(size: 16)
+        let written = expectation(description: "Trigger snapshots the current allocation window")
+        core.onEventWriteContext = { _ in written.fulfill() }
+        let warning = DurationEvent(id: "before-session-change", type: .error, start: Date().timeIntervalSince1970.dd.toInt64Nanoseconds, duration: 0)
+        _ = profiler.receive(message: .payload(MemoryWarningMessage(attributes: [:], warning: warning)), from: core)
+        wait(for: [written], timeout: 5)
+        drain()
+        core.onEventWriteContext = nil
+        XCTAssertEqual(dd_memory_profiler_window_start_time_nanos(), origin)
+
+        receive(context: context(sessionID: UUID()), on: profiler)
+        drain()
+        XCTAssertGreaterThan(dd_memory_profiler_window_start_time_nanos(), origin)
+        record(address: 0x20000, size: 8)
+        profiler.captureWindow()
+        drain()
+        XCTAssertEqual(diagnostics.alloc_space, 8)
+        XCTAssertEqual(diagnostics.inuse_space, 24)
         withExtendedLifetime(profiler) {}
     }
 
