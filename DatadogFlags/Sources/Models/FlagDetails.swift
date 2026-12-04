@@ -22,8 +22,12 @@ public enum FlagEvaluationError: Error {
     /// The evaluation context is invalid, for example an invalid experimentation opt-out timestamp.
     case invalidContext
 
-    /// The provider cannot evaluate the flag because the current subject has no authorized assignments.
+    /// The provider cannot evaluate the flag, for example because the current subject has no authorized assignments,
+    /// or because the server could not evaluate the flag.
     case general
+
+    /// The flag's configuration could not be parsed.
+    case parseError
 }
 
 /// Detailed information about a feature flag evaluation.
@@ -111,6 +115,22 @@ public struct FlagDetails<T>: Equatable where T: Equatable {
         self.reason = reason
         self.error = error
         self.allocationKey = allocationKey
+    }
+}
+
+extension FlagDetails where T: FlagValue {
+    /// The details of a served assignment, or `nil` when its variation does not convert to `T`.
+    internal init?(key: String, assignment: FlagAssignment) {
+        guard let value = assignment.variation(as: T.self) else {
+            return nil
+        }
+        self.init(
+            key: key,
+            value: value,
+            variant: assignment.variationKey,
+            reason: assignment.reason,
+            allocationKey: assignment.allocationKey.isEmpty ? nil : assignment.allocationKey
+        )
     }
 }
 

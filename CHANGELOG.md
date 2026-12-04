@@ -1,5 +1,6 @@
 # Unreleased
 
+- [IMPROVEMENT] Flags: Add `FlagEvaluationError.parseError` for a flag whose configuration cannot be parsed. `FlagsClient` does not return it yet. Exhaustive switches need the new case.
 - [IMPROVEMENT] Flags: Protect evaluation telemetry by default. Targeting keys are hashed and the evaluation context is omitted unless the flags configuration enables full evaluation data. Only stable error codes are reported. See [#3340][]
 
 # 3.22.0 / 12-11-2026
