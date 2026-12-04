@@ -99,6 +99,31 @@ final class RulesRegexTests: XCTestCase {
         ])
     }
 
+    /// In verbose mode, Rust ignores all whitespace in a class: before and after `^`, around the `-` of a range, and
+    /// before the `]` after a `-`. An escaped space is still a space.
+    func testVerboseWhitespaceInCharacterClasses() {
+        assertRust([
+            ("(?x)^[  a]$", " ", "no match"),
+            ("(?x)^[  a]$", "a", "match"),
+            ("(?x)^[ ^a]$", "b", "match"),
+            ("(?x)^[ ^a]$", "a", "no match"),
+            ("(?x)^[^  a]$", " ", "match"),
+            ("(?x)^[a- ]$", "-", "match"),
+            ("(?x)^[a- ]$", " ", "no match"),
+            ("(?x)^[a  -  c]$", "b", "match"),
+            ("(?x)^[a  -  c]$", "-", "no match"),
+            ("(?x)^[ - a]$", "-", "match"),
+            ("(?x)^[ ] a]$", "]", "match"),
+            ("(?x)^[\\ ]$", " ", "match"),
+            ("(?x)^[a\\ ]$", " ", "match"),
+            ("(?x)[  ]", " ", "invalid"),
+            // To find the `]` after a `-`, Rust skips only the `#` of a comment. Here it finds `x`, so `-` starts the
+            // range `a-]`, which is invalid.
+            ("(?x)^[a- #\n]$", "-", "match"),
+            ("(?x)[a- #x\n]", "-", "invalid"),
+        ])
+    }
+
     /// Escapes. In Rust, `\v` is only a vertical tab, and `\<` and `\>` are word boundaries. ICU reads them differently.
     func testEscapes() {
         assertRust([
