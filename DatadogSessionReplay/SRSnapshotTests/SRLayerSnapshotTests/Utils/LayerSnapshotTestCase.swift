@@ -236,7 +236,8 @@ internal class LayerSnapshotTestCase: XCTestCase {
             root: layerTreeSnapshot.root,
             webViewSlotIDs: layerTreeSnapshot.webViewSlotIDs,
             embeddedContentSlots: layerTreeSnapshot.embeddedContentSlots,
-            imageSnapshots: imageSnapshots
+            imageSnapshots: imageSnapshots,
+            redactor: .init()
         ).build()
 
         return LayerSnapshotOutput(
