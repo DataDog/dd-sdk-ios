@@ -115,6 +115,13 @@ extension FlagsFeature: Flushable {
     }
 }
 
+extension FlagsFeature: DataClearable {
+    func clearAllData() {
+        // Otherwise the exposure cache saves its entries again after the core clears the data store.
+        tracker.clearAllData()
+    }
+}
+
 /// Keeps the tracking consent of the latest core context, so a bridge call reads it without waiting on the core.
 internal final class TrackingConsentObserver: FeatureMessageReceiver {
     /// `nil` until the core publishes a context.

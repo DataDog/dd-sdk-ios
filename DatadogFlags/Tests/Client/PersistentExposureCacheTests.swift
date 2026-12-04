@@ -384,6 +384,75 @@ final class PersistentExposureCacheTests: XCTestCase {
         XCTAssertEqual(dataStore.writeCount, 1)
     }
 
+    // MARK: - Clearing
+
+    func testAClearForgetsTheEntries() {
+        let dataStore = ExposureCacheDataStoreMock()
+        let cache = makeCache(dataStore: dataStore)
+        XCTAssertTrue(cache.admit(entry("saved")))
+        cache.flush()
+        XCTAssertTrue(cache.admit(entry("unsaved")))
+
+        cache.clearAllData()
+        dataStore.clearAllData()
+        XCTAssertTrue(cache.admit(entry("after-clear")))
+        cache.flush()
+
+        XCTAssertEqual(dataStore.savedEntries(forKey: storageKey), [entry("after-clear")])
+        XCTAssertTrue(cache.admit(entry("saved")))
+        XCTAssertTrue(cache.admit(entry("unsaved")))
+    }
+
+    func testAClearWaitsForASaveInProgress() {
+        let dataStore = ExposureCacheDataStoreMock()
+        let cache = makeCache(dataStore: dataStore)
+        XCTAssertTrue(cache.admit(entry("a")))
+        let writeStarted = DispatchSemaphore(value: 0)
+        let finishWrite = DispatchSemaphore(value: 0)
+        dataStore.beforeWrite = {
+            writeStarted.signal()
+            finishWrite.wait()
+        }
+        let flushed = expectation(description: "flushed")
+        DispatchQueue.global().async {
+            cache.flush()
+            flushed.fulfill()
+        }
+        writeStarted.wait()
+        // The write finishes after the clear starts.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.1) { finishWrite.signal() }
+
+        cache.clearAllData()
+        dataStore.clearAllData()
+
+        wait(for: [flushed], timeout: 5)
+        XCTAssertNil(dataStore.storage[storageKey], "The save wrote after the data store was cleared")
+    }
+
+    func testAClearDropsTheSavedEntriesOfAReadInProgress() {
+        let dataStore = ExposureCacheDataStoreMock()
+        let beforeRestart = makeCache(dataStore: dataStore)
+        XCTAssertTrue(beforeRestart.admit(entry("saved")))
+        beforeRestart.flush()
+        dataStore.defersReads = true
+        let cache = makeCache(dataStore: dataStore, readTimeout: 0)
+        let loaded = expectation(description: "loaded")
+        cache.load { loaded.fulfill() }
+        XCTAssertTrue(cache.admit(entry("before-clear")))
+
+        cache.clearAllData()
+        XCTAssertTrue(cache.admit(entry("after-clear")))
+        // The read ran before the data store was cleared, so it returns the entries saved before the clear.
+        dataStore.completeReads()
+
+        wait(for: [loaded], timeout: 5)
+        cache.flush()
+        XCTAssertEqual(dataStore.savedEntries(forKey: storageKey), [entry("after-clear")])
+        XCTAssertFalse(cache.admit(entry("after-clear")))
+        XCTAssertTrue(cache.admit(entry("saved")))
+        XCTAssertTrue(cache.admit(entry("before-clear")))
+    }
+
     func testFormatRoundTrip() throws {
         let entries = [entry("a"), entry("b", variant: "x"), entry("c", configurationID: nil)]
         let data = PersistentExposureCache.encode(scope: scope(), entries: entries)
@@ -450,10 +519,14 @@ final class ExposureCacheDataStoreMock: DataStore {
     var readQueue: DispatchQueue?
     @ReadWriteLock
     var onWrite: (() -> Void)?
+    /// Runs before a write is stored.
+    @ReadWriteLock
+    var beforeWrite: (() -> Void)?
     @ReadWriteLock
     private var pendingReads: [(key: String, callback: (DataStoreValueResult) -> Void)] = []
 
     func setValue(_ value: Data, forKey key: String, version: DataStoreKeyVersion) {
+        beforeWrite?()
         storage[key] = .value(value, version)
         writeCount += 1
         onWrite?()
