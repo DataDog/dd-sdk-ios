@@ -555,6 +555,8 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         try evaluator.setConfiguration(wire(version: 2, flags: [digest: flag(dependencies: [["flagKey": encrypted, "isPresentInAssignment": true]])], attributes: attributes))
         try evaluator.setContext(user)
         XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false).value, true)
+        // Without the key of the prerequisite, the result has no prerequisite to track.
+        XCTAssertEqual(evaluator.evaluate(key: "flag", defaultValue: false).dependencies, [])
 
         try evaluator.setConfiguration(wire(version: 2, flags: [digest: flag(dependencies: [["flagKey": encrypted, "reason": "ERROR", "errorCode": "GENERAL"]])], attributes: attributes))
         XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false).error, .parseError)
@@ -924,6 +926,86 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         XCTAssertFalse(mismatch.observeFullEvaluationData)
     }
 
+    // MARK: - Prerequisites (what the provider tracks)
+
+    func testPrecomputedResultHasItsPrerequisitesInTheServersOrder() throws {
+        // The browser's `bindPrecomputedDependencyEvaluations`: each prerequisite with its top-level assignment.
+        // Only a prerequisite on the served path can log an exposure.
+        let root = flag(dependencies: [
+            ["flagKey": "off-path", "isPresentInAssignment": false],
+            ["flagKey": "on-path", "isPresentInAssignment": true],
+        ])
+        let evaluator = try evaluator(flags: [
+            "root": root, "off-path": flag(allocationKey: "off-path-allocation"), "on-path": flag(allocationKey: "on-path-allocation"),
+        ])
+
+        let served = evaluator.evaluate(key: "root", defaultValue: false)
+        XCTAssertTrue(served.details.value)
+        XCTAssertEqual(served.dependencies.map(\.key), ["off-path", "on-path"])
+        XCTAssertEqual(served.dependencies.map(\.assignment?.allocationKey), ["off-path-allocation", "on-path-allocation"])
+        XCTAssertEqual(served.dependencies.map(\.errorCode), [nil, nil])
+        XCTAssertEqual(served.dependencies.map(\.isPresentInAssignment), [false, true])
+
+        // A type mismatch serves no value, so no prerequisite is on the served path.
+        let mismatch = evaluator.evaluate(key: "root", defaultValue: "default")
+        XCTAssertEqual(mismatch.errorCode, "TYPE_MISMATCH")
+        XCTAssertEqual(mismatch.dependencies.map(\.key), ["off-path", "on-path"])
+        XCTAssertEqual(mismatch.dependencies.map(\.isPresentInAssignment), [false, false])
+    }
+
+    func testPrecomputedErrorRecordHasItsPrerequisitesOffThePath() throws {
+        let record: [String: Any] = [
+            "reason": "ERROR", "errorCode": "GENERAL",
+            "dependencyEvaluations": [
+                ["flagKey": "on-path", "isPresentInAssignment": true],
+                ["flagKey": "missing", "reason": "ERROR", "errorCode": "FLAG_NOT_FOUND"],
+            ],
+        ]
+        let evaluator = try evaluator(flags: ["on-path": flag()], errors: ["root": record])
+
+        let failed = evaluator.evaluate(key: "root", defaultValue: false)
+        XCTAssertEqual(failed.errorCode, "GENERAL")
+        XCTAssertEqual(failed.dependencies.map(\.key), ["on-path", "missing"])
+        XCTAssertEqual(failed.dependencies.map(\.assignment?.allocationKey), ["allocation", nil])
+        XCTAssertEqual(failed.dependencies.map(\.errorCode), [nil, "FLAG_NOT_FOUND"])
+        // The record serves no value, so no prerequisite is on the served path.
+        XCTAssertEqual(failed.dependencies.map(\.isPresentInAssignment), [false, false])
+    }
+
+    func testRulesResultHasTheEvaluatorsPrerequisites() throws {
+        let evaluator = FlagsCoreEvaluator { _ in }
+        evaluator.setConfiguration(try rulesWire(dependentRules.base64EncodedString()))
+        try evaluator.setContext(user)
+
+        let served = evaluator.evaluate(key: "root", defaultValue: false)
+        XCTAssertEqual(served.details.allocationKey, "on-path-rule")
+        XCTAssertEqual(served.dependencies.map(\.key), ["off-path", "on-path"])
+        XCTAssertEqual(served.dependencies.map(\.assignment?.allocationKey), ["off-path-allocation", "on-path-allocation"])
+        XCTAssertEqual(served.dependencies.map(\.assignment?.doLog), [true, true])
+        XCTAssertEqual(served.dependencies.map(\.isPresentInAssignment), [false, true])
+
+        let failed = evaluator.evaluate(key: "failing-root", defaultValue: false)
+        XCTAssertEqual(failed.errorCode, "GENERAL")
+        XCTAssertEqual(failed.dependencies, [.init(key: "missing", assignment: nil, errorCode: "FLAG_NOT_FOUND", isPresentInAssignment: false)])
+    }
+
+    func testPrerequisitesShareTheConfigurationOfTheResult() throws {
+        // As in the browser, prerequisite exposures belong to the configuration of the result, also when the flag itself
+        // does not log exposures. So the result has the configuration ID outside of its metadata too.
+        let root = flag(dependencies: [["flagKey": "on-path", "isPresentInAssignment": true]]).merging(["doLog": false]) { _, new in new }
+        let evaluator = try evaluator(flags: ["root": root, "on-path": flag(), "flag": flag()])
+
+        let served = evaluator.evaluate(key: "root", defaultValue: false)
+        XCTAssertNil(served.details.flagMetadata[FlagsCoreEvaluator.configurationIDKey])
+        XCTAssertNotNil(served.configurationID)
+        XCTAssertEqual(served.configurationID, configurationID(evaluator, flag: "flag"))
+        XCTAssertEqual(evaluator.evaluate(key: "missing", defaultValue: false).configurationID, served.configurationID)
+        XCTAssertEqual(served.dependencies.map(\.isPresentInAssignment), [true])
+
+        // No entry serves the context, so the result read no configuration.
+        XCTAssertNil(FlagsCoreEvaluator { _ in }.evaluate(key: "root", defaultValue: false).configurationID)
+    }
+
     // MARK: - Configuration ID (the browser's core provider tracking cases)
 
     func testConfigurationIDIsTheMD5DigestOfTheIdentity() {
@@ -1101,6 +1183,33 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         let split = Protobuf.field(4, varint: 3) + Protobuf.field(5, feature)
         let allocation = Protobuf.field(1, "static") + Protobuf.field(4, split) + Protobuf.field(5, varint: 1)
         return Data(Self.flagEntry("feature-flag", allocations: Protobuf.field(4, allocation)) + Self.flagEntry("unallocated-flag") + Protobuf.field(5, "on"))
+    }
+
+    /// Boolean flags that serve `on` (true) from allocations that log exposures:
+    /// - `root`: its first allocation, `off-path-rule`, needs `off-path` to serve `absent-variant`, which it does not.
+    ///   Its second allocation, `on-path-rule`, needs `on-path` to serve `on`, and serves.
+    /// - `on-path` and `off-path`: they serve every subject, from `on-path-allocation` and `off-path-allocation`.
+    /// - `failing-root`: it needs `missing`, a flag that the configuration does not have.
+    private var dependentRules: Data {
+        func allocation(_ key: String, reason: UInt64, condition: UInt64? = nil) -> [UInt8] {
+            let targeting = condition.map { Protobuf.field(2, varint: $0) } ?? []
+            let split = Protobuf.field(4, Protobuf.field(4, varint: reason))
+            return Protobuf.field(4, Protobuf.field(1, key) + targeting + split + Protobuf.field(5, varint: 1))
+        }
+        // A condition on the variant of a prerequisite. The flag key and the variant key are string indexes.
+        func condition(flag: UInt64, variant: UInt64) -> [UInt8] {
+            Protobuf.field(9, Protobuf.field(11, Protobuf.field(1, varint: flag) + Protobuf.field(2, varint: variant)))
+        }
+        let targetingMatch: UInt64 = 1
+        let staticReason: UInt64 = 3
+        let root = allocation("off-path-rule", reason: targetingMatch, condition: 0) + allocation("on-path-rule", reason: targetingMatch, condition: 1)
+        let flags = Self.flagEntry("on-path", allocations: allocation("on-path-allocation", reason: staticReason))
+            + Self.flagEntry("off-path", allocations: allocation("off-path-allocation", reason: staticReason))
+            + Self.flagEntry("root", allocations: root)
+            + Self.flagEntry("failing-root", allocations: allocation("missing-rule", reason: targetingMatch, condition: 2))
+        let strings = ["on", "on-path", "off-path", "absent-variant", "missing"].flatMap { Protobuf.field(5, $0) }
+        // Conditions 0, 1 and 2: `off-path` serves `absent-variant`, `on-path` serves `on`, `missing` serves `on`.
+        return Data(flags + strings + condition(flag: 2, variant: 3) + condition(flag: 1, variant: 0) + condition(flag: 4, variant: 0))
     }
 
     /// A rules response, in base64, with the configuration's `observe_full_evaluation_data` set to `consent`.
