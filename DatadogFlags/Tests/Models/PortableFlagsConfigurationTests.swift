@@ -619,7 +619,7 @@ final class PortableFlagsConfigurationTests: XCTestCase {
         let attributes = ["flagEvaluationErrors": [decomposed: evaluationError]]
         let parsed = PortableFlagsConfiguration.fromString(try wire(flags: [composed: flag()], attributes: attributes))
         let precomputed = try XCTUnwrap(parsed.precomputed)
-        XCTAssertNil(parsed.failure)
+        XCTAssertNil(parsed.precomputedError)
         XCTAssertEqual(precomputed.assignments.flags.count, 1)
         XCTAssertEqual(precomputed.evaluationErrors.count, 1)
         XCTAssertTrue(precomputed.assignments.failedFlags.isEmpty)
@@ -695,7 +695,7 @@ final class PortableFlagsConfigurationTests: XCTestCase {
         let dependencies = [dependency("caf\u{00E9}"), dependency("cafe\u{0301}")]
         let parsed = PortableFlagsConfiguration.fromString(try wire(flags: ["flag": flag(dependencies: dependencies)]))
         let precomputed = try XCTUnwrap(parsed.precomputed)
-        XCTAssertNil(parsed.failure)
+        XCTAssertNil(parsed.precomputedError)
         XCTAssertNotNil(precomputed.assignments.flags["flag"])
         XCTAssertTrue(precomputed.assignments.failedFlags.isEmpty)
         XCTAssertEqual(precomputed.dependencyEvaluations["flag"]?.count, 2)
