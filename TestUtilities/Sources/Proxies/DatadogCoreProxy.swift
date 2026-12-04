@@ -149,6 +149,10 @@ extension DatadogCoreProxy {
         core.flush()
     }
 
+    public func clearAllData() {
+        core.clearAllData()
+    }
+
     public func flushAndTearDown() throws {
         core.flushAndTearDown()
 

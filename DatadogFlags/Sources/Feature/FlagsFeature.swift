@@ -97,7 +97,7 @@ internal struct FlagsFeature: DatadogRemoteFeature {
         tracker = FlagsTracker(
             featureScope: featureScope,
             exposureCache: PersistentExposureCache(
-                featureScope: featureScope,
+                featureScope: core.scope(for: FlagsExposureCacheFeature.self),
                 exposureEndpoint: configuration.customExposureEndpoint
             ),
             sendsExposures: configuration.trackExposures,
@@ -112,6 +112,13 @@ extension FlagsFeature: Flushable {
         evaluationAggregator?.sendEvaluations()
         clientRegistry.flushClients()
         tracker.flush()
+    }
+}
+
+extension FlagsFeature: DataClearable {
+    func clearAllData() {
+        // Otherwise the exposure cache saves its entries again after the core clears the data store.
+        tracker.clearAllData()
     }
 }
 
