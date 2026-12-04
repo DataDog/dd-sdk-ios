@@ -63,7 +63,7 @@ public final class FlagsCoreEvaluator {
         let configurationID: String?
         /// The `observeFullEvaluationData` consent of the configuration that the evaluation read, with or without an
         /// assignment, as in the browser. It is `false` when no entry of the configuration serves the context.
-        let observeFullEvaluationData: Bool
+        public let observeFullEvaluationData: Bool
 
         init(
             details: FlagDetails<T>,
