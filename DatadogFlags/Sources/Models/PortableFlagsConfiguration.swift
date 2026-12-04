@@ -149,7 +149,8 @@ public struct PortableFlagsConfiguration {
                   case .dictionary(let flags) = attributes["flags"],
                   // A flag that failed to evaluate on the server has an error record instead of an assignment.
                   case .dictionary(let evaluationErrors) = attributes["flagEvaluationErrors"] ?? .dictionary([:]),
-                  Set(flags.keys).isDisjoint(with: evaluationErrors.keys),
+                  // Swift `String` equality treats canonically equivalent keys as equal, so compare their UTF-8 bytes.
+                  Set(flags.keys.map { Data($0.utf8) }).isDisjoint(with: evaluationErrors.keys.map { Data($0.utf8) }),
                   let createdAt = attributes["createdAt"], validTimestamp(createdAt) else {
                 throw Failure.invalidPrecomputed
             }
@@ -239,11 +240,12 @@ public struct PortableFlagsConfiguration {
             guard case .array(let entries) = value ?? .array([]) else {
                 return nil
             }
-            var keys: Set<String> = []
+            // The UTF-8 bytes of each key: Swift `String` equality treats canonically equivalent keys as equal.
+            var keys: Set<Data> = []
             var dependencies: [DependencyEvaluation] = []
             for entry in entries {
                 guard case .dictionary(let fields) = entry, let key = nonEmptyString(fields["flagKey"]),
-                      isKey(key), keys.insert(key).inserted, let dependency = parseDependency(key, fields) else {
+                      isKey(key), keys.insert(Data(key.utf8)).inserted, let dependency = parseDependency(key, fields) else {
                     return nil
                 }
                 dependencies.append(dependency)

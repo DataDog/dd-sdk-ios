@@ -99,6 +99,49 @@ final class RulesRegexTests: XCTestCase {
         ])
     }
 
+    /// In verbose mode, Rust ignores all whitespace in a class: before and after `^`, around the `-` of a range, and
+    /// before the `]` after a `-`. An escaped space is still a space.
+    func testVerboseWhitespaceInCharacterClasses() {
+        assertRust([
+            ("(?x)^[  a]$", " ", "no match"),
+            ("(?x)^[  a]$", "a", "match"),
+            ("(?x)^[ ^a]$", "b", "match"),
+            ("(?x)^[ ^a]$", "a", "no match"),
+            ("(?x)^[^  a]$", " ", "match"),
+            ("(?x)^[a- ]$", "-", "match"),
+            ("(?x)^[a- ]$", " ", "no match"),
+            ("(?x)^[a  -  c]$", "b", "match"),
+            ("(?x)^[a  -  c]$", "-", "no match"),
+            ("(?x)^[ - a]$", "-", "match"),
+            ("(?x)^[ ] a]$", "]", "match"),
+            ("(?x)^[\\ ]$", " ", "match"),
+            ("(?x)^[a\\ ]$", " ", "match"),
+            ("(?x)[  ]", " ", "invalid"),
+            // To find the `]` after a `-`, Rust skips only the `#` of a comment. Here it finds `x`, so `-` starts the
+            // range `a-]`, which is invalid.
+            ("(?x)^[a- #\n]$", "-", "match"),
+            ("(?x)[a- #x\n]", "-", "invalid"),
+        ])
+    }
+
+    /// ICU gets `A ~~ B` as `(A -- B) | (B -- A)`, so each `~~` can double the text of a class. A pattern whose `~~`
+    /// copy more than `maximumSymmetricDifferenceCopy` bytes in total is invalid here, although Rust accepts it.
+    func testSymmetricDifferenceCopyLimit() {
+        func symmetricDifference(of count: Int) -> String {
+            "[" + Array(repeating: "a", count: count).joined(separator: "~~") + "]"
+        }
+        assertRust([
+            ("^[[a~~b]~~[b~~c]]$", "a", "match"),
+            ("^" + symmetricDifference(of: 8) + "$", "a", "no match"),
+            ("^" + symmetricDifference(of: 7) + symmetricDifference(of: 7) + "$", "aa", "match"),
+        ])
+        // Rust accepts these patterns. The limit counts every class of the pattern.
+        XCTAssertEqual(result(symmetricDifference(of: 12), "a"), "invalid")
+        XCTAssertEqual(result(symmetricDifference(of: 8) + symmetricDifference(of: 8), "a"), "invalid")
+        // The text of 64 operands would not fit in memory, so the check must come before the copy.
+        XCTAssertEqual(result(symmetricDifference(of: 64), "a"), "invalid")
+    }
+
     /// Escapes. In Rust, `\v` is only a vertical tab, and `\<` and `\>` are word boundaries. ICU reads them differently.
     func testEscapes() {
         assertRust([
