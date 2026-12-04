@@ -79,6 +79,7 @@ Flags.enable(with: Flags.Configuration(maxStaleAge: 24 * 60 * 60))
 - Past the limit, each evaluation returns the default value with reason `ERROR` and `FlagEvaluationError.general`. Before the first `setEvaluationContext` call, the error is `FlagEvaluationError.providerNotReady`.
 - Before the first `setEvaluationContext` call, the state stays `.notReady`. The client serves no flags that are over the limit.
 - A context update completes with `FlagsError.maxStaleAgeExceeded` when its response is already over the limit (for example, with a limit of 0), or when it fails after the limit retired the flags. A `FlagsError.assignmentAuthorizationFailed` failure keeps its own error, so the app can renew its token.
+- A response over the limit is not stored. The previously stored flags stay on disk, and the client does not serve them, because they are older than the limit.
 - State listeners, and the OpenFeature provider events that they drive, can see `.error` more than once while the flags are over the limit. For example, each failed refresh moves the state from `.reconciling` back to `.error`. The `.error` provider event has no error code.
 
 ## Subject authorization for assignment downloads
