@@ -8,7 +8,12 @@ import Foundation
 
 /// A detached configuration, like the browser's `FlagsConfiguration`: a precomputed entry, a rules entry, or both.
 /// Parsing does not initialize Flags or perform any I/O.
-internal struct PortableFlagsConfiguration {
+///
+/// The Datadog OpenFeature provider uses it for `DatadogCoreProvider`.
+///
+/// > Warning: This is an internal type and can break in the future.
+@_spi(Internal)
+public struct PortableFlagsConfiguration {
     /// Why a string, or one of its entries, could not be read. Each case has the browser's message.
     enum Failure: Error {
         /// The string is not a JSON object with `version` 1 or 2.
@@ -438,7 +443,7 @@ internal struct PortableFlagsConfiguration {
     /// Reads a string, like the browser's `configurationFromString`. It never throws: a string that cannot be read gives a
     /// configuration with `configurationError`. Each entry is read on its own, so an entry that cannot be read keeps its
     /// own error (`precomputedError` or `rulesError`), and the other entry stays usable.
-    static func fromString(_ wire: String) -> PortableFlagsConfiguration {
+    public static func fromString(_ wire: String) -> PortableFlagsConfiguration {
         guard let envelope = try? JSONDecoder().decode(Envelope.self, from: Data(wire.utf8)) else {
             return .init(precomputed: nil, precomputedError: nil, rules: nil, rulesError: nil, configurationError: .invalidEnvelope)
         }
@@ -462,7 +467,7 @@ internal struct PortableFlagsConfiguration {
 
     /// Writes the entries as a string that `fromString(_:)` reads, like the browser's `configurationToString`.
     /// Errors are not written, so an entry that could not be read is left out.
-    func toString() throws -> String {
+    public func toString() throws -> String {
         let envelope = Envelope(precomputed: precomputed, rules: rules)
         return String(decoding: try JSONEncoder().encode(envelope), as: UTF8.self)
     }
