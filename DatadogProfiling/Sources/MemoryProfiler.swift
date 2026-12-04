@@ -260,7 +260,7 @@ private extension MemoryProfiler {
                 // Close exactly at TTID while the first session decision is pending.
                 // Serialize now so the pending snapshot owns its bytes until resolution.
                 let origin = dd_memory_profiler_window_start_time_nanos()
-                if let snapshot = closeWindow(operation: .appLaunch, message: message) {
+                if let snapshot = takeSnapshot(closingWindow: true, operation: .appLaunch, message: message) {
                     pendingAppLaunch = (snapshot, origin)
                 }
             } else {
@@ -286,7 +286,7 @@ extension MemoryProfiler {
             // Event-triggered heaps retain their own correlations instead of inheriting
             // the CPU timeline selected by a combined periodic write.
             let operation: ProfilingOperation = rumEvents.isEmpty ? .continuousProfiling : .trigger
-            let snapshot = closeWindow(operation: operation)
+            let snapshot = takeSnapshot(closingWindow: true, operation: operation)
             if operation == .trigger {
                 if let snapshot {
                     writer.write([snapshot], operation: operation)
@@ -378,7 +378,7 @@ private extension MemoryProfiler {
             guard let self, state == .running, canEmit, !rumEvents.isEmpty else {
                 return
             }
-            capture(operation: .trigger)
+            capture(closingWindow: false, operation: .trigger)
         }
         eventCaptureWorkItem = work
         queue.asyncAfter(deadline: .now() + Constants.eventCaptureDelay, execute: work)
@@ -442,23 +442,29 @@ private extension MemoryProfiler {
         }
     }
 
-    func capture(shouldWrite: Bool = true, operation: ProfilingOperation = .continuousProfiling, message: TTIDMessage? = nil) {
+    func capture(
+        shouldWrite: Bool = true,
+        closingWindow: Bool = true,
+        operation: ProfilingOperation = .continuousProfiling,
+        message: TTIDMessage? = nil
+    ) {
         let operation = operation == .continuousProfiling && !rumEvents.isEmpty ? .trigger : operation
-        if let snapshot = closeWindow(shouldEncode: shouldWrite, operation: operation, message: message) {
+        if let snapshot = takeSnapshot(closingWindow: closingWindow, shouldEncode: shouldWrite, operation: operation, message: message) {
             writer.write([snapshot], operation: operation)
         }
     }
 
-    func closeWindow(
+    func takeSnapshot(
+        closingWindow: Bool,
         shouldEncode: Bool = true,
         operation: ProfilingOperation = .continuousProfiling,
         message: TTIDMessage? = nil
     ) -> ProfileSnapshot? {
         defer { clearEvents() }
         var capture = dd_memory_capture_t()
-        let status = dd_memory_profiler_capture(&capture)
+        let status = dd_memory_profiler_capture(&capture, closingWindow)
         // Queued ticks from the preceding window must not close the new one.
-        if periodicStart != nil {
+        if closingWindow, periodicStart != nil {
             periodicStart = .now()
         }
         var result: MemoryDiagnostics.CaptureResult = .discarded
