@@ -72,6 +72,118 @@ final class MemoryProfilerNativeTests: XCTestCase {
         XCTAssertEqual(following.window.live_set.occupancy, 2)
     }
 
+    func testSnapshotsPreserveAllocationTotalsAndTimeUntilWindowCloses() throws {
+        let origin = dd_memory_profiler_window_start_time_nanos()
+        record(address: 0x10000, size: 16)
+        var first = capture(expected: DD_MEMORY_CAPTURE_READY, closingWindow: false)
+        let firstData = try serializedData(&first)
+        XCTAssertEqual(first.time_nanos, origin)
+        XCTAssertEqual(dd_memory_profiler_window_start_time_nanos(), origin)
+        assertTotals(first, allocationObjects: 1, allocationBytes: 16, liveObjects: 1, liveBytes: 16)
+
+        dd_memory_profiler_remove_for_testing(UnsafeRawPointer(bitPattern: 0x10000))
+        record(address: 0x20000, size: 8)
+        let second = capture(expected: DD_MEMORY_CAPTURE_READY, closingWindow: false)
+        XCTAssertEqual(second.time_nanos, origin)
+        XCTAssertGreaterThanOrEqual(second.duration_nanos, first.duration_nanos)
+        assertTotals(second, allocationObjects: 2, allocationBytes: 24, liveObjects: 1, liveBytes: 8)
+
+        // No new allocation is needed for the periodic capture to report the whole window.
+        let periodic = capture(expected: DD_MEMORY_CAPTURE_READY)
+        XCTAssertEqual(periodic.time_nanos, origin)
+        assertTotals(periodic, allocationObjects: 2, allocationBytes: 24, liveObjects: 1, liveBytes: 8)
+        let nextOrigin = origin + periodic.duration_nanos
+        XCTAssertEqual(dd_memory_profiler_window_start_time_nanos(), nextOrigin)
+
+        let next = capture(expected: DD_MEMORY_CAPTURE_IDLE, closingWindow: false)
+        XCTAssertEqual(next.time_nanos, nextOrigin)
+        assertTotals(next, allocationObjects: 0, allocationBytes: 0, liveObjects: 1, liveBytes: 8)
+        XCTAssertEqual(try decode(firstData).values, [1, 16, 1, 16])
+    }
+
+    func testSnapshotDiagnosticsCountOnlyNewRecordsAcrossCaptureResetAndStop() {
+        record(address: 0x10000, size: 16)
+        _ = capture(closingWindow: false)
+        let first = dd_memory_profiler_consume_diagnostics()
+        XCTAssertEqual(first.sampled_allocations, 1)
+        XCTAssertEqual(first.window.recorded_allocations, 1)
+
+        _ = capture(closingWindow: false)
+        let repeated = dd_memory_profiler_consume_diagnostics()
+        XCTAssertEqual(repeated.sampled_allocations, 0)
+        XCTAssertEqual(repeated.window.recorded_allocations, 0)
+
+        record(address: 0x20000, size: 8)
+        _ = capture(closingWindow: false)
+        let second = dd_memory_profiler_consume_diagnostics()
+        XCTAssertEqual(second.sampled_allocations, 1)
+        XCTAssertEqual(second.window.recorded_allocations, 1)
+
+        _ = capture()
+        XCTAssertEqual(dd_memory_profiler_consume_diagnostics().window.recorded_allocations, 0)
+        record(address: 0x30000, size: 4)
+        _ = capture(closingWindow: false)
+        XCTAssertEqual(dd_memory_profiler_consume_diagnostics().window.recorded_allocations, 1)
+        record(address: 0x40000, size: 2)
+        dd_memory_profiler_stop()
+        let stopped = dd_memory_profiler_consume_diagnostics()
+        XCTAssertEqual(stopped.sampled_allocations, 1)
+        XCTAssertEqual(stopped.window.recorded_allocations, 1)
+        XCTAssertEqual(stopped.window.live_set.occupancy, 4)
+    }
+
+    func testUnconsumedSnapshotDiagnosticsSurviveStopWithoutRepeatingRecords() {
+        record(address: 0x10000, size: 16)
+        _ = capture(closingWindow: false)
+        record(address: 0x20000, size: 8)
+        _ = capture(closingWindow: false)
+        dd_memory_profiler_stop()
+
+        let diagnostics = dd_memory_profiler_consume_diagnostics()
+        XCTAssertEqual(diagnostics.sampled_allocations, 2)
+        XCTAssertEqual(diagnostics.window.recorded_allocations, 2)
+    }
+
+    func testSnapshotOverflowDiagnosticsReportOnlyNewDropsUntilWindowCloses() {
+        let capacity = Int(DD_MEMORY_ALLOCATION_WINDOW_CAPACITY)
+        for _ in 0..<(capacity + 3) {
+            record(address: 0x10000, size: 1)
+            dd_memory_profiler_remove_for_testing(UnsafeRawPointer(bitPattern: 0x10000))
+        }
+        _ = capture(expected: DD_MEMORY_CAPTURE_READY, closingWindow: false)
+        let first = dd_memory_profiler_consume_diagnostics()
+        XCTAssertEqual(first.window.recorded_allocations, UInt64(capacity))
+        XCTAssertEqual(first.window.dropped_alloc_records, 3)
+
+        record(address: 0x10000, size: 1)
+        _ = capture(closingWindow: false)
+        let second = dd_memory_profiler_consume_diagnostics()
+        XCTAssertEqual(second.window.recorded_allocations, 0)
+        XCTAssertEqual(second.window.dropped_alloc_records, 1)
+        _ = capture()
+        XCTAssertEqual(dd_memory_profiler_consume_diagnostics().window.dropped_alloc_records, 0)
+
+        record(address: 0x20000, size: 2)
+        _ = capture(closingWindow: false)
+        let next = dd_memory_profiler_consume_diagnostics()
+        XCTAssertEqual(next.window.recorded_allocations, 1)
+        XCTAssertEqual(next.window.dropped_alloc_records, 0)
+    }
+
+    func testFailedSnapshotPreservesUnreportedRecordsForStopDiagnostics() {
+        record(address: 0x10000, size: 16)
+        _ = capture(closingWindow: false)
+        _ = dd_memory_profiler_consume_diagnostics()
+        record(address: 0x20000, size: 8)
+        dd_memory_profiler_fail_next_capture_for_testing()
+        _ = capture(expected: DD_MEMORY_CAPTURE_FAILED, closingWindow: false)
+        dd_memory_profiler_stop()
+
+        let stopped = dd_memory_profiler_consume_diagnostics()
+        XCTAssertEqual(stopped.sampled_allocations, 1)
+        XCTAssertEqual(stopped.window.recorded_allocations, 1)
+    }
+
     func testLaunchRecordingStartsForEveryPositiveRate() {
         let suiteName = "MemoryProfilerNativeTests-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
@@ -364,6 +476,45 @@ final class MemoryProfilerNativeTests: XCTestCase {
         })
     }
 
+    func testRepeatedSnapshotPerformanceWithFullAllocationLog() {
+        let capacity = Int(DD_MEMORY_ALLOCATION_WINDOW_CAPACITY)
+        let frameCount = Int(DD_MEMORY_LIVE_SET_MAX_FRAMES)
+        let sharedFrames = 49
+        let uniqueFrames = frameCount - sharedFrames
+        for index in 0..<capacity {
+            var sample = dd_memory_live_sample_t()
+            sample.address = UnsafeRawPointer(bitPattern: 0x10000)
+            sample.size = 64
+            sample.weight = 1
+            sample.frame_count = UInt32(frameCount)
+            withUnsafeMutableBytes(of: &sample.frames) { (bytes: UnsafeMutableRawBufferPointer) in
+                let frames = bytes.bindMemory(to: UInt64.self)
+                for frame in 0..<frameCount {
+                    if frame < sharedFrames {
+                        frames[frame] = 0x100000 + UInt64(frame) * 16
+                    } else {
+                        let frameIndex: Int = index * uniqueFrames + frame - sharedFrames
+                        frames[frame] = 0x200000 + UInt64(frameIndex) * 16
+                    }
+                }
+            }
+            dd_memory_profiler_record_for_testing(&sample)
+            dd_memory_profiler_remove_for_testing(sample.address)
+        }
+        let origin = dd_memory_profiler_window_start_time_nanos()
+        let recorderBytes = dd_memory_profiler_consume_diagnostics().recorder_storage_bytes
+
+        measure(metrics: [XCTClockMetric(), XCTMemoryMetric()]) {
+            var snapshot = capture(expected: DD_MEMORY_CAPTURE_READY, closingWindow: false)
+            let encoded = dd_memory_profiler_serialize(&snapshot)
+            XCTAssertNotNil(encoded.data)
+            XCTAssertGreaterThan(encoded.size, 0)
+        }
+
+        XCTAssertEqual(dd_memory_profiler_window_start_time_nanos(), origin)
+        XCTAssertEqual(dd_memory_profiler_consume_diagnostics().recorder_storage_bytes, recorderBytes)
+    }
+
     private func record(address: UInt, size: UInt64, weight: Double = 1) {
         var sample = dd_memory_live_sample_t()
         sample.address = UnsafeRawPointer(bitPattern: address)
@@ -398,11 +549,12 @@ final class MemoryProfilerNativeTests: XCTestCase {
 
     private func capture(
         expected: dd_memory_capture_status_t? = nil,
+        closingWindow: Bool = true,
         file: StaticString = #filePath,
         line: UInt = #line
     ) -> dd_memory_capture_t {
         var capture = dd_memory_capture_t()
-        let status = dd_memory_profiler_capture(&capture)
+        let status = dd_memory_profiler_capture(&capture, closingWindow)
         if let expected {
             XCTAssertEqual(status, expected, file: file, line: line)
         } else {
