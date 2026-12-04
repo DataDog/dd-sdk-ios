@@ -487,10 +487,10 @@ internal struct FlagsSigningCertificate {
             authorityKeyID = nil
         }
         // The libdd-rc key identifier rules: the leaf and each intermediate have an SKI and an AKI keyIdentifier of
-        // 16 to 64 bytes. A root needs an SKI of 16 to 64 bytes. Its AKI is optional.
+        // 16 to 64 bytes. A root needs an SKI of 16 to 64 bytes. Its AKI is optional, and of 16 to 64 bytes when present.
         let keyIdentifierCounts = Self.minimumKeyIdentifierCount...Self.maximumKeyIdentifierCount
         guard subjectKeyID.map({ keyIdentifierCounts.contains($0.count) }) == true,
-            role == .anchor || authorityKeyID.map({ keyIdentifierCounts.contains($0.count) }) == true
+            authorityKeyID.map({ keyIdentifierCounts.contains($0.count) }) ?? (role == .anchor)
         else {
             throw FlagsSigningError.invalidCertificate
         }

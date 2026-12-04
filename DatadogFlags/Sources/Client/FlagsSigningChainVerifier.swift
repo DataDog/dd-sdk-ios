@@ -142,7 +142,7 @@ internal enum FlagsSigningChainVerifier {
 
     // MARK: - Chain rules
 
-    /// F16: a leaf never spans more than the issuance policy, as the edge checks before it signs.
+    /// A leaf never spans more than the issuance policy, as the edge checks before it signs.
     static func isAllowedLeafLifetime(notBefore: TimeInterval, notAfter: TimeInterval) -> Bool {
         notAfter - notBefore <= maximumLeafLifetime
     }

@@ -113,9 +113,15 @@ internal enum FFEV1ChainCorpus {
             .deletingLastPathComponent() // Tests
             .deletingLastPathComponent() // DatadogFlags
             .appendingPathComponent("Fixtures/ffe-v1-chain")
+        #if targetEnvironment(simulator) || os(macOS)
+        // Missing fixtures fail, as in `CanonicalPrecomputedTests`: a skip would hide every signing test.
         guard FileManager.default.fileExists(atPath: url.appendingPathComponent("SOURCE.json").path) else {
-            throw XCTSkip("Run `make feature-flags-fixtures-pull` to fetch the ffe-v1 cases")
+            XCTFail("Run `make feature-flags-fixtures-pull` to fetch the ffe-v1 cases")
+            throw CocoaError(.fileNoSuchFile)
         }
+        #else
+        throw XCTSkip("A physical device cannot read the build machine's checkout")
+        #endif
         return url
     }
 

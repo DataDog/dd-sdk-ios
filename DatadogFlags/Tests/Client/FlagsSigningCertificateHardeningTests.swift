@@ -283,7 +283,7 @@ final class FlagsSigningCertificateHardeningTests: XCTestCase {
 
     // MARK: - Verify time
 
-    /// The chain check (three certificate parses, three ECDSA P-256 verifications and the chain rules):
+    /// The chain check (four certificate parses, three ECDSA P-256 verifications and the chain rules):
     /// the first call and the median of the next 200 calls.
     func testChainCheckTime() throws {
         let chain = try chain()

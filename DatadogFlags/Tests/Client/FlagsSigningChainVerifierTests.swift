@@ -289,6 +289,38 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
         }
     }
 
+    /// `der` with the id-ce extension `id` (2.5.29.`id`) replaced, or added at the end.
+    private func withExtension(_ der: Data, id: UInt8, critical: Bool, value: Data) throws -> Data {
+        let outer = try FlagsSigningDER.parse(der)
+        let list = outer.children[0].children[7].children[0]
+        let oid = Data([6, 3, 85, 29, id])
+        let kept = list.children.filter { $0.children.first?.raw != oid }.map(\.raw)
+        let item = tlv(48, oid + (critical ? Data([1, 1, 255]) : Data()) + tlv(4, value))
+        return rebuild(outer) { $0.start == list.start && $0.tag == 48 ? tlv(48, (kept + [item]).reduce(Data(), +)) : nil }
+    }
+
+    func testARootAKIHas16To64BytesWhenPresent() throws {
+        let root = Verifier.stagingRoot
+        func aki(_ count: Int) throws -> Data {
+            try withExtension(root, id: 35, critical: false, value: tlv(48, tlv(0x80, Data(repeating: 1, count: count))))
+        }
+        for count in [16, 64] {
+            XCTAssertNoThrow(try FlagsSigningCertificate(der: aki(count), role: .anchor), "\(count)")
+        }
+        for count in [15, 65] {
+            XCTAssertThrowsError(try FlagsSigningCertificate(der: aki(count), role: .anchor), "\(count)")
+        }
+    }
+
+    func testAnIntermediateKeyUsageIsExactlyKeyCertSignAndCRLSign() throws {
+        let intermediate = try XCTUnwrap(FFEV1ChainCorpus.case("v1-rules.json", "v1_valid").intermediates.first)
+        func keyUsage(_ bits: [UInt8]) throws -> Data { try withExtension(intermediate, id: 15, critical: true, value: Data(bits)) }
+        XCTAssertNoThrow(try FlagsSigningCertificate(der: keyUsage([3, 2, 1, 6]), role: .intermediate))
+        for bits: [UInt8] in [[3, 2, 0, 6], [3, 3, 1, 6, 0], [3, 2, 1, 0x86], [3, 2, 2, 4], [3, 2, 1, 2]] {
+            XCTAssertThrowsError(try FlagsSigningCertificate(der: keyUsage(bits), role: .intermediate), "\(bits)")
+        }
+    }
+
     func testDNSNamesUseRFC5280Syntax() {
         let label63 = String(repeating: "a", count: 63)
         let name253 = [label63, label63, label63, String(repeating: "b", count: 61)].joined(separator: ".")
