@@ -102,8 +102,10 @@ final class PersistentExposureCacheTests: XCTestCase {
         XCTAssertNil(lru.value(forKey: c.key))
         XCTAssertEqual(lru.count, 3)
 
+        XCTAssertEqual(lru.newestKey, d.key)
         lru.removeAll()
         XCTAssertTrue(Array(lru).isEmpty)
+        XCTAssertNil(lru.newestKey)
         lru.set(c.value, forKey: c.key)
         XCTAssertEqual(Array(lru), [c])
     }
@@ -158,6 +160,23 @@ final class PersistentExposureCacheTests: XCTestCase {
         XCTAssertTrue(beforeRestart.admit(entry("b")))
         XCTAssertFalse(beforeRestart.admit(entry("a")))
         beforeRestart.flush()
+
+        let afterRestart = makeCache(dataStore: dataStore, capacity: 2)
+        XCTAssertTrue(afterRestart.admit(entry("c")))
+
+        XCTAssertFalse(afterRestart.admit(entry("a")), "`a` was used after `b`, so `b` is evicted")
+        XCTAssertTrue(afterRestart.admit(entry("b")))
+    }
+
+    func testARestartKeepsTheOrderOfARepeatAfterASave() {
+        let dataStore = ExposureCacheDataStoreMock()
+        let beforeRestart = makeCache(dataStore: dataStore, capacity: 2)
+        XCTAssertTrue(beforeRestart.admit(entry("a")))
+        XCTAssertTrue(beforeRestart.admit(entry("b")))
+        beforeRestart.flush()
+        XCTAssertFalse(beforeRestart.admit(entry("a")))
+        beforeRestart.flush()
+        XCTAssertEqual(dataStore.writeCount, 2, "The flush saves the new order")
 
         let afterRestart = makeCache(dataStore: dataStore, capacity: 2)
         XCTAssertTrue(afterRestart.admit(entry("c")))
@@ -372,16 +391,17 @@ final class PersistentExposureCacheTests: XCTestCase {
         XCTAssertEqual(dataStore.savedEntries(forKey: storageKey)?.count, 10)
     }
 
-    func testARepeatDoesNotSave() {
+    func testARepeatOfTheNewestEntryDoesNotSave() {
         let dataStore = ExposureCacheDataStoreMock()
         let cache = makeCache(dataStore: dataStore)
         XCTAssertTrue(cache.admit(entry("a")))
+        XCTAssertTrue(cache.admit(entry("b")))
         cache.flush()
 
-        XCTAssertFalse(cache.admit(entry("a")))
+        XCTAssertFalse(cache.admit(entry("b")))
         cache.flush()
 
-        XCTAssertEqual(dataStore.writeCount, 1)
+        XCTAssertEqual(dataStore.writeCount, 1, "The order did not change")
     }
 
     // MARK: - Clearing
