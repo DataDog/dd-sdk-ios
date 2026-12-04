@@ -127,6 +127,19 @@ final class RulesConfigurationDecoderTests: XCTestCase {
         XCTAssertEqual(flag.allocations.flatMap(\.splits).map(\.reason), [UFCReason(rawValue: 77)])
     }
 
+    func testDecodesTheIndexesThatAreZeroInTheAllFieldsFixture() throws {
+        // Protobuf does not encode a scalar field that is 0. So the fixture cannot show that the decoder reads these fields.
+        func decode<M: UFCMessage>(_: M.Type, _ bytes: [UInt8]) throws -> M { try bytes.withUnsafeBytes { try M($0) } }
+        let regex = try decode(UFCRegexCondition.self, field(1, varint: 7) + field(2, varint: 9))
+        XCTAssertEqual(regex.attributeIndex, 7)
+        XCTAssertEqual(regex.regexIndex, 9)
+        XCTAssertEqual(try decode(UFCVersionCondition.self, field(3, varint: 11)).versionIndex, 11)
+        XCTAssertEqual(try decode(UFCFlagEvaluationStringMembershipCondition.self, field(1, varint: 13)).flagKeyStringIndex, 13)
+        XCTAssertEqual(try decode(UFCMD5ShardPartitionKey.self, field(2, varint: 15)).attributeIndex, 15)
+        XCTAssertEqual(try decode(UFCSHA256MembershipCondition.self, field(1, varint: 17)).attributeIndex, 17)
+        XCTAssertEqual(try decode(UFCSHA256StringComparisonCondition.self, field(1, varint: 19)).attributeIndex, 19)
+    }
+
     func testSkipsUnknownFieldsOfEveryWireType() throws {
         // Fields 1000 to 1004, unknown to the schema: a varint, a fixed64, 3 length-delimited bytes, a fixed32 and a group.
         let unknownFields: [UInt8] = [0xC0, 0x3E, 0x01, 0xC9, 0x3E, 1, 2, 3, 4, 5, 6, 7, 8, 0xD2, 0x3E, 0x03, 1, 2, 3, 0xDD, 0x3E, 1, 2, 3, 4]
@@ -215,6 +228,23 @@ final class RulesConfigurationDecoderTests: XCTestCase {
         let replaced = try XCTUnwrap(RulesConfigurationDecoder.decode(Data(entry + field(3, key + field(2, field(2, varint: 3))))).flags["f"])
         XCTAssertEqual(replaced.minimumFeatureLevel, 0)
         XCTAssertEqual(replaced.variationType, .numeric)
+    }
+
+    func testDecodesAMissingMapKeyOrValueAsItsDefault() throws {
+        // As in SwiftProtobuf, an entry without a key has the key "", and an entry without a value has an empty flag.
+        let empty = try RulesConfigurationDecoder.decode(Data(field(3, [])))
+        XCTAssertEqual(Set(empty.flags.keys), [""])
+        XCTAssertEqual(empty.flags[""]?.minimumFeatureLevel, 0)
+        XCTAssertEqual(empty.flags[""]?.variationType, .unspecified)
+        XCTAssertEqual(empty.flags[""]?.variations.count, 0)
+
+        let keyOnly = try RulesConfigurationDecoder.decode(Data(field(3, field(1, Array("f".utf8)))))
+        XCTAssertEqual(Set(keyOnly.flags.keys), ["f"])
+        XCTAssertEqual(keyOnly.flags["f"]?.minimumFeatureLevel, 0)
+
+        let valueOnly = try RulesConfigurationDecoder.decode(Data(field(3, field(2, field(1, varint: 7)))))
+        XCTAssertEqual(Set(valueOnly.flags.keys), [""])
+        XCTAssertEqual(valueOnly.flags[""]?.minimumFeatureLevel, 7)
     }
 
     func testMergesAMessageSplitOverManyOccurrencesInLinearTime() throws {
@@ -311,6 +341,19 @@ final class RulesConfigurationDecoderTests: XCTestCase {
             let decoded = try? RulesConfigurationDecoder.decode(Data(testCase.bytes))
             XCTAssertEqual(decoded != nil, testCase.accepted, testCase.name)
         }
+    }
+
+    func testCountsNestedMessagesButNotMapEntriesInTheDepthLimit() throws {
+        // The configuration, the flag, the allocation and its timestamp are 4 levels. As in SwiftProtobuf, the map entry
+        // is not a level. So the timestamp can hold 96 nested groups (field 15) before the limit of 100 levels.
+        func groups(_ depth: Int) -> [UInt8] { [UInt8](repeating: 0x7B, count: depth) + [UInt8](repeating: 0x7C, count: depth) }
+        func configuration(_ depth: Int) -> Data { Data(field(3, field(2, field(4, field(6, groups(depth)))))) }
+        XCTAssertNoThrow(try RulesConfigurationDecoder.decode(configuration(96)))
+        XCTAssertThrowsError(try RulesConfigurationDecoder.decode(configuration(97))) {
+            XCTAssertEqual($0 as? RulesConfigurationDecodingError, .invalidData)
+        }
+        // A group gives its level back at its end tag, so two runs of 99 nested groups fit in one message.
+        XCTAssertNoThrow(try (groups(99) + groups(99)).withUnsafeBytes { try UFCTimestamp($0) })
     }
 
     func testCorruptedDataNeverCrashes() {
