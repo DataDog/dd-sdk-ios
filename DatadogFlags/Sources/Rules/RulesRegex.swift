@@ -413,11 +413,14 @@ private struct RustRegexTranslator {
     // MARK: - Character classes
 
     /// Translates a class starting at `[`, and returns it as an ICU set.
+    /// In verbose mode, whitespace can come before and after `^`, and after each leading `-`.
     private mutating func characterClass() throws -> String {
         advance()
+        skipAllVerboseWhitespace()
         var isNegated = false
         if peek() == "^" {
             advance()
+            skipAllVerboseWhitespace()
             isNegated = true
         }
         var operands: [String] = []
@@ -426,6 +429,7 @@ private struct RustRegexTranslator {
         // Leading `-` are literals. A `]` right after the opening bracket is also a literal.
         while peek() == "-" {
             advance()
+            skipAllVerboseWhitespace()
             union += Self.literal("-")
         }
         if union.isEmpty && peek() == "]" {
@@ -433,7 +437,7 @@ private struct RustRegexTranslator {
             union += Self.literal("]")
         }
         while true {
-            _ = skipVerboseWhitespace()
+            skipAllVerboseWhitespace()
             guard let scalar = peek() else {
                 throw InvalidPattern()
             }
@@ -495,13 +499,13 @@ private struct RustRegexTranslator {
 
     private mutating func classRange() throws -> String {
         let start = try classItem()
-        _ = skipVerboseWhitespace()
-        // `-` before `]` is a literal, and `--` is a set difference.
-        guard peek() == "-", let following = peek(offset: 1), following != "]", following != "-" else {
+        skipAllVerboseWhitespace()
+        // `-` before `]` is a literal, and `--` is a set difference. In verbose mode, whitespace can come after `-`.
+        guard peek() == "-", let following = peekPastVerboseWhitespace(), following != "]", following != "-" else {
             return start.icu
         }
         advance()
-        _ = skipVerboseWhitespace()
+        skipAllVerboseWhitespace()
         let end = try classItem()
         guard let lower = start.scalar, let upper = end.scalar, lower.value <= upper.value else {
             throw InvalidPattern()
@@ -595,6 +599,26 @@ private struct RustRegexTranslator {
             return true
         }
         return false
+    }
+
+    /// In verbose mode, skips all whitespace and `#` comments.
+    private mutating func skipAllVerboseWhitespace() {
+        while skipVerboseWhitespace() {}
+    }
+
+    /// The scalar after the next one. In verbose mode, whitespace and one `#` before it are skipped, but not the rest
+    /// of a comment: the Rust parser looks ahead this way to decide whether a `-` in a class starts a range.
+    private func peekPastVerboseWhitespace() -> Unicode.Scalar? {
+        var offset = 1
+        guard flags[flags.count - 1].verbose else {
+            return peek(offset: offset)
+        }
+        var skippedComment = false
+        while let scalar = peek(offset: offset), scalar.properties.isWhitespace || (scalar == "#" && !skippedComment) {
+            skippedComment = skippedComment || scalar == "#"
+            offset += 1
+        }
+        return peek(offset: offset)
     }
 
     // MARK: - Output
