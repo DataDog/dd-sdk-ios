@@ -151,9 +151,70 @@ public struct FlagExposureDecision: Equatable {
 public struct FlagDetailsWithExposure<T: Equatable> {
     public let details: FlagDetails<T>
     public let exposure: FlagExposureDecision
+    /// Root evaluation facts for provider adapters. This is internal SPI, not customer metadata.
+    public let telemetry: FlagEvaluationTelemetry?
 
-    public init(details: FlagDetails<T>, exposure: FlagExposureDecision) {
+    public init(
+        details: FlagDetails<T>,
+        exposure: FlagExposureDecision,
+        telemetry: FlagEvaluationTelemetry? = nil
+    ) {
         self.details = details
         self.exposure = exposure
+        self.telemetry = telemetry
+    }
+}
+
+/// Root facts projected into provider-owned OpenFeature metadata.
+@_spi(Internal)
+public struct FlagEvaluationTelemetry: Equatable {
+    public let evaluatedAtMs: Int64
+    public let evaluationsPolicy: String
+    public let exposuresPolicy: String
+    public let observeFullEvaluationData: Bool
+    public let valueType: String?
+    public let doLog: Bool
+    public let serialID: Int64?
+    public let targetingRuleKey: String?
+    /// Existing root routing decisions carried only across the internal SDK/provider boundary.
+    public let exposureFeatures: [String: AnyValue]
+    public let evaluationFeatures: [String: AnyValue]
+
+    public init(
+        evaluatedAtMs: Int64,
+        evaluationsPolicy: String,
+        exposuresPolicy: String,
+        observeFullEvaluationData: Bool,
+        valueType: String?,
+        doLog: Bool,
+        serialID: Int64?,
+        targetingRuleKey: String?,
+        exposureFeatures: [String: AnyValue],
+        evaluationFeatures: [String: AnyValue]
+    ) {
+        self.evaluatedAtMs = evaluatedAtMs
+        self.evaluationsPolicy = evaluationsPolicy
+        self.exposuresPolicy = exposuresPolicy
+        self.observeFullEvaluationData = observeFullEvaluationData
+        self.valueType = valueType
+        self.doLog = doLog
+        self.serialID = serialID
+        self.targetingRuleKey = targetingRuleKey
+        self.exposureFeatures = exposureFeatures
+        self.evaluationFeatures = evaluationFeatures
+    }
+
+    /// Flat metadata consumed by a provider final hook. FULL categories are omitted.
+    public var flagMetadata: [String: AnyValue] {
+        let policy = TelemetryPolicy(
+            evaluations: TelemetryDetailLevel(rawValue: evaluationsPolicy) ?? .none,
+            exposures: TelemetryDetailLevel(rawValue: exposuresPolicy) ?? .none
+        )
+        return DatadogFlagEvaluationMetadata.adding(
+            policy: policy,
+            evaluatedAtMs: evaluatedAtMs,
+            legacyObserveFullEvaluationData: observeFullEvaluationData,
+            to: [:]
+        )
     }
 }
