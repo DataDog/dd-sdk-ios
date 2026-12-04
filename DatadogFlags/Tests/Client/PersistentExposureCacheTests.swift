@@ -351,7 +351,7 @@ final class PersistentExposureCacheTests: XCTestCase {
 
     func testIgnoresOtherVersionsAndReadErrors() {
         for result: DataStoreValueResult in [
-            .value(PersistentExposureCache.encode(scope: scope(), entries: [entry("a")]), 1),
+            .value(PersistentExposureCache.encode(scope: scope(), entries: [entry("a")]), storageVersion + 1),
             .error(ProgrammerError(description: "read failed"))
         ] {
             let dataStore = ExposureCacheDataStoreMock()

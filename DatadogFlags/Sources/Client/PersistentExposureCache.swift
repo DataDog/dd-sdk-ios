@@ -10,7 +10,8 @@ import DatadogInternal
 /// The exposure cache of ``FlagsTracker``. It follows the browser SDK's rule for repeat exposures.
 ///
 /// - It holds up to 50,000 entries and evicts the least recently used one. Repeats and new entries both count as use.
-/// - It survives restarts in the Flags data store. It saves `saveDelay` after a new entry, and on flush.
+/// - It survives restarts in the data store of `FlagsExposureCacheFeature`. It saves `saveDelay` after a new entry,
+///   and on flush.
 ///   A repeat that changes the order of use does not start a save: the next save keeps the new order.
 /// - `Datadog.clearAllData()` clears it, in memory and in the data store.
 /// - It is scoped like the browser's cache, by site, client token, exposure endpoint, env, service and source.
@@ -22,9 +23,7 @@ internal final class PersistentExposureCache {
         /// The browser SDK's limit.
         static let capacity = 50_000
         static let storageKey = "flags-exposure-cache"
-        /// This format starts at 100, above the `FlagsDataStore` versions: that store keys its values by client name,
-        /// so it skips this value even for a client named like `storageKey`.
-        static let storageVersion: DataStoreKeyVersion = 100
+        static let storageVersion: DataStoreKeyVersion = 1
         static let saveDelay: TimeInterval = 1
         static let readTimeout: TimeInterval = 0.1
     }

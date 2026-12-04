@@ -99,7 +99,7 @@ internal struct FlagsFeature: DatadogRemoteFeature {
         tracker = FlagsTracker(
             featureScope: featureScope,
             exposureCache: PersistentExposureCache(
-                featureScope: featureScope,
+                featureScope: core.scope(for: FlagsExposureCacheFeature.self),
                 exposureEndpoint: configuration.customExposureEndpoint
             ),
             sendsExposures: configuration.trackExposures,
