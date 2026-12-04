@@ -30,16 +30,45 @@ internal final class FlagsCoreEvaluator {
         /// The OpenFeature error code of a failed evaluation, or `nil`. `FlagEvaluationError` has no case for
         /// `TARGETING_KEY_MISSING`, so for that code `details.error` is `.invalidContext`, the closest case.
         let errorCode: String?
+        /// The prerequisite flags that the evaluation evaluated, in evaluation order. The provider sends an evaluation event
+        /// for each one, and an exposure for each one on the served path, as the browser does.
+        let dependencies: [Dependency]
+        /// The ID of the configuration that the evaluation read, or `nil` when no entry of the configuration serves the
+        /// context. Prerequisite exposures use it, also when the flag itself does not log exposures.
+        let configurationID: String?
         /// The `observeFullEvaluationData` consent of the configuration that the evaluation read, with or without an
         /// assignment, as in the browser. It is `false` when no entry of the configuration serves the context.
         let observeFullEvaluationData: Bool
 
-        init(details: FlagDetails<T>, assignment: FlagAssignment?, errorCode: String?, observeFullEvaluationData: Bool = false) {
+        init(
+            details: FlagDetails<T>,
+            assignment: FlagAssignment?,
+            errorCode: String?,
+            dependencies: [Dependency] = [],
+            configurationID: String? = nil,
+            observeFullEvaluationData: Bool = false
+        ) {
             self.details = details
             self.assignment = assignment
             self.errorCode = errorCode
+            self.dependencies = dependencies
+            self.configurationID = configurationID
             self.observeFullEvaluationData = observeFullEvaluationData
         }
+    }
+
+    /// A prerequisite flag that an evaluation evaluated: an entry of the server's `dependencyEvaluations` for the
+    /// precomputed entry, or of the rules evaluator's trace for the rules entry.
+    struct Dependency: Equatable {
+        /// The flag key of the prerequisite.
+        let key: String
+        /// The assignment that the prerequisite served, or `nil` when it failed.
+        let assignment: FlagAssignment?
+        /// The OpenFeature error code of a failed prerequisite, or `nil`.
+        let errorCode: String?
+        /// Whether the prerequisite is on the path of the served value. Only these prerequisites can log exposures.
+        /// Always `false` when the evaluation serves no value.
+        let isPresentInAssignment: Bool
     }
 
     /// The flag metadata key of the configuration ID, as in the browser's `DatadogCoreProvider`.
@@ -181,56 +210,76 @@ internal final class FlagsCoreEvaluator {
         }
         // A flag that the server could not evaluate returns the server's reason and error code, as in the browser.
         if let evaluationError = precomputed.evaluationErrors[lookupKey] {
-            guard dependenciesMatch(of: lookupKey, in: precomputed, allowingFailures: true) else {
+            guard let dependencies = Self.dependencies(of: lookupKey, in: precomputed, allowingFailures: true) else {
                 return failure(key: key, defaultValue: defaultValue, error: .parseError)
             }
             let error = flagEvaluationError(evaluationError.errorCode)
             let details = FlagDetails(key: key, value: defaultValue, reason: "ERROR", error: error)
-            return Evaluation(details: details, assignment: nil, errorCode: error.openFeatureCode)
+            return Evaluation(details: details, assignment: nil, errorCode: error.openFeatureCode, dependencies: dependencies)
         }
         guard let assignment = assignments.flags[lookupKey] else {
             return failure(key: key, defaultValue: defaultValue, error: .flagNotFound)
         }
-        guard dependenciesMatch(of: lookupKey, in: precomputed, allowingFailures: false) else {
+        guard let dependencies = Self.dependencies(of: lookupKey, in: precomputed, allowingFailures: false) else {
             return failure(key: key, defaultValue: defaultValue, error: .parseError)
         }
         guard let details = FlagDetails<T>(key: key, assignment: assignment) else {
-            return failure(key: key, defaultValue: defaultValue, error: .typeMismatch)
+            // A type mismatch serves no value, so no prerequisite is on the served path.
+            return failure(key: key, defaultValue: defaultValue, error: .typeMismatch, dependencies: dependencies.map(\.offPath))
         }
-        return served(details, by: assignment)
+        return served(details, by: assignment, dependencies: dependencies)
     }
 
-    /// The checks of the browser's `bindPrecomputedDependencyEvaluations`, without the telemetry. They return `false`
-    /// when the dependency evaluations of a flag do not agree with the other flags, and the flag then reads as a parse error:
+    /// The browser's `bindPrecomputedDependencyEvaluations`, without the telemetry: the prerequisites of a flag, in the
+    /// server's order, each with its top-level assignment or its error code. It returns `nil` when the dependency
+    /// evaluations of a flag do not agree with the other flags, and the flag then reads as a parse error:
     /// - A served flag cannot have a failed dependency (`allowingFailures` is `true` only for a server error record).
     /// - A successful dependency must have its own top-level assignment.
     /// - A failed dependency must not have an invalid top-level error record.
     ///
+    /// A server error record serves no value, so none of its prerequisites is on the served path.
+    ///
     /// In an encoded configuration, a dependency key is encrypted with the key of its root flag. The core does not decrypt
-    /// it (#3514 adds the decryption for `FlagsClient`), so it cannot find the top-level flag, and only the first rule applies.
-    private static func dependenciesMatch(
+    /// it (#3514 adds the decryption for `FlagsClient`), so it cannot name the prerequisite or find its top-level flag.
+    /// Only the first rule applies, and the flag has no prerequisites to track.
+    private static func dependencies(
         of key: String,
         in precomputed: PortableFlagsConfiguration.Precomputed,
         allowingFailures: Bool
-    ) -> Bool {
+    ) -> [Dependency]? {
         let assignments = precomputed.assignments
         let isEncoded = assignments.obfuscation != nil
+        var dependencies: [Dependency] = []
         for dependency in precomputed.dependencyEvaluations[key] ?? [] {
             switch dependency {
-            case .failed(let flagKey, _, _):
+            case let .failed(flagKey, errorCode, _):
                 guard allowingFailures else {
-                    return false
+                    return nil
                 }
-                if !isEncoded && precomputed.invalidEvaluationErrorKeys.contains(flagKey) {
-                    return false
+                guard !isEncoded else {
+                    continue
                 }
-            case .evaluated(let flagKey, _):
-                if !isEncoded && assignments.flags[flagKey] == nil {
-                    return false
+                guard !precomputed.invalidEvaluationErrorKeys.contains(flagKey) else {
+                    return nil
                 }
+                dependencies.append(Dependency(key: flagKey, assignment: nil, errorCode: errorCode, isPresentInAssignment: false))
+            case let .evaluated(flagKey, isPresentInAssignment):
+                guard !isEncoded else {
+                    continue
+                }
+                guard let assignment = assignments.flags[flagKey] else {
+                    return nil
+                }
+                let dependency = Dependency(
+                    key: flagKey,
+                    assignment: assignment,
+                    errorCode: nil,
+                    isPresentInAssignment: isPresentInAssignment && !allowingFailures
+                )
+                dependencies.append(dependency)
             }
         }
-        return true
+        return dependencies
     }
 
     /// The error of a server error record. The browser accepts only `GENERAL` in a valid record, and the codec
@@ -261,12 +310,21 @@ internal final class FlagsCoreEvaluator {
             now: dateProvider.now,
             experimentationOptOut: policy
         )
+        // The evaluator's trace. It marks no prerequisite on the served path when it serves no value.
+        let dependencies = result.dependencies.map { Dependency($0, observeFullEvaluationData: result.observeFullEvaluationData) }
         if let error = result.error {
-            return Self.failure(key: key, defaultValue: defaultValue, error: Self.flagEvaluationError(error.code), errorCode: error.code.rawValue)
+            return Self.failure(
+                key: key,
+                defaultValue: defaultValue,
+                error: Self.flagEvaluationError(error.code),
+                errorCode: error.code.rawValue,
+                dependencies: dependencies
+            )
         }
         guard let rulesAssignment = result.assignment, let variant = result.variant else {
             // No allocation serves the subject: the default value with the `DEFAULT` reason, as in the browser.
-            return Evaluation(details: FlagDetails(key: key, value: defaultValue, reason: result.reason.rawValue), assignment: nil, errorCode: nil)
+            let details = FlagDetails(key: key, value: defaultValue, reason: result.reason.rawValue)
+            return Evaluation(details: details, assignment: nil, errorCode: nil, dependencies: dependencies)
         }
         let assignment = FlagAssignment(rulesAssignment, observeFullEvaluationData: result.observeFullEvaluationData)
         let details = FlagDetails(
@@ -276,7 +334,7 @@ internal final class FlagsCoreEvaluator {
             reason: result.reason.rawValue,
             allocationKey: assignment.allocationKey.isEmpty ? nil : assignment.allocationKey
         )
-        return Self.served(details, by: assignment)
+        return Self.served(details, by: assignment, dependencies: dependencies)
     }
 
     private static func flagEvaluationError(_ code: RulesEvaluationErrorCode) -> FlagEvaluationError {
@@ -291,22 +349,34 @@ internal final class FlagsCoreEvaluator {
 
     // MARK: - Results
 
-    private static func failure<T: Equatable>(key: String, defaultValue: T, error: FlagEvaluationError, errorCode: String? = nil) -> Evaluation<T> {
-        Evaluation(details: FlagDetails(key: key, value: defaultValue, error: error), assignment: nil, errorCode: errorCode ?? error.openFeatureCode)
+    private static func failure<T: Equatable>(
+        key: String,
+        defaultValue: T,
+        error: FlagEvaluationError,
+        errorCode: String? = nil,
+        dependencies: [Dependency] = []
+    ) -> Evaluation<T> {
+        Evaluation(
+            details: FlagDetails(key: key, value: defaultValue, error: error),
+            assignment: nil,
+            errorCode: errorCode ?? error.openFeatureCode,
+            dependencies: dependencies
+        )
     }
 
     /// A served value, with the `__dd_feature.` metadata of the split's hook features, as `FlagsClient` and the browser return.
-    private static func served<T: Equatable>(_ details: FlagDetails<T>, by assignment: FlagAssignment) -> Evaluation<T> {
+    private static func served<T: Equatable>(_ details: FlagDetails<T>, by assignment: FlagAssignment, dependencies: [Dependency]) -> Evaluation<T> {
         var details = details
         details.flagMetadata = assignment.features.hookMetadata()
-        return Evaluation(details: details, assignment: assignment, errorCode: nil)
+        return Evaluation(details: details, assignment: assignment, errorCode: nil, dependencies: dependencies)
     }
 
     /// Adds what a result of the selected entry takes from the configuration:
+    /// - its ID, which the prerequisites of the result share, as in the browser;
     /// - its consent for full evaluation data, with or without an assignment;
-    /// - its ID, as the browser's `withCoreConfigurationId` adds it: only a served value of an allocation that logs
-    ///   exposures carries the ID. The exposure cache keys an exposure with it, so the same assignment from a new
-    ///   configuration is a new exposure.
+    /// - its ID in the metadata, as the browser's `withCoreConfigurationId` adds it: only a served value of an allocation
+    ///   that logs exposures carries the ID there. The exposure cache keys an exposure with it, so the same assignment from
+    ///   a new configuration is a new exposure.
     private static func adding<T: Equatable>(
         _ configurationID: String?,
         observeFullEvaluationData: Bool,
@@ -320,6 +390,8 @@ internal final class FlagsCoreEvaluator {
             details: details,
             assignment: evaluation.assignment,
             errorCode: evaluation.errorCode,
+            dependencies: evaluation.dependencies,
+            configurationID: configurationID,
             observeFullEvaluationData: observeFullEvaluationData
         )
     }
@@ -456,6 +528,28 @@ extension FlagAssignment {
         )
         self.observeFullEvaluationData = observeFullEvaluationData
         self.features = SplitFeature.features(of: assignment.features)
+    }
+}
+
+extension FlagsCoreEvaluator.Dependency {
+    /// A prerequisite of a rules evaluation, with its assignment in the form that `FlagsTracker` reads.
+    init(_ dependency: RulesDependencyEvaluation, observeFullEvaluationData: Bool) {
+        switch dependency.outcome {
+        case .assigned(let assignment):
+            self.init(
+                key: dependency.flagKey,
+                assignment: FlagAssignment(assignment, observeFullEvaluationData: observeFullEvaluationData),
+                errorCode: nil,
+                isPresentInAssignment: dependency.isPresentInAssignment
+            )
+        case .failed(let error):
+            self.init(key: dependency.flagKey, assignment: nil, errorCode: error.code.rawValue, isPresentInAssignment: false)
+        }
+    }
+
+    /// The same prerequisite, off the served path.
+    var offPath: Self {
+        Self(key: key, assignment: assignment, errorCode: errorCode, isPresentInAssignment: false)
     }
 }
 
