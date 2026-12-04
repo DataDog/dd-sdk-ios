@@ -801,6 +801,11 @@ internal final class FlagsRepository {
             if let fallback, !canServe(fallback) || isPastMaxStaleAgeDeadline(fallback) {
                 log = !state.hasExceededMaxStaleAge
                 state.hasExceededMaxStaleAge = true
+                // The expired fallback leaves the cache too, so a later context request cannot install it again.
+                if state.cachedFlagsData?.maxStaleAgeDeadline == fallback.maxStaleAgeDeadline,
+                   state.cachedFlagsData?.date == fallback.date {
+                    state.cachedFlagsData = nil
+                }
             }
             if let matchingFlagsData = fallback,
                canServe(matchingFlagsData),

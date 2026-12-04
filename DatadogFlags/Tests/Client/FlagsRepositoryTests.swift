@@ -5469,6 +5469,31 @@ extension FlagsMaxStaleAgeTests {
         repository.flush()
     }
 
+    /// A failed refresh past the monotonic deadline drops the expired cached flags, before the timer runs.
+    func testAFailedRefreshPastTheMonotonicLimitDropsTheExpiredCachedFlags() throws {
+        let clock = DateProviderMock(now: Date(timeIntervalSince1970: 1_000))
+        let scheduler = ExpiryScheduler()
+        var uptime: TimeInterval = 0
+        deferFetch = true
+        let repository = makeRepository(
+            maxStaleAge: 60, clock: clock, scheduler: scheduler, dataStore: try cachedStore(date: storedDate(990))
+        ) { uptime }
+        XCTAssertNotNil(repository.flagAssignment(for: "flag"))
+        var result: Result<Void, FlagsError>?
+        repository.setEvaluationContext(context) { result = $0 }
+        // The wall clock says time is left. The monotonic clock is past the limit. The timer has not run.
+        uptime = 55
+        pendingFetches.removeFirst()(failure)
+        guard case .failure(.maxStaleAgeExceeded)? = result else {
+            return XCTFail("expected maxStaleAgeExceeded, got \(String(describing: result))")
+        }
+        repository.setEvaluationContext(context) { _ in }
+        XCTAssertNil(repository.flagAssignment(for: "flag"))
+        XCTAssertNil(repository.assignmentsSnapshot())
+        pendingFetches.removeAll()
+        repository.flush()
+    }
+
     /// An install over the limit and a cold-start cache over the limit each log the warning once.
     func testEveryExceededPathLogsOneWarning() throws {
         let dd = DD.mockWith(logger: CoreLoggerMock())
