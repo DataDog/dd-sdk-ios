@@ -57,10 +57,10 @@ public final class FlagsCoreEvaluator {
         public let errorMessage: String?
         /// The prerequisite flags that the evaluation evaluated, in evaluation order. The provider sends an evaluation event
         /// for each one, and an exposure for each one on the served path, as the browser does.
-        let dependencies: [Dependency]
+        public let dependencies: [Dependency]
         /// The ID of the configuration that the evaluation read, or `nil` when no entry of the configuration serves the
         /// context. Prerequisite exposures use it, also when the flag itself does not log exposures.
-        let configurationID: String?
+        public let configurationID: String?
         /// The `observeFullEvaluationData` consent of the configuration that the evaluation read, with or without an
         /// assignment, as in the browser. It is `false` when no entry of the configuration serves the context.
         public let observeFullEvaluationData: Bool
@@ -86,16 +86,16 @@ public final class FlagsCoreEvaluator {
 
     /// A prerequisite flag that an evaluation evaluated: an entry of the server's `dependencyEvaluations` for the
     /// precomputed entry, or of the rules evaluator's trace for the rules entry.
-    struct Dependency: Equatable {
+    public struct Dependency: Equatable {
         /// The flag key of the prerequisite.
-        let key: String
+        public let key: String
         /// The assignment that the prerequisite served, or `nil` when it failed.
-        let assignment: FlagAssignment?
+        public let assignment: FlagAssignment?
         /// The OpenFeature error code of a failed prerequisite, or `nil`.
-        let errorCode: String?
+        public let errorCode: String?
         /// Whether the prerequisite is on the path of the served value. Only these prerequisites can log exposures.
         /// Always `false` when the evaluation serves no value.
-        let isPresentInAssignment: Bool
+        public let isPresentInAssignment: Bool
     }
 
     /// The flag metadata key of the configuration ID, as in the browser's `DatadogCoreProvider`.

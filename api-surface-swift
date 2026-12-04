@@ -1701,7 +1701,14 @@ public final class FlagsCoreEvaluator
         public let assignment: FlagAssignment?
         public let errorCode: String?
         public let errorMessage: String?
+        public let dependencies: [Dependency]
+        public let configurationID: String?
         public let observeFullEvaluationData: Bool
+    public struct Dependency: Equatable
+        public let key: String
+        public let assignment: FlagAssignment?
+        public let errorCode: String?
+        public let isPresentInAssignment: Bool
     public static let configurationIDKey = "__dd_core_configuration_id"
     public init(experimentationOptOutMode: FlagsClient.ExperimentationOptOutMode = .disabled,dateProvider: any DateProvider = SystemDateProvider(),onEvent: @escaping (Event) -> Void)
     public func setConfiguration(_ configuration: PortableFlagsConfiguration)
