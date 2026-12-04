@@ -95,7 +95,7 @@ public enum Flags {
         /// the device clock. A stored time after now counts as age 0, and cached flags with no stored time count from
         /// their load.
         ///
-        /// A context update completes with ``FlagsError/maxStaleAgeExceeded`` when its response is already over the
+        /// A context update completes with ``FlagsError/flagsExpired`` when its response is already over the
         /// limit, or when it fails after the limit retired the flags. A ``FlagsError/assignmentAuthorizationFailed``
         /// failure keeps its own error. Before the first context update, the client state stays
         /// ``FlagsClientState/notReady``.
@@ -103,7 +103,7 @@ public enum Flags {
         /// `nil` or `.infinity` is no limit. A negative value or NaN is 0: the client serves no flags.
         ///
         /// Default: `nil`.
-        public var maxStaleAge: TimeInterval?
+        public var expireAfter: TimeInterval?
 
         /// Custom server url for sending Flags exposure data.
         ///
@@ -170,7 +170,7 @@ public enum Flags {
         ///   - evaluationFlushInterval: The interval for flushing aggregated evaluation data. Default: `10.0` seconds.
         ///   - rumIntegrationEnabled: Enables the RUM integration for flag evaluations. Default: `true`.
         ///   - flagSelection: Loads only the flags that match these tags or key patterns. Default: `nil`.
-        ///   - maxStaleAge: The maximum age of served flags from the start of their request, in seconds. Default: `nil` (no limit).
+        ///   - expireAfter: The maximum age of served flags from the start of their request, in seconds. Default: `nil` (no limit).
         public init(
             gracefulModeEnabled: Bool = true,
             customFlagsEndpoint: URL? = nil,
@@ -183,7 +183,7 @@ public enum Flags {
             evaluationFlushInterval: TimeInterval = 10.0,
             rumIntegrationEnabled: Bool = true,
             flagSelection: FlagSelection? = nil,
-            maxStaleAge: TimeInterval? = nil
+            expireAfter: TimeInterval? = nil
         ) {
             self.gracefulModeEnabled = gracefulModeEnabled
             self.customFlagsEndpoint = customFlagsEndpoint
@@ -196,11 +196,11 @@ public enum Flags {
             self.evaluationFlushInterval = evaluationFlushInterval
             self.rumIntegrationEnabled = rumIntegrationEnabled
             self.flagSelection = flagSelection
-            self.maxStaleAge = maxStaleAge
+            self.expireAfter = expireAfter
         }
 
         // Kept so binaries built against earlier releases still link.
-        /// Creates a configuration for the Datadog Flags feature without a maximum stale age.
+        /// Creates a configuration for the Datadog Flags feature without an expiration age.
         public init(
             gracefulModeEnabled: Bool,
             customFlagsEndpoint: URL?,
@@ -226,7 +226,7 @@ public enum Flags {
                 evaluationFlushInterval: evaluationFlushInterval,
                 rumIntegrationEnabled: rumIntegrationEnabled,
                 flagSelection: flagSelection,
-                maxStaleAge: nil
+                expireAfter: nil
             )
         }
 

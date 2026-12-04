@@ -4773,8 +4773,8 @@ extension FlagsRepositoryTests {
     }
 }
 
-/// `Flags.Configuration.maxStaleAge`: the maximum age of served flags from their request.
-final class FlagsMaxStaleAgeTests: XCTestCase {
+/// `Flags.Configuration.expireAfter`: the maximum age of served flags from their request.
+final class FlagsExpireAfterTests: XCTestCase {
     private final class ExpiryScheduler {
         var calls: [(delay: TimeInterval, work: () -> Void)] = []
         var cancelled: [Int] = []
@@ -4797,7 +4797,7 @@ final class FlagsMaxStaleAgeTests: XCTestCase {
     private let failure: Result<FlagAssignmentsResponse, FlagsError> = .failure(.networkError(URLError(.notConnectedToInternet)))
 
     private func makeRepository(
-        maxStaleAge: TimeInterval?,
+        expireAfter: TimeInterval?,
         clock: DateProviderMock,
         scheduler: ExpiryScheduler,
         dataStore: any DataStore = DataStoreMock(),
@@ -4817,9 +4817,9 @@ final class FlagsMaxStaleAgeTests: XCTestCase {
             featureScope: FeatureScopeMock(dataStore: dataStore),
             flagSelection: nil,
             initializationTimeout: nil,
-            maxStaleAge: maxStaleAge,
+            expireAfter: expireAfter,
             uptime: uptime,
-            scheduleMaxStaleAgeCheck: scheduler.schedule,
+            scheduleExpirationCheck: scheduler.schedule,
             notificationCenter: notificationCenter
         )
     }
@@ -4845,11 +4845,11 @@ final class FlagsMaxStaleAgeTests: XCTestCase {
     // MARK: - Limits
 
     func testThereIsNoLimitByDefault() {
-        XCTAssertNil(Flags.Configuration().maxStaleAge)
+        XCTAssertNil(Flags.Configuration().expireAfter)
         for limit in [nil, .infinity] as [TimeInterval?] {
             let clock = DateProviderMock(now: Date(timeIntervalSince1970: 1_000))
             let scheduler = ExpiryScheduler()
-            let repository = makeRepository(maxStaleAge: limit, clock: clock, scheduler: scheduler)
+            let repository = makeRepository(expireAfter: limit, clock: clock, scheduler: scheduler)
             repository.setEvaluationContext(context) { _ in }
             XCTAssertEqual(scheduler.delays, [], "\(String(describing: limit))")
             clock.now = Date(timeIntervalSince1970: 1_000 + 10 * 365 * 24 * 60 * 60)
@@ -4863,14 +4863,14 @@ final class FlagsMaxStaleAgeTests: XCTestCase {
     func testZeroOrNegativeLimitServesNoFlags() {
         for limit in [0, -1, -.infinity, .nan] as [TimeInterval] {
             let repository = makeRepository(
-                maxStaleAge: limit,
+                expireAfter: limit,
                 clock: DateProviderMock(now: Date(timeIntervalSince1970: 1_000)),
                 scheduler: ExpiryScheduler()
             )
             var result: Result<Void, FlagsError>?
             repository.setEvaluationContext(context) { result = $0 }
-            guard case .failure(.maxStaleAgeExceeded)? = result else {
-                return XCTFail("\(limit): expected maxStaleAgeExceeded, got \(String(describing: result))")
+            guard case .failure(.flagsExpired)? = result else {
+                return XCTFail("\(limit): expected flagsExpired, got \(String(describing: result))")
             }
             XCTAssertEqual(repository.state.currentState, .error, "\(limit)")
             XCTAssertNil(repository.flagAssignment(for: "flag"), "\(limit)")
@@ -4886,7 +4886,7 @@ final class FlagsMaxStaleAgeTests: XCTestCase {
         let dataStore = DataStoreMock()
         var uptime: TimeInterval = 500
         deferFetch = true
-        let repository = makeRepository(maxStaleAge: 60, clock: clock, scheduler: scheduler, dataStore: dataStore) { uptime }
+        let repository = makeRepository(expireAfter: 60, clock: clock, scheduler: scheduler, dataStore: dataStore) { uptime }
         repository.setEvaluationContext(context) { _ in }
         // The response arrives 20 s after the request.
         uptime = 520
@@ -4908,11 +4908,11 @@ final class FlagsMaxStaleAgeTests: XCTestCase {
         XCTAssertEqual(repository.state.currentState, .error)
     }
 
-    func testResponseThatReachesTheLimitBeforeTheInstallIsMaxStaleAgeExceeded() {
+    func testResponseThatReachesTheLimitBeforeTheInstallIsFlagsExpired() {
         // Each monotonic read is 100 s after the one before, so the response is 100 s old at the install.
         var uptime: TimeInterval = 0
         let repository = makeRepository(
-            maxStaleAge: 50,
+            expireAfter: 50,
             clock: DateProviderMock(now: Date(timeIntervalSince1970: 1_000)),
             scheduler: ExpiryScheduler(),
             uptime: {
@@ -4922,8 +4922,8 @@ final class FlagsMaxStaleAgeTests: XCTestCase {
         )
         var result: Result<Void, FlagsError>?
         repository.setEvaluationContext(context) { result = $0 }
-        guard case .failure(.maxStaleAgeExceeded)? = result else {
-            return XCTFail("expected maxStaleAgeExceeded, got \(String(describing: result))")
+        guard case .failure(.flagsExpired)? = result else {
+            return XCTFail("expected flagsExpired, got \(String(describing: result))")
         }
         XCTAssertEqual(repository.state.currentState, .error)
         XCTAssertNil(repository.flagAssignment(for: "flag"))
@@ -4938,7 +4938,7 @@ final class FlagsMaxStaleAgeTests: XCTestCase {
         let clock = DateProviderMock(now: Date(timeIntervalSince1970: 1_000))
         let scheduler = ExpiryScheduler()
         var uptime: TimeInterval = 0
-        let repository = makeRepository(maxStaleAge: 60, clock: clock, scheduler: scheduler) { uptime }
+        let repository = makeRepository(expireAfter: 60, clock: clock, scheduler: scheduler) { uptime }
         repository.setEvaluationContext(context) { _ in }
         XCTAssertEqual(repository.state.currentState, .ready)
         XCTAssertEqual(scheduler.delays, [60])
@@ -4966,13 +4966,13 @@ final class FlagsMaxStaleAgeTests: XCTestCase {
 
         // A failed refresh after the retirement keeps the limit as the cause, and does not bring the flags back.
         repository.setEvaluationContext(context) { result = $0 }
-        guard case .failure(.maxStaleAgeExceeded)? = result else {
-            return XCTFail("expected maxStaleAgeExceeded, got \(String(describing: result))")
+        guard case .failure(.flagsExpired)? = result else {
+            return XCTFail("expected flagsExpired, got \(String(describing: result))")
         }
         XCTAssertEqual(repository.state.currentState, .error)
         XCTAssertNil(repository.flagAssignment(for: "flag"))
         // One warning for each episode.
-        XCTAssertEqual(dd.logger.warnMessages.filter { $0.contains("maxStaleAge") }.count, 1)
+        XCTAssertEqual(dd.logger.warnMessages.filter { $0.contains("expireAfter") }.count, 1)
 
         // A new response returns the state to ready, with a new limit from its request.
         failFetch = false
@@ -4990,7 +4990,7 @@ final class FlagsMaxStaleAgeTests: XCTestCase {
         let clock = DateProviderMock(now: Date(timeIntervalSince1970: 1_000))
         let scheduler = ExpiryScheduler()
         var uptime: TimeInterval = 0
-        let repository = makeRepository(maxStaleAge: 60, clock: clock, scheduler: scheduler) { uptime }
+        let repository = makeRepository(expireAfter: 60, clock: clock, scheduler: scheduler) { uptime }
         repository.setEvaluationContext(context) { _ in }
         uptime = 50
         clock.now = Date(timeIntervalSince1970: 1_050)
@@ -5018,7 +5018,7 @@ final class FlagsMaxStaleAgeTests: XCTestCase {
         let clock = DateProviderMock(now: Date(timeIntervalSince1970: 1_000))
         let scheduler = ExpiryScheduler()
         var uptime: TimeInterval = 500
-        let repository = makeRepository(maxStaleAge: 60, clock: clock, scheduler: scheduler) { uptime }
+        let repository = makeRepository(expireAfter: 60, clock: clock, scheduler: scheduler) { uptime }
         repository.setEvaluationContext(context) { _ in }
         // The device clock goes back 1 h. Reads use the wall clock only, so they still serve the flags.
         clock.now = Date(timeIntervalSince1970: 1_000 - 3_600)
@@ -5039,7 +5039,7 @@ final class FlagsMaxStaleAgeTests: XCTestCase {
         let notificationCenter = NotificationCenter()
         var uptime: TimeInterval = 0
         let repository = makeRepository(
-            maxStaleAge: 60,
+            expireAfter: 60,
             clock: clock,
             scheduler: scheduler,
             notificationCenter: notificationCenter
@@ -5071,7 +5071,7 @@ final class FlagsMaxStaleAgeTests: XCTestCase {
         let clock = DateProviderMock(now: Date(timeIntervalSince1970: 1_000))
         let scheduler = ExpiryScheduler()
         var uptime: TimeInterval = 0
-        let repository = makeRepository(maxStaleAge: 60, clock: clock, scheduler: scheduler) { uptime }
+        let repository = makeRepository(expireAfter: 60, clock: clock, scheduler: scheduler) { uptime }
         repository.setEvaluationContext(context) { _ in }
         uptime = 45
         scheduler.calls[0].work()
@@ -5087,7 +5087,7 @@ final class FlagsMaxStaleAgeTests: XCTestCase {
         let clock = DateProviderMock(now: Date(timeIntervalSince1970: 1_000))
         let scheduler = ExpiryScheduler()
         var uptime: TimeInterval = 0
-        let repository = makeRepository(maxStaleAge: 60, clock: clock, scheduler: scheduler) { uptime }
+        let repository = makeRepository(expireAfter: 60, clock: clock, scheduler: scheduler) { uptime }
         repository.setEvaluationContext(context) { _ in }
 
         deferFetch = true
@@ -5105,8 +5105,8 @@ final class FlagsMaxStaleAgeTests: XCTestCase {
         XCTAssertNil(repository.flagAssignment(for: "flag"))
 
         pendingFetches.removeFirst()(failure)
-        guard case .failure(.maxStaleAgeExceeded)? = result else {
-            return XCTFail("expected maxStaleAgeExceeded, got \(String(describing: result))")
+        guard case .failure(.flagsExpired)? = result else {
+            return XCTFail("expected flagsExpired, got \(String(describing: result))")
         }
         XCTAssertEqual(repository.state.currentState, .error)
         repository.flush()
@@ -5115,14 +5115,14 @@ final class FlagsMaxStaleAgeTests: XCTestCase {
     func testResetAndDeallocationCancelTheTimer() {
         let clock = DateProviderMock(now: Date(timeIntervalSince1970: 1_000))
         let scheduler = ExpiryScheduler()
-        let repository = makeRepository(maxStaleAge: 60, clock: clock, scheduler: scheduler)
+        let repository = makeRepository(expireAfter: 60, clock: clock, scheduler: scheduler)
         repository.setEvaluationContext(context) { _ in }
         repository.reset()
         XCTAssertEqual(scheduler.cancelled, [0])
         scheduler.calls[0].work()
         XCTAssertEqual(repository.state.currentState, .notReady)
 
-        var other: FlagsRepository? = makeRepository(maxStaleAge: 60, clock: clock, scheduler: scheduler)
+        var other: FlagsRepository? = makeRepository(expireAfter: 60, clock: clock, scheduler: scheduler)
         other?.setEvaluationContext(context) { _ in }
         other?.flush()
         other = nil
@@ -5134,7 +5134,7 @@ final class FlagsMaxStaleAgeTests: XCTestCase {
     func testAReadAppliesTheWallClockLimitWithoutTheTimer() {
         let clock = DateProviderMock(now: Date(timeIntervalSince1970: 1_000))
         let scheduler = ExpiryScheduler()
-        let repository = makeRepository(maxStaleAge: 60, clock: clock, scheduler: scheduler)
+        let repository = makeRepository(expireAfter: 60, clock: clock, scheduler: scheduler)
         repository.setEvaluationContext(context) { _ in }
         clock.now = Date(timeIntervalSince1970: 1_060)
         XCTAssertNil(repository.assignmentsSnapshot())
@@ -5147,7 +5147,7 @@ final class FlagsMaxStaleAgeTests: XCTestCase {
     func testReadsDoNotReadTheMonotonicClock() {
         var reads = 0
         let repository = makeRepository(
-            maxStaleAge: 60,
+            expireAfter: 60,
             clock: DateProviderMock(now: Date(timeIntervalSince1970: 1_000)),
             scheduler: ExpiryScheduler(),
             uptime: {
@@ -5169,7 +5169,7 @@ final class FlagsMaxStaleAgeTests: XCTestCase {
 
     func testAContextSwitchNeverServesThePreviousContextFlags() {
         let clock = DateProviderMock(now: Date(timeIntervalSince1970: 1_000))
-        let repository = makeRepository(maxStaleAge: 60, clock: clock, scheduler: ExpiryScheduler())
+        let repository = makeRepository(expireAfter: 60, clock: clock, scheduler: ExpiryScheduler())
         repository.setEvaluationContext(FlagsEvaluationContext(targetingKey: "a")) { _ in }
         failFetch = true
         repository.setEvaluationContext(FlagsEvaluationContext(targetingKey: "b")) { _ in }
@@ -5185,7 +5185,7 @@ final class FlagsMaxStaleAgeTests: XCTestCase {
         let scheduler = ExpiryScheduler()
         let dataStore = try cachedStore(date: storedDate(900))
         deferFetch = true
-        let repository = makeRepository(maxStaleAge: 150, clock: clock, scheduler: scheduler, dataStore: dataStore)
+        let repository = makeRepository(expireAfter: 150, clock: clock, scheduler: scheduler, dataStore: dataStore)
         repository.setEvaluationContext(context) { _ in }
         XCTAssertEqual(repository.state.currentState, .reconciling)
         XCTAssertNotNil(repository.flagAssignment(for: "flag"))
@@ -5208,7 +5208,7 @@ final class FlagsMaxStaleAgeTests: XCTestCase {
         let dataStore = try cachedStore(date: storedDate(900))
         failFetch = true
         var uptime: TimeInterval = 0
-        let repository = makeRepository(maxStaleAge: 150, clock: clock, scheduler: scheduler, dataStore: dataStore) { uptime }
+        let repository = makeRepository(expireAfter: 150, clock: clock, scheduler: scheduler, dataStore: dataStore) { uptime }
         XCTAssertNotNil(repository.flagAssignment(for: "flag"))
         // The flags were requested 100 s before this process loaded them.
         XCTAssertEqual(scheduler.delays, [50])
@@ -5227,15 +5227,15 @@ final class FlagsMaxStaleAgeTests: XCTestCase {
         let scheduler = ExpiryScheduler()
         let dataStore = try cachedStore(date: storedDate(800))
         failFetch = true
-        let repository = makeRepository(maxStaleAge: 150, clock: clock, scheduler: scheduler, dataStore: dataStore)
+        let repository = makeRepository(expireAfter: 150, clock: clock, scheduler: scheduler, dataStore: dataStore)
         XCTAssertNil(repository.flagAssignment(for: "flag"))
         XCTAssertNil(repository.context)
         XCTAssertNil(repository.flagAssignments())
         XCTAssertEqual(scheduler.delays, [])
         var result: Result<Void, FlagsError>?
         repository.setEvaluationContext(context) { result = $0 }
-        guard case .failure(.maxStaleAgeExceeded)? = result else {
-            return XCTFail("expected maxStaleAgeExceeded, got \(String(describing: result))")
+        guard case .failure(.flagsExpired)? = result else {
+            return XCTFail("expected flagsExpired, got \(String(describing: result))")
         }
         XCTAssertEqual(repository.state.currentState, .error)
         repository.flush()
@@ -5246,7 +5246,7 @@ final class FlagsMaxStaleAgeTests: XCTestCase {
         let clock = DateProviderMock(now: Date(timeIntervalSince1970: 1_000))
         let scheduler = ExpiryScheduler()
         let dataStore = try cachedStore(date: storedDate(5_000))
-        let repository = makeRepository(maxStaleAge: 150, clock: clock, scheduler: scheduler, dataStore: dataStore)
+        let repository = makeRepository(expireAfter: 150, clock: clock, scheduler: scheduler, dataStore: dataStore)
         XCTAssertNotNil(repository.flagAssignment(for: "flag"))
         XCTAssertEqual(scheduler.delays, [150])
     }
@@ -5257,7 +5257,7 @@ final class FlagsMaxStaleAgeTests: XCTestCase {
             let clock = DateProviderMock(now: Date(timeIntervalSince1970: 1_000))
             let scheduler = ExpiryScheduler()
             let dataStore = try cachedStore(date: date)
-            let repository = makeRepository(maxStaleAge: 150, clock: clock, scheduler: scheduler, dataStore: dataStore)
+            let repository = makeRepository(expireAfter: 150, clock: clock, scheduler: scheduler, dataStore: dataStore)
             XCTAssertNotNil(repository.flagAssignment(for: "flag"), "\(String(describing: date))")
             XCTAssertEqual(scheduler.delays, [150], "\(String(describing: date))")
             clock.now = Date(timeIntervalSince1970: 1_150)
@@ -5270,7 +5270,7 @@ final class FlagsMaxStaleAgeTests: XCTestCase {
         for date in ["yesterday", true, ["seconds": 1]] as [Any] {
             let dataStore = try cachedStore(date: date)
             let repository = makeRepository(
-                maxStaleAge: 150,
+                expireAfter: 150,
                 clock: DateProviderMock(now: Date(timeIntervalSince1970: 1_000)),
                 scheduler: ExpiryScheduler(),
                 dataStore: dataStore
@@ -5290,7 +5290,7 @@ final class FlagsMaxStaleAgeTests: XCTestCase {
         let scheduler = ExpiryScheduler()
         var uptime: TimeInterval = 0
         let retired = makeRepository(
-            maxStaleAge: 150,
+            expireAfter: 150,
             clock: clock,
             scheduler: scheduler,
             dataStore: try cachedStore(date: storedDate(900), context: optedOut)
@@ -5303,7 +5303,7 @@ final class FlagsMaxStaleAgeTests: XCTestCase {
 
         // The load rejects the cached flags.
         let rejected = makeRepository(
-            maxStaleAge: 150,
+            expireAfter: 150,
             clock: clock,
             scheduler: ExpiryScheduler(),
             dataStore: try cachedStore(date: storedDate(800), context: optedOut)
@@ -5322,12 +5322,12 @@ final class FlagsMaxStaleAgeTests: XCTestCase {
 
     func testFeatureReadsTheLimitFromTheConfiguration() throws {
         let core = FeatureRegistrationCoreMock()
-        Flags.enable(with: Flags.Configuration(maxStaleAge: 300), in: core)
-        XCTAssertEqual(try XCTUnwrap(core.get(feature: FlagsFeature.self)).maxStaleAge, 300)
+        Flags.enable(with: Flags.Configuration(expireAfter: 300), in: core)
+        XCTAssertEqual(try XCTUnwrap(core.get(feature: FlagsFeature.self)).expireAfter, 300)
     }
 }
 
-// MARK: - maxStaleAge review regressions
+// MARK: - expireAfter review regressions
 
 private final class HookedDateProvider: DateProvider, @unchecked Sendable {
     var date: Date
@@ -5341,13 +5341,13 @@ private final class HookedDateProvider: DateProvider, @unchecked Sendable {
     }
 }
 
-extension FlagsMaxStaleAgeTests {
+extension FlagsExpireAfterTests {
     /// After retirement, a typed authorization rejection must stay visible so the app can renew its token.
     func testAnAuthorizationRejectionAfterRetirementStaysVisible() {
         let clock = DateProviderMock(now: Date(timeIntervalSince1970: 1_000))
         let scheduler = ExpiryScheduler()
         var uptime: TimeInterval = 0
-        let repository = makeRepository(maxStaleAge: 60, clock: clock, scheduler: scheduler) { uptime }
+        let repository = makeRepository(expireAfter: 60, clock: clock, scheduler: scheduler) { uptime }
         repository.setEvaluationContext(context) { _ in }
         uptime = 60
         clock.now = Date(timeIntervalSince1970: 1_060)
@@ -5368,7 +5368,7 @@ extension FlagsMaxStaleAgeTests {
         let clock = DateProviderMock(now: Date(timeIntervalSince1970: 1_000))
         let scheduler = ExpiryScheduler()
         var uptime: TimeInterval = 0
-        let repository = makeRepository(maxStaleAge: 60, clock: clock, scheduler: scheduler) { uptime }
+        let repository = makeRepository(expireAfter: 60, clock: clock, scheduler: scheduler) { uptime }
         repository.setEvaluationContext(context) { _ in }
         deferFetch = true
         uptime = 50
@@ -5381,8 +5381,8 @@ extension FlagsMaxStaleAgeTests {
         // The wall clock says time is left. The monotonic clock is past the limit. The timer has not run.
         uptime = 61
         pendingFetches.removeFirst()(failure)
-        guard case .failure(.maxStaleAgeExceeded)? = result else {
-            return XCTFail("expected maxStaleAgeExceeded, got \(String(describing: result))")
+        guard case .failure(.flagsExpired)? = result else {
+            return XCTFail("expected flagsExpired, got \(String(describing: result))")
         }
         XCTAssertEqual(repository.state.currentState, .error)
         XCTAssertFalse(states.contains(.stale), "\(states)")
@@ -5404,9 +5404,9 @@ extension FlagsMaxStaleAgeTests {
             featureScope: FeatureScopeMock(dataStore: DataStoreMock()),
             flagSelection: nil,
             initializationTimeout: nil,
-            maxStaleAge: 60,
+            expireAfter: 60,
             uptime: { uptime },
-            scheduleMaxStaleAgeCheck: scheduler.schedule,
+            scheduleExpirationCheck: scheduler.schedule,
             notificationCenter: NotificationCenter()
         )
         repository.setEvaluationContext(context) { _ in }
@@ -5431,7 +5431,7 @@ extension FlagsMaxStaleAgeTests {
         let dataStore = try cachedStore(date: storedDate(990))
         var uptime: TimeInterval = 0
         deferFetch = true
-        let repository = makeRepository(maxStaleAge: 60, clock: clock, scheduler: scheduler, dataStore: dataStore) { uptime }
+        let repository = makeRepository(expireAfter: 60, clock: clock, scheduler: scheduler, dataStore: dataStore) { uptime }
         XCTAssertEqual(scheduler.delays, [50])
         uptime = 1
         var first: Result<Void, FlagsError>?
@@ -5439,8 +5439,8 @@ extension FlagsMaxStaleAgeTests {
         uptime = 100
         clock.now = Date(timeIntervalSince1970: 1_010)
         pendingFetches.removeFirst()(success)
-        guard case .failure(.maxStaleAgeExceeded)? = first else {
-            return XCTFail("expected maxStaleAgeExceeded, got \(String(describing: first))")
+        guard case .failure(.flagsExpired)? = first else {
+            return XCTFail("expected flagsExpired, got \(String(describing: first))")
         }
         repository.setEvaluationContext(context) { _ in }
         XCTAssertNil(repository.flagAssignment(for: "flag"))
@@ -5456,7 +5456,7 @@ extension FlagsMaxStaleAgeTests {
         var uptime: TimeInterval = 0
         deferFetch = true
         let repository = makeRepository(
-            maxStaleAge: 150, clock: clock, scheduler: scheduler, dataStore: try cachedStore(date: storedDate(900))
+            expireAfter: 150, clock: clock, scheduler: scheduler, dataStore: try cachedStore(date: storedDate(900))
         ) { uptime }
         XCTAssertNotNil(repository.flagAssignment(for: "flag"))
         uptime = 50
@@ -5476,7 +5476,7 @@ extension FlagsMaxStaleAgeTests {
         var uptime: TimeInterval = 0
         deferFetch = true
         let repository = makeRepository(
-            maxStaleAge: 60, clock: clock, scheduler: scheduler, dataStore: try cachedStore(date: storedDate(990))
+            expireAfter: 60, clock: clock, scheduler: scheduler, dataStore: try cachedStore(date: storedDate(990))
         ) { uptime }
         XCTAssertNotNil(repository.flagAssignment(for: "flag"))
         var result: Result<Void, FlagsError>?
@@ -5484,8 +5484,8 @@ extension FlagsMaxStaleAgeTests {
         // The wall clock says time is left. The monotonic clock is past the limit. The timer has not run.
         uptime = 55
         pendingFetches.removeFirst()(failure)
-        guard case .failure(.maxStaleAgeExceeded)? = result else {
-            return XCTFail("expected maxStaleAgeExceeded, got \(String(describing: result))")
+        guard case .failure(.flagsExpired)? = result else {
+            return XCTFail("expected flagsExpired, got \(String(describing: result))")
         }
         repository.setEvaluationContext(context) { _ in }
         XCTAssertNil(repository.flagAssignment(for: "flag"))
@@ -5497,7 +5497,7 @@ extension FlagsMaxStaleAgeTests {
     /// Past the limit, an initialized client reports `.general`. Before the first context update, it is not ready.
     func testEvaluationsPastTheLimitReportGeneralOnlyAfterAContextUpdate() throws {
         let cold = makeRepository(
-            maxStaleAge: 60,
+            expireAfter: 60,
             clock: DateProviderMock(now: Date(timeIntervalSince1970: 1_000)),
             scheduler: ExpiryScheduler(),
             dataStore: try cachedStore(date: storedDate(900))
@@ -5509,7 +5509,7 @@ extension FlagsMaxStaleAgeTests {
         let clock = DateProviderMock(now: Date(timeIntervalSince1970: 1_000))
         let scheduler = ExpiryScheduler()
         var uptime: TimeInterval = 0
-        let repository = makeRepository(maxStaleAge: 60, clock: clock, scheduler: scheduler) { uptime }
+        let repository = makeRepository(expireAfter: 60, clock: clock, scheduler: scheduler) { uptime }
         repository.setEvaluationContext(context) { _ in }
         uptime = 60
         clock.now = Date(timeIntervalSince1970: 1_060)
@@ -5517,8 +5517,16 @@ extension FlagsMaxStaleAgeTests {
         XCTAssertEqual(repository.state.currentState, .error)
         XCTAssertEqual(repository.evaluationSnapshot(for: "flag").error, .general)
 
-        // A new response ends the episode. A later failure with no fallback keeps its usual error.
+        // A refresh in flight keeps the error.
+        deferFetch = true
         repository.setEvaluationContext(context) { _ in }
+        XCTAssertEqual(repository.state.currentState, .reconciling)
+        XCTAssertEqual(repository.evaluationSnapshot(for: "flag").error, .general)
+
+        // A new response ends the episode. A later failure with no fallback keeps its usual error.
+        pendingFetches.removeFirst()(success)
+        XCTAssertNil(repository.evaluationSnapshot(for: "flag").error)
+        deferFetch = false
         failFetch = true
         repository.setEvaluationContext(FlagsEvaluationContext(targetingKey: "other")) { _ in }
         XCTAssertEqual(repository.state.currentState, .error)
@@ -5530,31 +5538,31 @@ extension FlagsMaxStaleAgeTests {
     func testEveryExceededPathLogsOneWarning() throws {
         let dd = DD.mockWith(logger: CoreLoggerMock())
         defer { dd.reset() }
-        let repository = makeRepository(maxStaleAge: 0, clock: DateProviderMock(now: Date(timeIntervalSince1970: 1_000)), scheduler: ExpiryScheduler())
+        let repository = makeRepository(expireAfter: 0, clock: DateProviderMock(now: Date(timeIntervalSince1970: 1_000)), scheduler: ExpiryScheduler())
         repository.setEvaluationContext(context) { _ in }
         repository.setEvaluationContext(context) { _ in }
-        XCTAssertEqual(dd.logger.warnMessages.filter { $0.contains("maxStaleAge") }.count, 1)
+        XCTAssertEqual(dd.logger.warnMessages.filter { $0.contains("expireAfter") }.count, 1)
         repository.flush()
 
         let cold = makeRepository(
-            maxStaleAge: 60,
+            expireAfter: 60,
             clock: DateProviderMock(now: Date(timeIntervalSince1970: 1_000)),
             scheduler: ExpiryScheduler(),
             dataStore: try cachedStore(date: storedDate(900))
         )
         XCTAssertNil(cold.flagAssignment(for: "flag"))
-        XCTAssertEqual(dd.logger.warnMessages.filter { $0.contains("maxStaleAge") }.count, 2)
+        XCTAssertEqual(dd.logger.warnMessages.filter { $0.contains("expireAfter") }.count, 2)
         cold.flush()
     }
 
     /// A new response and a reset end the episode.
-    func testANewResponseAndAResetEndTheMaxStaleAgeEpisode() {
+    func testANewResponseAndAResetEndTheExpirationEpisode() {
         let dd = DD.mockWith(logger: CoreLoggerMock())
         defer { dd.reset() }
         let clock = DateProviderMock(now: Date(timeIntervalSince1970: 1_000))
         let scheduler = ExpiryScheduler()
         var uptime: TimeInterval = 0
-        let repository = makeRepository(maxStaleAge: 60, clock: clock, scheduler: scheduler) { uptime }
+        let repository = makeRepository(expireAfter: 60, clock: clock, scheduler: scheduler) { uptime }
         repository.setEvaluationContext(context) { _ in }
         uptime = 60
         scheduler.calls[0].work()
@@ -5564,7 +5572,7 @@ extension FlagsMaxStaleAgeTests {
         uptime = 120
         scheduler.calls[1].work()
         XCTAssertEqual(repository.state.currentState, .error)
-        XCTAssertEqual(dd.logger.warnMessages.filter { $0.contains("maxStaleAge") }.count, 2)
+        XCTAssertEqual(dd.logger.warnMessages.filter { $0.contains("expireAfter") }.count, 2)
         repository.reset()
         failFetch = true
         var result: Result<Void, FlagsError>?

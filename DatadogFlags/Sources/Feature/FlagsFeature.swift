@@ -18,7 +18,7 @@ internal struct FlagsFeature: DatadogRemoteFeature {
     let flagAssignmentsFetcher: any FlagAssignmentsFetching
     let flagSelection: CanonicalFlagSelection?
     let initializationTimeout: TimeInterval?
-    let maxStaleAge: TimeInterval?
+    let expireAfter: TimeInterval?
     let requestBuilder: any FeatureRequestBuilder
     let messageReceiver: any FeatureMessageReceiver
     let clientRegistry: FlagsClientRegistry
@@ -43,7 +43,7 @@ internal struct FlagsFeature: DatadogRemoteFeature {
             featureScope: featureScope
         )
         initializationTimeout = configuration.initializationTimeout
-        maxStaleAge = configuration.maxStaleAge
+        expireAfter = configuration.expireAfter
         requestBuilder = ExposureRequestBuilder(
             customIntakeURL: configuration.customExposureEndpoint,
             telemetry: featureScope.telemetry

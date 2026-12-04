@@ -49,10 +49,10 @@ public enum FlagsError: Error {
     /// `ASSIGNMENT_AUTHORIZATION_FAILED`. The assignment token and response body are never exposed.
     case assignmentAuthorizationFailed
 
-    /// The flags reached ``Flags/Configuration/maxStaleAge`` from the start of their request, so the client does not serve them.
+    /// The flags reached ``Flags/Configuration/expireAfter`` from the start of their request, so the client does not serve them.
     ///
     /// A context update completes with this error when its response is already over the limit (for example, when
-    /// `maxStaleAge` is 0), or when it fails after the limit retired the flags. Evaluations return defaults until a
+    /// `expireAfter` is 0), or when it fails after the limit retired the flags. Evaluations return defaults until a
     /// new response arrives.
-    case maxStaleAgeExceeded
+    case flagsExpired
 }

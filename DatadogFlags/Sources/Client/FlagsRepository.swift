@@ -70,7 +70,7 @@ internal struct SubjectTelemetryPolicy {
     }
 
     /// Keeps the decision of assignments that the client drops before any context request, for example at
-    /// `maxStaleAge`. The next requested context replaces it.
+    /// `expireAfter`. The next requested context replaces it.
     mutating func keepUntilRequest(_ context: FlagsEvaluationContext) {
         guard requestedSubject == nil else {
             return
@@ -177,14 +177,14 @@ internal final class FlagsRepository {
         target: .global(qos: .utility)
     )
     private let initializationTimeout: TimeInterval?
-    /// `Flags.Configuration.maxStaleAge`, with a negative value or NaN as 0. `nil` is no limit.
-    private let maxStaleAge: TimeInterval?
+    /// `Flags.Configuration.expireAfter`, with a negative value or NaN as 0. `nil` is no limit.
+    private let expireAfter: TimeInterval?
     /// The monotonic clock for the age limit. Only a request start, an install, the age timer and a device clock
     /// change read it;
     /// evaluations never do. Tests inject it.
     private let uptime: () -> TimeInterval
     private let scheduleInitializationTimeout: FlagsInitializationTimeoutScheduler
-    private let scheduleMaxStaleAgeCheck: FlagsInitializationTimeoutScheduler
+    private let scheduleExpirationCheck: FlagsInitializationTimeoutScheduler
     private let experimentationOptOutMode: FlagsClient.ExperimentationOptOutMode
     private let notificationCenter: NotificationCenter
     private var clockChangeObserver: (any NSObjectProtocol)?
@@ -271,12 +271,12 @@ internal final class FlagsRepository {
             }
         }
         var cachedFlagsData: FlagsData?
-        /// The served flags reached `maxStaleAge`. A failed refresh then reports `.maxStaleAgeExceeded`, and the
+        /// The served flags reached `expireAfter`. A failed refresh then reports `.flagsExpired`, and the
         /// warning is logged once. A successful install or reset clears it.
-        var hasExceededMaxStaleAge = false
-        var cancelMaxStaleAgeCheck: FlagsInitializationTimeoutCancellation?
+        var hasExpiredFlags = false
+        var cancelExpirationCheck: FlagsInitializationTimeoutCancellation?
         /// The deadline of the scheduled age timer.
-        var maxStaleAgeCheckDeadline: TimeInterval?
+        var expirationCheckDeadline: TimeInterval?
         // A missing or delayed context must not expose encoded assignments to legacy bridges.
         var supportsFlagKeyObfuscation = false
 
@@ -381,11 +381,11 @@ internal final class FlagsRepository {
         flagSelection: CanonicalFlagSelection?,
         readTimeout: TimeInterval = 0.1,
         initializationTimeout: TimeInterval? = Flags.Configuration.defaultInitializationTimeout,
-        maxStaleAge: TimeInterval? = nil,
+        expireAfter: TimeInterval? = nil,
         uptime: @escaping () -> TimeInterval = FlagsMonotonicClock.now,
         scheduleInitializationTimeout: FlagsInitializationTimeoutScheduler? = nil,
         experimentationOptOutMode: FlagsClient.ExperimentationOptOutMode = .disabled,
-        scheduleMaxStaleAgeCheck: FlagsInitializationTimeoutScheduler? = nil,
+        scheduleExpirationCheck: FlagsInitializationTimeoutScheduler? = nil,
         notificationCenter: NotificationCenter = .default
     ) {
         self.clientName = clientName
@@ -395,13 +395,13 @@ internal final class FlagsRepository {
         self.flagSelection = flagSelection
         self.readTimeout = readTimeout
         self.initializationTimeout = initializationTimeout
-        self.maxStaleAge = maxStaleAge.map { $0.isNaN ? 0 : max(0, $0) }
+        self.expireAfter = expireAfter.map { $0.isNaN ? 0 : max(0, $0) }
         self.uptime = uptime
         self.experimentationOptOutMode = experimentationOptOutMode
         self.notificationCenter = notificationCenter
         self.repositoryState = RepositoryState(experimentationOptOutMode: experimentationOptOutMode)
         self.scheduleInitializationTimeout = scheduleInitializationTimeout ?? Self.scheduleInitializationTimeout
-        self.scheduleMaxStaleAgeCheck = scheduleMaxStaleAgeCheck ?? { delay, work in
+        self.scheduleExpirationCheck = scheduleExpirationCheck ?? { delay, work in
             // Two deadlines wake the check: `DispatchTime` does not count device sleep, and the wall deadline does.
             // The check itself decides from the monotonic clock, so an early wake changes nothing.
             let uptimeWork = DispatchWorkItem(block: work)
@@ -427,7 +427,7 @@ internal final class FlagsRepository {
             Self.publishFirstFlags(publish)
         }
         readState()
-        if self.maxStaleAge != nil {
+        if self.expireAfter != nil {
             // A device clock change moves the wall deadline of the age timer. After a clock set back, the device
             // can then sleep past the limit while neither deadline is due, so re-arm the timer from the monotonic clock.
             clockChangeObserver = notificationCenter.addObserver(
@@ -435,17 +435,17 @@ internal final class FlagsRepository {
                 object: nil,
                 queue: nil
             ) { [weak self] _ in
-                guard let self, let deadline = self.repositoryState.maxStaleAgeCheckDeadline else {
+                guard let self, let deadline = self.repositoryState.expirationCheckDeadline else {
                     return
                 }
-                self.applyMaxStaleAgeDeadline(deadline)
+                self.applyExpirationDeadline(deadline)
             }
         }
     }
 
     deinit {
         firstFlags.invalidate()
-        repositoryState.cancelMaxStaleAgeCheck?()
+        repositoryState.cancelExpirationCheck?()
         clockChangeObserver.map(notificationCenter.removeObserver)
     }
 
@@ -519,22 +519,22 @@ internal final class FlagsRepository {
     /// monotonic clock expires, and a device clock set back can only delay this check. The age counts from the
     /// request start.
     private func canServe(_ data: FlagsData?, at now: Date? = nil) -> Bool {
-        guard let maxStaleAge, let data else {
+        guard let expireAfter, let data else {
             return true
         }
         // A limit of 0 serves nothing, also when a device clock set back gives the flags a negative age.
-        return maxStaleAge > 0 && (now ?? dateProvider.now).timeIntervalSince(data.date) < maxStaleAge
+        return expireAfter > 0 && (now ?? dateProvider.now).timeIntervalSince(data.date) < expireAfter
     }
 
     /// The check of installs and failed refreshes, which can read the monotonic clock.
-    private func isPastMaxStaleAgeDeadline(_ data: FlagsData) -> Bool {
-        guard let deadline = data.maxStaleAgeDeadline else {
+    private func isPastExpirationDeadline(_ data: FlagsData) -> Bool {
+        guard let deadline = data.expirationDeadline else {
             return false
         }
         return uptime() >= deadline
     }
 
-    /// Drops the served flags past `maxStaleAge`, so no later context can select them, and moves the client to `error`.
+    /// Drops the served flags past `expireAfter`, so no later context can select them, and moves the client to `error`.
     /// Call it under the repository lock: a fresh install under the same lock replaces `flagsData`, so this never
     /// retires fresh flags. Returns the listener notification and whether to log the warning.
     private func retireFlagsData(in state: inout RepositoryState) -> (notify: (() -> Void)?, log: Bool) {
@@ -542,29 +542,29 @@ internal final class FlagsRepository {
         // The subject's evaluation telemetry opt-out outlives its assignments.
         retired.map { state.telemetry.keepUntilRequest($0.context) }
         state.flagsData = nil
-        if let retired, state.cachedFlagsData?.maxStaleAgeDeadline == retired.maxStaleAgeDeadline,
+        if let retired, state.cachedFlagsData?.expirationDeadline == retired.expirationDeadline,
            state.cachedFlagsData?.date == retired.date {
             state.cachedFlagsData = nil
         }
-        let log = !state.hasExceededMaxStaleAge
-        state.hasExceededMaxStaleAge = true
-        state.cancelMaxStaleAgeCheck?()
-        state.cancelMaxStaleAgeCheck = nil
-        state.maxStaleAgeCheckDeadline = nil
+        let log = !state.hasExpiredFlags
+        state.hasExpiredFlags = true
+        state.cancelExpirationCheck?()
+        state.cancelExpirationCheck = nil
+        state.expirationCheckDeadline = nil
         // Before any context update, the client stays `notReady` and serves defaults.
         let notify = stateManager.updateStateWithoutNotifying(.error, unlessCurrentStateIs: [.notReady])
         return (notify, log)
     }
 
-    private static func logMaxStaleAgeExceeded() {
+    private static func logFlagsExpired() {
         DD.logger.warn(
-            "Flags reached `maxStaleAge` from their request. The client serves defaults until a new response arrives."
+            "Flags reached `expireAfter` from their request. The client serves defaults until a new response arrives."
         )
     }
 
     /// The read-time rule: a stored retirement (no flags) first, then the wall-clock check. No monotonic read.
-    private func applyMaxStaleAge() {
-        guard maxStaleAge != nil,
+    private func applyExpiration() {
+        guard expireAfter != nil,
               let data = repositoryState.flagsData,
               !canServe(data) else {
             return
@@ -577,24 +577,24 @@ internal final class FlagsRepository {
             result = retireFlagsData(in: &state)
         }
         if result.log {
-            Self.logMaxStaleAgeExceeded()
+            Self.logFlagsExpired()
         }
         result.notify?()
     }
 
     /// The timer rule: the monotonic time decides. A wall clock that says time is left does not delay it.
-    private func applyMaxStaleAgeDeadline(_ deadline: TimeInterval) {
+    private func applyExpirationDeadline(_ deadline: TimeInterval) {
         var result: (notify: (() -> Void)?, log: Bool) = (nil, false)
         _repositoryState.mutate { state in
-            let servesDeadline = state.flagsData?.maxStaleAgeDeadline == deadline
-            let cachesDeadline = state.cachedFlagsData?.maxStaleAgeDeadline == deadline
+            let servesDeadline = state.flagsData?.expirationDeadline == deadline
+            let cachesDeadline = state.cachedFlagsData?.expirationDeadline == deadline
             guard servesDeadline || cachesDeadline else {
                 // A newer install or a reset replaced these flags.
                 return
             }
             let remaining = deadline - uptime()
             guard remaining <= 0 else {
-                scheduleMaxStaleAgeCheck(at: deadline, remaining: remaining, in: &state)
+                scheduleExpirationCheck(at: deadline, remaining: remaining, in: &state)
                 return
             }
             if servesDeadline {
@@ -604,22 +604,22 @@ internal final class FlagsRepository {
             }
         }
         if result.log {
-            Self.logMaxStaleAgeExceeded()
+            Self.logFlagsExpired()
         }
         result.notify?()
     }
 
     /// Replaces the age timer. Call it under the repository lock, so an older install cannot replace a newer timer.
-    private func scheduleMaxStaleAgeCheck(at deadline: TimeInterval, remaining: TimeInterval, in state: inout RepositoryState) {
-        state.cancelMaxStaleAgeCheck?()
-        state.cancelMaxStaleAgeCheck = nil
-        state.maxStaleAgeCheckDeadline = nil
+    private func scheduleExpirationCheck(at deadline: TimeInterval, remaining: TimeInterval, in state: inout RepositoryState) {
+        state.cancelExpirationCheck?()
+        state.cancelExpirationCheck = nil
+        state.expirationCheckDeadline = nil
         guard deadline.isFinite else {
             return
         }
-        state.maxStaleAgeCheckDeadline = deadline
-        state.cancelMaxStaleAgeCheck = scheduleMaxStaleAgeCheck(max(0, remaining)) { [weak self] in
-            self?.applyMaxStaleAgeDeadline(deadline)
+        state.expirationCheckDeadline = deadline
+        state.cancelExpirationCheck = scheduleExpirationCheck(max(0, remaining)) { [weak self] in
+            self?.applyExpirationDeadline(deadline)
         }
     }
 
@@ -632,14 +632,14 @@ internal final class FlagsRepository {
         if data.isMissingStoredDate {
             data.date = now
         }
-        guard let maxStaleAge else {
+        guard let expireAfter else {
             return data
         }
         let age = max(0, now.timeIntervalSince(data.date))
-        guard age < maxStaleAge else {
+        guard age < expireAfter else {
             return nil
         }
-        data.maxStaleAgeDeadline = uptime() + (maxStaleAge - age)
+        data.expirationDeadline = uptime() + (expireAfter - age)
         return data
     }
 
@@ -672,20 +672,20 @@ internal final class FlagsRepository {
             var log = false
             _repositoryState.mutate { state in
                 if state.flagsDataVersion == 0, let loadedData, cachedData == nil {
-                    log = !state.hasExceededMaxStaleAge
-                    state.hasExceededMaxStaleAge = true
+                    log = !state.hasExpiredFlags
+                    state.hasExpiredFlags = true
                     // The subject's evaluation telemetry opt-out outlives its assignments.
                     state.telemetry.keepUntilRequest(loadedData.context)
                 }
                 callbacks = state.applyInitialFlagsData(cachedData)
-                if let deadline = cachedData?.maxStaleAgeDeadline, state.cachedFlagsData?.maxStaleAgeDeadline == deadline {
-                    self?.scheduleMaxStaleAgeCheck(at: deadline, remaining: deadline - (self?.uptime() ?? 0), in: &state)
+                if let deadline = cachedData?.expirationDeadline, state.cachedFlagsData?.expirationDeadline == deadline {
+                    self?.scheduleExpirationCheck(at: deadline, remaining: deadline - (self?.uptime() ?? 0), in: &state)
                 }
                 publish = state.readableFlagsData.flatMap { firstFlags?.reserve(keys: $0.allFlagKeys) }
             }
 
             if log {
-                Self.logMaxStaleAgeExceeded()
+                Self.logFlagsExpired()
             }
             // Pending failures report `.clientNotInitialized` if the repository has been released.
             let pendingCompletions = callbacks.map { $0.prepare() }
@@ -798,18 +798,18 @@ internal final class FlagsRepository {
             // Only use cached flags if they match the requested context to avoid
             // serving flags from a different user/context.
             let fallback = state.flagsData(matching: context, allowingSameSubject: state.assignmentSubjectIsolationRequired)
-            if let fallback, !canServe(fallback) || isPastMaxStaleAgeDeadline(fallback) {
-                log = !state.hasExceededMaxStaleAge
-                state.hasExceededMaxStaleAge = true
+            if let fallback, !canServe(fallback) || isPastExpirationDeadline(fallback) {
+                log = !state.hasExpiredFlags
+                state.hasExpiredFlags = true
                 // The expired fallback leaves the cache too, so a later context request cannot install it again.
-                if state.cachedFlagsData?.maxStaleAgeDeadline == fallback.maxStaleAgeDeadline,
+                if state.cachedFlagsData?.expirationDeadline == fallback.expirationDeadline,
                    state.cachedFlagsData?.date == fallback.date {
                     state.cachedFlagsData = nil
                 }
             }
             if let matchingFlagsData = fallback,
                canServe(matchingFlagsData),
-               !isPastMaxStaleAgeDeadline(matchingFlagsData),
+               !isPastExpirationDeadline(matchingFlagsData),
                matchingFlagsData.obfuscation == nil || state.supportsFlagKeyObfuscation {
                 state.flagsData = matchingFlagsData
                 // An eligible fallback re-establishes a usable assignment set.
@@ -823,15 +823,15 @@ internal final class FlagsRepository {
                 newState = .error
                 // After the age limit retired the flags, the limit stays the cause until a new response arrives.
                 // A typed authorization rejection stays visible: the app must renew its token.
-                if state.hasExceededMaxStaleAge && !isAuthorizationRejection {
-                    reportedError = .maxStaleAgeExceeded
+                if state.hasExpiredFlags && !isAuthorizationRejection {
+                    reportedError = .flagsExpired
                 }
             }
             notifyListeners = stateManager.updateStateWithoutNotifying(newState)
         }
 
         if log {
-            Self.logMaxStaleAgeExceeded()
+            Self.logFlagsExpired()
         }
         Self.publishFirstFlags(publish)
         return (notifyListeners, reportedError)
@@ -847,7 +847,7 @@ extension FlagsRepository: FlagsRepositoryProtocol {
 
     var context: FlagsEvaluationContext? {
         waitForFlagsDataRead()
-        applyMaxStaleAge()
+        applyExpiration()
         guard stateManager.currentState != .error else {
             return nil
         }
@@ -860,7 +860,7 @@ extension FlagsRepository: FlagsRepositoryProtocol {
 
     func evaluationSnapshot(for key: String) -> FlagEvaluationSnapshot {
         waitForFlagsDataRead()
-        applyMaxStaleAge()
+        applyExpiration()
         let hasError = stateManager.currentState == .error
         let snapshot = repositoryState
 
@@ -868,8 +868,9 @@ extension FlagsRepository: FlagsRepositoryProtocol {
             let readable = !hasError && state.readableFlagsData != nil
             let context = readable ? state.flagsData?.context : nil
             let authorizationError = state.assignmentSubjectIsolationRequired && !readable
-            // An initialized client past `maxStaleAge` cannot resolve flags. Before the first context update, it is not ready.
-            let maxStaleAgeError = hasError && state.hasExceededMaxStaleAge
+            // After a context request, a client past `expireAfter` cannot resolve flags, also while a refresh is in
+            // flight. Before the first context request, it is not ready.
+            let expirationError = !readable && state.hasStartedEvaluationContextRequest && state.hasExpiredFlags
             // Until a context is requested, a pending cache read may still contain an opt-out.
             let isPolicyLoading = state.shouldWaitForFlagsDataRead && state.latestRequestedContext == nil
             let telemetryContext = state.experimentationOptOutMode == .disabled
@@ -883,7 +884,7 @@ extension FlagsRepository: FlagsRepositoryProtocol {
                 requestedContext: state.experimentationOptOutMode == .disabled && !authorizationError
                     ? nil : state.latestRequestedContext,
                 error: state.hasInvalidContext ? .invalidContext
-                    : (authorizationError || maxStaleAgeError ? .general : (readable && unparsed ? .parseError : nil))
+                    : (authorizationError || expirationError ? .general : (readable && unparsed ? .parseError : nil))
             )
         }
 
@@ -919,7 +920,7 @@ extension FlagsRepository: FlagsRepositoryProtocol {
 
     func assignmentsSnapshot() -> FlagsData? {
         waitForFlagsDataRead()
-        applyMaxStaleAge()
+        applyExpiration()
         guard stateManager.currentState != .error,
               let data = repositoryState.readableFlagsData,
               data.obfuscation == nil else {
@@ -1024,8 +1025,8 @@ extension FlagsRepository: FlagsRepositoryProtocol {
 
         // The age limit counts from the request start, on the wall clock and on the monotonic clock. Without a limit,
         // the stored time stays the install time.
-        let requestDate = maxStaleAge == nil ? nil : dateProvider.now
-        let requestUptime = maxStaleAge == nil ? nil : uptime()
+        let requestDate = expireAfter == nil ? nil : dateProvider.now
+        let requestUptime = expireAfter == nil ? nil : uptime()
         flagAssignmentsFetcher.flagAssignments(
             for: context,
             experimentationOptOut: policy,
@@ -1064,8 +1065,8 @@ extension FlagsRepository: FlagsRepositoryProtocol {
                 )
                 flagsData.requestUptime = requestUptime
                 var versionAfterSuccess: UInt64?
-                var exceededMaxStaleAge = false
-                var logMaxStaleAge = false
+                var isExpired = false
+                var logExpiration = false
                 var isServingRequestedContext = false
                 var callbacks: [PendingCacheReadCallback] = []
                 var notifyListeners: (() -> Void)?
@@ -1081,31 +1082,31 @@ extension FlagsRepository: FlagsRepositoryProtocol {
                         isServingRequestedContext = state.readableFlagsData?.context == context
                         return
                     }
-                    if let maxStaleAge = self.maxStaleAge, let requestUptime {
+                    if let expireAfter = self.expireAfter, let requestUptime {
                         // Decide under the lock that installs the flags, from the monotonic time since the request.
-                        let deadline = requestUptime + maxStaleAge
+                        let deadline = requestUptime + expireAfter
                         let remaining = deadline - self.uptime()
                         guard remaining > 0 else {
-                            // The response is already over `maxStaleAge`, for example with a limit of 0.
-                            exceededMaxStaleAge = true
-                            logMaxStaleAge = !state.hasExceededMaxStaleAge
+                            // The response is already over `expireAfter`, for example with a limit of 0.
+                            isExpired = true
+                            logExpiration = !state.hasExpiredFlags
                             state.flagsData = nil
                             // Older cached flags are over the limit too, and the timer that would retire them stops here.
                             if let cached = state.cachedFlagsData,
-                               !self.canServe(cached) || self.isPastMaxStaleAgeDeadline(cached) {
+                               !self.canServe(cached) || self.isPastExpirationDeadline(cached) {
                                 state.cachedFlagsData = nil
                             }
-                            state.hasExceededMaxStaleAge = true
-                            state.cancelMaxStaleAgeCheck?()
-                            state.cancelMaxStaleAgeCheck = nil
-                            state.maxStaleAgeCheckDeadline = nil
+                            state.hasExpiredFlags = true
+                            state.cancelExpirationCheck?()
+                            state.cancelExpirationCheck = nil
+                            state.expirationCheckDeadline = nil
                             notifyListeners = self.stateManager.updateStateWithoutNotifying(.error)
                             return
                         }
-                        flagsData.maxStaleAgeDeadline = deadline
-                        self.scheduleMaxStaleAgeCheck(at: deadline, remaining: remaining, in: &state)
+                        flagsData.expirationDeadline = deadline
+                        self.scheduleExpirationCheck(at: deadline, remaining: remaining, in: &state)
                     }
-                    state.hasExceededMaxStaleAge = false
+                    state.hasExpiredFlags = false
                     state.flagsData = flagsData
                     state.assignmentSubjectIsolationRequired = false
                     publish = state.readableFlagsData.flatMap { self.firstFlags.reserve(keys: $0.allFlagKeys) }
@@ -1115,11 +1116,11 @@ extension FlagsRepository: FlagsRepositoryProtocol {
                     callbacks = state.finishWaitingForInitialFlagsData()
                     notifyListeners = self.stateManager.updateStateWithoutNotifying(.ready)
                 }
-                if logMaxStaleAge {
-                    Self.logMaxStaleAgeExceeded()
+                if logExpiration {
+                    Self.logFlagsExpired()
                 }
-                if exceededMaxStaleAge {
-                    complete(.failure(.maxStaleAgeExceeded), notifyListeners: notifyListeners, completion: operationCompletion)
+                if isExpired {
+                    complete(.failure(.flagsExpired), notifyListeners: notifyListeners, completion: operationCompletion)
                     return
                 }
                 guard let versionAfterSuccess else {
@@ -1182,10 +1183,10 @@ extension FlagsRepository: FlagsRepositoryProtocol {
             state.requestedOptOut = nil
             state.hasInvalidContext = false
             state.assignmentSubjectIsolationRequired = false
-            state.hasExceededMaxStaleAge = false
-            state.cancelMaxStaleAgeCheck?()
-            state.cancelMaxStaleAgeCheck = nil
-            state.maxStaleAgeCheckDeadline = nil
+            state.hasExpiredFlags = false
+            state.cancelExpirationCheck?()
+            state.cancelExpirationCheck = nil
+            state.expirationCheckDeadline = nil
             callbacks = state.finishWaitingForInitialFlagsData()
             notifyListeners = stateManager.updateStateWithoutNotifying(.notReady)
             // Order removal with reset so newer successes enqueue their writes after it.

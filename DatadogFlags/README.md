@@ -59,12 +59,12 @@ _ = client.getStringValue(key: "notification-copy", defaultValue: "control")
 
 Both default to `true` and can only narrow the SDK-wide `Flags.Configuration` settings `trackExposures`, `trackEvaluations` and `rumIntegrationEnabled`; they never re-enable tracking turned off there. Flag values and assignments are unchanged. Each client fetches its own assignments, so give both clients the same evaluation context. The second client makes one more request, and its variant can differ if the flag changes between the two fetches. If a client name already exists, `create` returns that client and keeps its original configuration.
 
-## Maximum stale age
+## Flag expiration
 
-`Flags.Configuration.maxStaleAge` limits how long a client serves flags without a fresh response. This protects against a freeze attack: an attacker who blocks or drops fresh flag responses cannot make the client use old flags without limit.
+`Flags.Configuration.expireAfter` limits how long a client serves flags without a fresh response. This protects against a freeze attack: an attacker who blocks or drops fresh flag responses cannot make the client use old flags without limit.
 
 ```swift
-Flags.enable(with: Flags.Configuration(maxStaleAge: 24 * 60 * 60))
+Flags.enable(with: Flags.Configuration(expireAfter: 24 * 60 * 60))
 ```
 
 - The unit is seconds (`TimeInterval`). The default is `nil`: no limit. `.infinity` is also no limit. A negative value or NaN is 0, and the client serves no flags.
@@ -76,9 +76,9 @@ Flags.enable(with: Flags.Configuration(maxStaleAge: 24 * 60 * 60))
 - A step back of the device clock before a restart can extend the age of cached flags by the size of the step. This occurs again at each launch until a fetch succeeds. The client accepts this risk.
 - The limit applies to every fetch path: fresh flags, failed-refresh fallback, and flags loaded at startup. After a context change, the client never serves the cached flags of the new context when they are over the limit.
 - When the age reaches the limit, the client state becomes `.error`, evaluations return the application defaults, and the SDK logs a warning. The `dd_evaluation_telemetry_opt_out` decision of the retired flags stays until the app requests a context. A failed refresh does not bring the old flags back. A new successful response returns the state to `.ready` and starts a new limit.
-- Past the limit, each evaluation returns the default value with reason `ERROR` and `FlagEvaluationError.general`. Before the first `setEvaluationContext` call, the error is `FlagEvaluationError.providerNotReady`.
+- Past the limit, each evaluation returns the default value with reason `ERROR` and `FlagEvaluationError.general`, also while a refresh is in flight. Before the first `setEvaluationContext` call, the error is `FlagEvaluationError.providerNotReady`.
 - Before the first `setEvaluationContext` call, the state stays `.notReady`. The client serves no flags that are over the limit.
-- A context update completes with `FlagsError.maxStaleAgeExceeded` when its response is already over the limit (for example, with a limit of 0), or when it fails after the limit retired the flags. A `FlagsError.assignmentAuthorizationFailed` failure keeps its own error, so the app can renew its token.
+- A context update completes with `FlagsError.flagsExpired` when its response is already over the limit (for example, with a limit of 0), or when it fails after the limit retired the flags. A `FlagsError.assignmentAuthorizationFailed` failure keeps its own error, so the app can renew its token.
 - A response over the limit is not stored. The previously stored flags stay on disk, and the client does not serve them, because they are older than the limit.
 - State listeners, and the OpenFeature provider events that they drive, can see `.error` more than once while the flags are over the limit. For example, each failed refresh moves the state from `.reconciling` back to `.error`. The `.error` provider event has no error code.
 
@@ -178,7 +178,7 @@ A later `setEvaluationContext` call can fetch assignments again.
 
 With either enabled mode, context isolation also applies when the timestamp attribute is absent.
 Before the first context update, evaluations return defaults with `providerNotReady`. During a valid context update or after a fetch failure,
-evaluations without readable assignments return `general` when a subject-authorization boundary is active or the flags reached `maxStaleAge`, and `providerNotReady` otherwise.
+evaluations without readable assignments return `general` when a subject-authorization boundary is active or the flags reached `expireAfter`, and `providerNotReady` otherwise.
 A malformed timestamp returns `invalidContext`. Disabled mode keeps previous assignments available while a refresh is pending.
 An invalid context does not overwrite or delete the last successful disk snapshot.
 Snapshots with an opt-out policy use cache version 3, or version 4 when they also need original numeric tokens. Older SDKs that support only versions 1 or 2 cannot restore them.

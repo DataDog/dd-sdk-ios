@@ -1,6 +1,6 @@
 # Unreleased
 
-- [FEATURE] Flags: Add `Flags.Configuration.maxStaleAge` to limit the age of served flags from the start of their request, until `setEvaluationContext` fetches new flags. Past the limit, the client state becomes `.error` and evaluations return defaults until a new response arrives. Off by default. Adds `FlagsError.maxStaleAgeExceeded`; exhaustive switches need the new case. See [#3544][]
+- [FEATURE] Flags: Add `Flags.Configuration.expireAfter` to limit the age of served flags from the start of their request, until `setEvaluationContext` fetches new flags. Past the limit, the client state becomes `.error` and evaluations return defaults until a new response arrives. Off by default. Adds `FlagsError.flagsExpired`; exhaustive switches need the new case. See [#3544][]
 
 # 3.23.0 / 24-11-2026
 

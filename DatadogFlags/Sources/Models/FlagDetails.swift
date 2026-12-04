@@ -23,7 +23,7 @@ public enum FlagEvaluationError: Error {
     case invalidContext
 
     /// The provider cannot evaluate the flag, for example because the current subject has no authorized assignments,
-    /// or because the flags reached ``Flags/Configuration/maxStaleAge``.
+    /// or because the flags reached ``Flags/Configuration/expireAfter``.
     case general
 
     /// The flag's assignment cannot be parsed, for example because its variation type is not supported.
