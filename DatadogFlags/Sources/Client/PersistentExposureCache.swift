@@ -10,7 +10,10 @@ import DatadogInternal
 /// The exposure cache of ``FlagsTracker``. It follows the browser SDK's rule for repeat exposures.
 ///
 /// - It holds up to 50,000 entries and evicts the least recently used one. Repeats and new entries both count as use.
-/// - It survives restarts in the Flags data store. It saves `saveDelay` after a new entry, and on flush.
+/// - It survives restarts in the data store of `FlagsExposureCacheFeature`. It saves `saveDelay` after a new entry,
+///   and on flush.
+///   A repeat that changes the order of use does not start a save: the next save keeps the new order.
+/// - `Datadog.clearAllData()` clears it, in memory and in the data store.
 /// - It is scoped like the browser's cache, by site, client token, exposure endpoint, env, service and source.
 ///   Entries saved under another scope are not loaded.
 ///
@@ -20,9 +23,7 @@ internal final class PersistentExposureCache {
         /// The browser SDK's limit.
         static let capacity = 50_000
         static let storageKey = "flags-exposure-cache"
-        /// This format starts at 100, above the `FlagsDataStore` versions: that store keys its values by client name,
-        /// so it skips this value even for a client named like `storageKey`.
-        static let storageVersion: DataStoreKeyVersion = 100
+        static let storageVersion: DataStoreKeyVersion = 1
         static let saveDelay: TimeInterval = 1
         static let readTimeout: TimeInterval = 0.1
     }
@@ -36,9 +37,11 @@ internal final class PersistentExposureCache {
     private struct State {
         var entries: ExposureLRU
         var phase: Phase = .notLoaded
-        var hasUnsavedEntries = false
+        var hasUnsavedChanges = false
         var isSaveScheduled = false
         var stopsWaitingForLoad = false
+        /// Set by a clear before the read finishes: the read can return the entries saved before the clear.
+        var dropsSavedEntries = false
         var loadCompletions: [() -> Void] = []
     }
 
@@ -119,21 +122,46 @@ internal final class PersistentExposureCache {
 
         var isNew = false
         _state.mutate { state in
+            let wasNewest = state.entries.newestKey == entry.key
             guard state.entries.value(forKey: entry.key) != entry.value else {
+                // A repeat that moved the entry changes the order to save. The next save or flush keeps it.
+                if !wasNewest {
+                    state.hasUnsavedChanges = true
+                }
                 return
             }
             isNew = true
             state.entries.set(entry.value, forKey: entry.key)
-            state.hasUnsavedEntries = true
+            state.hasUnsavedChanges = true
             scheduleSave(&state)
         }
         return isNew
     }
 
-    /// Queues a write of the unsaved entries in the data store now.
+    /// Queues a write of the unsaved changes in the data store now.
     func flush() {
         saveQueue.sync {
             save()
+        }
+    }
+
+    /// Drops the entries in memory. The core clears the data store after this call.
+    ///
+    /// It waits for a save in progress, so that save writes before the data store is cleared.
+    /// A read in progress still completes, but without the entries saved before the clear.
+    func clearAllData() {
+        saveQueue.sync {
+            _state.mutate { state in
+                state.entries.removeAll()
+                state.hasUnsavedChanges = false
+                switch state.phase {
+                case .notLoaded, .loading:
+                    // A read can still run before the data store is cleared.
+                    state.dropsSavedEntries = true
+                case .loaded:
+                    break
+                }
+            }
         }
     }
 
@@ -157,14 +185,18 @@ internal final class PersistentExposureCache {
         let saved = savedEntries(in: result, scope: scope)
         var completions: [() -> Void] = []
         _state.mutate { state in
+            // After a clear, the read can return the entries saved before it. The core deletes those from disk.
+            let restored = state.dropsSavedEntries ? [] : saved.entries
+            let needsRewrite = saved.needsRewrite && !state.dropsSavedEntries
+            state.dropsSavedEntries = false
             // Entries recorded during the read are newer than the saved ones, as in the browser SDK.
             let recorded = Array(state.entries)
             state.entries.removeAll()
-            saved.entries.forEach { state.entries.set($0.value, forKey: $0.key) }
+            restored.forEach { state.entries.set($0.value, forKey: $0.key) }
             recorded.forEach { state.entries.set($0.value, forKey: $0.key) }
             state.phase = .loaded(scope: scope)
-            if !recorded.isEmpty || saved.needsRewrite {
-                state.hasUnsavedEntries = true
+            if !recorded.isEmpty || needsRewrite {
+                state.hasUnsavedChanges = true
             }
             scheduleSave(&state)
             completions = state.loadCompletions
@@ -199,7 +231,7 @@ internal final class PersistentExposureCache {
 
     private func scheduleSave(_ state: inout State) {
         // A save before the read finishes would replace the saved entries.
-        guard case .loaded = state.phase, state.hasUnsavedEntries, !state.isSaveScheduled else {
+        guard case .loaded = state.phase, state.hasUnsavedChanges, !state.isSaveScheduled else {
             return
         }
         state.isSaveScheduled = true
@@ -213,10 +245,10 @@ internal final class PersistentExposureCache {
         var data: Data?
         _state.mutate { state in
             state.isSaveScheduled = false
-            guard state.hasUnsavedEntries, case .loaded(let scope) = state.phase else {
+            guard state.hasUnsavedChanges, case .loaded(let scope) = state.phase else {
                 return
             }
-            state.hasUnsavedEntries = false
+            state.hasUnsavedChanges = false
             data = Self.encode(scope: scope, entries: state.entries)
         }
         guard let data else {
@@ -315,6 +347,11 @@ internal struct ExposureLRU: Sequence {
     }
 
     var count: Int { indices.count }
+
+    /// The key of the most recently used entry.
+    var newestKey: ExposureDigest? {
+        newest == Self.none ? nil : nodes[Int(newest)].key
+    }
 
     /// Returns the entry's value and marks the entry as the most recently used.
     mutating func value(forKey key: ExposureDigest) -> ExposureDigest? {

@@ -1087,6 +1087,7 @@
 		AA0001012A000007000C0001 /* UIScrollViewSwizzlerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0001012A000007000A0001 /* UIScrollViewSwizzlerTests.swift */; };
 		AB1234CD5678EF901234ABCD /* CALayerSnapshot+Occlusion.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD3456EF7890AB123456CDEF /* CALayerSnapshot+Occlusion.swift */; };
 		AF9357FB8B8BF79EDD56F7C0 /* FlagsEvaluationFeature.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD117A3F5E4EFA0335A8268F /* FlagsEvaluationFeature.swift */; };
+		FA64E0C10000000000000002 /* FlagsExposureCacheFeature.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA64E0C10000000000000001 /* FlagsExposureCacheFeature.swift */; };
 		AFE42ABE5D8C8E6F887755A2 /* upsampling.c in Sources */ = {isa = PBXBuildFile; fileRef = 3ACD8FDFD4CA795A3FC92E25 /* upsampling.c */; };
 		B202DBC9FC73EEF0D237D306 /* HeatmapIdentifierComputationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42F610A698379D300D06E515 /* HeatmapIdentifierComputationTests.swift */; };
 		B21F9B173E636896FBBF638B /* WatchdogTerminationReporterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11A0F1FDC6F852757B99EF56 /* WatchdogTerminationReporterTests.swift */; };
@@ -3385,6 +3386,7 @@
 		CAE47B9EE9F136557A0DF3A6 /* DDWebPConfig.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = DDWebPConfig.h; sourceTree = "<group>"; };
 		CB96E0DC61795CA4336D00A7 /* rescaler_utils.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = rescaler_utils.h; sourceTree = "<group>"; };
 		CD117A3F5E4EFA0335A8268F /* FlagsEvaluationFeature.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FlagsEvaluationFeature.swift; sourceTree = "<group>"; };
+		FA64E0C10000000000000001 /* FlagsExposureCacheFeature.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FlagsExposureCacheFeature.swift; sourceTree = "<group>"; };
 		CD3456EF7890AB123456CDEF /* CALayerSnapshot+Occlusion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CALayerSnapshot+Occlusion.swift"; sourceTree = "<group>"; };
 		CE6C5A5AB038630A32F9975D /* encode.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = encode.h; sourceTree = "<group>"; };
 		CE86C5BE4C86E7B783C4F5EB /* sharpyuv_gamma.c */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.c; path = sharpyuv_gamma.c; sourceTree = "<group>"; };
@@ -6030,6 +6032,7 @@
 				5B0E75DC2E96C57400F66739 /* IssueReporter.swift */,
 				FCD4671FE899787D04A9ADD6 /* EvaluationRequestBuilder.swift */,
 				CD117A3F5E4EFA0335A8268F /* FlagsEvaluationFeature.swift */,
+				FA64E0C10000000000000001 /* FlagsExposureCacheFeature.swift */,
 			);
 			path = Feature;
 			sourceTree = "<group>";
@@ -9388,6 +9391,7 @@
 				DFA7786C023CA3344F870712 /* EvaluationAggregator.swift in Sources */,
 				13A803EB3AAC6F4D34C5C3AC /* EvaluationRequestBuilder.swift in Sources */,
 				AF9357FB8B8BF79EDD56F7C0 /* FlagsEvaluationFeature.swift in Sources */,
+				FA64E0C10000000000000002 /* FlagsExposureCacheFeature.swift in Sources */,
 				3AFF4EF865EAECBA7BEDABDA /* FlagEvaluationEvent.swift in Sources */,
 				03E5AAE1DA9D09623B342041 /* RulesConfigurationDecoder.swift in Sources */,
 				BFA322BB524D5B01A416CDAB /* UFCModels.swift in Sources */,
