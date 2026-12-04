@@ -6,7 +6,6 @@
 
 import Foundation
 import CryptoKit
-import Security
 
 /// Response signing v1: the FFE profile of RFC 9421 HTTP Message Signatures. See `PROFILE.md` in ffe-system-test-data.
 ///
@@ -19,7 +18,6 @@ internal enum FlagsResponseSignature {
     /// The shared kebab-case reason codes that this verifier returns.
     enum Reason: String {
         case unsupportedRequest = "unsupported-request"
-        case unavailableCrypto = "unavailable-crypto"
         case missingProof = "missing-proof"
         case invalidProof = "invalid-proof"
         case responseTooLarge = "response-too-large"
@@ -101,19 +99,6 @@ internal enum FlagsResponseSignature {
             : responseComponents.contains(component.name)
     }
 
-    /// The `Accept-Signature` value of a signed request.
-    static func acceptSignature(nonce: String) -> String {
-        signatureLabel + "=" + StructuredFields.serialize(
-            innerList: requiredComponents.map(\.item),
-            parameters: [("nonce", .string(nonce)), ("tag", .string(signatureTag)), ("alg", .string(signatureAlgorithm))]
-        )
-    }
-
-    /// `sha-256=:<base64>:`, the RFC 9530 syntax.
-    static func contentDigest(_ body: Data) -> String {
-        "sha-256=" + StructuredFields.serialize(bareItem: .bytes(digest(body)))
-    }
-
     // MARK: - Entry points
 
     /// What `checkResponse` read from a response: the parsed proof, the signature base and the certificate bytes.
@@ -135,8 +120,8 @@ internal enum FlagsResponseSignature {
         let minimumNotBefore: UInt64?
     }
 
-    /// Entry point 1, the steps before the certificate chain. Checks a response to `request`, the SDK's own copy of a
-    /// request that `prepare(_:)` made, and throws a `Failure` with the reason and the rule code of the corpus.
+    /// Entry point 1, the steps before the certificate chain. Checks a response to `request`, the SDK's own copy of the
+    /// signed request, and throws a `Failure` with the reason and the rule code of the corpus.
     ///
     /// Steps 1 to 8 run in the order of the shared corpus: the request copy, the body size, the proof headers and
     /// the signature base, then the `created` and `expires` times at `now`. `now` is the time of the time rules.
@@ -156,43 +141,14 @@ internal enum FlagsResponseSignature {
 
     /// Entry point 2, the steps after the certificate chain: the body digest (step 10, rule 12), then the encoding of
     /// the signature and the signature over the signature base (step 11, rule 11). `leafPublicKey` is the SEC1
-    /// uncompressed point of the leaf of a verified chain.
+    /// uncompressed point of the leaf of a verified chain. `body` is the same bytes that the caller gave to
+    /// `checkResponse`. `Proof` holds only what the headers give, so the caller gives the body again for step 10.
     static func verifySignature(_ proof: Proof, body: Data, leafPublicKey: Data) throws {
         try checkBody(proof, body: body)
         try verifySignature(proof.signature, message: Data(proof.signatureBase.utf8), key: leafPublicKey)
     }
 
     // MARK: - Request
-
-    /// Adds `Accept-Signature` with a new nonce and `Content-Digest`, and trims the signed request headers.
-    static func prepare(_ original: URLRequest) throws -> URLRequest {
-        var request = original
-        for name in requestHeaders where name != requestDigestHeader {
-            if let value = request.value(forHTTPHeaderField: name) {
-                request.setValue(trimmed(value), forHTTPHeaderField: name)
-            }
-        }
-        request.setValue(acceptSignature(nonce: try randomNonce()), forHTTPHeaderField: "Accept-Signature")
-        // The SDK does not compress the request body, so this is the digest of the bytes on the wire.
-        request.setValue(contentDigest(request.httpBody ?? Data()), forHTTPHeaderField: "Content-Digest")
-        _ = try signedRequest(request)
-        return request
-    }
-
-    /// 16 bytes from the system CSPRNG, as 32 lowercase hex digits. A new value for each request.
-    static func randomNonce() throws -> String {
-        var nonce = [UInt8](repeating: 0, count: 16)
-        let status = nonce.withUnsafeMutableBytes { bytes in
-            guard let address = bytes.baseAddress else {
-                return errSecParam
-            }
-            return SecRandomCopyBytes(kSecRandomDefault, bytes.count, address)
-        }
-        guard status == errSecSuccess else {
-            throw Failure(.unavailableCrypto, "crypto-provider")
-        }
-        return hex(Data(nonce))
-    }
 
     /// What the SDK asked for in its own request copy.
     struct SignedRequest {

@@ -8,6 +8,33 @@ import XCTest
 import CryptoKit
 @testable import DatadogFlags
 
+/// The request building of PR C, for tests: trims the signed request headers, and adds `Accept-Signature` with a new
+/// nonce and `Content-Digest`. The values come from the profile text, not from the verifier.
+private func signedRequestCopy(_ original: URLRequest) throws -> URLRequest {
+    var request = original
+    for name in FlagsResponseSignature.requestHeaders where name != "content-digest" {
+        if let value = request.value(forHTTPHeaderField: name) {
+            request.setValue(value.trimmingCharacters(in: CharacterSet(charactersIn: " \t")), forHTTPHeaderField: name)
+        }
+    }
+    let nonce = (0..<16).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
+    request.setValue(
+        #"ffe=("@status" "content-type" "x-datadog-feature-flags-content-digest" "#
+            + #""x-datadog-feature-flags-signing-certificate" "x-datadog-feature-flags-signing-chain" "@method";req "#
+            + #""@authority";req "@path";req "@query";req "content-digest";req "dd-client-token";req);nonce=""#
+            + nonce + #"";tag="datadog.feature-flags.precomputed-assignments.v1";alg="ecdsa-p256-sha256""#,
+        forHTTPHeaderField: "Accept-Signature"
+    )
+    request.setValue(contentDigest(request.httpBody ?? Data()), forHTTPHeaderField: "Content-Digest")
+    _ = try FlagsResponseSignature.signedRequest(request)
+    return request
+}
+
+/// `sha-256=:<base64>:`, the RFC 9530 syntax.
+private func contentDigest(_ body: Data) -> String {
+    "sha-256=:" + Data(SHA256.hash(data: body)).base64EncodedString() + ":"
+}
+
 /// Response signing v1: the FFE profile of RFC 9421 (`PROFILE.md` in ffe-system-test-data). One test group for each
 /// verifier rule. The test signer builds the signature base on its own, from the profile text. It signs with a new
 /// key, and its certificate headers carry placeholder bytes: this verifier does not parse certificates.
@@ -31,7 +58,7 @@ final class FlagsResponseSignatureTests: XCTestCase {
         for (name, value) in headers {
             request.setValue(value, forHTTPHeaderField: name)
         }
-        return try Signature.prepare(request)
+        return try signedRequestCopy(request)
     }
 
     private static func nonce(_ request: URLRequest) throws -> String {
@@ -217,26 +244,7 @@ final class FlagsResponseSignatureTests: XCTestCase {
 
     // MARK: - Request
 
-    func testPrepareSendsAcceptSignatureAndContentDigest() throws {
-        let first = try makeRequest()
-        let nonce = try Self.nonce(first)
-        XCTAssertEqual(
-            first.value(forHTTPHeaderField: "Accept-Signature"),
-            #"ffe=("@status" "content-type" "x-datadog-feature-flags-content-digest" "#
-                + #""x-datadog-feature-flags-signing-certificate" "x-datadog-feature-flags-signing-chain" "@method";req "#
-                + #""@authority";req "@path";req "@query";req "content-digest";req "dd-client-token";req);nonce=""#
-                + nonce + #"";tag="datadog.feature-flags.precomputed-assignments.v1";alg="ecdsa-p256-sha256""#
-        )
-        XCTAssertTrue(nonce.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) })
-        XCTAssertEqual(nonce.count, 32)
-        XCTAssertEqual(
-            first.value(forHTTPHeaderField: "Content-Digest"),
-            "sha-256=:" + Data(SHA256.hash(data: Data(#"{"subject":"one"}"#.utf8))).base64EncodedString() + ":"
-        )
-        XCTAssertNotEqual(try Self.nonce(makeRequest()), nonce, "Each request has a new nonce")
-    }
-
-    func testPrepareRejectsACommaOrANonASCIIValueInASignedRequestHeader() throws {
+    func testRequestCopyRejectsACommaOrANonASCIIValueInASignedRequestHeader() throws {
         for (name, value, rule) in [
             ("dd-service", "a,b", "combined-semantic-header"),
             ("dd-assignment-token", "t\u{e9}", "request-header-not-ascii"),
@@ -286,7 +294,7 @@ final class FlagsResponseSignatureTests: XCTestCase {
         ]
         changes.append(("body over 1 MiB", { request in
             request.httpBody = Data(count: 1_024 * 1_024 + 1)
-            request.setValue(Signature.contentDigest(Data(count: 1_024 * 1_024 + 1)), forHTTPHeaderField: "Content-Digest")
+            request.setValue(contentDigest(Data(count: 1_024 * 1_024 + 1)), forHTTPHeaderField: "Content-Digest")
         }))
         for (name, change) in changes {
             var copy = request
@@ -298,7 +306,7 @@ final class FlagsResponseSignatureTests: XCTestCase {
         // The body limit is 1 MiB, inclusive.
         var largest = request
         largest.httpBody = Data(count: 1_024 * 1_024)
-        largest.setValue(Signature.contentDigest(Data(count: 1_024 * 1_024)), forHTTPHeaderField: "Content-Digest")
+        largest.setValue(contentDigest(Data(count: 1_024 * 1_024)), forHTTPHeaderField: "Content-Digest")
         XCTAssertNoThrow(try Signature.signedRequest(largest))
     }
 
@@ -330,7 +338,7 @@ final class FlagsResponseSignatureTests: XCTestCase {
             forHTTPHeaderField: "Accept-Signature"
         )
         XCTAssertNoThrow(try Signature.signedRequest(reordered))
-        for digest in [nil, "sha-256=:AAAA:", "sha-512=:\(Data(count: 32).base64EncodedString()):", Signature.contentDigest(Data())] {
+        for digest in [nil, "sha-256=:AAAA:", "sha-512=:\(Data(count: 32).base64EncodedString()):", contentDigest(Data())] {
             var copy = request
             copy.setValue(digest, forHTTPHeaderField: "Content-Digest")
             XCTAssertThrowsError(try Signature.signedRequest(copy), digest ?? "nil") { error in
@@ -949,7 +957,7 @@ final class FlagsStructuredFieldsTests: XCTestCase {
         var request = URLRequest(url: try XCTUnwrap(URL(string: "https://preview.ff-cdn.datad0g.com/p")))
         request.httpMethod = "POST"
         request.setValue("token", forHTTPHeaderField: "dd-client-token")
-        request = try FlagsResponseSignature.prepare(request)
+        request = try signedRequestCopy(request)
         let list = Array(repeating: #""@method";req"#, count: 20_000).joined(separator: " ")
         let response = try XCTUnwrap(HTTPURLResponse(
             url: try XCTUnwrap(request.url),
