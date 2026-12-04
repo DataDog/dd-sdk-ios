@@ -17,6 +17,7 @@ import Foundation
 /// - A repetition of a repetition, such as `a*+`, repeats the inner repetition, as in Rust. ICU would read `a*+` as possessive.
 /// - Syntax that the Rust crate rejects is invalid: look-around, backreferences and atomic groups.
 /// - `(?-u)` (ASCII mode) and `(?R)` (CRLF mode) have no translation and are invalid.
+/// - A pattern whose `~~` operators copy too much text is invalid, although Rust accepts it. See `maximumSymmetricDifferenceCopy`.
 ///
 /// The server's engine runs in linear time. ICU backtracks, so a pattern with nested repetitions, such as `^(a+)+$`,
 /// can take exponential time on some inputs. The browser SDK's and Android's engines also backtrack, and like them,
@@ -49,6 +50,17 @@ private struct RustRegexTranslator {
 
     private struct InvalidPattern: Error {}
 
+    /// The most UTF-8 bytes that the `~~` operators of one pattern can copy.
+    ///
+    /// Rust computes `A ~~ B` on the sets. ICU only gets text, and `A ~~ B` becomes `(A -- B) | (B -- A)`, which writes
+    /// `A` and `B` twice. `A` holds the earlier operators of the class, so each `~~` can double the text: twelve operands
+    /// in 36 bytes would become 38,896 bytes, and ICU's compile time grows with the text.
+    ///
+    /// Rust has no such limit. Its size limit applies to the compiled program, which holds only the resulting set.
+    /// This limit is far above what a class with a few `~~` copies, and it keeps the cost of the copies near the cost of
+    /// a pattern of the same size without `~~`. The shared regex cases have no `~~`.
+    private static let maximumSymmetricDifferenceCopy = 4_096
+
     private let scalars: [Unicode.Scalar]
     private var position = 0
     /// The translated pattern, in pieces, so that an item can be wrapped in a group after it is written.
@@ -64,6 +76,8 @@ private struct RustRegexTranslator {
     private var lastItemIsAssertion = false
     /// Whether the last item is a repetition.
     private var afterRepetition = false
+    /// The UTF-8 bytes that the `~~` operators of the pattern have copied so far.
+    private var symmetricDifferenceCopy = 0
 
     init(pattern: String) {
         self.scalars = Array(pattern.unicodeScalars)
@@ -470,9 +484,24 @@ private struct RustRegexTranslator {
         var set = operandSet(operands[0])
         for (setOperator, operand) in zip(operators, operands.dropFirst()) {
             let right = operandSet(operand)
-            set = setOperator == "~~" ? "[[" + set + "--" + right + "][" + right + "--" + set + "]]" : "[" + set + setOperator + right + "]"
+            if setOperator == "~~" {
+                try copyForSymmetricDifference(set.utf8.count + right.utf8.count)
+                set = "[[" + set + "--" + right + "][" + right + "--" + set + "]]"
+            } else {
+                set = "[" + set + setOperator + right + "]"
+            }
         }
         return isNegated ? "[^" + set + "]" : set
+    }
+
+    /// Counts the `count` bytes that one more `~~` copies, or throws if the pattern would copy more than
+    /// `maximumSymmetricDifferenceCopy`. It runs before the copy, so the text never grows past the limit.
+    private mutating func copyForSymmetricDifference(_ count: Int) throws {
+        // The copied total never passes the limit, so the subtraction cannot overflow.
+        guard count <= Self.maximumSymmetricDifferenceCopy - symmetricDifferenceCopy else {
+            throw InvalidPattern()
+        }
+        symmetricDifferenceCopy += count
     }
 
     /// `[:name:]` or `[:^name:]`, the ASCII classes of the Rust dialect. Returns `nil`, without moving, for any other `[`.
