@@ -79,6 +79,23 @@ public enum Flags {
         /// Default: `5` seconds.
         public var initializationTimeout: TimeInterval?
 
+        /// The age after which a client serves its flags with reason `STALE`, in seconds (`TimeInterval`).
+        ///
+        /// The age counts from the start of the request that fetched the flags, with the same clock rules as
+        /// ``expireAfter``. Past this age, the client still serves the flags. Evaluations return the flag value and
+        /// variant with reason `STALE` and no error, and a ``FlagsClientState/ready`` client changes to
+        /// ``FlagsClientState/stale``. While a context update is in progress, the state stays
+        /// ``FlagsClientState/reconciling``. A new response that is younger than this age returns the client to
+        /// ``FlagsClientState/ready``.
+        ///
+        /// If this value is not less than ``expireAfter``, the SDK logs a warning, and the flags expire without a stale
+        /// period.
+        ///
+        /// `nil` or `.infinity` is no limit. A negative value or NaN is 0: every served value has reason `STALE`.
+        ///
+        /// Default: `nil`.
+        public var staleAfter: TimeInterval?
+
         /// The maximum age of the flags that a client serves, in seconds (`TimeInterval`).
         ///
         /// The age counts from the start of the request that fetched the flags. The limit applies to flags in memory and
@@ -170,6 +187,7 @@ public enum Flags {
         ///   - evaluationFlushInterval: The interval for flushing aggregated evaluation data. Default: `10.0` seconds.
         ///   - rumIntegrationEnabled: Enables the RUM integration for flag evaluations. Default: `true`.
         ///   - flagSelection: Loads only the flags that match these tags or key patterns. Default: `nil`.
+        ///   - staleAfter: The age after which served flags have reason `STALE`, in seconds. Default: `nil` (no limit).
         ///   - expireAfter: The maximum age of served flags from the start of their request, in seconds. Default: `nil` (no limit).
         public init(
             gracefulModeEnabled: Bool = true,
@@ -183,6 +201,7 @@ public enum Flags {
             evaluationFlushInterval: TimeInterval = 10.0,
             rumIntegrationEnabled: Bool = true,
             flagSelection: FlagSelection? = nil,
+            staleAfter: TimeInterval? = nil,
             expireAfter: TimeInterval? = nil
         ) {
             self.gracefulModeEnabled = gracefulModeEnabled
@@ -196,11 +215,12 @@ public enum Flags {
             self.evaluationFlushInterval = evaluationFlushInterval
             self.rumIntegrationEnabled = rumIntegrationEnabled
             self.flagSelection = flagSelection
+            self.staleAfter = staleAfter
             self.expireAfter = expireAfter
         }
 
         // Kept so binaries built against earlier releases still link.
-        /// Creates a configuration for the Datadog Flags feature without an expiration age.
+        /// Creates a configuration for the Datadog Flags feature without age limits.
         public init(
             gracefulModeEnabled: Bool,
             customFlagsEndpoint: URL?,
@@ -226,6 +246,7 @@ public enum Flags {
                 evaluationFlushInterval: evaluationFlushInterval,
                 rumIntegrationEnabled: rumIntegrationEnabled,
                 flagSelection: flagSelection,
+                staleAfter: nil,
                 expireAfter: nil
             )
         }

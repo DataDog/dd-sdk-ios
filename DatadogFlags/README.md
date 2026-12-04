@@ -59,13 +59,34 @@ _ = client.getStringValue(key: "notification-copy", defaultValue: "control")
 
 Both default to `true` and can only narrow the SDK-wide `Flags.Configuration` settings `trackExposures`, `trackEvaluations` and `rumIntegrationEnabled`; they never re-enable tracking turned off there. Flag values and assignments are unchanged. Each client fetches its own assignments, so give both clients the same evaluation context. The second client makes one more request, and its variant can differ if the flag changes between the two fetches. If a client name already exists, `create` returns that client and keeps its original configuration.
 
-## Flag expiration
+## Flag age limits
 
-`Flags.Configuration.expireAfter` limits how long a client serves flags without a fresh response. This protects against a freeze attack: an attacker who blocks or drops fresh flag responses cannot make the client use old flags without limit.
+Two optional limits control how long a client serves flags without a fresh response. Both are in seconds (`TimeInterval`), and both count from the start of the request that fetched the flags:
+
+- `staleAfter`: past this age, the client still serves the flags. Evaluations return the flag value and variant with reason `STALE`, and the state changes from `.ready` to `.stale`.
+- `expireAfter`: past this age, the client stops serving the flags. Evaluations return the defaults. This protects against a freeze attack: an attacker who blocks or drops fresh flag responses cannot make the client use old flags without limit.
 
 ```swift
-Flags.enable(with: Flags.Configuration(expireAfter: 24 * 60 * 60))
+Flags.enable(with: Flags.Configuration(
+    staleAfter: 60 * 60,         // 1 hour: serve with reason STALE
+    expireAfter: 24 * 60 * 60    // 24 hours: serve defaults
+))
 ```
+
+`staleAfter` rules:
+
+- The default is `nil`: no limit. `.infinity` is also no limit. A negative value or NaN is 0: every served value has reason `STALE`.
+- `STALE` replaces the server reason and `CACHED`. The evaluation has no error. The SDK still records exposures and evaluations for these values.
+- Only a `.ready` client changes to `.stale` because of the age. The OpenFeature provider then sends one stale event. A client that is already `.stale` after a failed refresh stays `.stale`, and its served values get reason `STALE`.
+- While a context update is in progress, the state stays `.reconciling`. Evaluations of the served flags can still return reason `STALE`.
+- If a response arrives when its request is already past `staleAfter` but not past `expireAfter`, the client serves and caches it. The state is `.stale`, and the context update succeeds.
+- A new response that is younger than `staleAfter` returns the client to `.ready`.
+- Cached flags past `staleAfter` load with reason `STALE`. Before the first `setEvaluationContext` call, the state stays `.notReady`.
+- The SDK logs a debug message once each time the flags reach `staleAfter`.
+- If `staleAfter` is not less than `expireAfter`, the SDK logs a warning at configuration, and the flags expire without a stale period.
+- The same clock rules as for `expireAfter` apply: a timer on the monotonic clock, a check on each evaluation, and the stored request time for cached flags.
+
+`expireAfter` rules:
 
 - The unit is seconds (`TimeInterval`). The default is `nil`: no limit. `.infinity` is also no limit. A negative value or NaN is 0, and the client serves no flags.
 - The client fetches flags only when the app calls `setEvaluationContext`. Past the limit, every flag returns its default until the app calls `setEvaluationContext` again and the fetch succeeds. Call it more often than the limit, for example when the app comes to the foreground.

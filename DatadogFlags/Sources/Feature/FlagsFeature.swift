@@ -18,6 +18,7 @@ internal struct FlagsFeature: DatadogRemoteFeature {
     let flagAssignmentsFetcher: any FlagAssignmentsFetching
     let flagSelection: CanonicalFlagSelection?
     let initializationTimeout: TimeInterval?
+    let staleAfter: TimeInterval?
     let expireAfter: TimeInterval?
     let requestBuilder: any FeatureRequestBuilder
     let messageReceiver: any FeatureMessageReceiver
@@ -43,7 +44,12 @@ internal struct FlagsFeature: DatadogRemoteFeature {
             featureScope: featureScope
         )
         initializationTimeout = configuration.initializationTimeout
-        expireAfter = configuration.expireAfter
+        let ageLimits = FlagsAgeLimits(staleAfter: configuration.staleAfter, expireAfter: configuration.expireAfter)
+        if ageLimits.staleAfterIsIgnored {
+            DD.logger.warn(FlagsAgeLimits.staleAfterNotLessThanExpireAfterWarning)
+        }
+        staleAfter = ageLimits.staleAfter
+        expireAfter = ageLimits.expireAfter
         requestBuilder = ExposureRequestBuilder(
             customIntakeURL: configuration.customExposureEndpoint,
             telemetry: featureScope.telemetry

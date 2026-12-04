@@ -17,6 +17,8 @@ internal struct FlagsData: Equatable, Codable {
     var requestUptime: TimeInterval? = nil
     /// The monotonic time when the flags reach `expireAfter`, set at install or load. Never encoded.
     var expirationDeadline: TimeInterval? = nil
+    /// The monotonic time when the flags reach `staleAfter`, set at install or load. Never encoded.
+    var staleDeadline: TimeInterval? = nil
     /// The decoded snapshot has no stored request time. The repository counts its age from the load. Never encoded.
     var isMissingStoredDate = false
     let obfuscation: FlagKeyObfuscation?

@@ -187,6 +187,7 @@ flowchart LR
 - When a later context replaces a context that already has fresh assignments, the previous assignments stay readable while the new fetch is in flight (state `.reconciling`). An experimentation opt-out mode or an active subject-authorization boundary can make them ineligible.
 - `initializationTimeout` applies only to the first `setEvaluationContext` call. On timeout, the completion receives `.initializationTimedOut`. If that request is still current, the state becomes `.stale` (eligible retained assignments) or `.error`. The request continues and can still move the client to `.ready`.
 - `Flags.Configuration.expireAfter` (seconds, default `nil` = no limit) limits the age of served assignments from the start of their request. Fetches happen only on `setEvaluationContext`, so apps must call it more often than the limit. In-process flags are retired by a monotonic-clock timer; reads use only the wall clock. Cached flags count from their stored request time (a future time counts as 0; no time counts from the load; an undecodable time loads nothing). Past the limit, the state becomes `.error`, evaluations return defaults, and a failed refresh completes with `FlagsError.flagsExpired` until a new response arrives. Negative values and NaN become 0.
+- `Flags.Configuration.staleAfter` (seconds, default `nil` = no limit) is the soft limit, with the same clock rules. Past it, the client still serves the assignments with reason `STALE` and no error, and a `.ready` client changes to `.stale` (one event per episode). The state stays `.reconciling` during a context update. A response in the `staleAfter` window installs, caches and succeeds with state `.stale`. A newer response younger than the limit returns to `.ready`. A `staleAfter` that is not less than `expireAfter` logs a warning and is ignored.
 
 ### Client State
 
@@ -195,7 +196,7 @@ flowchart LR
 | `.notReady` | No context set yet |
 | `.reconciling` | Fetch in progress; previous assignments may still be served |
 | `.ready` | Assignments for the latest context are loaded |
-| `.stale` | A fetch failed or initialization timed out; eligible retained assignments are served |
+| `.stale` | A fetch failed or initialization timed out, or the served assignments reached `staleAfter`; eligible retained assignments are served |
 | `.error` | Evaluations return defaults: `.invalidContext` for invalid context, `.general` when an active subject-authorization boundary has no readable assignments or the flags reached `expireAfter`, or `.providerNotReady` for other failures without eligible assignments |
 
 Listeners are held weakly and called with the current state when added. A state can be skipped if a newer one supersedes it.
