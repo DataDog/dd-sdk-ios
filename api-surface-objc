@@ -176,8 +176,7 @@ public class objc_LogEvent: NSObject
     public var os: objc_LogEventOperatingSystem
     public var userInfo: objc_LogEventUserInfo
     public var accountInfo: objc_LogEventAccountInfo?
-    public var networkConnectionInfo: objc_LogEventNetworkConnectionInfo?
-    public var mobileCarrierInfo: objc_LogEventCarrierInfo?
+    public var network: objc_LogEventNetworkInfo?
     public var attributes: objc_LogEventAttributes
     public var tags: [String]?
 public enum objc_LogEventStatus: Int
@@ -247,47 +246,22 @@ public enum objc_LogEventDeviceDeviceType: Int
     case gamingConsole
     case bot
     case other
-public class objc_LogEventNetworkConnectionInfo: NSObject
-    public var reachability: objc_LogEventReachability
-    public var availableInterfaces: [Int]?
+public class objc_LogEventNetworkInfo: NSObject
+    public var connectivity: String
+    public var simCarrierName: String?
+    public var simCarrierISOCountry: String?
+    public var simCarrierTechnology: String?
+    public var simCarrierAllowsVoIP: NSNumber?
     public var supportsIPv4: NSNumber?
     public var supportsIPv6: NSNumber?
     public var isExpensive: NSNumber?
     public var isConstrained: NSNumber?
     public var linkQuality: objc_LogEventLinkQuality
-public enum objc_LogEventReachability: Int
-    case yes
-    case maybe
-    case no
-public enum objc_LogEventInterface: Int
-    case wifi
-    case wiredEthernet
-    case cellular
-    case loopback
-    case other
 public enum objc_LogEventLinkQuality: Int
     case none
     case good
     case minimal
     case moderate
-    case unknown
-public class objc_LogEventCarrierInfo: NSObject
-    public var carrierName: String?
-    public var carrierISOCountryCode: String?
-    public var carrierAllowsVOIP: Bool
-    public var radioAccessTechnology: objc_LogEventRadioAccessTechnology
-public enum objc_LogEventRadioAccessTechnology: Int
-    case GPRS
-    case Edge
-    case WCDMA
-    case HSDPA
-    case HSUPA
-    case CDMA1x
-    case CDMAEVDORev0
-    case CDMAEVDORevA
-    case CDMAEVDORevB
-    case eHRPD
-    case LTE
     case unknown
 
 # ----------------------------------

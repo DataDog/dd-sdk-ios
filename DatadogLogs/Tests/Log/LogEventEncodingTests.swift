@@ -35,8 +35,7 @@ final class LogEventEncodingTests: XCTestCase {
         let event = LogEvent.mockWith(
             userInfo: .empty,
             accountInfo: AccountInfo(id: "account", name: nil, extraInfo: [:]),
-            networkConnectionInfo: .mockWith(),
-            mobileCarrierInfo: nil,
+            network: LogEvent.Network(networkConnectionInfo: .mockWith(), carrierInfo: nil),
             attributes: .mockWith(userAttributes: ["value": value], internalAttributes: nil)
         )
 
@@ -80,8 +79,7 @@ final class LogEventEncodingTests: XCTestCase {
         let event = LogEvent.mockWith(
             userInfo: UserInfo(extraInfo: ["counted": countingValue]),
             accountInfo: AccountInfo(id: "account", name: nil, extraInfo: [:]),
-            networkConnectionInfo: .mockWith(),
-            mobileCarrierInfo: nil,
+            network: LogEvent.Network(networkConnectionInfo: .mockWith(), carrierInfo: nil),
             attributes: .mockWith(
                 userAttributes: [
                     "before": "before",
@@ -127,8 +125,7 @@ final class LogEventEncodingTests: XCTestCase {
                     "name": AlwaysFailingAttribute(),
                 ]
             ),
-            networkConnectionInfo: .mockWith(),
-            mobileCarrierInfo: nil,
+            network: LogEvent.Network(networkConnectionInfo: .mockWith(), carrierInfo: nil),
             attributes: .mockWith(
                 userAttributes: ["date": AlwaysFailingAttribute()],
                 internalAttributes: ["service": AlwaysFailingAttribute()]
@@ -184,8 +181,7 @@ final class LogEventEncodingTests: XCTestCase {
         let event = LogEvent.mockWith(
             userInfo: UserInfo(extraInfo: ["structured": value]),
             accountInfo: AccountInfo(id: "account", name: nil, extraInfo: [:]),
-            networkConnectionInfo: .mockWith(),
-            mobileCarrierInfo: nil,
+            network: LogEvent.Network(networkConnectionInfo: .mockWith(), carrierInfo: nil),
             attributes: .mockWith(userAttributes: ["poison": ThrowingValue()], internalAttributes: nil)
         )
 
@@ -199,5 +195,93 @@ final class LogEventEncodingTests: XCTestCase {
         XCTAssertTrue(jsonString.contains("12345678901234567890.123456789"))
         XCTAssertEqual(structured["codingPath"] as? String, "usr.structured")
         XCTAssertTrue(json["poison"] is NSNull)
+    }
+
+    // MARK: - Network info
+
+    private func encodeToJSON(_ event: LogEvent) throws -> [String: Any] {
+        let data = try JSONEncoder.dd.default().encode(event)
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
+    func testEncodingNetwork() throws {
+        let network = LogEvent.Network(
+            networkConnectionInfo: .mockWith(
+                reachability: .yes,
+                availableInterfaces: [.wifi, .cellular],
+                supportsIPv4: true,
+                supportsIPv6: false,
+                isExpensive: true,
+                isConstrained: false,
+                linkQuality: .good
+            ),
+            carrierInfo: .mockWith(carrierName: "Carrier", carrierISOCountryCode: "US", carrierAllowsVOIP: true, radioAccessTechnology: .LTE)
+        )
+
+        let json = try encodeToJSON(.mockWith(network: network))
+
+        XCTAssertEqual(json["network.client.connectivity"] as? String, "network_wifi")
+        XCTAssertEqual(json["network.client.sim_carrier.name"] as? String, "Carrier")
+        XCTAssertEqual(json["network.client.sim_carrier.iso_country"] as? String, "US")
+        XCTAssertEqual(json["network.client.sim_carrier.technology"] as? String, "LTE")
+        XCTAssertEqual(json["network.client.sim_carrier.allows_voip"] as? Bool, true)
+        XCTAssertEqual(json["network.client.is_expensive"] as? Bool, true)
+        XCTAssertEqual(json["network.client.is_constrained"] as? Bool, false)
+        XCTAssertEqual(json["network.client.link_quality"] as? String, NetworkConnectionInfo.LinkQuality.good.rawValue)
+        XCTAssertEqual(json["network.client.supports_ipv4"] as? Bool, true)
+        XCTAssertEqual(json["network.client.supports_ipv6"] as? Bool, false)
+
+        // Keys no longer reported:
+        XCTAssertNil(json["network.client.reachability"])
+        XCTAssertNil(json["network.client.available_interfaces"])
+    }
+
+    func testEncodingNetworkWithoutSimCarrier() throws {
+        let network = LogEvent.Network(networkConnectionInfo: .mockWith(), carrierInfo: nil)
+
+        let json = try encodeToJSON(.mockWith(network: network))
+
+        XCTAssertNotNil(json["network.client.connectivity"])
+        XCTAssertNil(json["network.client.sim_carrier.name"])
+        XCTAssertFalse(json.keys.contains { $0.hasPrefix("network.client.sim_carrier") })
+    }
+
+    func testEncodingNetworkOmitsNilOptionals() throws {
+        let network = LogEvent.Network(
+            networkConnectionInfo: NetworkConnectionInfo(
+                reachability: .no,
+                availableInterfaces: nil,
+                supportsIPv4: nil,
+                supportsIPv6: nil,
+                isExpensive: nil,
+                isConstrained: nil,
+                linkQuality: nil
+            ),
+            carrierInfo: .mockWith(carrierName: nil)
+        )
+
+        let json = try encodeToJSON(.mockWith(network: network))
+
+        XCTAssertEqual(json["network.client.connectivity"] as? String, "network_not_connected")
+        XCTAssertNil(json["network.client.sim_carrier.name"])
+        XCTAssertNil(json["network.client.is_expensive"])
+        XCTAssertNil(json["network.client.is_constrained"])
+        XCTAssertNil(json["network.client.link_quality"])
+        XCTAssertNil(json["network.client.supports_ipv4"])
+        XCTAssertNil(json["network.client.supports_ipv6"])
+        XCTAssertFalse(json.contains { $0.key.hasPrefix("network.") && $0.value is NSNull })
+    }
+
+    func testLogMatcherAllowedConnectivityValuesMatchNetwork() {
+        XCTAssertEqual(
+            LogMatcher.allowedNetworkConnectivityValues,
+            Set(LogEvent.Network.Connectivity.allCases.map(\.rawValue))
+        )
+    }
+
+    func testEncodingWithoutNetwork() throws {
+        let json = try encodeToJSON(.mockWith(network: nil))
+
+        XCTAssertFalse(json.keys.contains { $0.hasPrefix("network.") })
     }
 }

@@ -169,8 +169,7 @@ class LogEventBuilderTests: XCTestCase {
             XCTAssertEqual(log.userInfo.name, randomUserInfo.name)
             XCTAssertEqual(log.userInfo.email, randomUserInfo.email)
             DDAssertDictionariesEqual(log.userInfo.extraInfo, randomUserInfo.extraInfo)
-            XCTAssertEqual(log.networkConnectionInfo, randomNetworkInfo)
-            XCTAssertEqual(log.mobileCarrierInfo, randomCarrierInfo)
+            XCTAssertEqual(log.network, LogEvent.Network(networkConnectionInfo: randomNetworkInfo, carrierInfo: randomCarrierInfo))
             XCTAssertEqual(log.device.brand, "Apple")
             XCTAssertEqual(log.device.name, randomName)
             XCTAssertEqual(log.device.model, randomModel)
@@ -243,8 +242,42 @@ class LogEventBuilderTests: XCTestCase {
             threadName: .mockAny()
         ) { log in
             // Then
-            XCTAssertNil(log.networkConnectionInfo)
-            XCTAssertNil(log.mobileCarrierInfo)
+            XCTAssertNil(log.network)
+            expectation.fulfill()
+        }
+
+        wait(for: [expectation], timeout: 0)
+    }
+
+    func testGivenNoNetworkConnectionInfo_whenBuildingLog_itDoesNotSetNetworkEvenIfCarrierInfoIsAvailable() throws {
+        let expectation = expectation(description: "build log event")
+
+        // Given
+        let builder = LogEventBuilder(
+            service: .mockAny(),
+            loggerName: .mockAny(),
+            networkInfoEnabled: true,
+            eventMapper: nil
+        )
+
+        // When
+        builder.createLogEvent(
+            date: .mockAny(),
+            level: .mockAny(),
+            message: .mockAny(),
+            error: .mockAny(),
+            errorFingerprint: .mockAny(),
+            binaryImages: .mockAny(),
+            attributes: .mockAny(),
+            tags: .mockAny(),
+            context: .mockWith(
+                networkConnectionInfo: nil,
+                carrierInfo: .mockRandom()
+            ),
+            threadName: .mockAny()
+        ) { log in
+            // Then
+            XCTAssertNil(log.network, "Carrier info must be dropped when there is no network connection info")
             expectation.fulfill()
         }
 

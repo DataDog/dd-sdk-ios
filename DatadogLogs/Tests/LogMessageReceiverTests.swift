@@ -50,7 +50,7 @@ class LogMessageReceiverTests: XCTestCase {
         XCTAssertNil(log.error)
         XCTAssertTrue(log.attributes.userAttributes.isEmpty)
         XCTAssertNil(log.attributes.internalAttributes)
-        XCTAssertNil(log.networkConnectionInfo)
+        XCTAssertNil(log.network)
     }
 
     func testReceiveCompleteLogMessage() throws {
@@ -99,7 +99,7 @@ class LogMessageReceiverTests: XCTestCase {
             AnyEncodable(log.attributes.internalAttributes),
             ["internal": "attribute"]
         )
-        XCTAssertNotNil(log.networkConnectionInfo)
+        XCTAssertNotNil(log.network)
     }
 
     func testReceiveRejectedLogMessage() throws {

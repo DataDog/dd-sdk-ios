@@ -44,4 +44,68 @@ class LogsDataModels_objcTests: XCTestCase {
         XCTAssertEqual(swiftDevice.totalRam, objcDevice.totalRam?.doubleValue)
         XCTAssertEqual(swiftDevice.type, objcDevice.type.toSwift)
     }
+
+    func testSwiftNetwork_isEqualToObjCNetwork() throws {
+        // Given
+        let swiftNetwork = LogEvent.Network(
+            networkConnectionInfo: .mockWith(
+                reachability: .yes,
+                availableInterfaces: [.wifi],
+                supportsIPv4: true,
+                supportsIPv6: false,
+                isExpensive: false,
+                isConstrained: true,
+                linkQuality: .good
+            ),
+            carrierInfo: .mockWith(carrierName: "Carrier", carrierISOCountryCode: "US", carrierAllowsVOIP: true, radioAccessTechnology: .LTE)
+        )
+        let objcLogEvent = objc_LogEvent(swiftModel: .mockWith(network: swiftNetwork))
+        let objcNetwork = try XCTUnwrap(objcLogEvent.network)
+
+        // Then
+        XCTAssertEqual(objcNetwork.connectivity, "network_wifi")
+        XCTAssertEqual(objcNetwork.simCarrierName, "Carrier")
+        XCTAssertEqual(objcNetwork.simCarrierISOCountry, "US")
+        XCTAssertEqual(objcNetwork.simCarrierTechnology, "LTE")
+        XCTAssertEqual(objcNetwork.simCarrierAllowsVoIP, true)
+        XCTAssertEqual(objcNetwork.supportsIPv4, true)
+        XCTAssertEqual(objcNetwork.supportsIPv6, false)
+        XCTAssertEqual(objcNetwork.isExpensive, false)
+        XCTAssertEqual(objcNetwork.isConstrained, true)
+        XCTAssertEqual(objcNetwork.linkQuality, .good)
+    }
+
+    func testObjCNetwork_isNilWhenSwiftNetworkIsNil() throws {
+        let objcLogEvent = objc_LogEvent(swiftModel: .mockWith(network: nil))
+        XCTAssertNil(objcLogEvent.network)
+    }
+
+    func testObjCNetwork_omitsUnavailableValues() throws {
+        // Given
+        let swiftNetwork = LogEvent.Network(
+            networkConnectionInfo: NetworkConnectionInfo(
+                reachability: .no,
+                availableInterfaces: nil,
+                supportsIPv4: nil,
+                supportsIPv6: nil,
+                isExpensive: nil,
+                isConstrained: nil,
+                linkQuality: nil
+            ),
+            carrierInfo: nil
+        )
+        let objcNetwork = try XCTUnwrap(objc_LogEvent(swiftModel: .mockWith(network: swiftNetwork)).network)
+
+        // Then
+        XCTAssertEqual(objcNetwork.connectivity, "network_not_connected")
+        XCTAssertNil(objcNetwork.simCarrierName)
+        XCTAssertNil(objcNetwork.simCarrierISOCountry)
+        XCTAssertNil(objcNetwork.simCarrierTechnology)
+        XCTAssertNil(objcNetwork.simCarrierAllowsVoIP)
+        XCTAssertNil(objcNetwork.supportsIPv4)
+        XCTAssertNil(objcNetwork.supportsIPv6)
+        XCTAssertNil(objcNetwork.isExpensive)
+        XCTAssertNil(objcNetwork.isConstrained)
+        XCTAssertEqual(objcNetwork.linkQuality, .none)
+    }
 }

@@ -41,8 +41,7 @@ public class LogMatcher: JSONDataMatcher {
 
         // MARK: - Network connection info
 
-        public static let networkReachability = "network.client.reachability"
-        public static let networkAvailableInterfaces = "network.client.available_interfaces"
+        public static let networkConnectivity = "network.client.connectivity"
         public static let networkConnectionSupportsIPv4 = "network.client.supports_ipv4"
         public static let networkConnectionSupportsIPv6 = "network.client.supports_ipv6"
         public static let networkConnectionIsExpensive = "network.client.is_expensive"
@@ -68,10 +67,11 @@ public class LogMatcher: JSONDataMatcher {
         static let ddDeviceArchitecture = "architecture"
     }
 
-    /// Allowed values for `network.client.available_interfaces` attribute.
-    public static let allowedNetworkAvailableInterfacesValues: Set<String> = ["wifi", "wiredEthernet", "cellular", "loopback", "other"]
-    /// Allowed values for `network.client.reachability` attribute.
-    public static let allowedNetworkReachabilityValues: Set<String> = ["yes", "no", "maybe"]
+    /// Allowed values for `network.client.connectivity` attribute.
+    public static let allowedNetworkConnectivityValues: Set<String> = [
+        "network_not_connected", "network_ethernet", "network_wifi", "network_2G",
+        "network_3G", "network_4G", "network_cellular", "network_other"
+    ]
 
     // MARK: - Initialization
 

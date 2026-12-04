@@ -98,16 +98,8 @@ public class objc_LogEvent: NSObject {
         }
     }
 
-    public var networkConnectionInfo: objc_LogEventNetworkConnectionInfo? {
-        if swiftModel.networkConnectionInfo != nil {
-            .init(root: self)
-        } else {
-            nil
-        }
-    }
-
-    public var mobileCarrierInfo: objc_LogEventCarrierInfo? {
-        if swiftModel.mobileCarrierInfo != nil {
+    public var network: objc_LogEventNetworkInfo? {
+        if swiftModel.network != nil {
             .init(root: self)
         } else {
             nil
@@ -475,102 +467,57 @@ public enum objc_LogEventDeviceDeviceType: Int {
     case other
 }
 
-@objc(DDLogEventNetworkConnectionInfo)
+@objc(DDLogEventNetworkInfo)
 @objcMembers
 @_spi(objc)
-public class objc_LogEventNetworkConnectionInfo: NSObject {
+public class objc_LogEventNetworkInfo: NSObject {
     internal let root: objc_LogEvent
 
     internal init(root: objc_LogEvent) {
         self.root = root
     }
 
-    public var reachability: objc_LogEventReachability {
+    public var connectivity: String {
         // swiftlint:disable force_unwrapping
-        .init(swift: root.swiftModel.networkConnectionInfo!.reachability)
+        root.swiftModel.network!.connectivity.rawValue
         // swiftlint:enable force_unwrapping
     }
 
-    public var availableInterfaces: [Int]? {
-        root.swiftModel.networkConnectionInfo?.availableInterfaces?.map { objc_LogEventInterface(swift: $0).rawValue }
+    public var simCarrierName: String? {
+        root.swiftModel.network?.simCarrier?.name
+    }
+
+    public var simCarrierISOCountry: String? {
+        root.swiftModel.network?.simCarrier?.isoCountry
+    }
+
+    public var simCarrierTechnology: String? {
+        root.swiftModel.network?.simCarrier?.technology.rawValue
+    }
+
+    public var simCarrierAllowsVoIP: NSNumber? {
+        root.swiftModel.network?.simCarrier?.allowsVoIP as NSNumber?
     }
 
     public var supportsIPv4: NSNumber? {
-        root.swiftModel.networkConnectionInfo?.supportsIPv4 as NSNumber?
+        root.swiftModel.network?.supportsIPv4 as NSNumber?
     }
 
     public var supportsIPv6: NSNumber? {
-        root.swiftModel.networkConnectionInfo?.supportsIPv6 as NSNumber?
+        root.swiftModel.network?.supportsIPv6 as NSNumber?
     }
 
     public var isExpensive: NSNumber? {
-        root.swiftModel.networkConnectionInfo?.isExpensive as NSNumber?
+        root.swiftModel.network?.isExpensive as NSNumber?
     }
 
     public var isConstrained: NSNumber? {
-        root.swiftModel.networkConnectionInfo?.isConstrained as NSNumber?
+        root.swiftModel.network?.isConstrained as NSNumber?
     }
 
     public var linkQuality: objc_LogEventLinkQuality {
-        if let quality = root.swiftModel.networkConnectionInfo?.linkQuality {
-            return .init(swift: quality)
-        }
-        return .none
+        .init(swift: root.swiftModel.network?.linkQuality)
     }
-}
-
-@objc(DDLogEventReachability)
-@_spi(objc)
-public enum objc_LogEventReachability: Int {
-    internal init(swift: NetworkConnectionInfo.Reachability) {
-        switch swift {
-        case .yes: self = .yes
-        case .maybe: self = .maybe
-        case .no: self = .no
-        }
-    }
-
-    internal var toSwift: NetworkConnectionInfo.Reachability {
-        switch self {
-        case .yes: return .yes
-        case .maybe: return .maybe
-        case .no: return .no
-        }
-    }
-
-    case yes
-    case maybe
-    case no
-}
-
-@objc(DDLogEventInterface)
-@_spi(objc)
-public enum objc_LogEventInterface: Int {
-    internal init(swift: NetworkConnectionInfo.Interface) {
-        switch swift {
-        case .wifi: self = .wifi
-        case .wiredEthernet: self = .wiredEthernet
-        case .cellular: self = .cellular
-        case .loopback: self = .loopback
-        case .other: self = .other
-        }
-    }
-
-    internal var toSwift: NetworkConnectionInfo.Interface {
-        switch self {
-        case .wifi: return .wifi
-        case .wiredEthernet: return .wiredEthernet
-        case .cellular: return .cellular
-        case .loopback: return .loopback
-        case .other: return .other
-        }
-    }
-
-    case wifi
-    case wiredEthernet
-    case cellular
-    case loopback
-    case other
 }
 
 @objc(DDLogEventLinkQuality)
@@ -600,87 +547,5 @@ public enum objc_LogEventLinkQuality: Int {
     case good
     case minimal
     case moderate
-    case unknown
-}
-
-@objc(DDLogEventCarrierInfo)
-@objcMembers
-@_spi(objc)
-public class objc_LogEventCarrierInfo: NSObject {
-    internal let root: objc_LogEvent
-
-    internal init(root: objc_LogEvent) {
-        self.root = root
-    }
-
-    public var carrierName: String? {
-        root.swiftModel.mobileCarrierInfo?.carrierName
-    }
-
-    public var carrierISOCountryCode: String? {
-        root.swiftModel.mobileCarrierInfo?.carrierISOCountryCode
-    }
-
-    public var carrierAllowsVOIP: Bool {
-        // swiftlint:disable force_unwrapping
-        root.swiftModel.mobileCarrierInfo!.carrierAllowsVOIP
-        // swiftlint:enable force_unwrapping
-    }
-
-    public var radioAccessTechnology: objc_LogEventRadioAccessTechnology {
-        // swiftlint:disable force_unwrapping
-        .init(swift: root.swiftModel.mobileCarrierInfo!.radioAccessTechnology)
-        // swiftlint:enable force_unwrapping
-    }
-}
-
-@objc(DDLogEventRadioAccessTechnology)
-@_spi(objc)
-public enum objc_LogEventRadioAccessTechnology: Int {
-    internal init(swift: CarrierInfo.RadioAccessTechnology) {
-        switch swift {
-        case .GPRS: self = .GPRS
-        case .Edge: self = .Edge
-        case .WCDMA: self = .WCDMA
-        case .HSDPA: self = .HSDPA
-        case .HSUPA: self = .HSUPA
-        case .CDMA1x: self = .CDMA1x
-        case .CDMAEVDORev0: self = .CDMAEVDORev0
-        case .CDMAEVDORevA: self = .CDMAEVDORevA
-        case .CDMAEVDORevB: self = .CDMAEVDORevB
-        case .eHRPD: self = .eHRPD
-        case .LTE: self = .LTE
-        case .unknown: self = .unknown
-        }
-    }
-
-    internal var toSwift: CarrierInfo.RadioAccessTechnology {
-        switch self {
-        case .GPRS: return .GPRS
-        case .Edge: return .Edge
-        case .WCDMA: return .WCDMA
-        case .HSDPA: return .HSDPA
-        case .HSUPA: return .HSUPA
-        case .CDMA1x: return .CDMA1x
-        case .CDMAEVDORev0: return .CDMAEVDORev0
-        case .CDMAEVDORevA: return .CDMAEVDORevA
-        case .CDMAEVDORevB: return .CDMAEVDORevB
-        case .eHRPD: return .eHRPD
-        case .LTE: return .LTE
-        case .unknown: return .unknown
-        }
-    }
-
-    case GPRS
-    case Edge
-    case WCDMA
-    case HSDPA
-    case HSUPA
-    case CDMA1x
-    case CDMAEVDORev0
-    case CDMAEVDORevA
-    case CDMAEVDORevB
-    case eHRPD
-    case LTE
     case unknown
 }
