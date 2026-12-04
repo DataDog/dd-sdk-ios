@@ -7,7 +7,7 @@
 import Foundation
 
 /// An error that occurs when data is not a valid rules-based configuration.
-/// `wireTypeMismatch` means a known field has an unexpected wire type: `UFCMessage` decoding skips such a field.
+/// `wireTypeMismatch` means a field has an unexpected wire type: `UFCMessage` decoding skips such a field.
 internal enum UFCDecodingError: Error, Equatable {
     case truncated, malformedVarint, invalidWireType, invalidFieldNumber, invalidUTF8, wireTypeMismatch
     /// An end-group tag without a matching start-group tag.
@@ -124,12 +124,19 @@ internal struct UFCReader {
     mutating func enumeration<E: UFCEnum>(_ field: UFCField) throws -> E { E(rawValue: try int32(field)) }
 
     /// Reads a singular message. If the field is already set, proto3 merges the two values, so pass the current value
-    /// as `existing`: the new fields are decoded into it.
+    /// as `existing`: the new fields are decoded into a copy of it. A message with arrays uses `mergeMessage(_:into:)`.
     mutating func message<M: UFCMessage>(_ field: UFCField, merging existing: M? = nil) throws -> M {
-        let body = try lengthDelimited(field)
         var message = existing ?? M()
-        try message.merge(body, depthBudget: depthBudget)
+        try mergeMessage(field, into: &message)
         return message
+    }
+
+    /// Decodes a message field into `message`, in place. proto3 merges a message field that appears more than once.
+    /// If `message` has no other owner, its arrays grow without a copy. Then a message that the bytes split over
+    /// many occurrences decodes in linear time.
+    mutating func mergeMessage<M: UFCMessage>(_ field: UFCField, into message: inout M) throws {
+        let body = try lengthDelimited(field)
+        try message.merge(body, depthBudget: depthBudget)
     }
 
     mutating func uint64(_ field: UFCField) throws -> UInt64 {

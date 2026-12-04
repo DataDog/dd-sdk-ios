@@ -102,8 +102,10 @@ final class PersistentExposureCacheTests: XCTestCase {
         XCTAssertNil(lru.value(forKey: c.key))
         XCTAssertEqual(lru.count, 3)
 
+        XCTAssertEqual(lru.newestKey, d.key)
         lru.removeAll()
         XCTAssertTrue(Array(lru).isEmpty)
+        XCTAssertNil(lru.newestKey)
         lru.set(c.value, forKey: c.key)
         XCTAssertEqual(Array(lru), [c])
     }
@@ -158,6 +160,23 @@ final class PersistentExposureCacheTests: XCTestCase {
         XCTAssertTrue(beforeRestart.admit(entry("b")))
         XCTAssertFalse(beforeRestart.admit(entry("a")))
         beforeRestart.flush()
+
+        let afterRestart = makeCache(dataStore: dataStore, capacity: 2)
+        XCTAssertTrue(afterRestart.admit(entry("c")))
+
+        XCTAssertFalse(afterRestart.admit(entry("a")), "`a` was used after `b`, so `b` is evicted")
+        XCTAssertTrue(afterRestart.admit(entry("b")))
+    }
+
+    func testARestartKeepsTheOrderOfARepeatAfterASave() {
+        let dataStore = ExposureCacheDataStoreMock()
+        let beforeRestart = makeCache(dataStore: dataStore, capacity: 2)
+        XCTAssertTrue(beforeRestart.admit(entry("a")))
+        XCTAssertTrue(beforeRestart.admit(entry("b")))
+        beforeRestart.flush()
+        XCTAssertFalse(beforeRestart.admit(entry("a")))
+        beforeRestart.flush()
+        XCTAssertEqual(dataStore.writeCount, 2, "The flush saves the new order")
 
         let afterRestart = makeCache(dataStore: dataStore, capacity: 2)
         XCTAssertTrue(afterRestart.admit(entry("c")))
@@ -332,7 +351,7 @@ final class PersistentExposureCacheTests: XCTestCase {
 
     func testIgnoresOtherVersionsAndReadErrors() {
         for result: DataStoreValueResult in [
-            .value(PersistentExposureCache.encode(scope: scope(), entries: [entry("a")]), 1),
+            .value(PersistentExposureCache.encode(scope: scope(), entries: [entry("a")]), storageVersion + 1),
             .error(ProgrammerError(description: "read failed"))
         ] {
             let dataStore = ExposureCacheDataStoreMock()
@@ -372,16 +391,86 @@ final class PersistentExposureCacheTests: XCTestCase {
         XCTAssertEqual(dataStore.savedEntries(forKey: storageKey)?.count, 10)
     }
 
-    func testARepeatDoesNotSave() {
+    func testARepeatOfTheNewestEntryDoesNotSave() {
         let dataStore = ExposureCacheDataStoreMock()
         let cache = makeCache(dataStore: dataStore)
         XCTAssertTrue(cache.admit(entry("a")))
+        XCTAssertTrue(cache.admit(entry("b")))
         cache.flush()
 
-        XCTAssertFalse(cache.admit(entry("a")))
+        XCTAssertFalse(cache.admit(entry("b")))
         cache.flush()
 
-        XCTAssertEqual(dataStore.writeCount, 1)
+        XCTAssertEqual(dataStore.writeCount, 1, "The order did not change")
+    }
+
+    // MARK: - Clearing
+
+    func testAClearForgetsTheEntries() {
+        let dataStore = ExposureCacheDataStoreMock()
+        let cache = makeCache(dataStore: dataStore)
+        XCTAssertTrue(cache.admit(entry("saved")))
+        cache.flush()
+        XCTAssertTrue(cache.admit(entry("unsaved")))
+
+        cache.clearAllData()
+        dataStore.clearAllData()
+        XCTAssertTrue(cache.admit(entry("after-clear")))
+        cache.flush()
+
+        XCTAssertEqual(dataStore.savedEntries(forKey: storageKey), [entry("after-clear")])
+        XCTAssertTrue(cache.admit(entry("saved")))
+        XCTAssertTrue(cache.admit(entry("unsaved")))
+    }
+
+    func testAClearWaitsForASaveInProgress() {
+        let dataStore = ExposureCacheDataStoreMock()
+        let cache = makeCache(dataStore: dataStore)
+        XCTAssertTrue(cache.admit(entry("a")))
+        let writeStarted = DispatchSemaphore(value: 0)
+        let finishWrite = DispatchSemaphore(value: 0)
+        dataStore.beforeWrite = {
+            writeStarted.signal()
+            finishWrite.wait()
+        }
+        let flushed = expectation(description: "flushed")
+        DispatchQueue.global().async {
+            cache.flush()
+            flushed.fulfill()
+        }
+        writeStarted.wait()
+        // The write finishes after the clear starts.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.1) { finishWrite.signal() }
+
+        cache.clearAllData()
+        dataStore.clearAllData()
+
+        wait(for: [flushed], timeout: 5)
+        XCTAssertNil(dataStore.storage[storageKey], "The save wrote after the data store was cleared")
+    }
+
+    func testAClearDropsTheSavedEntriesOfAReadInProgress() {
+        let dataStore = ExposureCacheDataStoreMock()
+        let beforeRestart = makeCache(dataStore: dataStore)
+        XCTAssertTrue(beforeRestart.admit(entry("saved")))
+        beforeRestart.flush()
+        dataStore.defersReads = true
+        let cache = makeCache(dataStore: dataStore, readTimeout: 0)
+        let loaded = expectation(description: "loaded")
+        cache.load { loaded.fulfill() }
+        XCTAssertTrue(cache.admit(entry("before-clear")))
+
+        cache.clearAllData()
+        XCTAssertTrue(cache.admit(entry("after-clear")))
+        // The read ran before the data store was cleared, so it returns the entries saved before the clear.
+        dataStore.completeReads()
+
+        wait(for: [loaded], timeout: 5)
+        cache.flush()
+        XCTAssertEqual(dataStore.savedEntries(forKey: storageKey), [entry("after-clear")])
+        XCTAssertFalse(cache.admit(entry("after-clear")))
+        XCTAssertTrue(cache.admit(entry("saved")))
+        XCTAssertTrue(cache.admit(entry("before-clear")))
     }
 
     func testFormatRoundTrip() throws {
@@ -450,10 +539,14 @@ final class ExposureCacheDataStoreMock: DataStore {
     var readQueue: DispatchQueue?
     @ReadWriteLock
     var onWrite: (() -> Void)?
+    /// Runs before a write is stored.
+    @ReadWriteLock
+    var beforeWrite: (() -> Void)?
     @ReadWriteLock
     private var pendingReads: [(key: String, callback: (DataStoreValueResult) -> Void)] = []
 
     func setValue(_ value: Data, forKey key: String, version: DataStoreKeyVersion) {
+        beforeWrite?()
         storage[key] = .value(value, version)
         writeCount += 1
         onWrite?()
