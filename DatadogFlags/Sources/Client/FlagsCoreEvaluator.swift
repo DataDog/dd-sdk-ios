@@ -30,6 +30,16 @@ internal final class FlagsCoreEvaluator {
         /// The OpenFeature error code of a failed evaluation, or `nil`. `FlagEvaluationError` has no case for
         /// `TARGETING_KEY_MISSING`, so for that code `details.error` is `.invalidContext`, the closest case.
         let errorCode: String?
+        /// The `observeFullEvaluationData` consent of the configuration that the evaluation read, with or without an
+        /// assignment, as in the browser. It is `false` when no entry of the configuration serves the context.
+        let observeFullEvaluationData: Bool
+
+        init(details: FlagDetails<T>, assignment: FlagAssignment?, errorCode: String?, observeFullEvaluationData: Bool = false) {
+            self.details = details
+            self.assignment = assignment
+            self.errorCode = errorCode
+            self.observeFullEvaluationData = observeFullEvaluationData
+        }
     }
 
     /// The flag metadata key of the configuration ID, as in the browser's `DatadogCoreProvider`.
@@ -47,6 +57,14 @@ internal final class FlagsCoreEvaluator {
     private enum Selection {
         case precomputed(PortableFlagsConfiguration.Precomputed)
         case rules(PortableFlagsConfiguration.Rules, ExperimentationOptOut?)
+
+        /// The configuration's consent for full evaluation data. Every result of the entry has it, as in the browser.
+        var observeFullEvaluationData: Bool {
+            switch self {
+            case .precomputed(let precomputed): return precomputed.assignments.observeFullEvaluationData
+            case .rules(let rules, _): return rules.evaluator.observeFullEvaluationData
+            }
+        }
     }
 
     private let experimentationOptOutMode: FlagsClient.ExperimentationOptOutMode
@@ -124,16 +142,23 @@ internal final class FlagsCoreEvaluator {
         guard let context = state.context else {
             return Self.failure(key: key, defaultValue: defaultValue, error: .providerNotReady)
         }
-        let evaluation: Evaluation<T>
+        let selection: Selection
         switch select(state.configuration, for: context) {
         case .failure(let error):
+            // No entry serves the context, so no configuration gives the consent: as in the browser, it is `false`.
             return Self.failure(key: key, defaultValue: defaultValue, error: error)
-        case .success(.precomputed(let precomputed)):
+        case .success(let selected):
+            selection = selected
+        }
+        let evaluation: Evaluation<T>
+        switch selection {
+        case .precomputed(let precomputed):
             evaluation = Self.evaluate(key: key, defaultValue: defaultValue, in: precomputed)
-        case let .success(.rules(rules, policy)):
+        case let .rules(rules, policy):
             evaluation = evaluate(key: key, defaultValue: defaultValue, in: rules, context: context, policy: policy)
         }
-        return Self.adding(state.configurationID, to: evaluation)
+        // The consent comes from the same snapshot as the result, not from the configuration installed now.
+        return Self.adding(state.configurationID, observeFullEvaluationData: selection.observeFullEvaluationData, to: evaluation)
     }
 
     /// The details of `evaluate(key:defaultValue:)`.
@@ -277,15 +302,26 @@ internal final class FlagsCoreEvaluator {
         return Evaluation(details: details, assignment: assignment, errorCode: nil)
     }
 
-    /// The browser's `withCoreConfigurationId`: only a served value of an allocation that logs exposures carries the ID.
-    /// The exposure cache keys an exposure with it, so the same assignment from a new configuration is a new exposure.
-    private static func adding<T: Equatable>(_ configurationID: String?, to evaluation: Evaluation<T>) -> Evaluation<T> {
-        guard let configurationID, let assignment = evaluation.assignment, assignment.doLog, evaluation.details.variant != nil else {
-            return evaluation
-        }
+    /// Adds what a result of the selected entry takes from the configuration:
+    /// - its consent for full evaluation data, with or without an assignment;
+    /// - its ID, as the browser's `withCoreConfigurationId` adds it: only a served value of an allocation that logs
+    ///   exposures carries the ID. The exposure cache keys an exposure with it, so the same assignment from a new
+    ///   configuration is a new exposure.
+    private static func adding<T: Equatable>(
+        _ configurationID: String?,
+        observeFullEvaluationData: Bool,
+        to evaluation: Evaluation<T>
+    ) -> Evaluation<T> {
         var details = evaluation.details
-        details.flagMetadata[configurationIDKey] = .string(configurationID)
-        return Evaluation(details: details, assignment: assignment, errorCode: evaluation.errorCode)
+        if let configurationID, let assignment = evaluation.assignment, assignment.doLog, details.variant != nil {
+            details.flagMetadata[configurationIDKey] = .string(configurationID)
+        }
+        return Evaluation(
+            details: details,
+            assignment: evaluation.assignment,
+            errorCode: evaluation.errorCode,
+            observeFullEvaluationData: observeFullEvaluationData
+        )
     }
 
     // MARK: - Configuration ID
