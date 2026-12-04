@@ -171,7 +171,8 @@ internal final class FlagsCoreEvaluator {
             return .failure(.providerNotReady)
         }
         guard let precomputed = configuration.precomputed else {
-            // The string could not be read (`configuration.failure`), or it contains no usable capability.
+            // The string or its precomputed entry could not be read, or the configuration has no precomputed entry.
+            // This core does not evaluate a rules entry.
             return .failure(.parseError)
         }
         // An opted-out subject needs assignments computed for that subject, so a saved entry without a context cannot serve it.

@@ -32,7 +32,7 @@ final class PortableFlagsConfigurationTests: XCTestCase {
             let outputEnvelope = try json(encoded)
             let outputEntry = try XCTUnwrap(outputEnvelope["precomputed"] as? [String: Any])
 
-            XCTAssertNil(parsed.failure)
+            XCTAssertTrue(parsed.errors.isEmpty)
             XCTAssertEqual(Set(outputEnvelope.keys), ["version", "precomputed"])
             XCTAssertEqual(outputEnvelope["version"] as? Int, 1)
             XCTAssertEqual(Set(outputEntry.keys), ["response", "context", "fetchedAt", "etag"])
@@ -103,7 +103,7 @@ final class PortableFlagsConfigurationTests: XCTestCase {
         let network = try JSONDecoder().decode(FlagAssignmentsResponse.self, from: Data(response.utf8))
         let parsed = PortableFlagsConfiguration.fromString(try wire(flags: flags))
         let precomputed = try XCTUnwrap(parsed.precomputed)
-        XCTAssertNil(parsed.failure)
+        XCTAssertTrue(parsed.errors.isEmpty)
         XCTAssertEqual(Set(precomputed.assignments.flags.keys), ["good", "fractional"])
         XCTAssertEqual(precomputed.assignments.flags["fractional"], network.flags["fractional"])
         XCTAssertTrue(precomputed.assignments.failedFlags.isEmpty)
@@ -117,7 +117,7 @@ final class PortableFlagsConfigurationTests: XCTestCase {
         ]
         let response = try string(["data": ["attributes": ["createdAt": 0, "flags": ["flag": flag()]]]])
         let precomputed = try PortableFlagsConfiguration.Precomputed(response: response, context: context, fetchedAt: 1, etag: nil)
-        let encoded = try PortableFlagsConfiguration(precomputed: precomputed, failure: nil).toString()
+        let encoded = try PortableFlagsConfiguration(precomputed: precomputed).toString()
         let entry = try XCTUnwrap(json(encoded)["precomputed"] as? [String: Any])
         let written = try XCTUnwrap(entry["context"] as? [String: Any])
         XCTAssertTrue(written["nan"] is NSNull)
@@ -134,7 +134,7 @@ final class PortableFlagsConfigurationTests: XCTestCase {
         let read = try XCTUnwrap(PortableFlagsConfiguration.fromString(try wire(entry: ["context": ["targetingKey": "subject", "dd_assignment_token": "jwt"]])).precomputed)
         for precomputed in [built, read] {
             XCTAssertEqual(precomputed.context, ["targetingKey": .string("subject")])
-            let encoded = try PortableFlagsConfiguration(precomputed: precomputed, failure: nil).toString()
+            let encoded = try PortableFlagsConfiguration(precomputed: precomputed).toString()
             XCTAssertFalse(encoded.contains("dd_assignment_token"))
         }
     }
@@ -185,7 +185,7 @@ final class PortableFlagsConfigurationTests: XCTestCase {
     func testRejectsInvalidEnvelopeWithoutThrowing() {
         for input in ["not JSON", "null", "[]", "{}", "{\"version\":999}", "{\"version\":\"1\"}"] {
             let parsed = PortableFlagsConfiguration.fromString(input)
-            XCTAssertEqual(parsed.failure, .invalidEnvelope, input)
+            XCTAssertEqual(parsed.configurationError, .invalidEnvelope, input)
             XCTAssertNil(parsed.precomputed)
         }
     }
@@ -193,7 +193,7 @@ final class PortableFlagsConfigurationTests: XCTestCase {
     func testAcceptsBothEnvelopeVersionsAndEmptyConfigurations() {
         for version in [1, 2] {
             let parsed = PortableFlagsConfiguration.fromString("{\"version\":\(version)}")
-            XCTAssertNil(parsed.failure)
+            XCTAssertTrue(parsed.errors.isEmpty)
             XCTAssertNil(parsed.precomputed)
         }
     }
@@ -206,19 +206,19 @@ final class PortableFlagsConfigurationTests: XCTestCase {
         ]
         for entry in entries {
             let parsed = PortableFlagsConfiguration.fromString(try wire(entry: entry))
-            XCTAssertEqual(parsed.failure, .invalidPrecomputed)
+            XCTAssertEqual(parsed.precomputedError, .invalidPrecomputed)
             XCTAssertNil(parsed.precomputed)
             XCTAssertEqual(try json(parsed.toString())["version"] as? Int, 1)
         }
-        XCTAssertEqual(PortableFlagsConfiguration.fromString("{\"version\":1,\"precomputed\":null}").failure, .invalidPrecomputed)
+        XCTAssertEqual(PortableFlagsConfiguration.fromString("{\"version\":1,\"precomputed\":null}").precomputedError, .invalidPrecomputed)
     }
 
     func testRejectsMalformedResponseStructure() throws {
         for response in ["null", "[]", "{}", "{\"data\":{\"attributes\":{\"flags\":{}}}}"] {
-            XCTAssertEqual(PortableFlagsConfiguration.fromString(try wire(entry: ["response": response])).failure, .invalidPrecomputed)
+            XCTAssertEqual(PortableFlagsConfiguration.fromString(try wire(entry: ["response": response])).precomputedError, .invalidPrecomputed)
         }
         for createdAt in [NSNull(), true, [:]] as [Any] {
-            XCTAssertEqual(PortableFlagsConfiguration.fromString(try wire(attributes: ["createdAt": createdAt])).failure, .invalidPrecomputed)
+            XCTAssertEqual(PortableFlagsConfiguration.fromString(try wire(attributes: ["createdAt": createdAt])).precomputedError, .invalidPrecomputed)
         }
     }
 
@@ -232,18 +232,226 @@ final class PortableFlagsConfigurationTests: XCTestCase {
         }}}}
         """
         let parsed = PortableFlagsConfiguration.fromString(try wire(entry: ["response": response]))
-        XCTAssertEqual(parsed.failure, .invalidPrecomputed)
+        XCTAssertEqual(parsed.precomputedError, .invalidPrecomputed)
         XCTAssertNil(parsed.precomputed)
         XCTAssertEqual(try parsed.toString(), "{\"version\":1}")
     }
 
-    func testPrecomputedOnlyCodecIgnoresRulesSibling() throws {
-        var input = try json(wire())
-        input["rules"] = ["response": "invalid protobuf"]
-        let parsed = PortableFlagsConfiguration.fromString(try string(input))
-        XCTAssertNil(parsed.failure)
-        XCTAssertNotNil(parsed.precomputed)
-        XCTAssertNil(try json(parsed.toString())["rules"])
+    // MARK: - Rules entry
+
+    func testReadsARulesEntryWithItsMetadata() throws {
+        let parsed = PortableFlagsConfiguration.fromString(try rulesWire(["response": rulesResponse, "fetchedAt": 1_731_939_819_456, "etag": "rules-etag"]))
+        let rules = try XCTUnwrap(parsed.rules)
+        XCTAssertTrue(parsed.errors.isEmpty)
+        XCTAssertNil(parsed.precomputed)
+        XCTAssertEqual(rules.response, rulesResponse)
+        XCTAssertEqual(rules.fetchedAt, 1_731_939_819_456)
+        XCTAssertEqual(rules.etag, "rules-etag")
+        XCTAssertEqual(rules.configuration.environmentName, "prod")
+        XCTAssertEqual(Array(rules.configuration.flags.keys), ["browser-flag"])
+    }
+
+    func testReadsPrecomputedAndRulesEntriesFromTheSameString() throws {
+        let precomputed = try json(wire(entry: ["etag": "precomputed-etag"]))["precomputed"]
+        let parsed = PortableFlagsConfiguration.fromString(try rulesWire(["response": rulesResponse, "etag": "rules-etag"], precomputed: precomputed))
+        XCTAssertTrue(parsed.errors.isEmpty)
+        XCTAssertEqual(parsed.precomputed?.etag, "precomputed-etag")
+        XCTAssertNotNil(parsed.precomputed?.assignments.flags["flag"])
+        XCTAssertEqual(parsed.rules?.etag, "rules-etag")
+        XCTAssertNotNil(parsed.rules?.configuration.flags["browser-flag"])
+    }
+
+    func testRoundTripsRulesOnlyAndCombinedConfigurations() throws {
+        for includesPrecomputed in [false, true] {
+            let precomputed = includesPrecomputed ? try json(wire())["precomputed"] : nil
+            let entry: [String: Any] = ["response": rulesResponse, "fetchedAt": 1_731_939_819_456, "etag": "rules-etag"]
+            let parsed = PortableFlagsConfiguration.fromString(try rulesWire(entry, precomputed: precomputed))
+            let encoded = try parsed.toString()
+            let output = PortableFlagsConfiguration.fromString(encoded)
+
+            XCTAssertTrue(output.errors.isEmpty)
+            XCTAssertEqual(Set(try json(encoded).keys), includesPrecomputed ? ["version", "precomputed", "rules"] : ["version", "rules"])
+            XCTAssertEqual(try json(encoded)["rules"] as? [String: AnyHashable], entry as? [String: AnyHashable])
+            XCTAssertEqual(output.rules?.response, rulesResponse)
+            XCTAssertEqual(output.rules?.fetchedAt, 1_731_939_819_456)
+            XCTAssertEqual(output.rules?.etag, "rules-etag")
+            XCTAssertNotNil(output.rules?.configuration.flags["browser-flag"])
+            XCTAssertEqual(output.precomputed?.assignments, parsed.precomputed?.assignments)
+            XCTAssertEqual(output.precomputed?.response, parsed.precomputed?.response)
+            XCTAssertEqual(output.precomputed != nil, includesPrecomputed)
+        }
+    }
+
+    func testRulesDoNotChangeTheVersion() throws {
+        // As in the browser: a configuration with plaintext keys or only rules is version 1, and encoded keys make it 2.
+        let rulesOnly = PortableFlagsConfiguration.fromString(try rulesWire(["response": rulesResponse]))
+        XCTAssertEqual(try json(rulesOnly.toString())["version"] as? Int, 1)
+        let plaintext = PortableFlagsConfiguration.fromString(try rulesWire(["response": rulesResponse], precomputed: json(wire())["precomputed"]))
+        XCTAssertEqual(try json(plaintext.toString())["version"] as? Int, 1)
+
+        let encodedEntry = try json(wire(flags: [digest: flag()], attributes: encoding))["precomputed"]
+        let encoded = PortableFlagsConfiguration.fromString(try rulesWire(["response": rulesResponse], precomputed: encodedEntry))
+        XCTAssertTrue(encoded.errors.isEmpty)
+        let output = PortableFlagsConfiguration.fromString(try encoded.toString())
+        XCTAssertEqual(try json(encoded.toString())["version"] as? Int, 2)
+        XCTAssertEqual(output.precomputed?.assignments, encoded.precomputed?.assignments)
+        XCTAssertEqual(output.rules?.response, rulesResponse)
+    }
+
+    func testWritesTheRulesResponseBackUnchanged() throws {
+        // iOS keeps the response string and does not encode the configuration again. So unknown protobuf fields stay,
+        // as in the browser, which keeps them when it encodes the decoded configuration.
+        let body = try XCTUnwrap(Data(base64Encoded: rulesResponse)) + Data([0xA0, 0x06, 0x07]) // Field 100: the varint 7.
+        // A URL-safe string without padding is written back as it is, too.
+        for response in [body.base64EncodedString(), Self.urlSafeUnpadded(body)] {
+            let parsed = PortableFlagsConfiguration.fromString(try rulesWire(["response": response]))
+            XCTAssertNotNil(parsed.rules?.configuration.flags["browser-flag"], response)
+            XCTAssertEqual((try json(parsed.toString())["rules"] as? [String: Any])?["response"] as? String, response)
+            XCTAssertEqual(PortableFlagsConfiguration.fromString(try parsed.toString()).rules?.body, body)
+        }
+    }
+
+    func testDecodesBase64AsTheBrowserDoes() throws {
+        let decode = PortableFlagsConfiguration.Rules.base64Decode
+        // The standard and URL-safe alphabets, also mixed.
+        for string in ["+/+/", "-_-_", "-/+_"] {
+            XCTAssertEqual(decode(string), Data([0xFB, 0xFF, 0xBF]), string)
+        }
+        // Padding is optional, `=` ends a group anywhere, and white space is skipped.
+        XCTAssertEqual(decode("AA=="), Data([0x00]))
+        XCTAssertEqual(decode("AA"), Data([0x00]))
+        XCTAssertEqual(decode("AAE"), Data([0x00, 0x01]))
+        XCTAssertEqual(decode("QQ==QQ=="), Data([0x41, 0x41]))
+        XCTAssertEqual(decode(" A\tA\r\n= ="), Data([0x00]))
+        XCTAssertEqual(decode(""), Data())
+        // Any other character, and a last group with one character only, are rejected.
+        for string in ["A", "AAAAA", "AA=A", "AA*A", "AA.A", "AA\u{0}A", "AÀ", "AA%3D"] {
+            XCTAssertNil(decode(string), string)
+        }
+        // Foundation's encoding decodes to the same bytes, with or without line breaks.
+        for count in 0..<8 {
+            let bytes = Data((0..<count).map { _ in UInt8.random(in: .min ... .max) })
+            XCTAssertEqual(decode(bytes.base64EncodedString()), bytes)
+            XCTAssertEqual(decode(bytes.base64EncodedString(options: .lineLength64Characters)), bytes)
+        }
+        let long = Data((0..<200).map { UInt8($0) })
+        XCTAssertEqual(decode(long.base64EncodedString(options: [.lineLength76Characters, .endLineWithLineFeed])), long)
+    }
+
+    func testAnEmptyRulesResponseIsAConfigurationWithoutFlags() throws {
+        // As in the browser's protobuf decoder, no bytes decode to a configuration with default values.
+        let parsed = PortableFlagsConfiguration.fromString(try rulesWire(["response": ""]))
+        XCTAssertTrue(parsed.errors.isEmpty)
+        XCTAssertEqual(parsed.rules?.configuration.flags.isEmpty, true)
+    }
+
+    func testKeepsThePrecomputedEntryWhenTheRulesEntryIsInvalid() throws {
+        let precomputed = try json(wire(entry: ["etag": "precomputed-etag"]))["precomputed"]
+        let entries: [Any] = [
+            NSNull(), [], "response", [:], ["response": 42], ["response": NSNull()],
+            ["response": 42, "fetchedAt": "now"], ["response": rulesResponse, "fetchedAt": "now"],
+            ["response": rulesResponse, "fetchedAt": NSNull()], ["response": rulesResponse, "etag": 42],
+            ["response": rulesResponse, "etag": NSNull()],
+        ]
+        for entry in entries {
+            let parsed = PortableFlagsConfiguration.fromString(try rulesWire(entry, precomputed: precomputed))
+            XCTAssertEqual(parsed.rulesError, .invalidRules, "\(entry)")
+            XCTAssertEqual(parsed.rulesError?.message, "Invalid rules configuration wire entry")
+            XCTAssertNil(parsed.rules)
+            XCTAssertNil(parsed.precomputedError)
+            XCTAssertNil(parsed.configurationError)
+            XCTAssertEqual(parsed.precomputed?.etag, "precomputed-etag")
+            XCTAssertNil(try json(parsed.toString())["rules"])
+        }
+    }
+
+    func testKeepsThePrecomputedEntryWhenTheRulesResponseDoesNotDecode() throws {
+        let precomputed = try json(wire(entry: ["etag": "precomputed-etag"]))["precomputed"]
+        // Not base64, one character in the last group, a field with fewer bytes than its length, and field number 0.
+        for response in ["not base64", "AAAAA", "CgQ=", "AAAA"] {
+            let parsed = PortableFlagsConfiguration.fromString(try rulesWire(["response": response, "etag": "rules-etag"], precomputed: precomputed))
+            XCTAssertEqual(parsed.rulesError, .undecodableRules, response)
+            XCTAssertEqual(parsed.rulesError?.message, "Rules configuration response could not be decoded")
+            XCTAssertNil(parsed.rules)
+            XCTAssertNil(parsed.precomputedError)
+            XCTAssertEqual(parsed.precomputed?.etag, "precomputed-etag")
+        }
+    }
+
+    func testKeepsTheRulesEntryWhenThePrecomputedEntryIsInvalid() throws {
+        // The browser's cases: precomputed JSON that does not parse, and invalid wire entries.
+        let entries: [Any] = [
+            ["response": "{"], NSNull(), [], ["response": 42], ["response": "{}", "context": []],
+            ["response": "{}", "context": ["targetingKey": 42]], ["response": "{}", "fetchedAt": "now"], ["response": "{}", "etag": 42],
+        ]
+        for entry in entries {
+            let parsed = PortableFlagsConfiguration.fromString(try rulesWire(["response": rulesResponse], precomputed: entry))
+            XCTAssertEqual(parsed.precomputedError, .invalidPrecomputed, "\(entry)")
+            XCTAssertNil(parsed.precomputed)
+            XCTAssertNil(parsed.rulesError)
+            XCTAssertNil(parsed.configurationError)
+            XCTAssertNotNil(parsed.rules?.configuration.flags["browser-flag"])
+        }
+    }
+
+    func testAnInvalidStringHasOnlyTheConfigurationError() {
+        for input in ["not json", "null", #"{"version":3}"#, #"{"version":3,"rules":{"response":""}}"#] {
+            let parsed = PortableFlagsConfiguration.fromString(input)
+            XCTAssertEqual(parsed.configurationError, .invalidEnvelope, input)
+            XCTAssertEqual(parsed.configurationError?.message, "Invalid flags configuration wire format")
+            XCTAssertNil(parsed.rules)
+            XCTAssertNil(parsed.rulesError)
+            XCTAssertNil(parsed.precomputedError)
+        }
+    }
+
+    func testBuildsARulesEntryFromTheBinaryResponse() throws {
+        let body = try XCTUnwrap(Data(base64Encoded: rulesResponse))
+        let parsed = try PortableFlagsConfiguration.fromRulesBinary(body, fetchedAt: 1_731_939_819_456, etag: "rules-etag")
+        let rules = try XCTUnwrap(parsed.rules)
+        XCTAssertTrue(parsed.errors.isEmpty)
+        XCTAssertNil(parsed.precomputed)
+        XCTAssertEqual(rules.response, rulesResponse)
+        XCTAssertEqual(rules.body, body)
+        XCTAssertNotNil(rules.configuration.flags["browser-flag"])
+
+        let output = PortableFlagsConfiguration.fromString(try parsed.toString())
+        XCTAssertEqual(output.rules?.response, rulesResponse)
+        XCTAssertEqual(output.rules?.fetchedAt, 1_731_939_819_456)
+        XCTAssertEqual(output.rules?.etag, "rules-etag")
+
+        let withoutMetadata = try PortableFlagsConfiguration.fromRulesBinary(body)
+        XCTAssertNil(withoutMetadata.rules?.fetchedAt)
+        XCTAssertNil(withoutMetadata.rules?.etag)
+        // Unlike `fromString`, the binary entry point throws, as the browser's `configurationFromRulesBinary` does.
+        XCTAssertThrowsError(try PortableFlagsConfiguration.fromRulesBinary(Data([0x0A, 0x04]))) { error in
+            XCTAssertEqual(error as? PortableFlagsConfiguration.Failure, .undecodableRules)
+        }
+        for fetchedAt in [Double.infinity, -.infinity, .nan] {
+            XCTAssertThrowsError(try PortableFlagsConfiguration.fromRulesBinary(body, fetchedAt: fetchedAt)) { error in
+                XCTAssertEqual(error as? PortableFlagsConfiguration.Failure, .invalidRules)
+            }
+        }
+    }
+
+    func testPreparesTheRulesOnceForEveryEvaluation() throws {
+        let parsed = PortableFlagsConfiguration.fromString(try rulesWire(["response": rulesResponse]))
+        let rules = try XCTUnwrap(parsed.rules)
+        let copy = parsed
+        XCTAssertTrue(copy.rules?.evaluator === rules.evaluator)
+
+        for targetingKey in ["user-1", "user-2"] {
+            let evaluation = rules.evaluator.evaluate(
+                flagKey: "browser-flag",
+                defaultValue: false,
+                context: RulesEvaluationContext(targetingKey: targetingKey),
+                now: Date()
+            )
+            XCTAssertEqual(evaluation.value, true)
+            XCTAssertEqual(evaluation.variant, "on")
+            XCTAssertEqual(evaluation.reason, .static)
+            XCTAssertEqual(evaluation.assignment?.allocationKey, "allocation")
+        }
     }
 
     func testEncodedKeysRoundTripAsVersionTwo() throws {
@@ -262,12 +470,12 @@ final class PortableFlagsConfigurationTests: XCTestCase {
         ]
         for metadata in invalidMetadata {
             let parsed = PortableFlagsConfiguration.fromString(try wire(flags: [digest: flag()], attributes: metadata))
-            XCTAssertEqual(parsed.failure, .invalidPrecomputed)
+            XCTAssertEqual(parsed.precomputedError, .invalidPrecomputed)
         }
     }
 
     func testRejectsPlaintextKeyOfMalformedFlagInEncodedResponse() throws {
-        XCTAssertEqual(PortableFlagsConfiguration.fromString(try wire(flags: ["plaintext": [:]], attributes: encoding)).failure, .invalidPrecomputed)
+        XCTAssertEqual(PortableFlagsConfiguration.fromString(try wire(flags: ["plaintext": [:]], attributes: encoding)).precomputedError, .invalidPrecomputed)
     }
 
     func testKeepsValidEvaluationErrorsWithTheirErrorCodeAndSiblingsStayValid() throws {
@@ -280,7 +488,7 @@ final class PortableFlagsConfigurationTests: XCTestCase {
         ]
         let parsed = PortableFlagsConfiguration.fromString(try wire(attributes: ["flagEvaluationErrors": errors]))
         let precomputed = try XCTUnwrap(parsed.precomputed)
-        XCTAssertNil(parsed.failure)
+        XCTAssertTrue(parsed.errors.isEmpty)
         XCTAssertEqual(Array(precomputed.assignments.flags.keys), ["flag"])
         XCTAssertTrue(precomputed.assignments.failedFlags.isEmpty)
         // The browser keeps the whole record, so that a read returns the server's error code instead of FLAG_NOT_FOUND.
@@ -298,13 +506,13 @@ final class PortableFlagsConfigurationTests: XCTestCase {
     func testRejectsFlagEvaluationErrorsThatAreNotAnObject() throws {
         for errors in [NSNull(), [], "error"] as [Any] {
             let parsed = PortableFlagsConfiguration.fromString(try wire(attributes: ["flagEvaluationErrors": errors]))
-            XCTAssertEqual(parsed.failure, .invalidPrecomputed, "\(errors)")
+            XCTAssertEqual(parsed.precomputedError, .invalidPrecomputed, "\(errors)")
         }
     }
 
     func testRejectsFlagWithBothAssignmentAndEvaluationError() throws {
         let parsed = PortableFlagsConfiguration.fromString(try wire(attributes: ["flagEvaluationErrors": ["flag": evaluationError]]))
-        XCTAssertEqual(parsed.failure, .invalidPrecomputed)
+        XCTAssertEqual(parsed.precomputedError, .invalidPrecomputed)
     }
 
     func testKeepsDistinctUnicodeKeysAcrossAssignmentsAndEvaluationErrors() throws {
@@ -313,7 +521,7 @@ final class PortableFlagsConfigurationTests: XCTestCase {
         let attributes = ["flagEvaluationErrors": [decomposed: evaluationError]]
         let parsed = PortableFlagsConfiguration.fromString(try wire(flags: [composed: flag()], attributes: attributes))
         let precomputed = try XCTUnwrap(parsed.precomputed)
-        XCTAssertNil(parsed.failure)
+        XCTAssertNil(parsed.precomputedError)
         XCTAssertEqual(precomputed.assignments.flags.count, 1)
         XCTAssertEqual(precomputed.evaluationErrors.count, 1)
         XCTAssertTrue(precomputed.assignments.failedFlags.isEmpty)
@@ -324,9 +532,9 @@ final class PortableFlagsConfigurationTests: XCTestCase {
             let attributes = encoding.merging(["flagEvaluationErrors": [errorKey: evaluationError]]) { _, replacement in replacement }
             return PortableFlagsConfiguration.fromString(try wire(flags: [digest: flag()], attributes: attributes))
         }
-        XCTAssertNil(try parse(errorKey: String(repeating: "0", count: 64)).failure)
-        XCTAssertEqual(try parse(errorKey: "plaintext").failure, .invalidPrecomputed)
-        XCTAssertEqual(try parse(errorKey: digest.uppercased()).failure, .invalidPrecomputed)
+        XCTAssertNil(try parse(errorKey: String(repeating: "0", count: 64)).precomputedError)
+        XCTAssertEqual(try parse(errorKey: "plaintext").precomputedError, .invalidPrecomputed)
+        XCTAssertEqual(try parse(errorKey: digest.uppercased()).precomputedError, .invalidPrecomputed)
     }
 
     func testInvalidEvaluationErrorDoesNotDiscardSiblings() throws {
@@ -387,7 +595,7 @@ final class PortableFlagsConfigurationTests: XCTestCase {
         let dependencies = [dependency("caf\u{00E9}"), dependency("cafe\u{0301}")]
         let parsed = PortableFlagsConfiguration.fromString(try wire(flags: ["flag": flag(dependencies: dependencies)]))
         let precomputed = try XCTUnwrap(parsed.precomputed)
-        XCTAssertNil(parsed.failure)
+        XCTAssertNil(parsed.precomputedError)
         XCTAssertNotNil(precomputed.assignments.flags["flag"])
         XCTAssertTrue(precomputed.assignments.failedFlags.isEmpty)
         XCTAssertEqual(precomputed.dependencyEvaluations["flag"]?.count, 2)
@@ -443,11 +651,35 @@ final class PortableFlagsConfigurationTests: XCTestCase {
         return try string(["version": 1, "precomputed": precomputed.merging(entry) { _, replacement in replacement }])
     }
 
+    /// The browser's rules fixture: the Boolean flag `browser-flag`, which serves `on` (true) to every subject, in `prod`.
+    private let rulesResponse = "EgRwcm9kGigKDGJyb3dzZXItZmxhZxIYEAQaAigBIhAKCmFsbG9jYXRpb24iAiADKgJvbg=="
+
+    /// A string with a rules entry, and a precomputed entry when `precomputed` is not `nil`.
+    private func rulesWire(_ rules: Any, precomputed: Any? = nil) throws -> String {
+        var envelope: [String: Any] = ["version": 1, "rules": rules]
+        envelope["precomputed"] = precomputed
+        return try string(envelope)
+    }
+
+    private static func urlSafeUnpadded(_ data: Data) -> String {
+        data.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
     private func string(_ object: [String: Any]) throws -> String {
         String(decoding: try JSONSerialization.data(withJSONObject: object, options: .sortedKeys), as: UTF8.self)
     }
 
     private func json(_ string: String) throws -> [String: Any] {
         try XCTUnwrap(JSONSerialization.jsonObject(with: Data(string.utf8)) as? [String: Any])
+    }
+}
+
+private extension PortableFlagsConfiguration {
+    /// Every error of the configuration, in the browser's order for the parse error: configuration, rules, precomputed.
+    var errors: [Failure] {
+        [configurationError, rulesError, precomputedError].compactMap { $0 }
     }
 }
