@@ -21,7 +21,8 @@ class StatsConcentratorTests: XCTestCase {
         maxGroupsPerBucket: Int = StatsConcentrator.defaultMaxGroupsPerBucket,
         maxOverflowGroupsPerBucket: Int = StatsConcentrator.defaultMaxOverflowGroupsPerBucket,
         telemetry: Telemetry = NOPTelemetry(),
-        suddenTermination: SuddenTerminationControl = SuddenTerminationControlMock()
+        suddenTermination: SuddenTerminationControl = SuddenTerminationControlMock(),
+        queue: DispatchQueue = DispatchQueue(label: "stats-concentrator-tests")
     ) -> StatsConcentrator {
         return StatsConcentrator(
             now: now,
@@ -32,7 +33,8 @@ class StatsConcentratorTests: XCTestCase {
             maxGroupsPerBucket: maxGroupsPerBucket,
             maxOverflowGroupsPerBucket: maxOverflowGroupsPerBucket,
             telemetry: telemetry,
-            suddenTermination: suddenTermination
+            suddenTermination: suddenTermination,
+            queue: queue
         )
     }
 
@@ -344,7 +346,8 @@ class StatsConcentratorTests: XCTestCase {
     }
 
     func testWhenConsentIsRevokedAndGrantedAgain_anExportFromBeforeIsNeverWritten() {
-        let concentrator = makeConcentrator(now: 0, initialConsent: .pending)
+        let queue = DispatchQueue(label: "stats-concentrator-tests")
+        let concentrator = makeConcentrator(now: 0, initialConsent: .pending, queue: queue)
         concentrator.updateConsent(.pending, revision: 1)
         concentrator.add(.mockWith(startTime: 0, duration: 100))
         let export = concentrator.flushForStorage(now: 0, force: true)
@@ -352,6 +355,7 @@ class StatsConcentratorTests: XCTestCase {
 
         concentrator.updateConsent(.notGranted, revision: 2)
         concentrator.updateConsent(.granted, revision: 3)
+        queue.sync {} // the concentrator receives both changes
         var runs: [String] = []
         concentrator.performUnlessCleared(since: export.clearGeneration, consentRevision: 3) { runs.append("before revocation") }
         concentrator.add(.mockWith(startTime: 0, duration: 100))
@@ -363,13 +367,15 @@ class StatsConcentratorTests: XCTestCase {
 
     func testWhenTheWriteUsesAConsentRevisionNotReceivedYet_itIsSkippedUntilTheConcentratorCatchesUp() {
         // The message bus can deliver consent changes after the write context already reflects them.
-        let concentrator = makeConcentrator(now: 0, initialConsent: .pending)
+        let queue = DispatchQueue(label: "stats-concentrator-tests")
+        let concentrator = makeConcentrator(now: 0, initialConsent: .pending, queue: queue)
         concentrator.add(.mockWith(startTime: 0, duration: 100))
         let export = concentrator.flushForStorage(now: 0, force: true)
 
         var runs: [String] = []
         concentrator.performUnlessCleared(since: export.clearGeneration, consentRevision: 1) { runs.append("before any consent") }
         concentrator.updateConsent(.pending, revision: 1)
+        queue.sync {} // the concentrator receives the change
         concentrator.performUnlessCleared(since: export.clearGeneration, consentRevision: 2) { runs.append("lagging") }
         concentrator.performUnlessCleared(since: export.clearGeneration, consentRevision: 1) { runs.append("same revision") }
 
@@ -379,7 +385,8 @@ class StatsConcentratorTests: XCTestCase {
     func testWhenConsentReturnsToTheValueTheConcentratorLastReceived_aWriteBeforeItReceivesTheRevocationIsSkipped() {
         // Consent goes from pending to not granted and back to pending, and the write context already
         // reflects both changes while the concentrator has received neither.
-        let concentrator = makeConcentrator(now: 0, initialConsent: .pending)
+        let queue = DispatchQueue(label: "stats-concentrator-tests")
+        let concentrator = makeConcentrator(now: 0, initialConsent: .pending, queue: queue)
         concentrator.updateConsent(.pending, revision: 1)
         concentrator.add(.mockWith(startTime: 0, duration: 100))
         let export = concentrator.flushForStorage(now: 0, force: true)
@@ -388,6 +395,7 @@ class StatsConcentratorTests: XCTestCase {
         concentrator.performUnlessCleared(since: export.clearGeneration, consentRevision: 3) { runs.append("before revocation is received") }
         concentrator.updateConsent(.notGranted, revision: 2)
         concentrator.updateConsent(.pending, revision: 3)
+        queue.sync {} // the concentrator receives both changes
         concentrator.performUnlessCleared(since: export.clearGeneration, consentRevision: 3) { runs.append("after revocation is received") }
 
         XCTAssertTrue(runs.isEmpty)
@@ -402,6 +410,50 @@ class StatsConcentratorTests: XCTestCase {
 
         let buckets = concentrator.flush(now: 0, force: true)
         XCTAssertEqual(buckets.flatMap(\.stats).map(\.resource), ["after"])
+    }
+
+    func testWhenAllDataIsClearedBeforeQueuedSpansAreAggregated_theyAreDropped() throws {
+        // Given: spans waiting for a busy queue.
+        let queue = DispatchQueue(label: "stats-concentrator-tests")
+        let concentrator = makeConcentrator(now: 0, queue: queue)
+        let isBusy = DispatchSemaphore(value: 0)
+        queue.async { isBusy.wait() }
+        concentrator.add(.mockWith(resource: "before", startTime: 0, duration: 100))
+
+        // When
+        concentrator.clearAllData()
+        concentrator.add(.mockWith(resource: "after", startTime: 0, duration: 100))
+        isBusy.signal()
+
+        // Then
+        let buckets = concentrator.flush(now: 0, force: true)
+        XCTAssertEqual(buckets.flatMap(\.stats).map(\.resource), ["after"])
+    }
+
+    func testWhileTheQueueIsBusy_clearingDataAndCheckingAWriteDoNotWaitForIt() {
+        // Given: an export, and a queue busy as if exporting another one.
+        let queue = DispatchQueue(label: "stats-concentrator-tests")
+        let concentrator = makeConcentrator(now: 0, queue: queue)
+        concentrator.updateConsent(.granted, revision: 1)
+        concentrator.add(.mockWith(startTime: 0, duration: 100))
+        let export = concentrator.flushForStorage(now: 0, force: true)
+        let isBusy = DispatchSemaphore(value: 0)
+        queue.async { isBusy.wait() }
+        defer { isBusy.signal() }
+
+        // When
+        var runs: [String] = []
+        let didReturn = expectation(description: "Clearing and checking writes return while the queue is busy")
+        DispatchQueue.global().async {
+            concentrator.performUnlessCleared(since: export.clearGeneration, consentRevision: 1) { runs.append("before clear") }
+            concentrator.clearAllData()
+            concentrator.performUnlessCleared(since: export.clearGeneration, consentRevision: 1) { runs.append("after clear") }
+            didReturn.fulfill()
+        }
+
+        // Then
+        wait(for: [didReturn], timeout: 5)
+        XCTAssertEqual(runs, ["before clear"])
     }
 
     // MARK: - Sudden Termination
@@ -425,11 +477,13 @@ class StatsConcentratorTests: XCTestCase {
     func testWhenAllDataIsCleared_suddenTerminationIsEnabled() {
         // Given
         let suddenTermination = SuddenTerminationControlMock()
-        let concentrator = makeConcentrator(now: 0, suddenTermination: suddenTermination)
+        let queue = DispatchQueue(label: "stats-concentrator-tests")
+        let concentrator = makeConcentrator(now: 0, suddenTermination: suddenTermination, queue: queue)
         concentrator.add(makeEligibleSnapshot(), now: 0)
 
         // When
         concentrator.clearAllData()
+        queue.sync {}
 
         // Then
         XCTAssertEqual(suddenTermination.disableCount, 0)
