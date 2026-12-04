@@ -872,6 +872,58 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         XCTAssertEqual(assignment, expected)
     }
 
+    // MARK: - Data policy (the browser's evaluation metadata)
+
+    func testEveryResultOfTheSelectedEntryHasTheConfigurationsDataPolicy() throws {
+        // As in the browser, the consent of the configuration comes with each result, with or without an assignment.
+        for consent in [true, false] {
+            let errors: [String: Any] = ["failed": ["reason": "ERROR", "errorCode": "GENERAL"]]
+            let flags: [String: Any] = ["flag": flag(), "malformed": ["variationType": "boolean"]]
+            let precomputed = FlagsCoreEvaluator { _ in }
+            try precomputed.setConfiguration(wire(flags: flags, attributes: ["flagEvaluationErrors": errors, "observeFullEvaluationData": consent]))
+            try precomputed.setContext(user)
+            XCTAssertEqual(
+                [
+                    precomputed.evaluate(key: "flag", defaultValue: false).observeFullEvaluationData,
+                    precomputed.evaluate(key: "missing", defaultValue: false).observeFullEvaluationData,
+                    precomputed.evaluate(key: "flag", defaultValue: "default").observeFullEvaluationData,
+                    precomputed.evaluate(key: "failed", defaultValue: false).observeFullEvaluationData,
+                    precomputed.evaluate(key: "malformed", defaultValue: false).observeFullEvaluationData,
+                ],
+                Array(repeating: consent, count: 5),
+                "precomputed, consent \(consent)"
+            )
+
+            let rules = FlagsCoreEvaluator { _ in }
+            rules.setConfiguration(try rulesWire(Self.withConsent(consent, Data(base64Encoded: rulesResponse))))
+            try rules.setContext(usSubject)
+            var results = [
+                rules.evaluate(key: "test-flag", defaultValue: false).observeFullEvaluationData,
+                rules.evaluate(key: "missing-flag", defaultValue: false).observeFullEvaluationData,
+                rules.evaluate(key: "test-flag", defaultValue: "default").observeFullEvaluationData,
+            ]
+            try rules.setContext(.empty)
+            XCTAssertEqual(rules.evaluate(key: "test-flag", defaultValue: false).errorCode, "TARGETING_KEY_MISSING")
+            results.append(rules.evaluate(key: "test-flag", defaultValue: false).observeFullEvaluationData)
+            rules.setConfiguration(try rulesWire(Self.withConsent(consent, featureRules)))
+            XCTAssertEqual(rules.evaluate(key: "unallocated-flag", defaultValue: false).details.reason, "DEFAULT")
+            results.append(rules.evaluate(key: "unallocated-flag", defaultValue: false).observeFullEvaluationData)
+            XCTAssertEqual(results, Array(repeating: consent, count: 5), "rules, consent \(consent)")
+        }
+    }
+
+    func testResultWithoutAServingEntryHasTheProtectedDataPolicy() throws {
+        // As in the browser: when no entry serves the context, no configuration gives the consent.
+        let evaluator = FlagsCoreEvaluator { _ in }
+        XCTAssertFalse(evaluator.evaluate(key: "flag", defaultValue: false).observeFullEvaluationData)
+
+        try evaluator.setConfiguration(wire(context: ["targetingKey": "other"], attributes: ["observeFullEvaluationData": true]))
+        XCTAssertThrowsError(try evaluator.setContext(user))
+        let mismatch = evaluator.evaluate(key: "flag", defaultValue: false)
+        XCTAssertEqual(mismatch.errorCode, "INVALID_CONTEXT")
+        XCTAssertFalse(mismatch.observeFullEvaluationData)
+    }
+
     // MARK: - Configuration ID (the browser's core provider tracking cases)
 
     func testConfigurationIDIsTheMD5DigestOfTheIdentity() {
@@ -1049,6 +1101,12 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         let split = Protobuf.field(4, varint: 3) + Protobuf.field(5, feature)
         let allocation = Protobuf.field(1, "static") + Protobuf.field(4, split) + Protobuf.field(5, varint: 1)
         return Data(Self.flagEntry("feature-flag", allocations: Protobuf.field(4, allocation)) + Self.flagEntry("unallocated-flag") + Protobuf.field(5, "on"))
+    }
+
+    /// A rules response, in base64, with the configuration's `observe_full_evaluation_data` set to `consent`.
+    /// A protobuf decoder keeps the last value of a field, so the appended field wins.
+    private static func withConsent(_ consent: Bool, _ body: Data?) -> String {
+        ((body ?? Data()) + Protobuf.field(10, varint: consent ? 1 : 0)).base64EncodedString()
     }
 
     /// A `flags` entry: a Boolean flag whose only variation is `true`, with the key `strings[0]`.
