@@ -71,10 +71,14 @@ Flags.enable(with: Flags.Configuration(maxStaleAge: 24 * 60 * 60))
 - The client fetches flags only when the app calls `setEvaluationContext`. Past the limit, every flag returns its default until the app calls `setEvaluationContext` again and the fetch succeeds. Call it more often than the limit, for example when the app comes to the foreground.
 - The age counts from the start of the request that fetched the flags.
 - For flags fetched in this process, a timer on the monotonic clock retires them. A step back of the device clock cannot extend their age. When the device clock changes, the client sets the timer again from the monotonic clock.
+- A step forward of the device clock can retire flags early, at the next evaluation.
 - For flags loaded from the local cache, the age uses the stored request time on the device clock. The client keeps only the rest of the limit. A stored time after now (a device clock set back) counts as age 0. Cached flags with no stored time count from their load. A stored time that does not decode loads no flags.
+- A step back of the device clock before a restart can extend the age of cached flags by the size of the step. This occurs again at each launch until a fetch succeeds. The client accepts this risk.
 - The limit applies to every fetch path: fresh flags, failed-refresh fallback, and flags loaded at startup. After a context change, the client never serves the cached flags of the new context when they are over the limit.
 - When the age reaches the limit, the client state becomes `.error`, evaluations return the application defaults, and the SDK logs a warning. The `dd_evaluation_telemetry_opt_out` decision of the retired flags stays until the app requests a context. A failed refresh does not bring the old flags back. A new successful response returns the state to `.ready` and starts a new limit.
-- A context update completes with `FlagsError.maxStaleAgeExceeded` when its response is already over the limit (for example, with a limit of 0), or when it fails after the limit retired the flags.
+- Past the limit, each evaluation returns the default value with reason `ERROR` and `FlagEvaluationError.providerNotReady`.
+- Before the first `setEvaluationContext` call, the state stays `.notReady`. The client serves no flags that are over the limit.
+- A context update completes with `FlagsError.maxStaleAgeExceeded` when its response is already over the limit (for example, with a limit of 0), or when it fails after the limit retired the flags. A `FlagsError.assignmentAuthorizationFailed` failure keeps its own error, so the app can renew its token.
 - State listeners, and the OpenFeature provider events that they drive, can see `.error` more than once while the flags are over the limit. For example, each failed refresh moves the state from `.reconciling` back to `.error`. The `.error` provider event has no error code.
 
 ## Subject authorization for assignment downloads

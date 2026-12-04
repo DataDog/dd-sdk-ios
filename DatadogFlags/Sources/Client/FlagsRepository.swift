@@ -669,8 +669,10 @@ internal final class FlagsRepository {
             let firstFlags = firstFlags
             var callbacks: [PendingCacheReadCallback] = []
             var publish: (() -> Void)?
+            var log = false
             _repositoryState.mutate { state in
                 if state.flagsDataVersion == 0, let loadedData, cachedData == nil {
+                    log = !state.hasExceededMaxStaleAge
                     state.hasExceededMaxStaleAge = true
                     // The subject's evaluation telemetry opt-out outlives its assignments.
                     state.telemetry.keepUntilRequest(loadedData.context)
@@ -682,6 +684,9 @@ internal final class FlagsRepository {
                 publish = state.readableFlagsData.flatMap { firstFlags?.reserve(keys: $0.allFlagKeys) }
             }
 
+            if log {
+                Self.logMaxStaleAgeExceeded()
+            }
             // Pending failures report `.clientNotInitialized` if the repository has been released.
             let pendingCompletions = callbacks.map { $0.prepare() }
             Self.publishFirstFlags(publish)
@@ -781,7 +786,9 @@ internal final class FlagsRepository {
                 }
             }
 
+            var isAuthorizationRejection = false
             if case .assignmentAuthorizationFailed = error {
+                isAuthorizationRejection = true
                 state.assignmentSubjectIsolationRequired = true
                 state.hasObservedAssignmentAuthorization = true
             }
@@ -810,7 +817,8 @@ internal final class FlagsRepository {
                 state.flagsData = nil
                 newState = .error
                 // After the age limit retired the flags, the limit stays the cause until a new response arrives.
-                if state.hasExceededMaxStaleAge {
+                // A typed authorization rejection stays visible: the app must renew its token.
+                if state.hasExceededMaxStaleAge && !isAuthorizationRejection {
                     reportedError = .maxStaleAgeExceeded
                 }
             }
@@ -1050,6 +1058,7 @@ extension FlagsRepository: FlagsRepositoryProtocol {
                 flagsData.requestUptime = requestUptime
                 var versionAfterSuccess: UInt64?
                 var exceededMaxStaleAge = false
+                var logMaxStaleAge = false
                 var isServingRequestedContext = false
                 var callbacks: [PendingCacheReadCallback] = []
                 var notifyListeners: (() -> Void)?
@@ -1072,7 +1081,13 @@ extension FlagsRepository: FlagsRepositoryProtocol {
                         guard remaining > 0 else {
                             // The response is already over `maxStaleAge`, for example with a limit of 0.
                             exceededMaxStaleAge = true
+                            logMaxStaleAge = !state.hasExceededMaxStaleAge
                             state.flagsData = nil
+                            // Older cached flags are over the limit too, and the timer that would retire them stops here.
+                            if let cached = state.cachedFlagsData,
+                               !self.canServe(cached) || self.isPastMaxStaleAgeDeadline(cached) {
+                                state.cachedFlagsData = nil
+                            }
                             state.hasExceededMaxStaleAge = true
                             state.cancelMaxStaleAgeCheck?()
                             state.cancelMaxStaleAgeCheck = nil
@@ -1092,6 +1107,9 @@ extension FlagsRepository: FlagsRepositoryProtocol {
                     versionAfterSuccess = state.flagsDataVersion
                     callbacks = state.finishWaitingForInitialFlagsData()
                     notifyListeners = self.stateManager.updateStateWithoutNotifying(.ready)
+                }
+                if logMaxStaleAge {
+                    Self.logMaxStaleAgeExceeded()
                 }
                 if exceededMaxStaleAge {
                     complete(.failure(.maxStaleAgeExceeded), notifyListeners: notifyListeners, completion: operationCompletion)

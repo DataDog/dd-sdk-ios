@@ -96,7 +96,9 @@ public enum Flags {
         /// their load.
         ///
         /// A context update completes with ``FlagsError/maxStaleAgeExceeded`` when its response is already over the
-        /// limit, or when it fails after the limit retired the flags.
+        /// limit, or when it fails after the limit retired the flags. A ``FlagsError/assignmentAuthorizationFailed``
+        /// failure keeps its own error. Before the first context update, the client state stays
+        /// ``FlagsClientState/notReady``.
         ///
         /// `nil` or `.infinity` is no limit. A negative value or NaN is 0: the client serves no flags.
         ///
@@ -168,7 +170,7 @@ public enum Flags {
         ///   - evaluationFlushInterval: The interval for flushing aggregated evaluation data. Default: `10.0` seconds.
         ///   - rumIntegrationEnabled: Enables the RUM integration for flag evaluations. Default: `true`.
         ///   - flagSelection: Loads only the flags that match these tags or key patterns. Default: `nil`.
-        ///   - maxStaleAge: The maximum age of served flags from their receipt, in seconds. Default: `nil` (no limit).
+        ///   - maxStaleAge: The maximum age of served flags from the start of their request, in seconds. Default: `nil` (no limit).
         public init(
             gracefulModeEnabled: Bool = true,
             customFlagsEndpoint: URL? = nil,
@@ -228,6 +230,7 @@ public enum Flags {
             )
         }
 
+        // Kept so binaries built against earlier releases still link.
         /// Creates a configuration for the Datadog Flags feature without a flag selection.
         public init(
             gracefulModeEnabled: Bool,
