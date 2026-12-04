@@ -21,7 +21,17 @@ extension URLRequest {
         let authorization = evaluationContext.extractingAssignmentAuthorization()
         let evaluationContext = authorization.context
         let assignmentToken = AssignmentAuthorization.usableToken(assignmentToken ?? authorization.token)
-        var request = URLRequest(url: url)
+        var requestURL = url
+        if var components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            var queryItems = components.queryItems ?? []
+            queryItems.removeAll { $0.name == "cap_dependent-flags-variant-key" }
+            if context.source == "ios" {
+                queryItems.append(URLQueryItem(name: "cap_dependent-flags-variant-key", value: "v1"))
+            }
+            components.queryItems = queryItems.isEmpty ? nil : queryItems
+            requestURL = components.url ?? url
+        }
+        var request = URLRequest(url: requestURL)
         request.httpMethod = "POST"
 
         request.setValue("application/vnd.api+json", forHTTPHeaderField: "Content-Type")
