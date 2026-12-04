@@ -31,6 +31,9 @@ final class FlagsSigningCertificateHardeningTests: XCTestCase {
 
     private func parses(_ bytes: [UInt8]) -> Bool { (try? FlagsSigningDER.parse(Data(bytes))) != nil }
 
+    /// The OCTET STRING node of an extension with the value `bytes`.
+    private func extensionValue(_ bytes: [UInt8]) throws -> FlagsSigningDER { try FlagsSigningDER.parse(Data(tlv(4, bytes))) }
+
     private struct Chain {
         let leaf: Data
         let intermediates: [Data]
@@ -53,8 +56,8 @@ final class FlagsSigningCertificateHardeningTests: XCTestCase {
             leaf: chain.leaf,
             intermediates: chain.intermediates,
             trust: chain.trust,
-            issuedAt: chain.now,
-            expiresAt: chain.now + 60,
+            created: chain.now,
+            expires: chain.now + 60,
             now: TimeInterval(chain.now)
         )
         return try result.get()
@@ -129,23 +132,28 @@ final class FlagsSigningCertificateHardeningTests: XCTestCase {
     // MARK: - basicConstraints path length
 
     func testPathLengthIsZeroTo255() throws {
-        func pathLength(_ integer: [UInt8]) throws -> Int? {
-            try FlagsSigningCertificate.basicConstraints(Data(tlv(48, [1, 1, 255] + tlv(2, integer)))).pathLength
+        func basicConstraints(_ content: [UInt8]) throws -> (isCA: Bool, pathLength: Int?) {
+            try FlagsSigningCertificate.basicConstraints(extensionValue(tlv(48, content)), .intermediateBasicConstraints)
         }
+        func pathLength(_ integer: [UInt8]) throws -> Int? { try basicConstraints([1, 1, 255] + tlv(2, integer)).pathLength }
         XCTAssertEqual(try pathLength([0]), 0)
         XCTAssertEqual(try pathLength([0x7F]), 127)
         XCTAssertEqual(try pathLength([0, 0xFF]), 255)
-        // Above 255 is a reject, as in webpki, which reads the value as one byte.
-        XCTAssertThrowsError(try pathLength([1, 0]))
-        XCTAssertThrowsError(try pathLength([0x7F, 0xFF, 0xFF, 0xFF]))
-        XCTAssertThrowsError(try pathLength([0, 0x80, 0, 0, 0]))
-        XCTAssertThrowsError(try pathLength([1] + Array(repeating: 0, count: 8)))
-        // Negative and non-minimal values are still rejected.
-        XCTAssertThrowsError(try pathLength([0xFF]))
-        XCTAssertThrowsError(try pathLength([0x80, 0, 0, 0, 0]))
-        XCTAssertThrowsError(try pathLength([0, 1]))
-        // A path length without cA TRUE is rejected.
-        XCTAssertThrowsError(try FlagsSigningCertificate.basicConstraints(Data(tlv(48, tlv(2, [1])))))
+        // Above 255 is `Int.max`, so the path length rule rejects it with no overflow (webpki reads one byte).
+        for large: [UInt8] in [[1, 0], [0x7F, 0xFF, 0xFF, 0xFF], [0, 0x80, 0, 0, 0], [1] + Array(repeating: 0, count: 8)] {
+            XCTAssertEqual(try pathLength(large), Int.max, "\(large)")
+        }
+        // A negative value is the basicConstraints rule. A non-minimal value is not DER.
+        for negative: [UInt8] in [[0xFF], [0x80, 0, 0, 0, 0]] {
+            XCTAssertThrowsError(try pathLength(negative)) {
+                XCTAssertEqual($0 as? FlagsSigningRuleFailure, FlagsSigningRuleFailure(.intermediateBasicConstraints))
+            }
+        }
+        XCTAssertThrowsError(try pathLength([0, 1])) {
+            XCTAssertEqual($0 as? FlagsSigningRuleFailure, FlagsSigningRuleFailure(.certificateEncoding))
+        }
+        // The decode reads a path length without cA TRUE. The role rules reject it on the leaf and an intermediate.
+        XCTAssertTrue(try basicConstraints(tlv(2, [1])) == (false, 1))
     }
 
     // MARK: - Time
@@ -251,9 +259,11 @@ final class FlagsSigningCertificateHardeningTests: XCTestCase {
             }
             for der in [mutated.leaf] + mutated.intermediates {
                 _ = try? FlagsSigningDER.parse(der)
-                _ = try? FlagsSigningCertificate.basicConstraints(der)
-                _ = try? FlagsSigningCertificate.extendedKeyUsages(der)
-                _ = try? FlagsSigningCertificate.validateSignature(der)
+                if let value = try? extensionValue([UInt8](der)) {
+                    _ = try? FlagsSigningCertificate.basicConstraints(value, .leafBasicConstraints)
+                    _ = try? FlagsSigningCertificate.extendedKeyUsages(value, .leafEKU)
+                }
+                _ = FlagsSigningCertificate.isStrictSignature(der)
                 for role in [FlagsSigningCertificate.Role.leaf, .intermediate, .anchor] {
                     _ = try? FlagsSigningCertificate(der: der, role: role)
                 }

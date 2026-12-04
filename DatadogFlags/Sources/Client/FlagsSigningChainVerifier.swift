@@ -27,7 +27,7 @@ internal enum FlagsSigningChainVerifier {
 
     /// A leaf and its intermediates that chain to `anchor`, a pinned root.
     struct VerifiedChain: Equatable {
-        /// The uncompressed P-256 point of the leaf, for the response signature.
+        /// The SEC1 uncompressed P-256 point of the leaf (65 bytes), the key input of the response signature check.
         let leafPublicKey: Data
         let leafNotBefore: TimeInterval
         /// The DER of the root that anchors the chain.
@@ -82,62 +82,55 @@ internal enum FlagsSigningChainVerifier {
         leaf: Data,
         intermediates: [Data],
         endpoint: URL?,
-        issuedAt: UInt64,
-        expiresAt: UInt64,
+        created: UInt64,
+        expires: UInt64,
         now: TimeInterval
     ) -> Result<VerifiedChain, FlagsSigningRuleFailure> {
         guard let trust = trust(for: endpoint) else {
             return .failure(FlagsSigningRuleFailure(.unsupportedSite))
         }
-        return verifyChain(leaf: leaf, intermediates: intermediates, trust: trust, issuedAt: issuedAt, expiresAt: expiresAt, now: now)
+        return verifyChain(leaf: leaf, intermediates: intermediates, trust: trust, created: created, expires: expires, now: now)
     }
 
     /// Verifies `leaf -> intermediates[0] -> ... -> intermediates[n-1] -> a root of trust` at the effective time
-    /// `now`, for a proof valid from `issuedAt` to `expiresAt` (Unix seconds). The failure has the reason code and,
-    /// when the SDK reports one, the rule code of the corpus.
+    /// `now`, for a proof valid from `created` to `expires` (Unix seconds, the RFC 9421 signature parameters). The
+    /// failure has the corpus rule code of the first rule that failed, and its reason code.
     static func verifyChain(
         leaf: Data,
         intermediates: [Data],
         trust: Trust,
-        issuedAt: UInt64,
-        expiresAt: UInt64,
+        created: UInt64,
+        expires: UInt64,
         now: TimeInterval
     ) -> Result<VerifiedChain, FlagsSigningRuleFailure> {
-        do {
-            guard !trust.roots.isEmpty else {
-                throw FlagsSigningError.missingAnchor
-            }
-            // The v1 header limits: 1 to 3 intermediates and at most 4,096 bytes for each certificate.
-            guard (1...maximumIntermediates).contains(intermediates.count) else {
-                throw FlagsSigningRuleFailure(.invalidProof, "chain-count")
-            }
-            guard ([leaf] + intermediates).allSatisfy({ !$0.isEmpty && $0.count <= maximumCertificateSize }) else {
-                throw FlagsSigningRuleFailure(.invalidProof, "certificate-size")
-            }
-            return .success(
-                try checkChain(
-                    leafDER: leaf,
-                    intermediateDERs: intermediates,
-                    roots: trust.roots,
-                    expectedHost: trust.leafHost,
-                    issuedAt: issuedAt,
-                    expiresAt: expiresAt,
-                    at: now
+        guard (1...maximumIntermediates).contains(intermediates.count) else {
+            return .failure(FlagsSigningRuleFailure(.chainCount))
+        }
+        // A new root can come before the old root is removed. The first root that verifies the chain wins. Else the
+        // result is the first failure that is not `chain-root`, and `chain-root` only when every root gives it, as on
+        // Android. With several roots, that failure can come from a root that did not issue the chain.
+        var failures: [FlagsSigningRuleFailure] = []
+        for root in trust.roots {
+            do {
+                return .success(
+                    try checkChain(
+                        leafDER: leaf,
+                        intermediateDERs: intermediates,
+                        rootDER: root,
+                        expectedHost: trust.leafHost,
+                        created: created,
+                        expires: expires,
+                        at: now
+                    )
                 )
-            )
-        } catch {
-            return .failure(FlagsSigningRuleFailure(error: error) ?? FlagsSigningRuleFailure(.invalidCertificate))
+            } catch {
+                failures.append((error as? FlagsSigningRuleFailure) ?? FlagsSigningRuleFailure(.certificateEncoding))
+            }
         }
-    }
-
-    /// Verifies a raw `r || s` signature of the leaf of `chain` over `message`. `nil` when it is valid.
-    static func verifyLeafSignature(_ signature: Data, message: Data, chain: VerifiedChain) -> FlagsSigningRuleFailure? {
-        do {
-            try verifyRawSignature(signature, message: message, key: chain.leafPublicKey)
-            return nil
-        } catch {
-            return FlagsSigningRuleFailure(error: error) ?? FlagsSigningRuleFailure(.invalidSignature)
+        guard let first = failures.first else {
+            return .failure(FlagsSigningRuleFailure(.missingAnchor))
         }
+        return .failure(failures.first { $0.rule != .chainRoot } ?? first)
     }
 
     // MARK: - Chain rules
@@ -147,161 +140,74 @@ internal enum FlagsSigningChainVerifier {
         notAfter - notBefore <= maximumLeafLifetime
     }
 
-    /// The chain rules, in the corpus order: the certificate profiles, the chain links, the nameConstraints of
-    /// each intermediate, the site host, the leaf lifetime, then the time rules. A root that issued the chain but
-    /// is outside its validity window is `expired-proof`, as in the browser and Android.
+    /// The chain rules under one pinned root, in the order of the corpus reference verifier, so the first rule that
+    /// fails gives the corpus rule code: the encoding of each certificate, the profile of each certificate (leaf,
+    /// intermediates, root), the duplicate leaf SKI, the links, the nameConstraints of each intermediate, the site
+    /// host, the leaf lifetime, the time rules for each certificate (the root too), then the serials.
     // swiftlint:disable:next function_parameter_count
     static func checkChain(
         leafDER: Data,
         intermediateDERs: [Data],
-        roots: [Data],
+        rootDER: Data,
         expectedHost: String,
-        issuedAt: UInt64,
-        expiresAt: UInt64,
+        created: UInt64,
+        expires: UInt64,
         at seconds: TimeInterval
     ) throws -> VerifiedChain {
-        let leaf = try FlagsSigningCertificate(der: leafDER, role: .leaf)
-        let intermediates = try intermediateDERs.map { try FlagsSigningCertificate(der: $0, role: .intermediate) }
-        // libdd-rc finds the leaf by its SKI, so no other certificate of the chain can have the same SKI.
-        guard !intermediates.contains(where: { $0.subjectKeyID == leaf.subjectKeyID }) else {
-            throw FlagsSigningError.invalidCertificate
+        var leaf = try FlagsSigningCertificate(der: leafDER)
+        var intermediates = try intermediateDERs.map { try FlagsSigningCertificate(der: $0) }
+        var root = try FlagsSigningCertificate(der: rootDER)
+        try leaf.checkProfile(.leaf, index: 0)
+        for index in intermediates.indices {
+            try intermediates[index].checkProfile(.intermediate, index: index)
         }
+        try root.checkProfile(.anchor, index: intermediates.count)
         // Path: leaf -> intermediate[0] -> ... -> intermediate[n-1] -> pinned root.
-        var child = leaf
-        for (index, intermediate) in intermediates.enumerated() {
-            guard let pathLength = intermediate.pathLength, pathLength >= index else {
-                throw FlagsSigningError.invalidCertificate
-            }
-            try verifyChild(child, parent: intermediate)
-            child = intermediate
-        }
-        guard let last = intermediates.last else {
-            throw FlagsSigningError.invalidProof
-        }
-        var anchor: Data?
-        var issuerOutsideWindow = false
-        var rootFailure: FlagsSigningRuleFailure?
-        for data in roots {
-            // The 4,096-byte limit applies to the pinned root too, and it is `invalid-proof` there as well.
-            guard data.count <= maximumCertificateSize else {
-                rootFailure = rootFailure ?? FlagsSigningRuleFailure(.invalidProof, "certificate-size")
-                continue
-            }
-            let root: FlagsSigningCertificate
-            do {
-                root = try FlagsSigningCertificate(der: data, role: .anchor)
-            } catch {
-                // The rule failure of a root that the anchor rules reject, for example a root with nameConstraints.
-                rootFailure = rootFailure ?? (error as? FlagsSigningRuleFailure)
-                continue
-            }
-            guard root.pathLength.map({ $0 >= intermediates.count }) ?? true,
-                (try? verifyChild(last, parent: root)) != nil
-            else {
-                continue
-            }
-            guard root.notBefore <= seconds, seconds < root.notAfter,
-                Double(issuedAt) >= root.notBefore, Double(expiresAt) <= root.notAfter
-            else {
-                issuerOutsideWindow = true
-                continue
-            }
-            guard root.subjectKeyID != leaf.subjectKeyID else {
-                continue
-            }
-            anchor = data
-            break
-        }
-        guard let anchor else {
-            if !issuerOutsideWindow, let rootFailure {
-                throw rootFailure
-            }
-            throw issuerOutsideWindow ? FlagsSigningError.expiredProof : FlagsSigningError.invalidCertificate
+        let path = [leaf] + intermediates + [root]
+        // libdd-rc finds the leaf by its SKI, so no other certificate of the chain can have the same SKI.
+        try signingCheck(path.dropFirst().allSatisfy { $0.subjectKeyID != leaf.subjectKeyID }, .keyIdentifier)
+        for index in 1..<path.count {
+            try checkLink(path[index - 1], issuer: path[index], isRoot: index == path.count - 1)
         }
         // Each name-constrained intermediate applies. Its permitted subtrees are a union.
         for subtrees in intermediates.compactMap(\.permittedSubtrees) {
-            guard leaf.dnsNames.allSatisfy({ name in subtrees.contains { FlagsSigningCertificate.isInside(name, subtree: $0) } }) else {
-                throw FlagsSigningRuleFailure(.invalidCertificate, "name-constraints-permitted")
-            }
+            try signingCheck(
+                leaf.dnsNames.allSatisfy { name in subtrees.contains { FlagsSigningCertificate.isInside(name, subtree: $0) } },
+                .nameConstraintsPermitted
+            )
         }
-        guard leaf.dnsNames.contains(expectedHost.lowercased()) else {
-            throw FlagsSigningRuleFailure(.invalidCertificate, "leaf-site-host")
+        try signingCheck(leaf.dnsNames.contains(expectedHost.lowercased()), .leafSiteHost)
+        try signingCheck(isAllowedLeafLifetime(notBefore: leaf.notBefore, notAfter: leaf.notAfter), .leafLifetime)
+        for certificate in path {
+            try signingCheck(
+                certificate.notBefore <= seconds && seconds < certificate.notAfter
+                    && Double(created) >= certificate.notBefore && Double(expires) <= certificate.notAfter,
+                .certificateTime
+            )
         }
-        guard isAllowedLeafLifetime(notBefore: leaf.notBefore, notAfter: leaf.notAfter) else {
-            throw FlagsSigningError.invalidCertificate
-        }
-        for certificate in [leaf] + intermediates {
-            guard certificate.notBefore <= seconds, seconds < certificate.notAfter,
-                Double(issuedAt) >= certificate.notBefore, Double(expiresAt) <= certificate.notAfter
-            else {
-                throw FlagsSigningError.expiredProof
-            }
-        }
-        return VerifiedChain(leafPublicKey: leaf.publicKey, leafNotBefore: leaf.notBefore, anchor: anchor)
+        try signingCheck(path.allSatisfy { FlagsSigningCertificate.isValidSerial($0.serial) }, .certificateSerial)
+        // The leaf point must be on the curve. The issuer points are checked by the link signatures.
+        try signingCheck((try? P256.Signing.PublicKey(x963Representation: leaf.publicKey)) != nil, .certificateEncoding)
+        return VerifiedChain(leafPublicKey: leaf.publicKey, leafNotBefore: leaf.notBefore, anchor: rootDER)
     }
 
-    /// The link rules and the certificate signature of `child`, by the key of `parent`.
-    static func verifyChild(_ child: FlagsSigningCertificate, parent: FlagsSigningCertificate) throws {
-        try child.validateLink(to: parent)
-        do {
-            try verifyCertificateSignature(child.signature, bytes: child.tbs, key: parent.publicKey)
-        } catch FlagsSigningError.invalidSignature {
-            // A certificate that its issuer did not sign is a chain failure, as in the browser verifier.
-            throw FlagsSigningError.invalidCertificate
-        }
+    /// The link rules of `child` and its issuer: the certificate signature, the names, the key identifiers and the
+    /// validity nesting. A signature or name failure at the pinned root is `chain-root`.
+    static func checkLink(_ child: FlagsSigningCertificate, issuer: FlagsSigningCertificate, isRoot: Bool) throws {
+        try signingCheck(isSigned(child, by: issuer.publicKey), isRoot ? .chainRoot : .chainLink)
+        try signingCheck(child.issuer == issuer.subject, isRoot ? .chainRoot : .chainName)
+        try signingCheck(child.authorityKeyID == issuer.subjectKeyID, .keyIdentifier)
+        try signingCheck(issuer.notBefore <= child.notBefore && child.notAfter <= issuer.notAfter, .validityContainment)
     }
 
-    /// `ecdsa-with-SHA256` over the TBS certificate, with a DER `Ecdsa-Sig-Value`.
-    static func verifyCertificateSignature(_ signature: Data, bytes: Data, key: Data) throws {
-        try FlagsSigningCertificate.validateSignature(signature)
-        guard let publicKey = try? P256.Signing.PublicKey(x963Representation: key),
-            let parsed = try? P256.Signing.ECDSASignature(derRepresentation: signature),
-            publicKey.isValidSignature(parsed, for: bytes)
+    /// `ecdsa-with-SHA256` over the TBS certificate of `child`, with a strict DER `Ecdsa-Sig-Value`.
+    static func isSigned(_ child: FlagsSigningCertificate, by key: Data) -> Bool {
+        guard FlagsSigningCertificate.isStrictSignature(child.signature),
+            let publicKey = try? P256.Signing.PublicKey(x963Representation: key),
+            let signature = try? P256.Signing.ECDSASignature(derRepresentation: child.signature)
         else {
-            throw FlagsSigningError.invalidSignature
+            return false
         }
-    }
-
-    // MARK: - Leaf signature
-
-    /// The order of the P-256 group.
-    private static let curveOrder: [UInt8] = [
-        0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
-        0xBC, 0xE6, 0xFA, 0xAD, 0xA7, 0x17, 0x9E, 0x84, 0xF3, 0xB9, 0xCA, 0xC2, 0xFC, 0x63, 0x25, 0x51
-    ]
-
-    /// `(n - 1) / 2`. A signature with a larger `s` is a high-S signature.
-    private static let halfCurveOrder: [UInt8] = [
-        0x7F, 0xFF, 0xFF, 0xFF, 0x80, 0x00, 0x00, 0x00, 0x7F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
-        0xDE, 0x73, 0x7D, 0x56, 0xD3, 0x8B, 0xCF, 0x42, 0x79, 0xDC, 0xE5, 0x61, 0x7E, 0x31, 0x92, 0xA8
-    ]
-
-    /// `ecdsa-p256-sha256` with a raw `r || s` signature (RFC 9421 section 3.3.4). `r` and `s` are in
-    /// `[1, n - 1]`, and `s` is at most `(n - 1) / 2` (low-S). A high-S signature is a second encoding of the same
-    /// signature, so the verifier rejects it.
-    static func verifyRawSignature(_ signature: Data, message: Data, key: Data) throws {
-        try checkRawSignatureEncoding(signature)
-        guard let publicKey = try? P256.Signing.PublicKey(x963Representation: key),
-            let parsed = try? P256.Signing.ECDSASignature(rawRepresentation: signature),
-            publicKey.isValidSignature(parsed, for: message)
-        else {
-            throw FlagsSigningRuleFailure(.invalidSignature, "signature-mismatch")
-        }
-    }
-
-    /// The checks before the signature math: the length, `r` and `s` in `[1, n - 1]`, and low-S.
-    static func checkRawSignatureEncoding(_ signature: Data) throws {
-        guard signature.count == 64 else {
-            throw FlagsSigningRuleFailure(.invalidProof, "signature-length")
-        }
-        let bytes = [UInt8](signature)
-        for half in [bytes[0..<32], bytes[32..<64]] {
-            guard half.contains(where: { $0 != 0 }), half.lexicographicallyPrecedes(curveOrder) else {
-                throw FlagsSigningRuleFailure(.invalidProof, "signature-encoding")
-            }
-        }
-        guard !halfCurveOrder.lexicographicallyPrecedes(bytes[32..<64]) else {
-            throw FlagsSigningRuleFailure(.invalidProof, "signature-high-s")
-        }
+        return publicKey.isValidSignature(signature, for: child.tbs)
     }
 }

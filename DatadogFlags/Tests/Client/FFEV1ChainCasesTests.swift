@@ -8,57 +8,57 @@ import XCTest
 @testable import DatadogFlags
 
 /// The chain-only ffe-v1 cases of ffe-system-test-data (`response-signing/rc-detached/ffe-v1/`), pinned in
-/// `ci/feature-flags-precomputed-fixtures.json`. Each case runs `FlagsSigningChainVerifier.verifyChain` and, when the
-/// case has one, the leaf signature. The verdict is normative and must match. The expected leaf SAN host is
-/// `ff-cdn.` + the case `site`. The SDK reason of a reject must equal the `sdk_reason` of the case rule code, from
-/// the rule table of `response-signing/v1/README.md`. Most chain rules report a reason code with no rule code. When
-/// the SDK reports a rule code, it must equal the case rule code.
+/// `ci/feature-flags-precomputed-fixtures.json`. Each case runs `FlagsSigningChainVerifier.verifyChain`. The expected
+/// leaf SAN host is `ff-cdn.` + the case `site`. For a chain case, the verdict and the rule code must equal the case
+/// verdict and `rule_code`, and the SDK reason must equal the `sdk_reason` of the rule code, from the rule table of
+/// `response-signing/v1/README.md`. The leaf signature belongs to the RFC 9421 verifier, so a case with a
+/// `leaf_signature` (the 262 Wycheproof P1363 cases) checks only that its chain is accepted.
 final class FFEV1ChainCasesTests: XCTestCase {
     func testEveryFFEV1ChainCase() throws {
         let folder = try FFEV1ChainCorpus.folder()
         let files = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasPrefix("v1-") }.sorted()
         XCTAssertEqual(files.count, 10)
-        var total = 0
+        var total = 0, leafSignatureCases = 0
         var differences: [String: String] = [:]
         var report: [String] = []
         for file in files {
             let group = try FFEV1ChainCorpus.group(file)
-            var accepted = 0, groupDifferences = 0
+            var accepted = 0, chainOnly = 0
             for c in group.cases {
                 let name = "\(group.name)/\(c.name)"
                 let got = c.verify()
                 if got == nil { accepted += 1 }
-                let description = "\(name): expected \(c.verdict) \(c.ruleCode ?? ""), got \(got.map { "\($0.reason.rawValue) \($0.rule ?? "")" } ?? "accept")"
-                if (got == nil) != c.expectsAccept {
-                    groupDifferences += 1
-                    differences[name] = description
-                } else if let got, got.reason != c.ruleCode.flatMap(FFEV1ChainCorpus.sdkReason) {
-                    differences[name] = description + " (sdk_reason \(c.ruleCode.flatMap(FFEV1ChainCorpus.sdkReason)?.rawValue ?? "unknown"))"
-                } else if let rule = got?.rule, rule != c.ruleCode {
-                    differences[name] = description
+                // A leaf-signature case has a valid chain: the RFC 9421 verifier decides its verdict.
+                let expectedRule = c.leafSignature == nil ? c.ruleCode : nil
+                chainOnly += c.leafSignature == nil ? 0 : 1
+                if got?.rule.rawValue != expectedRule {
+                    differences[name] = "\(name): expected \(expectedRule ?? "accept"), got \(got?.rule.rawValue ?? "accept")"
+                } else if let got, got.reason != expectedRule.map(FFEV1ChainCorpus.sdkReason) {
+                    differences[name] = "\(name): \(got.rule.rawValue) gives \(got.reason.rawValue), expected the sdk_reason \(FFEV1ChainCorpus.sdkReason(got.rule.rawValue).rawValue)"
                 }
             }
             total += group.cases.count
-            report.append("\(group.name): \(group.cases.count) cases, \(accepted) accepted, \(groupDifferences) verdict differences")
+            leafSignatureCases += chainOnly
+            report.append("\(group.name): \(group.cases.count) cases, \(accepted) chains accepted, \(chainOnly) chain-only")
         }
         print("ffe-v1 chain cases:\n" + report.joined(separator: "\n") + "\ntotal: \(total) cases, \(differences.count) differences")
         XCTAssertEqual(total, 1_135)
+        XCTAssertEqual(leafSignatureCases, 262)
         XCTAssertEqual(differences, [:], differences.values.sorted().joined(separator: "\n"))
     }
 }
 
 /// The pinned ffe-v1 chain cases. The fixtures are git-ignored and fetched by `make feature-flags-fixtures-pull`.
 internal enum FFEV1ChainCorpus {
-    /// The `sdk_reason` of each chain and leaf-signature rule code (`response-signing/v1/README.md`, rules 6, 9
-    /// and 11). Every other chain and certificate rule code is `invalid-certificate`.
-    static func sdkReason(_ rule: String) -> FlagsSigningError? {
+    /// The `sdk_reason` of each chain rule code (`response-signing/v1/README.md`, rules 6 and 9). Every other chain
+    /// and certificate rule code is `invalid-certificate`. This table is separate from `FlagsSigningRule.reason`, so
+    /// the test checks the source map.
+    static func sdkReason(_ rule: String) -> FlagsSigningError {
         switch rule {
-        case "certificate-size", "chain-count", "signature-length", "signature-encoding", "signature-high-s":
+        case "certificate-size", "chain-count":
             return .invalidProof
         case "certificate-time":
             return .expiredProof
-        case "signature-mismatch":
-            return .invalidSignature
         default:
             return .invalidCertificate
         }
@@ -73,7 +73,7 @@ internal enum FFEV1ChainCorpus {
         let now: UInt64
         let created: UInt64
         let expires: UInt64
-        /// The leaf signature (`message`, raw `r || s`), for the cases that have one.
+        /// The leaf signature (`message`, raw `r || s`), for the cases that have one. The RFC 9421 verifier checks it.
         let leafSignature: (message: Data, signature: Data)?
         let verdict: String
         let ruleCode: String?
@@ -81,24 +81,20 @@ internal enum FFEV1ChainCorpus {
         var expectsAccept: Bool { verdict == "accept" }
         var trust: FlagsSigningChainVerifier.Trust { .init(roots: [root], site: site) }
 
-        /// `nil` for accept, else the failure.
+        /// `nil` when the chain is accepted, else the failure.
         func verify() -> FlagsSigningRuleFailure? {
             let result = FlagsSigningChainVerifier.verifyChain(
                 leaf: leaf,
                 intermediates: intermediates,
                 trust: trust,
-                issuedAt: created,
-                expiresAt: expires,
+                created: created,
+                expires: expires,
                 now: TimeInterval(now)
             )
-            switch result {
-            case .failure(let failure):
-                return failure
-            case .success(let chain):
-                return leafSignature.flatMap {
-                    FlagsSigningChainVerifier.verifyLeafSignature($0.signature, message: $0.message, chain: chain)
-                }
+            guard case .failure(let failure) = result else {
+                return nil
             }
+            return failure
         }
     }
 
