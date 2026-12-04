@@ -268,7 +268,7 @@ The flags configuration can carry `features` for the split that serves a flag. E
 - The SDK records an exposure when the flag resolves in the native client. OpenFeature Swift hooks are non-throwing, so the result that the provider returns is final. Inside an OpenFeature `MultiProvider`, the SDK records exposures for every evaluation of the Datadog provider. A strategy that evaluates every provider and picks one, such as a comparison strategy, can make the SDK record an exposure for a result that the app discards.
 - Evaluations through the internal bridge (React Native) record exposures in the same cache.
 - Evaluations made directly through `FlagsClient` on the same client also record exposures in this cache and skip the provider's `ExposureHook`. When you use the hook, evaluate those flags through OpenFeature.
-- Evaluations that the caller makes without a `FlagsClient`, such as those of the provider's `DatadogCoreProvider`, go through the internal `FlagsTracker`, which follows the browser SDK's rule. An exposure is new unless the cache holds the same flag, targeting key and attributes with the same allocation, variant, serial ID and configuration ID. The cache keeps up to 50,000 entries across restarts, and it stores digests only.
+- Evaluations that the caller makes without a `FlagsClient`, such as those of the provider's `DatadogCoreProvider`, go through the internal `FlagsTracker`, which follows the browser SDK's rule. An exposure is new unless the cache holds the same flag, targeting key and attributes with the same allocation, variant, serial ID and configuration ID. The cache keeps up to 50,000 entries across restarts, and it stores digests only. `Datadog.clearAllData()` clears it.
 
 ## Usage attribution
 

@@ -146,3 +146,10 @@ extension FlagsFeature: Flushable {
         tracker.flush()
     }
 }
+
+extension FlagsFeature: DataClearable {
+    func clearAllData() {
+        // Otherwise the exposure cache saves its entries again after the core clears the data store.
+        tracker.clearAllData()
+    }
+}

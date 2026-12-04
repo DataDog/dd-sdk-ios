@@ -11,6 +11,7 @@ import DatadogInternal
 ///
 /// - It holds up to 50,000 entries and evicts the least recently used one. Repeats and new entries both count as use.
 /// - It survives restarts in the Flags data store. It saves `saveDelay` after a new entry, and on flush.
+/// - `Datadog.clearAllData()` clears it, in memory and in the data store.
 /// - It is scoped like the browser's cache, by site, client token, exposure endpoint, env, service and source.
 ///   Entries saved under another scope are not loaded.
 ///
@@ -39,6 +40,8 @@ internal final class PersistentExposureCache {
         var hasUnsavedEntries = false
         var isSaveScheduled = false
         var stopsWaitingForLoad = false
+        /// Set by a clear before the read finishes: the read can return the entries saved before the clear.
+        var dropsSavedEntries = false
         var loadCompletions: [() -> Void] = []
     }
 
@@ -137,6 +140,26 @@ internal final class PersistentExposureCache {
         }
     }
 
+    /// Drops the entries in memory. The core clears the data store after this call.
+    ///
+    /// It waits for a save in progress, so that save writes before the data store is cleared.
+    /// A read in progress still completes, but without the entries saved before the clear.
+    func clearAllData() {
+        saveQueue.sync {
+            _state.mutate { state in
+                state.entries.removeAll()
+                state.hasUnsavedEntries = false
+                switch state.phase {
+                case .notLoaded, .loading:
+                    // A read can still run before the data store is cleared.
+                    state.dropsSavedEntries = true
+                case .loaded:
+                    break
+                }
+            }
+        }
+    }
+
     // MARK: - Loading
 
     private func waitForLoad() {
@@ -157,13 +180,17 @@ internal final class PersistentExposureCache {
         let saved = savedEntries(in: result, scope: scope)
         var completions: [() -> Void] = []
         _state.mutate { state in
+            // After a clear, the read can return the entries saved before it. The core deletes those from disk.
+            let restored = state.dropsSavedEntries ? [] : saved.entries
+            let needsRewrite = saved.needsRewrite && !state.dropsSavedEntries
+            state.dropsSavedEntries = false
             // Entries recorded during the read are newer than the saved ones, as in the browser SDK.
             let recorded = Array(state.entries)
             state.entries.removeAll()
-            saved.entries.forEach { state.entries.set($0.value, forKey: $0.key) }
+            restored.forEach { state.entries.set($0.value, forKey: $0.key) }
             recorded.forEach { state.entries.set($0.value, forKey: $0.key) }
             state.phase = .loaded(scope: scope)
-            if !recorded.isEmpty || saved.needsRewrite {
+            if !recorded.isEmpty || needsRewrite {
                 state.hasUnsavedEntries = true
             }
             scheduleSave(&state)

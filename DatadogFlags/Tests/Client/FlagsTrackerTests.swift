@@ -350,6 +350,27 @@ final class FlagsTrackerTests: XCTestCase {
         XCTAssertEqual(dataStore.readCount, 1)
     }
 
+    func testClearingAllDataClearsTheExposureCache() throws {
+        let core = DatadogCoreProxy(context: .mockWith(trackingConsent: .granted))
+        defer { XCTAssertNoThrow(try core.flushAndTearDown()) }
+        Flags.enable(with: .init(trackEvaluations: false), in: core)
+        let tracker = try XCTUnwrap(Flags.tracker(in: core))
+        let loaded = expectation(description: "loaded")
+        tracker.loadExposureCache { loaded.fulfill() }
+        wait(for: [loaded], timeout: 5)
+        XCTAssertTrue(tracker.sendFlagExposure(evaluation(key: "before-clear")).shouldSend)
+        tracker.flush()
+        XCTAssertEqual(savedExposureEntries(in: core)?.count, 1)
+
+        core.clearAllData()
+
+        XCTAssertNil(savedExposureEntries(in: core))
+        XCTAssertTrue(tracker.sendFlagExposure(evaluation(key: "after-clear")).shouldSend)
+        tracker.flush()
+        XCTAssertEqual(savedExposureEntries(in: core), [cacheEntry(key: "after-clear")], "The entries from before the clear are not saved again")
+        XCTAssertTrue(tracker.sendFlagExposure(evaluation(key: "before-clear")).shouldSend)
+    }
+
     // MARK: - FlagsClient path
 
     func testTheFlagsClientPathKeepsItsRule() {
@@ -436,6 +457,27 @@ final class FlagsTrackerTests: XCTestCase {
             errorCode: errorCode,
             evaluatedAt: evaluatedAt
         )
+    }
+
+    private func cacheEntry(key: String) -> ExposureCacheEntry {
+        ExposureCacheEntry(flagKey: key, subject: subject, assignment: assignment(), configurationID: "configuration-1")
+    }
+
+    private func savedExposureEntries(in core: DatadogCoreProxy) -> [ExposureCacheEntry]? {
+        let read = expectation(description: "read")
+        var entries: [ExposureCacheEntry]?
+        // The data store reads only while its scope exists.
+        let scope = core.scope(for: FlagsFeature.self)
+        scope.dataStore.value(forKey: PersistentExposureCache.Constants.storageKey) { result in
+            if case .value(let data, _) = result {
+                entries = PersistentExposureCache.decode(data)?.entries
+            }
+            read.fulfill()
+        }
+        withExtendedLifetime(scope) {
+            wait(for: [read], timeout: 5)
+        }
+        return entries
     }
 
     private func exposures() -> [ExposureEvent] {
