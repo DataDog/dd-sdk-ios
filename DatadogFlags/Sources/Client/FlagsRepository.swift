@@ -995,8 +995,11 @@ internal final class FlagsRepository {
                 publish = firstFlags.reserve(keys: matchingFlagsData.allFlagKeys)
                 newState = .stale
                 // A fallback past `staleAfter` keeps the `stale` state and serves its values with reason `STALE`.
+                // Only record it here: the state update below changes the state and notifies the listeners.
                 if staleAfter != nil, isPastStaleDeadline(matchingFlagsData) || isStale(matchingFlagsData, in: state) {
-                    logStale = markStale(matchingFlagsData, in: &state).log
+                    state.reachedStaleDeadline = matchingFlagsData.staleDeadline
+                    logStale = !state.hasStaleFlags
+                    state.hasStaleFlags = true
                 }
             } else {
                 // Drop active flags to prevent cross-context leakage. Keep the fallback cache:

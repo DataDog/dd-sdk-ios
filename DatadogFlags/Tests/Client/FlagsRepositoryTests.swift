@@ -5906,6 +5906,29 @@ extension FlagsExpireAfterTests {
         repository.flush()
     }
 
+    /// An older success restores `ready`, then the latest request gets an authorization rejection past `staleAfter`
+    /// before the soft timer runs. Listeners receive `stale` once.
+    func testAnOverlappingRejectionPastStaleAfterNotifiesStale() {
+        let clock = DateProviderMock(now: Date(timeIntervalSince1970: 1_000))
+        let scheduler = ExpiryScheduler()
+        var uptime: TimeInterval = 0
+        let repository = makeRepository(expireAfter: 120, clock: clock, scheduler: scheduler, staleAfter: 60) { uptime }
+        deferFetch = true
+        repository.setEvaluationContext(context) { _ in }
+        repository.setEvaluationContext(context) { _ in }
+        pendingFetches.removeFirst()(success)
+        XCTAssertEqual(repository.state.currentState, .ready)
+        let recorder = recordStates(of: repository)
+        uptime = 70
+        clock.now = Date(timeIntervalSince1970: 1_070)
+        pendingFetches.removeFirst()(.failure(.assignmentAuthorizationFailed))
+        XCTAssertEqual(repository.state.currentState, .stale)
+        XCTAssertEqual(recorder.states(), [.stale])
+        XCTAssertEqual(repository.flagAssignment(for: "flag")?.reason, FlagsRepository.staleReason)
+        withExtendedLifetime(recorder.listener) {}
+        repository.flush()
+    }
+
     // MARK: Reconciling (R1-R5)
 
     /// R1, R2, R5: the soft timer runs while a refresh is in flight. The state stays `reconciling`, and evaluations
