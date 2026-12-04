@@ -5494,6 +5494,38 @@ extension FlagsMaxStaleAgeTests {
         repository.flush()
     }
 
+    /// Past the limit, an initialized client reports `.general`. Before the first context update, it is not ready.
+    func testEvaluationsPastTheLimitReportGeneralOnlyAfterAContextUpdate() throws {
+        let cold = makeRepository(
+            maxStaleAge: 60,
+            clock: DateProviderMock(now: Date(timeIntervalSince1970: 1_000)),
+            scheduler: ExpiryScheduler(),
+            dataStore: try cachedStore(date: storedDate(900))
+        )
+        XCTAssertEqual(cold.state.currentState, .notReady)
+        XCTAssertNil(cold.evaluationSnapshot(for: "flag").error)
+        cold.flush()
+
+        let clock = DateProviderMock(now: Date(timeIntervalSince1970: 1_000))
+        let scheduler = ExpiryScheduler()
+        var uptime: TimeInterval = 0
+        let repository = makeRepository(maxStaleAge: 60, clock: clock, scheduler: scheduler) { uptime }
+        repository.setEvaluationContext(context) { _ in }
+        uptime = 60
+        clock.now = Date(timeIntervalSince1970: 1_060)
+        scheduler.calls[0].work()
+        XCTAssertEqual(repository.state.currentState, .error)
+        XCTAssertEqual(repository.evaluationSnapshot(for: "flag").error, .general)
+
+        // A new response ends the episode. A later failure with no fallback keeps its usual error.
+        repository.setEvaluationContext(context) { _ in }
+        failFetch = true
+        repository.setEvaluationContext(FlagsEvaluationContext(targetingKey: "other")) { _ in }
+        XCTAssertEqual(repository.state.currentState, .error)
+        XCTAssertNil(repository.evaluationSnapshot(for: "flag").error)
+        repository.flush()
+    }
+
     /// An install over the limit and a cold-start cache over the limit each log the warning once.
     func testEveryExceededPathLogsOneWarning() throws {
         let dd = DD.mockWith(logger: CoreLoggerMock())

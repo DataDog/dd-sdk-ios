@@ -76,7 +76,7 @@ Flags.enable(with: Flags.Configuration(maxStaleAge: 24 * 60 * 60))
 - A step back of the device clock before a restart can extend the age of cached flags by the size of the step. This occurs again at each launch until a fetch succeeds. The client accepts this risk.
 - The limit applies to every fetch path: fresh flags, failed-refresh fallback, and flags loaded at startup. After a context change, the client never serves the cached flags of the new context when they are over the limit.
 - When the age reaches the limit, the client state becomes `.error`, evaluations return the application defaults, and the SDK logs a warning. The `dd_evaluation_telemetry_opt_out` decision of the retired flags stays until the app requests a context. A failed refresh does not bring the old flags back. A new successful response returns the state to `.ready` and starts a new limit.
-- Past the limit, each evaluation returns the default value with reason `ERROR` and `FlagEvaluationError.providerNotReady`.
+- Past the limit, each evaluation returns the default value with reason `ERROR` and `FlagEvaluationError.general`. Before the first `setEvaluationContext` call, the error is `FlagEvaluationError.providerNotReady`.
 - Before the first `setEvaluationContext` call, the state stays `.notReady`. The client serves no flags that are over the limit.
 - A context update completes with `FlagsError.maxStaleAgeExceeded` when its response is already over the limit (for example, with a limit of 0), or when it fails after the limit retired the flags. A `FlagsError.assignmentAuthorizationFailed` failure keeps its own error, so the app can renew its token.
 - State listeners, and the OpenFeature provider events that they drive, can see `.error` more than once while the flags are over the limit. For example, each failed refresh moves the state from `.reconciling` back to `.error`. The `.error` provider event has no error code.
@@ -177,7 +177,7 @@ A later `setEvaluationContext` call can fetch assignments again.
 
 With either enabled mode, context isolation also applies when the timestamp attribute is absent.
 Before the first context update, evaluations return defaults with `providerNotReady`. During a valid context update or after a fetch failure,
-evaluations without readable assignments return `general` when a subject-authorization boundary is active and `providerNotReady` otherwise.
+evaluations without readable assignments return `general` when a subject-authorization boundary is active or the flags reached `maxStaleAge`, and `providerNotReady` otherwise.
 A malformed timestamp returns `invalidContext`. Disabled mode keeps previous assignments available while a refresh is pending.
 An invalid context does not overwrite or delete the last successful disk snapshot.
 Snapshots with an opt-out policy use cache version 3, or version 4 when they also need original numeric tokens. Older SDKs that support only versions 1 or 2 cannot restore them.

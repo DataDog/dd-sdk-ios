@@ -868,6 +868,8 @@ extension FlagsRepository: FlagsRepositoryProtocol {
             let readable = !hasError && state.readableFlagsData != nil
             let context = readable ? state.flagsData?.context : nil
             let authorizationError = state.assignmentSubjectIsolationRequired && !readable
+            // An initialized client past `maxStaleAge` cannot resolve flags. Before the first context update, it is not ready.
+            let maxStaleAgeError = hasError && state.hasExceededMaxStaleAge
             // Until a context is requested, a pending cache read may still contain an opt-out.
             let isPolicyLoading = state.shouldWaitForFlagsDataRead && state.latestRequestedContext == nil
             let telemetryContext = state.experimentationOptOutMode == .disabled
@@ -881,7 +883,7 @@ extension FlagsRepository: FlagsRepositoryProtocol {
                 requestedContext: state.experimentationOptOutMode == .disabled && !authorizationError
                     ? nil : state.latestRequestedContext,
                 error: state.hasInvalidContext ? .invalidContext
-                    : (authorizationError ? .general : (readable && unparsed ? .parseError : nil))
+                    : (authorizationError || maxStaleAgeError ? .general : (readable && unparsed ? .parseError : nil))
             )
         }
 
