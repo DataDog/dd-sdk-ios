@@ -225,6 +225,8 @@ internal final class FlagsCoreEvaluator {
     /// The deep equality of the browser's `valuesEqual`, for JSON values:
     /// - Numbers compare by value, so `.int(30)` equals `.double(30.0)`, and NaN equals nothing. Unlike JavaScript,
     ///   integers are not rounded to doubles, so two different integers above 2^53 stay different.
+    /// - Strings and object keys compare exactly, like `===` in JavaScript. Swift `String` equality treats canonically
+    ///   equivalent spellings, such as `"caf\u{00E9}"` and `"cafe\u{0301}"`, as equal, so this compares their UTF-8 bytes.
     /// - Lists compare element by element, and objects key by key.
     /// - `AnyValue` has no date: a date is the ISO 8601 string that the browser writes (`toISOString()`, with
     ///   milliseconds), and it compares as a string.
@@ -233,13 +235,19 @@ internal final class FlagsCoreEvaluator {
         case let (.int(lhs), .int(rhs)): return lhs == rhs
         case let (.double(lhs), .double(rhs)): return lhs == rhs
         case let (.int(integer), .double(number)), let (.double(number), .int(integer)): return Int(exactly: number) == integer
-        case let (.string(lhs), .string(rhs)): return lhs == rhs
+        case let (.string(lhs), .string(rhs)): return lhs.utf8.elementsEqual(rhs.utf8)
         case let (.bool(lhs), .bool(rhs)): return lhs == rhs
         case (.null, .null): return true
         case let (.array(lhs), .array(rhs)):
             return lhs.count == rhs.count && zip(lhs, rhs).allSatisfy { contextValuesEqual($0, $1) }
         case let (.dictionary(lhs), .dictionary(rhs)):
-            return lhs.count == rhs.count && lhs.allSatisfy { key, value in rhs[key].map { contextValuesEqual(value, $0) } ?? false }
+            return lhs.count == rhs.count && lhs.allSatisfy { key, value in
+                // The lookup also finds a key with another spelling, so check the spelling of the key that it found.
+                guard let index = rhs.index(forKey: key), rhs[index].key.utf8.elementsEqual(key.utf8) else {
+                    return false
+                }
+                return contextValuesEqual(value, rhs[index].value)
+            }
         default: return false
         }
     }

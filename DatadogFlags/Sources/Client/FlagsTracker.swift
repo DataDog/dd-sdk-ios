@@ -178,6 +178,10 @@ public final class FlagsTracker {
         exposureCache.flush()
     }
 
+    func clearAllData() {
+        exposureCache.clearAllData()
+    }
+
     private func write(exposureOf assignment: FlagAssignment, flagKey: String, subject: FlagsEvaluationContext, evaluatedAt: Date) {
         let features = assignment.features.values(for: .exposure)
         featureScope.eventWriteContext { context, writer in
