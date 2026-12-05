@@ -25,6 +25,17 @@
         "LICENSE": "LICENSE",
         "NOTICE": "NOTICE"
       }
+    },
+    {
+      "name": "response-signing-v1",
+      "kind": "files",
+      "prefix": "response-signing/v1/",
+      "destination": "DatadogFlags/Fixtures/response-signing-v1",
+      "commit": "97dbcf6c9a042de4ab6740ee95daffdff44d10ab",
+      "files": {
+        "LICENSE": "LICENSE",
+        "NOTICE": "NOTICE"
+      }
     }
   ]
 }
