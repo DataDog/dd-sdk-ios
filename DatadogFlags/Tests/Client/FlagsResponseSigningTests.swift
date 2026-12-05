@@ -12,6 +12,14 @@ import DatadogInternal
 @_spi(Internal)
 @testable import DatadogFlags
 
+extension Flags.Configuration {
+    /// Response signing is internal in this SDK version, so tests set it after the public initializer.
+    init(customFlagsEndpoint: URL?, experimentalResponseSigning: Flags.ResponseSigningConfiguration) {
+        self.init(customFlagsEndpoint: customFlagsEndpoint)
+        self.experimentalResponseSigning = experimentalResponseSigning
+    }
+}
+
 final class FlagsResponseSigningTests: XCTestCase {
     func testObserveCacheRemainsBoundedAcrossContextsAndTrustScopes() throws {
         let store = SigningDataStoreSpy()
@@ -268,7 +276,7 @@ final class FlagsResponseSigningTests: XCTestCase {
                 let done = expectation(description: "fetch")
                 fetcher.flagAssignments(for: FlagsEvaluationContext(targetingKey: "subject")) { result in
                     defer { done.fulfill() }
-                    guard case .failure(.responseSigningFailed(reason: .unsupportedSite)) = result else {
+                    guard case .failure(let error) = result, error.responseSigningFailureReason == .unsupportedSite else {
                         return XCTFail("Expected unsupported-site, got \(result)")
                     }
                 }
@@ -286,7 +294,7 @@ final class FlagsResponseSigningTests: XCTestCase {
             let contextSet = expectation(description: "context")
             repository.setEvaluationContext(FlagsEvaluationContext(targetingKey: "subject")) { result in
                 defer { contextSet.fulfill() }
-                guard case .failure(.responseSigningFailed(reason: .unsupportedSite)) = result else {
+                guard case .failure(let error) = result, error.responseSigningFailureReason == .unsupportedSite else {
                     return XCTFail("Expected unsupported-site, got \(result)")
                 }
             }
@@ -561,7 +569,7 @@ final class FlagsResponseSigningTests: XCTestCase {
             case (.observe, .success(let response)):
                 XCTAssertFalse(response.flags.isEmpty)
                 XCTAssertNil(response.verification, "An unsigned response is never verified")
-            case (.required, .failure(.responseSigningFailed(reason: .missingProof))):
+            case (.required, .failure(let error)) where error.responseSigningFailureReason == .missingProof:
                 break
             default:
                 XCTFail("Unexpected \(mode) outcome: \(String(describing: result))")
@@ -844,7 +852,7 @@ final class FlagsResponseSigningTests: XCTestCase {
         let repository = requiredRepository()
         let rejected = expectation(description: "required rejects the response")
         repository.setEvaluationContext(context) { result in
-            guard case .failure(.responseSigningFailed) = result else {
+            guard case .failure(let error) = result, error.responseSigningFailureReason != nil else {
                 return XCTFail("required admitted an invalid response: \(result)")
             }
             rejected.fulfill()
@@ -1198,7 +1206,7 @@ final class FlagsResponseSigningTests: XCTestCase {
                 fetcher.flagAssignments(for: FlagsEvaluationContext(targetingKey: "subject")) { result in
                     defer { done.fulfill() }
                     switch (mode, result) {
-                    case (.required, .failure(.responseSigningFailed(let reason))): XCTAssertEqual(reason, .invalidSignature)
+                    case (.required, .failure(let error)) where error.responseSigningFailureReason != nil: XCTAssertEqual(error.responseSigningFailureReason, .invalidSignature)
                     case (.observe, .success(let response)): XCTAssertNil(response.verification)
                     default: XCTFail("\(mode): \(result)")
                     }
@@ -1648,7 +1656,7 @@ extension FlagsResponseSigningTests {
             repository.setEvaluationContext(FlagsEvaluationContext(targetingKey: "subject")) { result = $0 }
             fetcher.completeVerified(index: 0, expiry: 200)
             if strict {
-                guard case .failure(.responseSigningFailed(reason: .expiredProof))? = result else {
+                guard case .failure(let error)? = result, error.responseSigningFailureReason == .expiredProof else {
                     return XCTFail("Expected expired-proof, got \(String(describing: result))")
                 }
                 XCTAssertEqual(repository.state.currentState, .error)
@@ -2304,7 +2312,7 @@ extension FlagsResponseSigningTests {
             fetcher.flagAssignments(for: FlagsEvaluationContext(targetingKey: "subject")) { result in
                 defer { done.fulfill() }
                 switch (mode, result) {
-                case (.required, .failure(.responseSigningFailed(reason: .revokedCertificate))): break
+                case (.required, .failure(let error)) where error.responseSigningFailureReason == .revokedCertificate: break
                 case (.observe, .success(let response)): XCTAssertNil(response.verification)
                 default: XCTFail("\(mode): \(result)")
                 }
@@ -2494,7 +2502,7 @@ extension FlagsResponseSigningTests {
             // The header changes nothing: the response is still an unsigned response.
             switch (mode, try XCTUnwrap(result)) {
             case (.observe, .success(let response)): XCTAssertNil(response.verification)
-            case (.required, .failure(.responseSigningFailed(reason: .missingProof))): break
+            case (.required, .failure(let error)) where error.responseSigningFailureReason == .missingProof: break
             default: XCTFail("Unexpected \(mode) outcome: \(String(describing: result))")
             }
             XCTAssertTrue(dd.logger.debugMessages.contains { $0.contains("Signing skipped: \(reported).") }, value)
@@ -2733,7 +2741,7 @@ extension FlagsResponseSigningTests {
         }
         wait(for: [completed], timeout: 2)
         if let expectedFailureReason {
-            guard case .failure(.responseSigningFailed(reason: expectedFailureReason)) = try XCTUnwrap(result) else {
+            guard case .failure(let error) = try XCTUnwrap(result), error.responseSigningFailureReason == expectedFailureReason else {
                 XCTFail("Expected responseSigningFailed(\(expectedFailureReason)), got \(String(describing: result))")
                 return dd.logger.errorMessages
             }
@@ -2775,7 +2783,7 @@ extension FlagsResponseSigningTests {
             fetcher.flagAssignments(for: FlagsEvaluationContext(targetingKey: "subject")) { result in
                 defer { done.fulfill() }
                 switch (mode, result) {
-                case (.required, .failure(.responseSigningFailed(reason: .invalidCertificate))): XCTAssertTrue(sent.isEmpty)
+                case (.required, .failure(let error)) where error.responseSigningFailureReason == .invalidCertificate: XCTAssertTrue(sent.isEmpty)
                 case (.observe, .success(let response)):
                     XCTAssertNil(response.verification)
                     // observe sends the ordinary request, with no signing headers.
@@ -3067,7 +3075,8 @@ extension FlagsResponseSigningTests {
             repository.setEvaluationContext(context) { result in
                 defer { done.fulfill() }
                 switch (strict, result) {
-                case (false, .success), (true, .failure(.responseSigningFailed(reason: .expiredProof))): break
+                case (false, .success): break
+                case (true, .failure(let error)) where error.responseSigningFailureReason == .expiredProof: break
                 default: XCTFail("strict \(strict): \(result)")
                 }
             }
@@ -3134,7 +3143,8 @@ extension FlagsResponseSigningTests {
             repository.setEvaluationContext(FlagsEvaluationContext(targetingKey: "subject")) { result in
                 defer { done.fulfill() }
                 switch (strict, result) {
-                case (false, .success), (true, .failure(.responseSigningFailed(reason: .expiredProof))): break
+                case (false, .success): break
+                case (true, .failure(let error)) where error.responseSigningFailureReason == .expiredProof: break
                 default: XCTFail("strict \(strict): \(result)")
                 }
             }
