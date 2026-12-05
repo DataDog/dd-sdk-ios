@@ -206,7 +206,7 @@ final class FlagsResponseSigningProfileTests: XCTestCase {
     }
 
     func testRequiredStaleHasNoLimitOfItsOwn() {
-        // `Flags.Configuration.maxStaleAge` limits the age from receipt. The signing configuration has no stale limit.
+        // `Flags.Configuration.expireAfter` limits the age from the request. The signing configuration has no stale limit.
         XCTAssertEqual(Flags.ResponseSigningConfiguration(mode: .required).effectiveStaleAge, .infinity)
         XCTAssertEqual(Flags.ResponseSigningConfiguration(mode: .required, expireVerifiedFlags: true).effectiveStaleAge, 0)
         XCTAssertEqual(Flags.ResponseSigningConfiguration(mode: .observe).effectiveStaleAge, 0)

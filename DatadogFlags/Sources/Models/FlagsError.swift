@@ -57,12 +57,12 @@ public enum FlagsError: Error {
     /// The client applies no flags from the rejected response.
     case responseSigningFailed(reason: Flags.ResponseSigningFailureReason)
 
-    /// The flags reached ``Flags/Configuration/maxStaleAge`` from their receipt, so the client does not serve them.
+    /// The flags reached ``Flags/Configuration/expireAfter`` from the start of their request, so the client does not serve them.
     ///
-    /// For example, a context update completes with this error when the flags reach the limit before the response
-    /// is installed.
-    /// Evaluations return defaults until a new response arrives.
-    case maxStaleAgeExceeded
+    /// A context update completes with this error when its response is already over the limit (for example, when
+    /// `expireAfter` is 0), or when it fails after the limit retired the flags. Evaluations return defaults until a
+    /// new response arrives.
+    case flagsExpired
 }
 
 extension Flags {

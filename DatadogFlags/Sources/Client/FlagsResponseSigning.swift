@@ -37,7 +37,7 @@ extension Flags {
         /// - `false` (default): the client keeps serving the last verified flags, and its state changes to `stale`.
         ///   A network attacker can block refreshes and keep the flags at their last verified values. The attacker
         ///   cannot forge values. The guarantee is "verified once", not "fresh". To limit this time, set
-        ///   `Flags.Configuration.maxStaleAge`: it applies from the time that the client received the flags.
+        ///   `Flags.Configuration.expireAfter`: it applies from the start of the request that fetched the flags.
         /// - `true`: the client state changes to `error`, and evaluations return defaults. This is the strict guarantee.
         ///
         /// A new verified response returns the state to `ready` in both settings. `required` mode persists no flag data,
@@ -112,8 +112,8 @@ extension Flags {
         }
 
         /// The time after proof expiry that `required` mode serves the last verified flags: no limit, unless
-        /// `expireVerifiedFlags` is set. 0 in `observe` and `off`. `Flags.Configuration.maxStaleAge` is a separate
-        /// limit from receipt, which the repository applies in every mode.
+        /// `expireVerifiedFlags` is set. 0 in `observe` and `off`. `Flags.Configuration.expireAfter` and `staleAfter`
+        /// are separate limits from the request start, which the repository applies in every mode.
         internal var effectiveStaleAge: TimeInterval {
             guard mode == .required, !expireVerifiedFlags else {
                 return 0
@@ -240,13 +240,6 @@ internal struct FlagsResponseVerification: Equatable {
         let fresh = verifiedAt - Self.backwardClockTolerance <= now.timeIntervalSince1970 && expiresAt > time
         let usableStale = staleAge > 0 && expiresAt + staleAge > time
         return self.scope == scope && (fresh || usableStale)
-    }
-}
-
-/// A clock that the device owner cannot set. On Darwin, `CLOCK_MONOTONIC` also counts the time that the device sleeps.
-internal enum FlagsMonotonicClock {
-    static func now() -> TimeInterval {
-        TimeInterval(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1_000_000_000
     }
 }
 
