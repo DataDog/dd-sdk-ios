@@ -16,6 +16,9 @@ tracked_files:
   - DatadogFlags/Sources/Models/AnyValue.swift
   - DatadogFlags/Sources/Client/FlagsClientInternal.swift
   - DatadogFlags/Sources/Models/FlagAssignment.swift
+  - DatadogFlags/Sources/Client/FlagsResponseSigning.swift
+  - DatadogFlags/Sources/Client/FlagsResponseSigningProfile.swift
+  - DatadogFlags/Sources/Client/FlagsStructuredFields.swift
 ---
 
 # Flags Feature

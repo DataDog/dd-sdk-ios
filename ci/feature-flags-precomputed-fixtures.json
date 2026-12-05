@@ -36,6 +36,17 @@
         "LICENSE": "LICENSE",
         "NOTICE": "NOTICE"
       }
+    },
+    {
+      "name": "response-signing-chain",
+      "kind": "files",
+      "prefix": "response-signing/chain/",
+      "destination": "DatadogFlags/Fixtures/response-signing-chain",
+      "commit": "97dbcf6c9a042de4ab6740ee95daffdff44d10ab",
+      "files": {
+        "LICENSE": "LICENSE",
+        "NOTICE": "NOTICE"
+      }
     }
   ]
 }

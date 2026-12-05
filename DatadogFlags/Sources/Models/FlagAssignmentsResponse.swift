@@ -14,6 +14,8 @@ internal struct FlagAssignmentsResponse: Equatable {
     /// Failed keys that are canonically equivalent to, but not byte-equal to, a key in `failedFlags`.
     private(set) var failedKeySpellings: [String] = []
     let obfuscation: FlagKeyObfuscation?
+    var verification: FlagsResponseVerification? = nil
+    var responseSigningCacheScope: String? = nil
     let experimentationOptOut: Bool?
     let hasMalformedOptOutMetadata: Bool
     let experimentationOptOutMode: String?

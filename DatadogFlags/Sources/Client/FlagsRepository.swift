@@ -219,6 +219,8 @@ internal final class FlagsRepository {
     private let uptime: () -> TimeInterval
     private let scheduleInitializationTimeout: FlagsInitializationTimeoutScheduler
     private let scheduleExpirationCheck: FlagsInitializationTimeoutScheduler
+    /// Required mode: schedules the proof expiry checks. Tests inject it.
+    private let scheduleExpiry: (TimeInterval, @escaping () -> Void) -> Void
     private let experimentationOptOutMode: FlagsClient.ExperimentationOptOutMode
     private let notificationCenter: NotificationCenter
     private var clockChangeObserver: (any NSObjectProtocol)?
@@ -284,6 +286,12 @@ internal final class FlagsRepository {
 
     /// Synchronizes assignments, request supersession, and disk-read lifecycle. Client-state transitions
     /// acquire this lock before the state-manager lock; listeners and completions run after unlocking.
+    private struct StateBeforeVerifiedExpiry {
+        let state: FlagsClientState
+        let updateCount: UInt64
+        let flagsDataVersion: UInt64
+    }
+
     private struct RepositoryState {
         var experimentationOptOutMode: FlagsClient.ExperimentationOptOutMode = .disabled
         var requestedOptOut: ExperimentationOptOut?
@@ -305,6 +313,11 @@ internal final class FlagsRepository {
             }
         }
         var cachedFlagsData: FlagsData?
+        // Observation data never replaces this process-local verified fallback.
+        var verifiedFlagsData: FlagsData?
+        /// Required mode: the state before proof expiry or a backward clock step changed it. It is valid only while
+        /// no other state update and no new install happened.
+        var stateBeforeVerifiedExpiry: StateBeforeVerifiedExpiry?
         /// The served flags reached `expireAfter`. A failed refresh then reports `.flagsExpired`, and the
         /// warning is logged once. A successful install or reset clears it.
         var hasExpiredFlags = false
@@ -430,6 +443,7 @@ internal final class FlagsRepository {
         scheduleInitializationTimeout: FlagsInitializationTimeoutScheduler? = nil,
         experimentationOptOutMode: FlagsClient.ExperimentationOptOutMode = .disabled,
         scheduleExpirationCheck: FlagsInitializationTimeoutScheduler? = nil,
+        scheduleExpiry: ((TimeInterval, @escaping () -> Void) -> Void)? = nil,
         notificationCenter: NotificationCenter = .default
     ) {
         self.clientName = clientName
@@ -447,6 +461,13 @@ internal final class FlagsRepository {
         self.notificationCenter = notificationCenter
         self.repositoryState = RepositoryState(experimentationOptOutMode: experimentationOptOutMode)
         self.scheduleInitializationTimeout = scheduleInitializationTimeout ?? Self.scheduleInitializationTimeout
+        // Wall time keeps counting while the device sleeps.
+        self.scheduleExpiry = scheduleExpiry ?? { delay, work in
+            // Two deadlines, and the first one applies the expiry. The monotonic deadline is not delayed by a wall clock
+            // step back. The wall deadline counts the time that the device sleeps. Applying the expiry twice is safe.
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + delay, execute: work)
+            DispatchQueue.global(qos: .utility).asyncAfter(wallDeadline: .now() + delay, execute: work)
+        }
         self.scheduleExpirationCheck = scheduleExpirationCheck ?? { delay, work in
             // Two deadlines wake the check: `DispatchTime` does not count device sleep, and the wall deadline does.
             // The check itself decides from the monotonic clock, so an early wake changes nothing.
@@ -566,6 +587,168 @@ internal final class FlagsRepository {
         }
         initializationCompletion.armTimeoutCancellation(cancelTimeout)
         return initializationCompletion
+    }
+
+    /// `true` when the client can serve `data` for `context`: `data` is inside `expireAfter`, and in a signing mode
+    /// its proof and cache scope allow it.
+    private func canServe(_ data: FlagsData?, matching context: FlagsEvaluationContext?, at now: Date? = nil) -> Bool {
+        // The `expireAfter` check of S applies in every signing mode.
+        if let data, !canServe(data, at: now) {
+            return false
+        }
+        guard flagAssignmentsFetcher.responseSigningMode != .off else {
+            return true
+        }
+        guard let data, let scope = flagAssignmentsFetcher.responseSigningCacheScope,
+            data.responseSigningCacheScope == scope
+        else {
+            return false
+        }
+        guard flagAssignmentsFetcher.responseSigningMode == .required else {
+            return true
+        }
+        // A proof binds the request bytes, so required mode matches contexts by their wire identity.
+        guard let context, data.context.hasSameWireIdentity(as: context) else {
+            return false
+        }
+        return flagAssignmentsFetcher.isTrusted(data.verification, at: now ?? dateProvider.now)
+    }
+
+    /// Required mode only. When the installed proof expires, `ready` becomes `stale`, or `ready` and `stale`
+    /// become `error` when `expireVerifiedFlags` is set. `expireAfter` and `staleAfter` are separate rules.
+    /// Reads and two expiry timers call this.
+    ///
+    /// It also applies while a refresh is reconciling, and keeps the pending request. When the clock returns into
+    /// the proof window, the client gets back the state from before this rule changed it, if nothing else changed
+    /// the state in between. Otherwise a client in `error` recovers to `ready` (or `stale` when not fresh).
+    private func applyVerifiedExpiry() {
+        guard flagAssignmentsFetcher.responseSigningMode == .required else {
+            return
+        }
+        let now = dateProvider.now
+        // Most reads change nothing: decide under the read lock first, and take the write lock only for a change.
+        let snapshot = repositoryState
+        if let data = snapshot.flagsData, data.verification != nil {
+            guard needsVerifiedExpiryUpdate(snapshot, data: data, now: now) else {
+                return
+            }
+        } else {
+            return
+        }
+        var notifyListeners: (() -> Void)?
+        var expiredState: FlagsClientState?
+        _repositoryState.mutate { state in
+            let current = stateManager.currentState
+            guard let data = state.flagsData, data.verification != nil else {
+                return
+            }
+            let verified = flagAssignmentsFetcher.isVerified(data.verification, at: now)
+            let trusted = flagAssignmentsFetcher.isTrusted(data.verification, at: now)
+            if let before = state.stateBeforeVerifiedExpiry {
+                if before.updateCount != stateManager.updateCount || before.flagsDataVersion != state.flagsDataVersion {
+                    // Another update happened after this rule changed the state. Use the rules below.
+                    state.stateBeforeVerifiedExpiry = nil
+                } else if verified {
+                    // The clock returned into the proof window: restore the state from before this rule changed it.
+                    state.stateBeforeVerifiedExpiry = nil
+                    guard canServe(data, matching: state.latestRequestedContext) else {
+                        return
+                    }
+                    notifyListeners = stateManager.updateStateWithoutNotifying(before.state)
+                    return
+                }
+            }
+            let newState: FlagsClientState
+            switch current {
+            case .ready, .stale, .reconciling:
+                guard !verified else {
+                    return
+                }
+                newState = trusted ? .stale : .error
+                // A failed refresh can already be `stale`; expiry only moves it further, to `error`.
+                if current == .stale && newState == .stale {
+                    return
+                }
+            case .error:
+                // Recover only the installed, trusted proof of the requested context.
+                guard trusted, canServe(data, matching: state.latestRequestedContext) else {
+                    return
+                }
+                newState = verified ? .ready : .stale
+            case .notReady:
+                return
+            }
+            guard newState != current else {
+                return
+            }
+            notifyListeners = stateManager.updateStateWithoutNotifying(newState)
+            // Log only a move down that the proof time caused, not a signing scope change or a recovery.
+            if current != .error, data.verification?.cacheScope == flagAssignmentsFetcher.responseSigningCacheScope {
+                expiredState = newState
+            }
+            state.stateBeforeVerifiedExpiry = current == .error ? nil : StateBeforeVerifiedExpiry(
+                state: current,
+                updateCount: stateManager.updateCount,
+                flagsDataVersion: state.flagsDataVersion
+            )
+        }
+        if let expiredState {
+            DD.logger.warn("Flag response signing: the verified proof is no longer valid. The client is now \(expiredState).")
+        }
+        notifyListeners?()
+    }
+
+    /// A read-only test for `applyVerifiedExpiry`: `true` when its write-lock pass can change something.
+    private func needsVerifiedExpiryUpdate(_ state: RepositoryState, data: FlagsData, now: Date) -> Bool {
+        let verified = flagAssignmentsFetcher.isVerified(data.verification, at: now)
+        if let before = state.stateBeforeVerifiedExpiry {
+            let isCurrent = before.updateCount == stateManager.updateCount && before.flagsDataVersion == state.flagsDataVersion
+            if !isCurrent || verified {
+                return true
+            }
+        }
+        switch stateManager.currentState {
+        case .ready, .reconciling:
+            return !verified
+        case .stale:
+            return !verified && !flagAssignmentsFetcher.isTrusted(data.verification, at: now)
+        case .error:
+            return flagAssignmentsFetcher.isTrusted(data.verification, at: now)
+                && canServe(data, matching: state.latestRequestedContext)
+        case .notReady:
+            return false
+        }
+    }
+
+    private func scheduleVerifiedExpiry(for data: FlagsData) {
+        guard flagAssignmentsFetcher.responseSigningMode == .required, let verification = data.verification else {
+            return
+        }
+        let remaining = verification.expiresAt - verification.effectiveTime(at: dateProvider.now)
+        scheduleExpiry(max(0, remaining)) { [weak self] in self?.applyVerifiedExpiry() }
+    }
+
+    /// Required mode: `true` when the installed proof of the still-current update is no longer trusted because of its
+    /// time (with `expireVerifiedFlags`). A changed signing scope is not proof expiry.
+    private func hasProofExpiredSinceInstall(_ data: FlagsData, contextUpdateID: UInt64, version: UInt64) -> Bool {
+        let fetcher = flagAssignmentsFetcher
+        guard fetcher.responseSigningMode == .required,
+            data.verification?.cacheScope == fetcher.responseSigningCacheScope
+        else {
+            return false
+        }
+        let state = repositoryState
+        guard state.contextUpdateID == contextUpdateID, state.flagsDataVersion == version else {
+            return false
+        }
+        return !fetcher.isTrusted(data.verification, at: dateProvider.now)
+    }
+
+    /// The read-time rules: proof expiry in `required` mode, then `expireAfter` and `staleAfter` in every mode.
+    private func applyExpiryRules() {
+        applyVerifiedExpiry()
+        applyExpiration()
+        applyStaleness()
     }
 
     /// The wall-clock check of reads. Reads never read the monotonic clock: the age timer retires flags that the
@@ -812,9 +995,11 @@ internal final class FlagsRepository {
     }
 
     private func readState() {
-        // Retain the read lifecycle, not the repository, so the group is balanced even after deallocation.
-        featureScope.flagsDataStore.flagsData(forClientNamed: clientName) { [weak self, _repositoryState, weak firstFlags, flagSelection] data in
-            // A cache written under another selection holds a different set of flags.
+        let fetcher = flagAssignmentsFetcher
+        let store = featureScope.flagsDataStore
+        let clientName = clientName
+        // Retain the read lifecycle, not the repository, so the group is balanced after deallocation.
+        let finish: (FlagsData?) -> Void = { [weak self, _repositoryState, weak firstFlags, flagSelection] data in
             var cachedData = data?.flagSelection == flagSelection ? data : nil
             if let context = cachedData?.context {
                 cachedData?.context = context.extractingAssignmentAuthorization().context
@@ -845,6 +1030,10 @@ internal final class FlagsRepository {
                     // The subject's evaluation telemetry opt-out outlives its assignments.
                     state.telemetry.keepUntilRequest(loadedData.context)
                 }
+                if fetcher.responseSigningMode != .off,
+                    cachedData?.responseSigningCacheScope != fetcher.responseSigningCacheScope {
+                    cachedData = nil
+                }
                 callbacks = state.applyInitialFlagsData(cachedData)
                 if let deadline = cachedData?.expirationDeadline, state.cachedFlagsData?.expirationDeadline == deadline {
                     self?.scheduleExpirationCheck(at: deadline, remaining: deadline - (self?.uptime() ?? 0), in: &state)
@@ -869,6 +1058,27 @@ internal final class FlagsRepository {
             Self.publishFirstFlags(publish)
             Self.executePendingDiskReadCallbacks(pendingCompletions)
             withExtendedLifetime(firstFlags) {}
+        }
+        switch fetcher.responseSigningMode {
+        case .off:
+            store.flagsData(forClientNamed: clientName, callback: finish)
+        case .required:
+            finish(nil)
+        case .observe:
+            fetcher.resolveResponseSigningCacheScope { scope in
+                guard let scope, scope == fetcher.responseSigningCacheScope else {
+                    finish(nil)
+                    return
+                }
+                let key = FlagsResponseVerifier.cacheKey(clientName: clientName)
+                store.flagsData(forClientNamed: key) { data in
+                    guard data?.responseSigningCacheScope == scope, scope == fetcher.responseSigningCacheScope else {
+                        finish(nil)
+                        return
+                    }
+                    finish(data)
+                }
+            }
         }
     }
 
@@ -918,12 +1128,29 @@ internal final class FlagsRepository {
         }
     }
 
-    private func writeState(_ flagsData: FlagsData, version: UInt64) {
+    private func writeState(_ flagsData: FlagsData, version: UInt64, contextUpdateID: UInt64) {
+        guard flagAssignmentsFetcher.responseSigningMode != .required else {
+            return
+        }
         let flagsDataStore = featureScope.flagsDataStore
-        let clientName = clientName
+        let clientName: String
+        if flagAssignmentsFetcher.responseSigningMode == .off {
+            clientName = self.clientName
+        } else {
+            guard let scope = flagsData.responseSigningCacheScope,
+                scope == flagAssignmentsFetcher.responseSigningCacheScope
+            else {
+                return
+            }
+            clientName = FlagsResponseVerifier.cacheKey(clientName: self.clientName)
+        }
 
         cachePersistenceQueue.async { [weak self] in
-            guard self?.repositoryState.flagsDataVersion == version else {
+            guard let self, self.canServe(flagsData, matching: flagsData.context),
+                self.repositoryState.flagsDataVersion == version,
+                self.flagAssignmentsFetcher.responseSigningMode == .off
+                    || self.repositoryState.contextUpdateID == contextUpdateID
+            else {
                 return
             }
 
@@ -931,7 +1158,11 @@ internal final class FlagsRepository {
                 return
             }
 
-            guard self?.repositoryState.flagsDataVersion == version else {
+            guard self.canServe(flagsData, matching: flagsData.context),
+                self.repositoryState.flagsDataVersion == version,
+                self.flagAssignmentsFetcher.responseSigningMode == .off
+                    || self.repositoryState.contextUpdateID == contextUpdateID
+            else {
                 return
             }
 
@@ -975,7 +1206,16 @@ internal final class FlagsRepository {
 
             // Only use cached flags if they match the requested context to avoid
             // serving flags from a different user/context.
-            let fallback = state.flagsData(matching: context, allowingSameSubject: state.assignmentSubjectIsolationRequired)
+            let verified = state.verifiedFlagsData.flatMap { data in
+                data.context.hasSameWireIdentity(as: context)
+                    && data.experimentationOptOutPolicy == state.requestedOptOut
+                    && flagAssignmentsFetcher.isTrusted(data.verification, at: dateProvider.now)
+                    ? data : nil
+            }
+            let fallback = verified ?? state.flagsData(
+                matching: context,
+                allowingSameSubject: state.assignmentSubjectIsolationRequired
+            )
             if let fallback, !canServe(fallback) || isPastExpirationDeadline(fallback) {
                 log = !state.hasExpiredFlags
                 state.hasExpiredFlags = true
@@ -986,7 +1226,7 @@ internal final class FlagsRepository {
                 }
             }
             if let matchingFlagsData = fallback,
-               canServe(matchingFlagsData),
+               canServe(matchingFlagsData, matching: context),
                !isPastExpirationDeadline(matchingFlagsData),
                matchingFlagsData.obfuscation == nil || state.supportsFlagKeyObfuscation {
                 state.flagsData = matchingFlagsData
@@ -1035,12 +1275,15 @@ extension FlagsRepository: FlagsRepositoryProtocol {
 
     var context: FlagsEvaluationContext? {
         waitForFlagsDataRead()
-        applyExpiration()
-        applyStaleness()
+        applyExpiryRules()
         guard stateManager.currentState != .error else {
             return nil
         }
-        return repositoryState.readableFlagsData?.context
+        let state = repositoryState
+        guard canServe(state.readableFlagsData, matching: state.latestRequestedContext) else {
+            return nil
+        }
+        return state.readableFlagsData?.context
     }
 
     func flagAssignment(for key: String) -> FlagAssignment? {
@@ -1049,13 +1292,13 @@ extension FlagsRepository: FlagsRepositoryProtocol {
 
     func evaluationSnapshot(for key: String) -> FlagEvaluationSnapshot {
         waitForFlagsDataRead()
-        applyExpiration()
-        applyStaleness()
+        applyExpiryRules()
         let hasError = stateManager.currentState == .error
         let snapshot = repositoryState
 
         func result(from state: RepositoryState, assignment: FlagAssignment?, unparsed: Bool = false) -> FlagEvaluationSnapshot {
             let readable = !hasError && state.readableFlagsData != nil
+                && canServe(state.readableFlagsData, matching: state.latestRequestedContext)
             let context = readable ? state.flagsData?.context : nil
             let authorizationError = state.assignmentSubjectIsolationRequired && !readable
             // After a context request, a client past `expireAfter` cannot resolve flags, also while a refresh is in
@@ -1115,11 +1358,11 @@ extension FlagsRepository: FlagsRepositoryProtocol {
 
     func assignmentsSnapshot() -> FlagsData? {
         waitForFlagsDataRead()
-        applyExpiration()
-        applyStaleness()
+        applyExpiryRules()
         let state = repositoryState
         guard stateManager.currentState != .error,
               var data = state.readableFlagsData,
+              canServe(data, matching: state.latestRequestedContext),
               data.obfuscation == nil else {
             return nil
         }
@@ -1252,119 +1495,39 @@ extension FlagsRepository: FlagsRepositoryProtocol {
             let validated = result.flatMap { response -> Result<FlagAssignmentsResponse, FlagsError> in
                 ExperimentationOptOut.accepts(response, for: policy) ? .success(response) : .failure(.invalidResponse)
             }
-            switch validated {
-            case .success(let response):
-                // Claim success before processing assignments or publishing ready can race the timeout.
-                let operationCompletion = takeCompletion()
-                var flagsData = FlagsData(
-                    flags: response.flags,
-                    context: context,
-                    date: requestDate ?? self.dateProvider.now,
-                    obfuscation: response.obfuscation,
-                    flagSelection: self.flagSelection,
-                    experimentationOptOutPolicy: policy,
-                    observeFullEvaluationData: response.observeFullEvaluationData,
-                    keySpellings: response.keySpellings,
-                    unparsedFlagKeys: response.unparsedFlagKeys
+            let admittedResult: Result<FlagAssignmentsResponse, FlagsError>
+            // One clock read decides admission. Required mode: a response that verified but crossed `expires-at` is
+            // still trusted when `expireVerifiedFlags` is off, so it is admitted. The install step decides its state.
+            // Only required mode reads the clock here: a success claims its completion before any other clock read.
+            let required = self.flagAssignmentsFetcher.responseSigningMode == .required
+            let admissionNow = required ? self.dateProvider.now : Date.distantPast
+            var trustedAtAdmission = false
+            if case .success(let response) = validated, required,
+                response.responseSigningCacheScope != nil,
+                response.responseSigningCacheScope == self.flagAssignmentsFetcher.responseSigningCacheScope,
+                self.flagAssignmentsFetcher.isTrusted(response.verification, at: admissionNow) {
+                trustedAtAdmission = true
+            }
+            if case .success(let response) = validated, self.flagAssignmentsFetcher.responseSigningMode != .off,
+                !trustedAtAdmission,
+                response.responseSigningCacheScope == nil
+                    || response.responseSigningCacheScope != self.flagAssignmentsFetcher.responseSigningCacheScope
+                    || (self.flagAssignmentsFetcher.responseSigningMode == .required
+                        && !self.flagAssignmentsFetcher.isVerified(response.verification, at: admissionNow)) {
+                // A proof that expired before admission is a signing failure. A changed request scope is not.
+                let expired = self.flagAssignmentsFetcher.responseSigningMode == .required
+                    && response.verification != nil
+                    && response.responseSigningCacheScope == self.flagAssignmentsFetcher.responseSigningCacheScope
+                if expired {
+                    self.flagAssignmentsFetcher.reportExpiredProof(response.verification)
+                }
+                admittedResult = .failure(
+                    expired ? .responseSigningFailed(reason: .expiredProof) : .invalidResponse
                 )
-                flagsData.requestUptime = requestUptime
-                var versionAfterSuccess: UInt64?
-                var isExpired = false
-                var logExpiration = false
-                var logStale = false
-                var isServingRequestedContext = false
-                var callbacks: [PendingCacheReadCallback] = []
-                var notifyListeners: (() -> Void)?
-                var publish: (() -> Void)?
-                self._repositoryState.mutate { state in
-                    // Accept an older success for the current context only if no success or reset
-                    // superseded its starting version. The latest request's success always applies.
-                    let isLatestRequest = contextUpdateID == state.contextUpdateID
-                    let isFreshForLatestContext = state.latestRequestedContext == context
-                        && state.flagsDataVersion == versionAtStart
-                    guard isLatestRequest || (!state.hasObservedAssignmentAuthorization && isFreshForLatestContext) else {
-                        // A newer success for the same context and policy still satisfies this request.
-                        isServingRequestedContext = state.readableFlagsData?.context == context
-                        return
-                    }
-                    if let expireAfter = self.expireAfter, let requestUptime {
-                        // Decide under the lock that installs the flags, from the monotonic time since the request.
-                        let deadline = requestUptime + expireAfter
-                        let remaining = deadline - self.uptime()
-                        guard remaining > 0 else {
-                            // The response is already over `expireAfter`, for example with a limit of 0.
-                            isExpired = true
-                            logExpiration = !state.hasExpiredFlags
-                            state.flagsData = nil
-                            // Older cached flags are over the limit too, and the timer that would retire them stops here.
-                            if let cached = state.cachedFlagsData,
-                               !self.canServe(cached) || self.isPastExpirationDeadline(cached) {
-                                state.cachedFlagsData = nil
-                            }
-                            state.hasExpiredFlags = true
-                            state.cancelExpirationCheck?()
-                            state.cancelExpirationCheck = nil
-                            state.expirationCheckDeadline = nil
-                            notifyListeners = self.stateManager.updateStateWithoutNotifying(.error)
-                            return
-                        }
-                        flagsData.expirationDeadline = deadline
-                        self.scheduleExpirationCheck(at: deadline, remaining: remaining, in: &state)
-                    }
-                    // A response in the `staleAfter` window installs, caches and succeeds, with the state `stale`.
-                    var installedState: FlagsClientState = .ready
-                    state.hasStaleFlags = false
-                    state.reachedStaleDeadline = nil
-                    if let staleAfter = self.staleAfter, let requestUptime {
-                        let staleDeadline = requestUptime + staleAfter
-                        flagsData.staleDeadline = staleDeadline
-                        let staleRemaining = staleDeadline - self.uptime()
-                        if staleRemaining > 0 {
-                            self.scheduleStaleCheck(at: staleDeadline, remaining: staleRemaining, in: &state)
-                        } else {
-                            self.cancelStaleCheck(in: &state)
-                            state.reachedStaleDeadline = staleDeadline
-                            state.hasStaleFlags = true
-                            logStale = true
-                            installedState = .stale
-                        }
-                    }
-                    state.hasExpiredFlags = false
-                    state.flagsData = flagsData
-                    state.assignmentSubjectIsolationRequired = false
-                    publish = state.readableFlagsData.flatMap { self.firstFlags.reserve(keys: $0.allFlagKeys) }
-                    state.cachedFlagsData = flagsData
-                    state.flagsDataVersion += 1
-                    versionAfterSuccess = state.flagsDataVersion
-                    callbacks = state.finishWaitingForInitialFlagsData()
-                    notifyListeners = self.stateManager.updateStateWithoutNotifying(installedState)
-                }
-                if logExpiration {
-                    Self.logFlagsExpired()
-                }
-                if logStale {
-                    Self.logFlagsStale()
-                }
-                if isExpired {
-                    complete(.failure(.flagsExpired), notifyListeners: notifyListeners, completion: operationCompletion)
-                    return
-                }
-                guard let versionAfterSuccess else {
-                    let result: Result<Void, FlagsError> = self.experimentationOptOutMode == .disabled || isServingRequestedContext
-                        ? .success(()) : .failure(.invalidResponse)
-                    complete(result, notifyListeners: nil, completion: operationCompletion)
-                    return
-                }
-                let pendingCompletions = callbacks.map { $0.prepare() }
-                Self.publishFirstFlags(publish)
-                self.writeState(flagsData, version: versionAfterSuccess)
-                complete(
-                    .success(()),
-                    notifyListeners: notifyListeners,
-                    completion: operationCompletion,
-                    pendingCompletions: pendingCompletions
-                )
-            case .failure(let error):
+            } else {
+                admittedResult = validated
+            }
+            func fail(_ error: FlagsError, takeCompletion: @escaping () -> InitializationCompletion.Completion?) {
                 if case .assignmentAuthorizationFailed = error {
                     // Establish the subject boundary as soon as the rejection is known, even if
                     // fallback selection is waiting for the initial disk read to complete.
@@ -1391,18 +1554,195 @@ extension FlagsRepository: FlagsRepositoryProtocol {
                     complete(.failure(failure.error), notifyListeners: failure.notify, completion: operationCompletion)
                 })
             }
+
+            switch admittedResult {
+            case .success(let response):
+                // Claim success before processing assignments or publishing ready can race the timeout.
+                let operationCompletion = takeCompletion()
+                var flagsData = FlagsData(
+                    flags: response.flags,
+                    context: context,
+                    date: requestDate ?? self.dateProvider.now,
+                    obfuscation: response.obfuscation,
+                    flagSelection: self.flagSelection,
+                    experimentationOptOutPolicy: policy,
+                    observeFullEvaluationData: response.observeFullEvaluationData,
+                    keySpellings: response.keySpellings,
+                    unparsedFlagKeys: response.unparsedFlagKeys
+                )
+                flagsData.verification = response.verification
+                flagsData.responseSigningCacheScope = response.responseSigningCacheScope
+                flagsData.requestUptime = requestUptime
+                var versionAfterSuccess: UInt64?
+                var expiredBeforeAdmission = false
+                var isExpired = false
+                var logExpiration = false
+                var logStale = false
+                var expiredAtInstall = false
+                var staleAtInstall = false
+                var isServingRequestedContext = false
+                var callbacks: [PendingCacheReadCallback] = []
+                var notifyListeners: (() -> Void)?
+                var publish: (() -> Void)?
+                self._repositoryState.mutate { state in
+                    // Accept an older success for the current context only if no success or reset
+                    // superseded its starting version. The latest request's success always applies.
+                    let isLatestRequest = contextUpdateID == state.contextUpdateID
+                    // Required mode compares wire identity: a proof binds the request bytes.
+                    let required = self.flagAssignmentsFetcher.responseSigningMode == .required
+                    let isLatestContext = state.latestRequestedContext.map {
+                        required ? $0.hasSameWireIdentity(as: context) : $0 == context
+                    } ?? false
+                    let isFreshForLatestContext = isLatestContext && state.flagsDataVersion == versionAtStart
+                    guard isLatestRequest || (!state.hasObservedAssignmentAuthorization && isFreshForLatestContext) else {
+                        // A newer success for the same context and policy still satisfies this request.
+                        isServingRequestedContext = state.readableFlagsData?.context == context
+                        return
+                    }
+                    // One clock read decides the install. With `expireVerifiedFlags`, a proof that expired after admission
+                    // installs nothing and changes no state: the fetch fails with `expired-proof`, as before admission.
+                    let installNow = self.dateProvider.now
+                    let fetcher = self.flagAssignmentsFetcher
+                    if required, flagsData.responseSigningCacheScope == fetcher.responseSigningCacheScope,
+                        !fetcher.isTrusted(flagsData.verification, at: installNow) {
+                        expiredAtInstall = true
+                        return
+                    }
+                    if let expireAfter = self.expireAfter, let requestUptime {
+                        // Decide under the lock that installs the flags, from the monotonic time since the request.
+                        let deadline = requestUptime + expireAfter
+                        let remaining = deadline - self.uptime()
+                        guard remaining > 0 else {
+                            // The response is already over `expireAfter`, for example with a limit of 0.
+                            isExpired = true
+                            logExpiration = !state.hasExpiredFlags
+                            state.flagsData = nil
+                            // Older cached flags are over the limit too, and the timer that would retire them stops here.
+                            if let cached = state.cachedFlagsData,
+                               !self.canServe(cached) || self.isPastExpirationDeadline(cached) {
+                                state.cachedFlagsData = nil
+                            }
+                            state.hasExpiredFlags = true
+                            state.cancelExpirationCheck?()
+                            state.cancelExpirationCheck = nil
+                            state.expirationCheckDeadline = nil
+                            notifyListeners = self.stateManager.updateStateWithoutNotifying(.error)
+                            return
+                        }
+                        flagsData.expirationDeadline = deadline
+                        self.scheduleExpirationCheck(at: deadline, remaining: remaining, in: &state)
+                    }
+                    guard self.canServe(flagsData, matching: context, at: installNow) else {
+                        expiredBeforeAdmission = true
+                        state.flagsData = nil
+                        notifyListeners = self.stateManager.updateStateWithoutNotifying(.error)
+                        return
+                    }
+                    // A response in the `staleAfter` window installs, caches and succeeds, with the state `stale`.
+                    var installedState: FlagsClientState = .ready
+                    state.hasStaleFlags = false
+                    state.reachedStaleDeadline = nil
+                    if let staleAfter = self.staleAfter, let requestUptime {
+                        let staleDeadline = requestUptime + staleAfter
+                        flagsData.staleDeadline = staleDeadline
+                        let staleRemaining = staleDeadline - self.uptime()
+                        if staleRemaining > 0 {
+                            self.scheduleStaleCheck(at: staleDeadline, remaining: staleRemaining, in: &state)
+                        } else {
+                            self.cancelStaleCheck(in: &state)
+                            state.reachedStaleDeadline = staleDeadline
+                            state.hasStaleFlags = true
+                            logStale = true
+                            installedState = .stale
+                        }
+                    }
+                    state.hasExpiredFlags = false
+                    // A trusted proof that is no longer fresh is installed as `stale`, and it stays the verified fallback.
+                    let fresh = fetcher.isVerified(flagsData.verification, at: installNow)
+                    staleAtInstall = required && !fresh
+                    state.flagsData = flagsData
+                    if fresh || staleAtInstall {
+                        state.verifiedFlagsData = flagsData
+                    }
+                    state.assignmentSubjectIsolationRequired = false
+                    publish = state.readableFlagsData.flatMap { self.firstFlags.reserve(keys: $0.allFlagKeys) }
+                    state.cachedFlagsData = flagsData
+                    state.flagsDataVersion += 1
+                    versionAfterSuccess = state.flagsDataVersion
+                    callbacks = state.finishWaitingForInitialFlagsData()
+                    notifyListeners = self.stateManager.updateStateWithoutNotifying(staleAtInstall ? .stale : installedState)
+                }
+                if logExpiration {
+                    Self.logFlagsExpired()
+                }
+                if logStale {
+                    Self.logFlagsStale()
+                }
+                if isExpired {
+                    complete(.failure(.flagsExpired), notifyListeners: notifyListeners, completion: operationCompletion)
+                    return
+                }
+                if expiredAtInstall {
+                    self.flagAssignmentsFetcher.reportExpiredProof(flagsData.verification)
+                    fail(.responseSigningFailed(reason: .expiredProof)) { operationCompletion }
+                    return
+                }
+                guard let versionAfterSuccess else {
+                    let canComplete = !expiredBeforeAdmission
+                        && (self.experimentationOptOutMode == .disabled || isServingRequestedContext)
+                    complete(
+                        canComplete ? .success(()) : .failure(.invalidResponse),
+                        notifyListeners: notifyListeners,
+                        completion: operationCompletion
+                    )
+                    return
+                }
+                let pendingCompletions = callbacks.map { $0.prepare() }
+                Self.publishFirstFlags(publish)
+                self.scheduleVerifiedExpiry(for: flagsData)
+                self.writeState(flagsData, version: versionAfterSuccess, contextUpdateID: contextUpdateID)
+                // With `expireVerifiedFlags`, the proof can expire after the install and before this completion, and
+                // the expiry timer can already have moved the client to `error`. Check the still-current update again.
+                if self.hasProofExpiredSinceInstall(flagsData, contextUpdateID: contextUpdateID, version: versionAfterSuccess) {
+                    self.flagAssignmentsFetcher.reportExpiredProof(flagsData.verification)
+                    notifyListeners?()
+                    self.applyVerifiedExpiry()
+                    complete(
+                        .failure(.responseSigningFailed(reason: .expiredProof)),
+                        notifyListeners: {},
+                        completion: operationCompletion,
+                        pendingCompletions: pendingCompletions
+                    )
+                    return
+                }
+                complete(
+                    .success(()),
+                    notifyListeners: notifyListeners,
+                    completion: operationCompletion,
+                    pendingCompletions: pendingCompletions
+                )
+            case .failure(let error):
+                fail(error, takeCompletion: takeCompletion)
+            }
         }
     }
 
     func reset() {
         let flagsDataStore = featureScope.flagsDataStore
-        let clientName = clientName
+        let cacheKey: String?
+        switch flagAssignmentsFetcher.responseSigningMode {
+        case .off: cacheKey = clientName
+        case .required: cacheKey = nil
+        case .observe:
+            cacheKey = FlagsResponseVerifier.cacheKey(clientName: clientName)
+        }
         var callbacks: [PendingCacheReadCallback] = []
         var notifyListeners: (() -> Void)?
 
         _repositoryState.mutate { state in
             state.flagsData = nil
             state.cachedFlagsData = nil
+            state.verifiedFlagsData = nil
             state.flagsDataVersion += 1
             state.contextUpdateID += 1
             state.latestRequestedContext = nil
@@ -1419,8 +1759,10 @@ extension FlagsRepository: FlagsRepositoryProtocol {
             callbacks = state.finishWaitingForInitialFlagsData()
             notifyListeners = stateManager.updateStateWithoutNotifying(.notReady)
             // Order removal with reset so newer successes enqueue their writes after it.
-            cachePersistenceQueue.async {
-                flagsDataStore.removeFlagsData(forClientNamed: clientName)
+            if let cacheKey {
+                cachePersistenceQueue.async {
+                    flagsDataStore.removeFlagsData(forClientNamed: cacheKey)
+                }
             }
         }
         let pendingCompletions = callbacks.map { $0.prepare() }

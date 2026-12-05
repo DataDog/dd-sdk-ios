@@ -63,6 +63,15 @@ public enum Flags {
         /// Default: `nil`.
         public var customFlagsHeaders: [String: String]?
 
+        /// Experimental. Response signing is in preview and works only on the Datadog staging endpoint. The API can change or be removed in a minor release, based on customer feedback.
+        ///
+        /// Optional assignment response verification. Default: off.
+        /// Internal in this SDK version: no public configuration can turn it on. Only tests set it.
+        /// Staging only; production is not supported yet. Set `customFlagsEndpoint` to the staging endpoint.
+        /// On other endpoints, `observe` is ignored with a warning, and `required` fails closed with an error.
+        /// Required mode keeps verified flags in memory only and returns defaults after a restart. At proof expiry it keeps them as stale, unless expireVerifiedFlags is true.
+        internal var experimentalResponseSigning: ResponseSigningConfiguration
+
         /// The maximum time to wait for the first evaluation context to become ready.
         ///
         /// This timeout covers the complete initialization operation. It includes loading cached data,
@@ -214,6 +223,7 @@ public enum Flags {
             self.trackEvaluations = trackEvaluations
             self.evaluationFlushInterval = evaluationFlushInterval
             self.rumIntegrationEnabled = rumIntegrationEnabled
+            self.experimentalResponseSigning = .init()
             self.flagSelection = flagSelection
             self.staleAfter = staleAfter
             self.expireAfter = expireAfter

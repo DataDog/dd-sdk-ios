@@ -29,6 +29,7 @@ internal struct FlagsFeature: DatadogRemoteFeature {
     let performanceOverride: PerformancePresetOverride?
     let issueReporter: IssueReporter
     private let evaluationAggregator: EvaluationAggregator?
+    private let signingLifetime: FlagsSigningLifetime?
 
     init(
         configuration: Flags.Configuration,
@@ -37,12 +38,17 @@ internal struct FlagsFeature: DatadogRemoteFeature {
         flagAssignmentsFetcher: (any FlagAssignmentsFetching)? = nil
     ) {
         flagSelection = CanonicalFlagSelection.resolve(configuration.flagSelection, telemetry: featureScope.telemetry)
-        self.flagAssignmentsFetcher = flagAssignmentsFetcher ?? FlagAssignmentsFetcher(
+        // Outside staging, opt-in is a no-op and every signing component stays off.
+        let responseSigning = configuration.experimentalResponseSigning.effective(customFlagsEndpoint: configuration.customFlagsEndpoint)
+        let fetcher = FlagAssignmentsFetcher(
             customEndpoint: configuration.customFlagsEndpoint,
             customHeaders: configuration.customFlagsHeaders,
             flagSelection: flagSelection,
-            featureScope: featureScope
+            featureScope: featureScope,
+            responseSigning: responseSigning
         )
+        signingLifetime = responseSigning.mode == .off ? nil : FlagsSigningLifetime(fetcher: fetcher)
+        self.flagAssignmentsFetcher = flagAssignmentsFetcher ?? fetcher
         initializationTimeout = configuration.initializationTimeout
         let ageLimits = FlagsAgeLimits(staleAfter: configuration.staleAfter, expireAfter: configuration.expireAfter)
         if ageLimits.staleAfterIsIgnored {
@@ -55,7 +61,11 @@ internal struct FlagsFeature: DatadogRemoteFeature {
             telemetry: featureScope.telemetry
         )
         let consent = ExposureTrackingConsent()
-        messageReceiver = consent
+        if responseSigning.mode == .off {
+            messageReceiver = consent
+        } else {
+            messageReceiver = FlagsContextReceivers(consent, FlagsSigningScopeReceiver(fetcher: fetcher))
+        }
         clientRegistry = FlagsClientRegistry()
         makeExposureLogger = { featureScope in
             let tracker = ExposureTracker()
@@ -138,5 +148,19 @@ extension FlagsFeature: Flushable {
     func flush() {
         evaluationAggregator?.sendEvaluations()
         clientRegistry.flushClients()
+    }
+}
+
+/// Gives each message to every receiver. `CombinedFeatureMessageReceiver` stops at the first receiver that consumes a
+/// message, and the exposure tracking consent and the signing scope receiver both consume the context message.
+internal struct FlagsContextReceivers: FeatureMessageReceiver {
+    let receivers: [any FeatureMessageReceiver]
+
+    init(_ receivers: any FeatureMessageReceiver...) {
+        self.receivers = receivers
+    }
+
+    func receive(message: FeatureMessage, from core: DatadogCoreProtocol) -> Bool {
+        receivers.reduce(false) { consumed, receiver in receiver.receive(message: message, from: core) || consumed }
     }
 }
