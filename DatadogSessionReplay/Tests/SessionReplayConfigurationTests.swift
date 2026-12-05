@@ -49,6 +49,16 @@ class SessionReplayConfigurationTests: XCTestCase {
         XCTAssertFalse(emptyFlags[.heatmaps], "should be `false` when the flag has no default")
     }
 
+    func testFeatureFlagsTelemetryValues_reportAllFlagsWithResolvedValues() {
+        // Given
+        let defaults: SessionReplay.Configuration.FeatureFlags = .defaults
+        let overridden: SessionReplay.Configuration.FeatureFlags = [.swiftui: true, .compositionTreeRecording: true]
+
+        // Then
+        XCTAssertEqual(defaults.telemetryValues, ["sr.composition_tree_recording:false", "sr.heatmaps:false", "sr.screenChangeScheduling:false", "sr.swiftui:false"])
+        XCTAssertEqual(overridden.telemetryValues, ["sr.composition_tree_recording:true", "sr.heatmaps:false", "sr.screenChangeScheduling:false", "sr.swiftui:true"])
+    }
+
     func testDefaultConfigurationWithNewApi() {
         // When
         let config = SessionReplay.Configuration(

@@ -34,7 +34,6 @@ function files {
 		-not -path "*/DatadogSessionReplay/WebP/src/*" \
 		-not -path "*/DatadogSessionReplay/WebP/sharpyuv/*" \
 		-not -path "./DatadogFlags/Fixtures/*" \
-		-not -path "./DatadogFlags/RustVerifier/build/*" \
 		-not -name "__init__.py"
 }
 

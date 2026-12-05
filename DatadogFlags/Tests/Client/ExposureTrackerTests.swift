@@ -5,9 +5,61 @@
  */
 
 import XCTest
+import DatadogInternal
+import TestUtilities
 
 @_spi(Internal)
 @testable import DatadogFlags
+
+final class ExposureTrackingConsentTests: XCTestCase {
+    private let receiver = ExposureTrackingConsent()
+    private let exposure = ExposureTracker.Exposure(targetingKey: "user", flagKey: "flag", allocationKey: "allocation", variationKey: "on", serialID: nil)
+
+    func testDenialKeepsDeduplicatingAndLeavingDenialClearsTheCache() {
+        for nextConsent in [TrackingConsent.granted, .pending] {
+            // Given
+            let tracker = ExposureTracker()
+            receiver.register(tracker)
+            XCTAssertTrue(tracker.track(exposure))
+
+            // When
+            send(.notGranted)
+            let isNewOnDenial = tracker.track(exposure)
+            let newClient = ExposureTracker()
+            receiver.register(newClient)
+            let isNewWhileDenied = newClient.track(exposure)
+            let isRepeatNewWhileDenied = newClient.track(exposure)
+            send(nextConsent)
+
+            // Then
+            XCTAssertFalse(isNewOnDenial)
+            XCTAssertTrue(isNewWhileDenied)
+            XCTAssertFalse(isRepeatNewWhileDenied)
+            XCTAssertTrue(tracker.track(exposure))
+            XCTAssertTrue(newClient.track(exposure))
+            XCTAssertFalse(newClient.track(exposure))
+        }
+    }
+
+    func testPendingToGrantedKeepsTheCache() {
+        // Given
+        send(.pending)
+        let tracker = ExposureTracker()
+        receiver.register(tracker)
+        XCTAssertTrue(tracker.track(exposure))
+
+        // When
+        send(.granted)
+
+        // Then
+        XCTAssertFalse(tracker.track(exposure))
+    }
+
+    private func send(_ consent: TrackingConsent) {
+        let context = DatadogContext.mockWith(trackingConsent: consent)
+        XCTAssertTrue(receiver.receive(message: .context(context), from: NOPDatadogCore()))
+    }
+}
 
 final class ExposureTrackerTests: XCTestCase {
     func testItSuppressesRepeatedAssignment() {

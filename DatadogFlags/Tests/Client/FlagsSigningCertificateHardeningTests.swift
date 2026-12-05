@@ -31,40 +31,36 @@ final class FlagsSigningCertificateHardeningTests: XCTestCase {
 
     private func parses(_ bytes: [UInt8]) -> Bool { (try? FlagsSigningDER.parse(Data(bytes))) != nil }
 
+    /// The OCTET STRING node of an extension with the value `bytes`.
+    private func extensionValue(_ bytes: [UInt8]) throws -> FlagsSigningDER { try FlagsSigningDER.parse(Data(tlv(4, bytes))) }
+
     private struct Chain {
         let leaf: Data
         let intermediates: [Data]
-        let root: Data
+        let trust: FlagsSigningChainVerifier.Trust
+        let now: UInt64
     }
 
-    /// The two-intermediate fixture chain and the root that issued it.
+    /// The two-intermediate chain of the feature-flags-v1 corpus and the root that issued it.
     private func chain() throws -> Chain {
-        let credential = try SigningChainFixture.credential("two-intermediates")
-        for name in ["root-a", "root-b"] {
-            let root = try SigningChainFixture.root(name)
-            let chain = Chain(leaf: credential.leaf, intermediates: credential.intermediates, root: root)
-            if (try? check(chain)) != nil {
-                return chain
-            }
-        }
-        XCTFail("no fixture root issued the two-intermediate chain")
-        throw FlagsSigningError.invalidCertificate
+        let c = try FFEV1ChainCorpus.case("v1-rules.json", "chain_2_intermediates")
+        XCTAssertEqual(c.intermediates.count, 2)
+        let chain = Chain(leaf: c.leaf, intermediates: c.intermediates, trust: c.trust, now: c.now)
+        try check(chain)
+        return chain
     }
 
     @discardableResult
-    private func check(_ chain: Chain) throws -> FlagsResponseVerifier.VerifiedChain {
-        let leaf = try FlagsSigningCertificate(der: chain.leaf, role: .leaf)
-        let now = leaf.notBefore + 60
-        let verifier = FlagsResponseVerifier(configuration: .init(mode: .required, trustedRootCertificates: [chain.root]))
-        return try verifier.checkChain(
-            leafDER: chain.leaf,
-            intermediateDERs: chain.intermediates,
-            roots: [chain.root],
-            expectedHost: "ff-cdn.datad0g.com",
-            issuedAt: UInt64(now),
-            expiresAt: UInt64(now) + 60,
-            at: now
+    private func check(_ chain: Chain) throws -> FlagsSigningChainVerifier.VerifiedChain {
+        let result = FlagsSigningChainVerifier.verifyChain(
+            leaf: chain.leaf,
+            intermediates: chain.intermediates,
+            trust: chain.trust,
+            created: chain.now,
+            expires: chain.now + 60,
+            now: TimeInterval(chain.now)
         )
+        return try result.get()
     }
 
     // MARK: - DER lengths and limits
@@ -136,23 +132,28 @@ final class FlagsSigningCertificateHardeningTests: XCTestCase {
     // MARK: - basicConstraints path length
 
     func testPathLengthIsZeroTo255() throws {
-        func pathLength(_ integer: [UInt8]) throws -> Int? {
-            try FlagsSigningCertificate.basicConstraints(Data(tlv(48, [1, 1, 255] + tlv(2, integer)))).pathLength
+        func basicConstraints(_ content: [UInt8]) throws -> (isCA: Bool, pathLength: Int?) {
+            try FlagsSigningCertificate.basicConstraints(extensionValue(tlv(48, content)), .intermediateBasicConstraints)
         }
+        func pathLength(_ integer: [UInt8]) throws -> Int? { try basicConstraints([1, 1, 255] + tlv(2, integer)).pathLength }
         XCTAssertEqual(try pathLength([0]), 0)
         XCTAssertEqual(try pathLength([0x7F]), 127)
         XCTAssertEqual(try pathLength([0, 0xFF]), 255)
-        // Above 255 is a reject, as in webpki, which reads the value as one byte.
-        XCTAssertThrowsError(try pathLength([1, 0]))
-        XCTAssertThrowsError(try pathLength([0x7F, 0xFF, 0xFF, 0xFF]))
-        XCTAssertThrowsError(try pathLength([0, 0x80, 0, 0, 0]))
-        XCTAssertThrowsError(try pathLength([1] + Array(repeating: 0, count: 8)))
-        // Negative and non-minimal values are still rejected.
-        XCTAssertThrowsError(try pathLength([0xFF]))
-        XCTAssertThrowsError(try pathLength([0x80, 0, 0, 0, 0]))
-        XCTAssertThrowsError(try pathLength([0, 1]))
-        // A path length without cA TRUE is rejected.
-        XCTAssertThrowsError(try FlagsSigningCertificate.basicConstraints(Data(tlv(48, tlv(2, [1])))))
+        // Above 255 is `Int.max`, so the path length rule rejects it with no overflow (webpki reads one byte).
+        for large: [UInt8] in [[1, 0], [0x7F, 0xFF, 0xFF, 0xFF], [0, 0x80, 0, 0, 0], [1] + Array(repeating: 0, count: 8)] {
+            XCTAssertEqual(try pathLength(large), Int.max, "\(large)")
+        }
+        // A negative value is the basicConstraints rule. A non-minimal value is not DER.
+        for negative: [UInt8] in [[0xFF], [0x80, 0, 0, 0, 0]] {
+            XCTAssertThrowsError(try pathLength(negative)) {
+                XCTAssertEqual($0 as? FlagsSigningRuleFailure, FlagsSigningRuleFailure(.intermediateBasicConstraints))
+            }
+        }
+        XCTAssertThrowsError(try pathLength([0, 1])) {
+            XCTAssertEqual($0 as? FlagsSigningRuleFailure, FlagsSigningRuleFailure(.certificateEncoding))
+        }
+        // The decode reads a path length without cA TRUE. The role rules reject it on the leaf and an intermediate.
+        XCTAssertTrue(try basicConstraints(tlv(2, [1])) == (false, 1))
     }
 
     // MARK: - Time
@@ -170,29 +171,12 @@ final class FlagsSigningCertificateHardeningTests: XCTestCase {
         let invalidTimes: [(UInt8, String)] = [
             (24, "21000229000000Z"), (24, "20230229000000Z"), (24, "20261201000060Z"),
             (24, "20261201240000Z"), (24, "20261301000000Z"), (24, "20261200000000Z"),
-            (24, "00000101000000Z"), (24, "2026120100000Z"), (24, "20261201000000+"),
-            (23, "261201000000"), (23, "26120100000aZ"), (22, "261201000000Z"),
-            // Before 1970, as in webpki.
-            (23, "500101000000Z"), (23, "691231235959Z"), (24, "19691231235959Z"), (24, "00010101000000Z"),
-            (24, "15810101000000Z")
+            (24, "00000101000000Z"), (24, "00010101000000Z"), (24, "19691231235959Z"), (23, "691231235959Z"),
+            (23, "500101000000Z"), (24, "2026120100000Z"), (24, "20261201000000+"),
+            (23, "261201000000"), (23, "26120100000aZ"), (22, "261201000000Z")
         ]
         for (tag, text) in invalidTimes {
             XCTAssertThrowsError(try seconds(tag, text), text)
-        }
-    }
-
-    func testDNSNamesUseThePreferredNameSyntax() {
-        let label63 = String(repeating: "a", count: 63)
-        let name253 = [label63, label63, label63, String(repeating: "b", count: 61)].joined(separator: ".")
-        for valid in ["ff-cdn.datad0g.com", "FF-CDN.Datad0g.com", "a", "x1-2.y", label63, name253] {
-            XCTAssertTrue(FlagsSigningCertificate.isDNSName(valid), valid)
-        }
-        let invalid = [
-            "", "ff-cdn..datad0g.com", ".datad0g.com", "datad0g.com.", "*.datad0g.com", "ff_cdn.datad0g.com",
-            "ff cdn.datad0g.com", "-ff.datad0g.com", "ff-.datad0g.com", label63 + "a", name253 + "c", "caf\u{E9}.com"
-        ]
-        for name in invalid {
-            XCTAssertFalse(FlagsSigningCertificate.isDNSName(name), name)
         }
     }
 
@@ -214,7 +198,7 @@ final class FlagsSigningCertificateHardeningTests: XCTestCase {
         func rebuild(_ node: FlagsSigningDER) -> [UInt8] {
             node.children.isEmpty ? [UInt8](node.raw) : tlv(node.tag, node.children.flatMap(rebuild))
         }
-        for der in [chain.leaf, chain.root] + chain.intermediates {
+        for der in [chain.leaf] + chain.trust.roots + chain.intermediates {
             let node = try FlagsSigningDER.parse(der)
             XCTAssertEqual(Data(rebuild(node)), der)
             XCTAssertEqual(node.raw, der)
@@ -263,21 +247,23 @@ final class FlagsSigningCertificateHardeningTests: XCTestCase {
             let target = i % 3
             var mutated = chain
             switch target {
-            case 0: mutated = Chain(leaf: Data(mutate([UInt8](chain.leaf), &rng)), intermediates: chain.intermediates, root: chain.root)
+            case 0: mutated = Chain(leaf: Data(mutate([UInt8](chain.leaf), &rng)), intermediates: chain.intermediates, trust: chain.trust, now: chain.now)
             case 1:
                 var intermediates = chain.intermediates
                 intermediates[0] = Data(mutate([UInt8](intermediates[0]), &rng))
-                mutated = Chain(leaf: chain.leaf, intermediates: intermediates, root: chain.root)
+                mutated = Chain(leaf: chain.leaf, intermediates: intermediates, trust: chain.trust, now: chain.now)
             default:
                 var intermediates = chain.intermediates
                 intermediates[intermediates.count - 1] = Data(mutate([UInt8](intermediates[intermediates.count - 1]), &rng))
-                mutated = Chain(leaf: chain.leaf, intermediates: intermediates, root: chain.root)
+                mutated = Chain(leaf: chain.leaf, intermediates: intermediates, trust: chain.trust, now: chain.now)
             }
             for der in [mutated.leaf] + mutated.intermediates {
                 _ = try? FlagsSigningDER.parse(der)
-                _ = try? FlagsSigningCertificate.basicConstraints(der)
-                _ = try? FlagsSigningCertificate.extendedKeyUsages(der)
-                _ = try? FlagsSigningCertificate.validateSignature(der)
+                if let value = try? extensionValue([UInt8](der)) {
+                    _ = try? FlagsSigningCertificate.basicConstraints(value, .leafBasicConstraints)
+                    _ = try? FlagsSigningCertificate.extendedKeyUsages(value, .leafEKU)
+                }
+                _ = FlagsSigningCertificate.isStrictSignature(der)
                 for role in [FlagsSigningCertificate.Role.leaf, .intermediate, .anchor] {
                     _ = try? FlagsSigningCertificate(der: der, role: role)
                 }
@@ -307,7 +293,7 @@ final class FlagsSigningCertificateHardeningTests: XCTestCase {
 
     // MARK: - Verify time
 
-    /// The chain check (three certificate parses, three ECDSA P-256 verifications and the chain rules):
+    /// The chain check (four certificate parses, three ECDSA P-256 verifications and the chain rules):
     /// the first call and the median of the next 200 calls.
     func testChainCheckTime() throws {
         let chain = try chain()

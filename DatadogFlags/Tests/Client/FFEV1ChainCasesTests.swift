@@ -5,163 +5,157 @@
  */
 
 import XCTest
-@_spi(Internal)
 @testable import DatadogFlags
 
-/// The chain-only ffe-v1 cases of ffe-system-test-data (`response-signing/rc-detached/ffe-v1/`), pinned in
-/// `ci/feature-flags-precomputed-fixtures.json`. Each case runs the v1 header limits (1 to 3 intermediates,
-/// 4,096 bytes for each certificate), the v1 chain rules (`checkChain`) and, when the case has one, the leaf
-/// signature (rule 11). The verdict is normative and must match. The expected leaf SAN host is `ff-cdn.` + the
-/// case `site`. Most chain rules report `invalid-certificate` or `expired-proof` without a rule code. When the SDK
-/// reports a rule code of the RC certificate profile, it must equal the case rule code.
+/// The chain-only feature-flags-v1 cases of ffe-system-test-data (`response-signing/rc-detached/feature-flags-v1/`),
+/// pinned in `ci/feature-flags-precomputed-fixtures.json`. Each case runs `FlagsSigningChainVerifier.verifyChain`. The
+/// expected leaf SAN host is `ff-cdn.` + the case `site`. For a chain case, the verdict and the rule code must equal
+/// the case verdict and `rule_code`, and the SDK reason must equal the `sdk_reason` of the rule code, from the rule
+/// table of `response-signing/v1/README.md`. The leaf signature belongs to the RFC 9421 verifier, so a case with a
+/// `leaf_signature` (the 262 Wycheproof P1363 cases) checks only that its chain is accepted.
 final class FFEV1ChainCasesTests: XCTestCase {
-    private static func folder() throws -> URL {
+    func testEveryFFEV1ChainCase() throws {
+        let folder = try FFEV1ChainCorpus.folder()
+        let files = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasPrefix("v1-") }.sorted()
+        XCTAssertEqual(files.count, 10)
+        var total = 0, leafSignatureCases = 0, corpusAccepts = 0
+        var differences: [String: String] = [:]
+        var report: [String] = []
+        for file in files {
+            let group = try FFEV1ChainCorpus.group(file)
+            XCTAssertEqual(group.profile, FlagsSigningChainVerifier.profile, file)
+            var accepted = 0, chainOnly = 0
+            for c in group.cases {
+                let name = "\(group.name)/\(c.name)"
+                corpusAccepts += c.expectsAccept ? 1 : 0
+                // The corpus verdict and rule code agree: an accept has no rule code, and a reject has one.
+                XCTAssertEqual(c.expectsAccept, c.ruleCode == nil, name)
+                let got = c.verify()
+                if got == nil { accepted += 1 }
+                // A leaf-signature case has a valid chain: the RFC 9421 verifier decides its verdict.
+                let expectedRule = c.leafSignature == nil ? c.ruleCode : nil
+                chainOnly += c.leafSignature == nil ? 0 : 1
+                if got?.rule.rawValue != expectedRule {
+                    differences[name] = "\(name): expected \(expectedRule ?? "accept"), got \(got?.rule.rawValue ?? "accept")"
+                } else if let got, got.reason != expectedRule.map(FFEV1ChainCorpus.sdkReason) {
+                    differences[name] = "\(name): \(got.rule.rawValue) gives \(got.reason.rawValue), expected the sdk_reason \(FFEV1ChainCorpus.sdkReason(got.rule.rawValue).rawValue)"
+                }
+            }
+            total += group.cases.count
+            leafSignatureCases += chainOnly
+            report.append("\(group.name): \(group.cases.count) cases, \(accepted) chains accepted, \(chainOnly) chain-only")
+        }
+        print("feature-flags-v1 chain cases:\n" + report.joined(separator: "\n") + "\ntotal: \(total) cases, \(differences.count) differences")
+        XCTAssertEqual(total, 1_135)
+        XCTAssertEqual(leafSignatureCases, 262)
+        XCTAssertEqual(corpusAccepts, 190)
+        XCTAssertEqual(differences, [:], differences.values.sorted().joined(separator: "\n"))
+    }
+}
+
+/// The pinned feature-flags-v1 chain cases. The fixtures are git-ignored and fetched by `make feature-flags-fixtures-pull`.
+internal enum FFEV1ChainCorpus {
+    /// The `sdk_reason` of each chain rule code (`response-signing/v1/README.md`, rules 6 and 9). Every other chain
+    /// and certificate rule code is `invalid-certificate`. This table is separate from `FlagsSigningRule.reason`, so
+    /// the test checks the source map.
+    static func sdkReason(_ rule: String) -> FlagsSigningError {
+        switch rule {
+        case "certificate-size", "chain-count":
+            return .invalidProof
+        case "certificate-time":
+            return .expiredProof
+        default:
+            return .invalidCertificate
+        }
+    }
+
+    struct Case {
+        let name: String
+        let leaf: Data
+        let intermediates: [Data]
+        let root: Data
+        let site: String
+        let now: UInt64
+        let created: UInt64
+        let expires: UInt64
+        /// The leaf signature (`message`, raw `r || s`), for the cases that have one. The RFC 9421 verifier checks it.
+        let leafSignature: (message: Data, signature: Data)?
+        let verdict: String
+        let ruleCode: String?
+
+        var expectsAccept: Bool { verdict == "accept" }
+        var trust: FlagsSigningChainVerifier.Trust { .init(roots: [root], site: site) }
+
+        /// `nil` when the chain is accepted, else the failure.
+        func verify() -> FlagsSigningRuleFailure? {
+            let result = FlagsSigningChainVerifier.verifyChain(
+                leaf: leaf,
+                intermediates: intermediates,
+                trust: trust,
+                created: created,
+                expires: expires,
+                now: TimeInterval(now)
+            )
+            guard case .failure(let failure) = result else {
+                return nil
+            }
+            return failure
+        }
+    }
+
+    struct Group {
+        let name: String
+        let profile: String?
+        let cases: [Case]
+    }
+
+    static func folder() throws -> URL {
         let url = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent() // Client
             .deletingLastPathComponent() // Tests
             .deletingLastPathComponent() // DatadogFlags
-            .appendingPathComponent("Fixtures/ffe-v1-chain")
+            .appendingPathComponent("Fixtures/feature-flags-v1-chain")
+        #if targetEnvironment(simulator) || os(macOS)
+        // Missing fixtures fail, as in `CanonicalPrecomputedTests`: a skip would hide every signing test.
         guard FileManager.default.fileExists(atPath: url.appendingPathComponent("SOURCE.json").path) else {
-            throw XCTSkip("Run `make feature-flags-fixtures-pull` to fetch the ffe-v1 cases")
+            XCTFail("Run `make feature-flags-fixtures-pull` to fetch the feature-flags-v1 cases")
+            throw CocoaError(.fileNoSuchFile)
         }
+        #else
+        throw XCTSkip("A physical device cannot read the build machine's checkout")
+        #endif
         return url
     }
 
-    /// The rule codes of the RC certificate profile, which the SDK reports with the reason `invalid-certificate`.
-    private static let profileRuleCodes: Set<String> = [
-        "leaf-san", "name-constraints", "name-constraints-permitted", "leaf-site-host", "intermediate-san"
-    ]
-
-    /// The SDK reason of each rule code (ffe-v1 README): `chain-count`, `certificate-size` and the signature encoding
-    /// codes are `invalid-proof`, `certificate-time` is `expired-proof`, `signature-mismatch` is `invalid-signature`,
-    /// and every other chain and certificate code is `invalid-certificate`.
-    private static func sdkReason(of ruleCode: String) -> String {
-        switch ruleCode {
-        case "chain-count", "certificate-size", "signature-length", "signature-encoding", "signature-high-s":
-            return "invalid-proof"
-        case "certificate-time":
-            return "expired-proof"
-        case "signature-mismatch":
-            return "invalid-signature"
-        default:
-            return "invalid-certificate"
-        }
+    static func group(_ file: String) throws -> Group {
+        let data = try Data(contentsOf: folder().appendingPathComponent(file))
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let cases = try XCTUnwrap(json["cases"] as? [[String: Any]]).map(decode)
+        return Group(name: json["group"] as? String ?? file, profile: json["profile"] as? String, cases: cases)
     }
 
-    /// A reject: the SDK reason, and the SDK rule code when the SDK reports one.
-    private struct Reject {
-        let reason: String
-        let rule: String?
-        var description: String { rule.map { "\(reason) \($0)" } ?? reason }
+    /// One case of a group file, for example `case("v1-rules.json", "chain_2_intermediates")`.
+    static func `case`(_ file: String, _ name: String) throws -> Case {
+        try XCTUnwrap(group(file).cases.first { $0.name == name }, "\(file): \(name)")
     }
 
-    /// nil for accept, else the reject.
-    private func verify(_ c: [String: Any], implementation: Flags.ResponseSigningConfiguration.VerifierImplementation) throws -> Reject? {
-        func bytes(_ key: String) throws -> Data { try XCTUnwrap(Data(base64Encoded: try XCTUnwrap(c[key] as? String))) }
+    private static func decode(_ c: [String: Any]) throws -> Case {
+        func bytes(_ value: Any?) throws -> Data { try XCTUnwrap(Data(base64Encoded: try XCTUnwrap(value as? String))) }
         func seconds(_ key: String) throws -> UInt64 { try XCTUnwrap((c[key] as? NSNumber)?.uint64Value) }
-        let intermediates = try (XCTUnwrap(c["intermediates_b64"] as? [String])).map { try XCTUnwrap(Data(base64Encoded: $0)) }
-        let leafDER = try bytes("leaf_b64"), root = try bytes("root_b64")
-        // The header rules of `signingChain` and `certificate`.
-        guard (1...3).contains(intermediates.count) else {
-            return Reject(reason: "invalid-proof", rule: "chain-count")
-        }
-        guard ([leafDER] + intermediates).allSatisfy({ $0.count <= 4_096 }) else {
-            return Reject(reason: "invalid-proof", rule: "certificate-size")
-        }
-        let site = try XCTUnwrap(c["site"] as? String)
-        var configuration = Flags.ResponseSigningConfiguration(mode: .required, trustedRootCertificates: [root], trustedSite: site)
-        configuration.verifierImplementation = implementation
-        let verifier = FlagsResponseVerifier(configuration: configuration)
+        let expected = try XCTUnwrap((c["expected"] as? [String: Any])?[FlagsSigningChainVerifier.profile] as? [String: Any])
         let signed = c["leaf_signature"] as? [String: Any]
-        let message = try signed.map { try XCTUnwrap(Data(base64Encoded: try XCTUnwrap($0["message_b64"] as? String))) }
-        let signature = try signed.map { try XCTUnwrap(Data(base64Encoded: try XCTUnwrap($0["signature_b64"] as? String))) }
-        do {
-            _ = try verifier.checkChainAndSignature(
-                leafDER: leafDER,
-                intermediateDERs: intermediates,
-                roots: [root],
-                expectedHost: "ff-cdn." + site,
-                issuedAt: try seconds("created"),
-                expiresAt: try seconds("expires"),
-                at: TimeInterval(try seconds("now")),
-                message: message,
-                signature: signature
-            )
-            return nil
-        } catch let failure as FlagsSigningRuleFailure {
-            return Reject(reason: failure.reason.rawValue, rule: failure.rule)
-        } catch {
-            return Reject(reason: FlagsSigningError.reason(of: error)?.rawValue ?? "\(error)", rule: nil)
-        }
+        return Case(
+            name: try XCTUnwrap(c["name"] as? String),
+            leaf: try bytes(c["leaf_b64"]),
+            intermediates: try XCTUnwrap(c["intermediates_b64"] as? [String]).map(bytes),
+            root: try bytes(c["root_b64"]),
+            site: try XCTUnwrap(c["site"] as? String),
+            now: try seconds("now"),
+            created: try seconds("created"),
+            expires: try seconds("expires"),
+            leafSignature: try signed.map { (try bytes($0["message_b64"]), try bytes($0["signature_b64"])) },
+            verdict: try XCTUnwrap(expected["verdict"] as? String),
+            ruleCode: expected["rule_code"] as? String
+        )
     }
-
-    func testEveryFFEV1ChainCase() throws {
-        let differences = try run(.native)
-        XCTAssertEqual(differences, [:], differences.values.sorted().joined(separator: "\n"))
-    }
-
-    /// The same cases through the libdd-rc verify core. The profile follows the libdd-rc and webpki rules, so the
-    /// core must give the same verdict and rule code on every case.
-    func testEveryFFEV1ChainCaseWithTheRustCore() throws {
-        try RustVerifyCore.load()
-        let differences = try run(.rust)
-        XCTAssertEqual(differences, [:], differences.values.sorted().joined(separator: "\n"))
-    }
-
-    /// The case name of each difference from the expected verdict or rule code, with a description.
-    private func run(_ implementation: Flags.ResponseSigningConfiguration.VerifierImplementation) throws -> [String: String] {
-        let folder = try Self.folder()
-        let files = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasPrefix("v1-") }.sorted()
-        XCTAssertEqual(files.count, 10)
-        var total = 0
-        var differences: [String: String] = [:]
-        var report: [String] = []
-        for file in files {
-            let group = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent(file))) as? [String: Any])
-            let cases = try XCTUnwrap(group["cases"] as? [[String: Any]])
-            var accepted = 0, groupDifferences = 0
-            for c in cases {
-                let name = "\(group["group"] ?? file)/\(c["name"] as? String ?? "?")"
-                let expected = try XCTUnwrap((c["expected"] as? [String: Any])?["ffe-v1"] as? [String: Any])
-                let wantAccept = expected["verdict"] as? String == "accept"
-                let got = try verify(c, implementation: implementation)
-                if got == nil { accepted += 1 }
-                let ruleCode = expected["rule_code"] as? String
-                let description = "\(name): expected \(expected["verdict"] ?? "?") \(ruleCode ?? ""), got \(got?.description ?? "accept")"
-                if (got == nil) != wantAccept {
-                    groupDifferences += 1
-                    differences[name] = description
-                } else if let got, let ruleCode {
-                    // The reason must be the reason of the rule code. A profile rule code must be the case rule code.
-                    if got.reason != Self.sdkReason(of: ruleCode) || (got.rule.map(Self.profileRuleCodes.contains) == true && got.rule != ruleCode) {
-                        differences[name] = description
-                    }
-                }
-            }
-            total += cases.count
-            report.append("\(group["group"] ?? file): \(cases.count) cases, \(accepted) accepted, \(groupDifferences) verdict differences")
-        }
-        print("ffe-v1 chain cases (\(implementation)):\n" + report.joined(separator: "\n") + "\ntotal: \(total) cases, \(differences.count) differences")
-        XCTAssertEqual(total, 1_135)
-        return differences
-    }
-}
-
-/// The libdd-rc verify core for the tests: the simulator dylib of `DatadogFlags/RustVerifier/build-xcframework.sh`.
-enum RustVerifyCore {
-    static let dylib = URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent() // Client
-        .deletingLastPathComponent() // Tests
-        .deletingLastPathComponent() // DatadogFlags
-        .appendingPathComponent("RustVerifier/build/sim/libddrc_webpki.dylib")
-
-    /// Loads the core before the first `.rust` verification. Skips the test when the dylib is not built.
-    static func load() throws {
-        guard isLoaded else {
-            throw XCTSkip("Run `DatadogFlags/RustVerifier/build-xcframework.sh` to build the Rust verify core")
-        }
-        XCTAssertNotNil(FlagsRustVerifyCore.entry)
-    }
-
-    private static let isLoaded: Bool = dlopen(dylib.path, RTLD_NOW | RTLD_GLOBAL) != nil
 }
