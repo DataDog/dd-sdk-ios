@@ -122,6 +122,16 @@ final class ExtendedEvaluationDetailsTests: XCTestCase {
         XCTAssertEqual(warnings.count, 1)
     }
 
+    func testRequiredStringsMayBeEmpty() throws {
+        let decoded = try XCTUnwrap(ExtendedEvaluationDetailsCodec.decode(
+            #"{"v":1,"p":[{"k":"","r":"","l":false,"p":false}]}"#
+        ))
+
+        XCTAssertEqual(decoded.parentEvaluations.count, 1)
+        XCTAssertEqual(decoded.parentEvaluations[0].flagKey, "")
+        XCTAssertEqual(decoded.parentEvaluations[0].reason, "")
+    }
+
     func testNullOptionalsAreAbsentAndMalformedTypedFieldsDropOnlyTheirParent() {
         let encoded = #"{"v":1,"p":["#
             + #"{"k":"first","v":null,"vr":null,"ec":null,"r":"STATIC","l":true,"p":true},"#

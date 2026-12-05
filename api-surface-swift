@@ -1680,12 +1680,14 @@ public struct FlagEvaluationTelemetry: Equatable
     public let observeFullEvaluationData: Bool
     public let valueType: String?
     public let doLog: Bool
-    public let exposureCacheHit: Bool
+    public let exposureCacheHit: Bool?
+    public let telemetryErrorCode: String?
     public let serialID: Int64?
     public let targetingRuleKey: String?
+    public let extendedEvaluationDetails: String?
     public let exposureFeatures: [String: AnyValue]
     public let evaluationFeatures: [String: AnyValue]
-    public init(evaluatedAtMs: Int64,evaluationsPolicy: String,exposuresPolicy: String,observeFullEvaluationData: Bool,valueType: String?,doLog: Bool,exposureCacheHit: Bool,serialID: Int64?,targetingRuleKey: String?,exposureFeatures: [String: AnyValue],evaluationFeatures: [String: AnyValue])
+    public init(evaluatedAtMs: Int64,evaluationsPolicy: String,exposuresPolicy: String,observeFullEvaluationData: Bool,valueType: String?,doLog: Bool,exposureCacheHit: Bool?,serialID: Int64?,targetingRuleKey: String?,exposureFeatures: [String: AnyValue],evaluationFeatures: [String: AnyValue],telemetryErrorCode: String? = nil,extendedEvaluationDetails: String? = nil)
     public var flagMetadata: [String: AnyValue]
 public protocol FlagsClientProtocol: AnyObject
     var state: FlagsStateObservable

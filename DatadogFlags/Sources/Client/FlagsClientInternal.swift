@@ -240,10 +240,14 @@ public struct FlagEvaluationTelemetry: Equatable {
     public let observeFullEvaluationData: Bool
     public let valueType: String?
     public let doLog: Bool
-    /// The raw evaluation-time cache verdict, independent of the public exposure-hook eligibility filter.
-    public let exposureCacheHit: Bool
+    /// The raw evaluation-time cache verdict, independent of public exposure-hook eligibility.
+    public let exposureCacheHit: Bool?
+    /// The telemetry error when it intentionally differs from the public evaluation error.
+    public let telemetryErrorCode: String?
     public let serialID: Int64?
     public let targetingRuleKey: String?
+    /// Compact dependent-parent envelope projected into provider-owned metadata.
+    public let extendedEvaluationDetails: String?
     /// Existing root routing decisions carried only across the internal SDK/provider boundary.
     public let exposureFeatures: [String: AnyValue]
     public let evaluationFeatures: [String: AnyValue]
@@ -255,11 +259,13 @@ public struct FlagEvaluationTelemetry: Equatable {
         observeFullEvaluationData: Bool,
         valueType: String?,
         doLog: Bool,
-        exposureCacheHit: Bool,
+        exposureCacheHit: Bool?,
         serialID: Int64?,
         targetingRuleKey: String?,
         exposureFeatures: [String: AnyValue],
-        evaluationFeatures: [String: AnyValue]
+        evaluationFeatures: [String: AnyValue],
+        telemetryErrorCode: String? = nil,
+        extendedEvaluationDetails: String? = nil
     ) {
         self.evaluatedAtMs = evaluatedAtMs
         self.evaluationsPolicy = evaluationsPolicy
@@ -268,10 +274,12 @@ public struct FlagEvaluationTelemetry: Equatable {
         self.valueType = valueType
         self.doLog = doLog
         self.exposureCacheHit = exposureCacheHit
+        self.telemetryErrorCode = telemetryErrorCode
         self.serialID = serialID
         self.targetingRuleKey = targetingRuleKey
         self.exposureFeatures = exposureFeatures
         self.evaluationFeatures = evaluationFeatures
+        self.extendedEvaluationDetails = extendedEvaluationDetails
     }
 
     /// Flat metadata consumed by a provider final hook. FULL categories are omitted.
@@ -280,11 +288,15 @@ public struct FlagEvaluationTelemetry: Equatable {
             evaluations: TelemetryDetailLevel(rawValue: evaluationsPolicy) ?? .none,
             exposures: TelemetryDetailLevel(rawValue: exposuresPolicy) ?? .none
         )
-        return DatadogFlagEvaluationMetadata.adding(
+        var metadata = DatadogFlagEvaluationMetadata.adding(
             policy: policy,
             evaluatedAtMs: evaluatedAtMs,
             legacyObserveFullEvaluationData: observeFullEvaluationData,
             to: [:]
         )
+        if let extendedEvaluationDetails {
+            metadata[extendedEvaluationDetailsMetadataKey] = .string(extendedEvaluationDetails)
+        }
+        return metadata
     }
 }

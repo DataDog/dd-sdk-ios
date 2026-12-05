@@ -137,6 +137,179 @@ final class FlagsClientTests: XCTestCase {
         }
     }
 
+    func testDependentAssignmentsEmitOrderedTelemetryAndOnlySelectedAncestorSideEffects() {
+        let fixture = makeTelemetryFixture(enabled: false)
+        var root = FlagAssignment(
+            allocationKey: "root-allocation",
+            variationKey: "root-variant",
+            variation: .boolean(true),
+            reason: "TARGETING_MATCH",
+            doLog: true
+        )
+        root.dependencyEvaluations = [
+            .success(flagKey: "selected-parent", isPresentInAssignment: true),
+            .success(flagKey: "reached-parent", isPresentInAssignment: false),
+        ]
+        fixture.repository.flagsData = FlagsData(
+            flags: [
+                "root": root,
+                "selected-parent": .init(
+                    allocationKey: "selected-allocation",
+                    variationKey: "selected-variant",
+                    variation: .string("on"),
+                    reason: "TARGETING_MATCH",
+                    doLog: true
+                ),
+                "reached-parent": .init(
+                    allocationKey: "reached-allocation",
+                    variationKey: "reached-variant",
+                    variation: .string("off"),
+                    reason: "DEFAULT",
+                    doLog: true
+                ),
+            ],
+            context: telemetryContext(nil),
+            date: .mockAny(),
+            observeFullEvaluationData: true
+        )
+
+        let details = fixture.client.getDetails(key: "root", defaultValue: false)
+
+        XCTAssertTrue(details.value)
+        XCTAssertNil(details.error)
+        XCTAssertEqual(fixture.evaluations.logEvaluationCalls.map(\.flagKey), ["selected-parent", "reached-parent", "root"])
+        XCTAssertEqual(fixture.exposures.logExposureCalls.map(\.flagKey), ["selected-parent", "root"])
+        XCTAssertEqual(fixture.rum.sendFlagEvaluationCalls.map(\.0), ["selected-parent", "reached-parent", "root"])
+    }
+
+    func testDependentRootErrorReturnsCallerDefaultWithoutAncestorExposureOrRUM() {
+        let fixture = makeTelemetryFixture(enabled: false)
+        fixture.repository.flagsData = FlagsData(
+            flags: [
+                "parent": .init(
+                    allocationKey: "parent-allocation",
+                    variationKey: "parent-variant",
+                    variation: .boolean(true),
+                    reason: "TARGETING_MATCH",
+                    doLog: true
+                ),
+            ],
+            context: telemetryContext(nil),
+            date: .mockAny(),
+            flagEvaluationErrors: [
+                "root": .init(
+                    dependencyEvaluations: [
+                        .success(flagKey: "parent", isPresentInAssignment: true),
+                        .failure(flagKey: "missing", errorCode: "FLAG_NOT_FOUND", errorMessage: nil),
+                    ]
+                ),
+            ]
+        )
+
+        let details = fixture.client.getDetails(key: "root", defaultValue: "fallback")
+
+        XCTAssertEqual(details.value, "fallback")
+        XCTAssertEqual(details.error, .general)
+        XCTAssertEqual(details.reason, "ERROR")
+        XCTAssertEqual(fixture.evaluations.logEvaluationCalls.map(\.flagKey), ["parent", "missing", "root"])
+        XCTAssertEqual(fixture.evaluations.logEvaluationCalls.map(\.error), [nil, "FLAG_NOT_FOUND", "GENERAL"])
+        XCTAssertTrue(fixture.exposures.logExposureCalls.isEmpty)
+        XCTAssertTrue(fixture.rum.sendFlagEvaluationCalls.isEmpty)
+    }
+
+    func testDependentRootTypeMismatchDoesNotEmitAncestorExposureOrRUM() {
+        let fixture = makeTelemetryFixture(enabled: false)
+        var root = FlagAssignment(
+            allocationKey: "root-allocation",
+            variationKey: "root-variant",
+            variation: .boolean(true),
+            reason: "TARGETING_MATCH",
+            doLog: true
+        )
+        root.dependencyEvaluations = [.success(flagKey: "parent", isPresentInAssignment: true)]
+        fixture.repository.flagsData = FlagsData(
+            flags: [
+                "root": root,
+                "parent": .init(
+                    allocationKey: "parent-allocation",
+                    variationKey: "parent-variant",
+                    variation: .boolean(true),
+                    reason: "TARGETING_MATCH",
+                    doLog: true
+                ),
+            ],
+            context: telemetryContext(nil),
+            date: .mockAny()
+        )
+
+        let details = fixture.client.getDetails(key: "root", defaultValue: "fallback")
+
+        XCTAssertEqual(details.value, "fallback")
+        XCTAssertEqual(details.error, .typeMismatch)
+        XCTAssertEqual(fixture.evaluations.logEvaluationCalls.map(\.flagKey), ["parent", "root"])
+        XCTAssertEqual(fixture.evaluations.logEvaluationCalls.map(\.error), [nil, "TYPE_MISMATCH"])
+        XCTAssertTrue(fixture.exposures.logExposureCalls.isEmpty)
+        XCTAssertTrue(fixture.rum.sendFlagEvaluationCalls.isEmpty)
+    }
+
+    func testMalformedDependencyGraphReportsParseErrorAndReturnsPublicGeneral() {
+        let fixture = makeTelemetryFixture(enabled: false)
+        var root = FlagAssignment.mockAnyBoolean()
+        root.dependencyEvaluations = [
+            .success(flagKey: "missing-parent", isPresentInAssignment: true),
+        ]
+        fixture.repository.flagsData = FlagsData(
+            flags: ["root": root],
+            context: telemetryContext(nil),
+            date: .mockAny()
+        )
+
+        let details = fixture.client.getBooleanDetails(key: "root", defaultValue: false)
+
+        XCTAssertEqual(details.error, .general)
+        XCTAssertEqual(details.reason, "ERROR")
+        XCTAssertEqual(fixture.evaluations.logEvaluationCalls.map(\.error), ["PARSE_ERROR"])
+        XCTAssertTrue(fixture.exposures.logExposureCalls.isEmpty)
+        XCTAssertTrue(fixture.rum.sendFlagEvaluationCalls.isEmpty)
+    }
+
+    func testDependentAncestorExposuresUseExistingDeduplication() {
+        let scope = FeatureScopeMock()
+        var root = FlagAssignment(
+            allocationKey: "root-allocation",
+            variationKey: "root-variant",
+            variation: .boolean(true),
+            reason: "TARGETING_MATCH",
+            doLog: true
+        )
+        root.dependencyEvaluations = [.success(flagKey: "parent", isPresentInAssignment: true)]
+        let repository = FlagsRepositoryMock(flagsData: FlagsData(
+            flags: [
+                "root": root,
+                "parent": .init(
+                    allocationKey: "parent-allocation",
+                    variationKey: "parent-variant",
+                    variation: .boolean(true),
+                    reason: "TARGETING_MATCH",
+                    doLog: true
+                ),
+            ],
+            context: .init(targetingKey: "subject"),
+            date: .mockAny()
+        ))
+        let client = FlagsClient(
+            repository: repository,
+            exposureLogger: ExposureLogger(dateProvider: DateProviderMock(), featureScope: scope),
+            evaluationLogger: EvaluationLoggerMock(),
+            rumFlagEvaluationReporter: RUMFlagEvaluationReporterMock()
+        )
+
+        XCTAssertTrue(client.getBooleanValue(key: "root", defaultValue: false))
+        XCTAssertTrue(client.getBooleanValue(key: "root", defaultValue: false))
+
+        XCTAssertEqual(scope.eventsWritten(ofType: ExposureEvent.self).map(\.flag.key), ["parent", "root"])
+    }
+
     func testDifferentSubjectCannotReenableInstalledSubjectsTelemetryDuringRefresh() throws {
         let fixture = makeSubjectTransitionFixture()
         fixture.client.setEvaluationContext(telemetryContext(.bool(true), subject: "A")) { _ in }
@@ -1029,7 +1202,7 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertNotNil(evaluationLogger.logEvaluationCalls[7].error, "typeMismatch should have error")
     }
 
-    func testLegacyClientIgnoresDependentResponseFields() throws {
+    func testIncompleteDependentResponseFailsClosed() throws {
         // Given
         let responseJSON = """
         {
@@ -1087,13 +1260,13 @@ final class FlagsClientTests: XCTestCase {
         let details = client.getBooleanDetails(key: "root-flag", defaultValue: false)
 
         // Then
-        XCTAssertTrue(details.value)
-        XCTAssertNil(details.error)
-        XCTAssertEqual(details.variant, "root-variant")
+        XCTAssertFalse(details.value)
+        XCTAssertEqual(details.error, .general)
+        XCTAssertNil(details.variant)
         XCTAssertEqual(response.failedFlags, [:])
-        XCTAssertEqual(exposureLogger.logExposureCalls.map(\.flagKey), ["root-flag"])
-        XCTAssertEqual(evaluationLogger.logEvaluationCalls.map(\.flagKey), ["root-flag"])
-        XCTAssertEqual(rumReporter.sendFlagEvaluationCalls.map { $0.0 }, ["root-flag"])
+        XCTAssertTrue(exposureLogger.logExposureCalls.isEmpty)
+        XCTAssertEqual(evaluationLogger.logEvaluationCalls.map(\.error), ["PARSE_ERROR"])
+        XCTAssertTrue(rumReporter.sendFlagEvaluationCalls.isEmpty)
     }
 
     func testNumericEvaluationConvertsWithoutLoss() {
@@ -1804,7 +1977,7 @@ final class FlagsClientTests: XCTestCase {
         let decomposed = try FlagsNumericJSON.decode(FlagAssignment.self, from: Data(assignment("2.5").utf8))
         // Some decoders keep the composed key with the decomposed key's value.
         let merged = FlagAssignmentsResponse(flags: [nfc: decomposed])
-        let response = merged.addingKeySpellings(from: Data(body.utf8))
+        let response = try merged.addingKeySpellings(from: Data(body.utf8))
         let assignments = response.flags.map { ($0.key, $0.value) } + response.keySpellings.map { ($0.key, $0.assignment) }
         XCTAssertEqual(assignments.count, 2)
         XCTAssertEqual(assignments.first { $0.0.utf8.elementsEqual(nfc.utf8) }?.1, composed)
@@ -2710,21 +2883,409 @@ final class FlagsClientExposureDecisionTests: XCTestCase {
         XCTAssertTrue(rum.sendFlagEvaluationCalls.isEmpty)
     }
 
-    func testResolveDetailsCarriesRawCacheVerdictWhenPublicHookExposureIsFiltered() throws {
-        var assignment = holdoutAssignment
-        assignment.allocationKey = ""
-        let client = makeClient(
-            flags: ["flag": assignment],
-            exposureLogger: ExposureLogger(dateProvider: DateProviderMock(), featureScope: FeatureScopeMock())
+    func testDependentResolveProducesCompactEnvelopeAndFinalObservationEmitsParentsBeforeRoot() throws {
+        var root = FlagAssignment(
+            allocationKey: "root-allocation",
+            variationKey: "root-on",
+            variation: .boolean(true),
+            reason: "TARGETING_MATCH",
+            doLog: true,
+            serialID: 12
+        )
+        root.dependencyEvaluations = [
+            .success(flagKey: "parent", isPresentInAssignment: true),
+            .success(flagKey: "reached", isPresentInAssignment: false),
+        ]
+        var parent = FlagAssignment(
+            allocationKey: "parent-allocation",
+            variationKey: "parent-on",
+            variation: .string("on"),
+            reason: "TARGETING_MATCH",
+            doLog: true,
+            serialID: 9_007_199_254_740_993
+        )
+        parent.features = [
+            SplitFeature(key: "parent-exposure", value: .string("x"), destinations: ["EXPOSURE"]),
+            SplitFeature(key: "parent-evaluation", value: .string("e"), destinations: ["EVALUATION"]),
+            SplitFeature(key: "parent-number", value: .double(3), destinations: ["EVALUATION"]),
+        ]
+        let reached = FlagAssignment(
+            allocationKey: "reached-allocation",
+            variationKey: "reached-off",
+            variation: .boolean(false),
+            reason: "DEFAULT",
+            doLog: true
+        )
+        let exposures = ExposureLoggerMock()
+        let evaluations = EvaluationLoggerMock()
+        let rum = RUMFlagEvaluationReporterMock()
+        let client = FlagsClient(
+            repository: FlagsRepositoryMock(flagsData: FlagsData(
+                flags: ["root": root, "parent": parent, "reached": reached],
+                context: context,
+                date: .mockAny(),
+                observeFullEvaluationData: true
+            )),
+            exposureLogger: exposures,
+            evaluationLogger: evaluations,
+            rumFlagEvaluationReporter: rum
         )
 
-        let first = try XCTUnwrap(client.resolveDetails(key: "flag", defaultValue: false))
-        let repeated = try XCTUnwrap(client.resolveDetails(key: "flag", defaultValue: false))
+        let result = try XCTUnwrap(client.resolveDetails(key: "root", defaultValue: false))
+        let telemetry = try XCTUnwrap(result.telemetry)
+        let encoded = try XCTUnwrap(telemetry.extendedEvaluationDetails)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(encoded.utf8)) as? [String: Any])
+        let parents = try XCTUnwrap(json["p"] as? [[String: Any]])
 
-        XCTAssertFalse(first.exposure.isExposure)
-        XCTAssertFalse(repeated.exposure.isExposure)
-        XCTAssertEqual(first.telemetry?.exposureCacheHit, false)
-        XCTAssertEqual(repeated.telemetry?.exposureCacheHit, true)
+        XCTAssertEqual(json["v"] as? Int, 1)
+        XCTAssertEqual(parents.map { $0["k"] as? String }, ["parent", "reached"])
+        XCTAssertEqual((parents.first?["s"] as? NSNumber)?.int64Value, 9_007_199_254_740_993)
+        XCTAssertEqual((parents.first?["f"] as? [String: Any])?["x"] as? [Int], [0])
+        XCTAssertEqual((parents.first?["f"] as? [String: Any])?["e"] as? [Int], [1, 2])
+        XCTAssertFalse(encoded.contains("parentEvaluations"))
+        XCTAssertFalse(encoded.contains("flagKey"))
+        XCTAssertFalse(encoded.contains("\n"))
+        XCTAssertTrue(exposures.logExposureCalls.isEmpty)
+        XCTAssertTrue(evaluations.logEvaluationCalls.isEmpty)
+        XCTAssertTrue(rum.sendFlagEvaluationCalls.isEmpty)
+
+        var metadata = result.details.flagMetadata
+        metadata.merge(telemetry.flagMetadata) { _, telemetryValue in telemetryValue }
+        for (key, value) in telemetry.exposureFeatures {
+            metadata["__dd_exposure_feature.\(key)"] = value
+        }
+        for (key, value) in telemetry.evaluationFeatures {
+            metadata["__dd_evaluation_feature.\(key)"] = value
+        }
+        client.observeEvaluation(
+            FlagEvaluationObservation(
+                flagKey: result.details.key,
+                value: .bool(result.details.value),
+                variant: result.details.variant,
+                reason: result.details.reason ?? "DEFAULT",
+                errorCode: result.details.error.map { _ in "GENERAL" },
+                allocationKey: result.details.allocationKey,
+                flagMetadata: metadata,
+                valueType: telemetry.valueType,
+                doLog: telemetry.doLog,
+                serialID: telemetry.serialID,
+                exposureCacheHit: result.exposure.isCacheHit,
+                telemetryTargetingKey: result.exposure.targetingKey
+            ),
+            context: context
+        )
+
+        XCTAssertEqual(evaluations.logEvaluationCalls.map(\.flagKey), ["parent", "reached", "root"])
+        XCTAssertEqual(exposures.logExposureCalls.map(\.flagKey), ["parent", "root"])
+        XCTAssertEqual(rum.sendFlagEvaluationCalls.map(\.0), ["parent", "reached", "root"])
+        XCTAssertTrue(evaluations.logEvaluationCalls.allSatisfy { $0.context == context })
+        XCTAssertTrue(exposures.logExposureCalls.allSatisfy { $0.context == context })
+        XCTAssertEqual(evaluations.logEvaluationCalls.first?.assignment.serialID, 9_007_199_254_740_993)
+        XCTAssertEqual(
+            exposures.logExposureCalls.first?.assignment.features.values(for: .exposure),
+            ["parent-exposure": .string("x")]
+        )
+        XCTAssertEqual(
+            evaluations.logEvaluationCalls.first?.assignment.features.values(for: .evaluation),
+            ["parent-evaluation": .string("e"), "parent-number": .double(3)]
+        )
+
+        let replayedParent = try XCTUnwrap(evaluations.logEvaluationCalls.first?.assignment)
+        var directlyEvaluatedParent = parent
+        directlyEvaluatedParent.observeFullEvaluationData = true
+        let scope = FeatureScopeMock()
+        let aggregator = EvaluationAggregator(
+            dateProvider: DateProviderMock(),
+            featureScope: scope,
+            flushInterval: 100
+        )
+        aggregator.recordEvaluation(
+            for: "parent",
+            assignment: directlyEvaluatedParent,
+            evaluationContext: context,
+            flagError: nil
+        )
+        aggregator.recordEvaluation(
+            for: "parent",
+            assignment: replayedParent,
+            evaluationContext: context,
+            flagError: nil
+        )
+        aggregator.sendEvaluations()
+        let parentEvents = scope.eventsWritten(ofType: FlagEvaluationEvent.self)
+        XCTAssertEqual(parentEvents.count, 1)
+        XCTAssertEqual(parentEvents.first?.evaluationCount, 2)
+        XCTAssertEqual(
+            parentEvents.first?.features,
+            ["parent-evaluation": .string("e"), "parent-number": .double(3)]
+        )
+    }
+
+    func testMalformedDependencyResolveCarriesParseErrorThroughFinalObservation() throws {
+        var root = holdoutAssignment
+        root.dependencyEvaluations = [.success(flagKey: "missing", isPresentInAssignment: true)]
+        let evaluations = EvaluationLoggerMock()
+        let client = FlagsClient(
+            repository: FlagsRepositoryMock(flagsData: FlagsData(
+                flags: ["root": root],
+                context: context,
+                date: .mockAny()
+            )),
+            exposureLogger: ExposureLoggerMock(),
+            evaluationLogger: evaluations,
+            rumFlagEvaluationReporter: RUMFlagEvaluationReporterMock()
+        )
+
+        let result = try XCTUnwrap(client.resolveDetails(key: "root", defaultValue: false))
+        let telemetry = try XCTUnwrap(result.telemetry)
+        XCTAssertEqual(result.details.error, .general)
+        XCTAssertEqual(telemetry.telemetryErrorCode, "PARSE_ERROR")
+
+        client.observeEvaluation(
+            FlagEvaluationObservation(
+                flagKey: result.details.key,
+                value: .bool(result.details.value),
+                variant: result.details.variant,
+                reason: result.details.reason ?? "ERROR",
+                errorCode: telemetry.telemetryErrorCode,
+                allocationKey: result.details.allocationKey,
+                flagMetadata: telemetry.flagMetadata,
+                valueType: telemetry.valueType,
+                doLog: telemetry.doLog,
+                serialID: telemetry.serialID,
+                exposureCacheHit: telemetry.exposureCacheHit
+            ),
+            context: context
+        )
+
+        XCTAssertEqual(evaluations.logEvaluationCalls.map(\.error), ["PARSE_ERROR"])
+    }
+
+    func testOversizedParentEnvelopeDoesNotConsumeParentExposureVerdict() throws {
+        var root = holdoutAssignment
+        root.dependencyEvaluations = (0..<65).map {
+            .success(flagKey: "parent-\($0)", isPresentInAssignment: true)
+        }
+        let parents = Dictionary(uniqueKeysWithValues: (0..<65).map { ("parent-\($0)", holdoutAssignment) })
+        let scope = FeatureScopeMock()
+        let client = FlagsClient(
+            repository: FlagsRepositoryMock(flagsData: FlagsData(
+                flags: parents.merging(["root": root]) { _, root in root },
+                context: context,
+                date: .mockAny()
+            )),
+            exposureLogger: ExposureLogger(dateProvider: DateProviderMock(), featureScope: scope),
+            evaluationLogger: EvaluationLoggerMock(),
+            rumFlagEvaluationReporter: RUMFlagEvaluationReporterMock()
+        )
+
+        let rootResult = try XCTUnwrap(client.resolveDetails(key: "root", defaultValue: false))
+        let parentResult = try XCTUnwrap(client.resolveDetails(key: "parent-0", defaultValue: false))
+
+        XCTAssertNil(rootResult.telemetry?.extendedEvaluationDetails)
+        XCTAssertTrue(parentResult.exposure.shouldSend)
+    }
+
+    func testRootWithoutAssignmentIdentityDoesNotConsumeParentExposureVerdict() throws {
+        let invalidIdentities = [
+            (allocationKey: "", variant: "variant"),
+            (allocationKey: "allocation", variant: ""),
+            (allocationKey: " ", variant: "variant"),
+            (allocationKey: "allocation", variant: "\t"),
+        ]
+        for identity in invalidIdentities {
+            var root = holdoutAssignment
+            root.allocationKey = identity.allocationKey
+            root.variationKey = identity.variant
+            root.dependencyEvaluations = [.success(flagKey: "parent", isPresentInAssignment: true)]
+            let scope = FeatureScopeMock()
+            let rum = RUMFlagEvaluationReporterMock()
+            let client = FlagsClient(
+                repository: FlagsRepositoryMock(flagsData: FlagsData(
+                    flags: ["root": root, "parent": holdoutAssignment],
+                    context: context,
+                    date: .mockAny()
+                )),
+                exposureLogger: ExposureLogger(dateProvider: DateProviderMock(), featureScope: scope),
+                evaluationLogger: EvaluationLoggerMock(),
+                rumFlagEvaluationReporter: rum
+            )
+
+            let rootResult = try XCTUnwrap(client.resolveDetails(key: "root", defaultValue: false))
+            let encoded = try XCTUnwrap(rootResult.telemetry?.extendedEvaluationDetails)
+            let decoded = try XCTUnwrap(ExtendedEvaluationDetailsCodec.decode(encoded))
+            XCTAssertEqual(decoded.parentEvaluations.count, 1)
+            let parent = try XCTUnwrap(decoded.parentEvaluations.first)
+            XCTAssertNil(parent.exposureCacheHit)
+
+            var metadata = rootResult.details.flagMetadata
+            metadata.merge(rootResult.telemetry?.flagMetadata ?? [:]) { _, telemetryValue in telemetryValue }
+            client.observeEvaluation(
+                FlagEvaluationObservation(
+                    flagKey: "root",
+                    value: .bool(rootResult.details.value),
+                    variant: rootResult.details.variant,
+                    reason: rootResult.details.reason ?? "DEFAULT",
+                    errorCode: nil,
+                    allocationKey: rootResult.details.allocationKey,
+                    flagMetadata: metadata,
+                    valueType: rootResult.telemetry?.valueType,
+                    doLog: rootResult.telemetry?.doLog ?? false,
+                    serialID: rootResult.telemetry?.serialID,
+                    exposureCacheHit: rootResult.telemetry?.exposureCacheHit
+                ),
+                context: context
+            )
+            XCTAssertTrue(scope.eventsWritten(ofType: ExposureEvent.self).isEmpty)
+            XCTAssertTrue(rum.sendFlagEvaluationCalls.isEmpty)
+
+            let parentResult = try XCTUnwrap(client.resolveDetails(key: "parent", defaultValue: false))
+            XCTAssertTrue(parentResult.exposure.shouldSend)
+        }
+    }
+
+    func testRootErrorDoesNotConsumeParentExposureVerdict() throws {
+        var root = holdoutAssignment
+        root.reason = "ERROR"
+        root.dependencyEvaluations = [.success(flagKey: "parent", isPresentInAssignment: true)]
+        let scope = FeatureScopeMock()
+        let rum = RUMFlagEvaluationReporterMock()
+        let client = FlagsClient(
+            repository: FlagsRepositoryMock(flagsData: FlagsData(
+                flags: ["root": root, "parent": holdoutAssignment],
+                context: context,
+                date: .mockAny()
+            )),
+            exposureLogger: ExposureLogger(dateProvider: DateProviderMock(), featureScope: scope),
+            evaluationLogger: EvaluationLoggerMock(),
+            rumFlagEvaluationReporter: rum
+        )
+
+        let rootResult = try XCTUnwrap(client.resolveDetails(key: "root", defaultValue: false))
+        let encoded = try XCTUnwrap(rootResult.telemetry?.extendedEvaluationDetails)
+        let decoded = try XCTUnwrap(ExtendedEvaluationDetailsCodec.decode(encoded))
+        XCTAssertEqual(decoded.parentEvaluations.count, 1)
+        XCTAssertNil(try XCTUnwrap(decoded.parentEvaluations.first).exposureCacheHit)
+        XCTAssertTrue(scope.eventsWritten(ofType: ExposureEvent.self).isEmpty)
+        XCTAssertTrue(rum.sendFlagEvaluationCalls.isEmpty)
+
+        let parentResult = try XCTUnwrap(client.resolveDetails(key: "parent", defaultValue: false))
+        XCTAssertTrue(parentResult.exposure.shouldSend)
+    }
+
+    func testParentErrorDoesNotConsumeExposureVerdict() throws {
+        var root = holdoutAssignment
+        root.dependencyEvaluations = [.success(flagKey: "parent", isPresentInAssignment: true)]
+        var parent = holdoutAssignment
+        parent.reason = "ERROR"
+        let scope = FeatureScopeMock()
+        let exposureLogger = ExposureLogger(dateProvider: DateProviderMock(), featureScope: scope)
+        let rum = RUMFlagEvaluationReporterMock()
+        let client = FlagsClient(
+            repository: FlagsRepositoryMock(flagsData: FlagsData(
+                flags: ["root": root, "parent": parent],
+                context: context,
+                date: .mockAny()
+            )),
+            exposureLogger: exposureLogger,
+            evaluationLogger: EvaluationLoggerMock(),
+            rumFlagEvaluationReporter: rum
+        )
+
+        let rootResult = try XCTUnwrap(client.resolveDetails(key: "root", defaultValue: false))
+        let encoded = try XCTUnwrap(rootResult.telemetry?.extendedEvaluationDetails)
+        let decoded = try XCTUnwrap(ExtendedEvaluationDetailsCodec.decode(encoded))
+        XCTAssertEqual(decoded.parentEvaluations.count, 1)
+        XCTAssertNil(try XCTUnwrap(decoded.parentEvaluations.first).exposureCacheHit)
+
+        let refreshedClient = FlagsClient(
+            repository: FlagsRepositoryMock(flagsData: FlagsData(
+                flags: ["parent": holdoutAssignment],
+                context: context,
+                date: .mockAny()
+            )),
+            exposureLogger: exposureLogger,
+            evaluationLogger: EvaluationLoggerMock(),
+            rumFlagEvaluationReporter: RUMFlagEvaluationReporterMock()
+        )
+        let parentResult = try XCTUnwrap(refreshedClient.resolveDetails(key: "parent", defaultValue: false))
+        XCTAssertTrue(parentResult.exposure.shouldSend)
+    }
+
+    func testUnrepresentableParentNumberIsOmittedFromEnvelope() throws {
+        var root = holdoutAssignment
+        root.dependencyEvaluations = [.success(flagKey: "parent", isPresentInAssignment: true)]
+        var parent = FlagAssignment(
+            allocationKey: "parent-allocation",
+            variationKey: "parent-variant",
+            variation: .double(0),
+            reason: "TARGETING_MATCH",
+            doLog: false
+        )
+        parent.numericConversion = FlagNumericConversion("1e400")
+        let client = makeClient(flags: ["root": root, "parent": parent])
+
+        let result = try XCTUnwrap(client.resolveDetails(key: "root", defaultValue: false))
+        let encoded = try XCTUnwrap(result.telemetry?.extendedEvaluationDetails)
+        let decoded = try XCTUnwrap(ExtendedEvaluationDetailsCodec.decode(encoded))
+        XCTAssertEqual(decoded.parentEvaluations.count, 1)
+        let wireParent = try XCTUnwrap(decoded.parentEvaluations.first)
+
+        XCTAssertNil(wireParent.value)
+        XCTAssertEqual(wireParent.valueType, .double)
+    }
+
+    func testRootWithoutExposureIdentityHasNoCacheVerdictOrAdmission() throws {
+        var assignment = holdoutAssignment
+        assignment.allocationKey = ""
+        let exposureLogger = ExposureLoggingSpy(wrapping: ExposureLogger(
+            dateProvider: DateProviderMock(),
+            featureScope: FeatureScopeMock()
+        ))
+        let client = makeClient(flags: ["flag": assignment], exposureLogger: exposureLogger)
+
+        let invalid = try XCTUnwrap(client.resolveDetails(key: "flag", defaultValue: false))
+
+        XCTAssertFalse(invalid.exposure.isExposure)
+        XCTAssertNil(invalid.telemetry?.exposureCacheHit)
+        XCTAssertTrue(exposureLogger.decisionCalls.isEmpty)
+
+        let validClient = makeClient(flags: ["flag": holdoutAssignment], exposureLogger: exposureLogger)
+        let valid = try XCTUnwrap(validClient.resolveDetails(key: "flag", defaultValue: false))
+
+        XCTAssertTrue(valid.exposure.shouldSend)
+        XCTAssertEqual(valid.telemetry?.exposureCacheHit, false)
+        XCTAssertEqual(exposureLogger.decisionCalls.map(\.flagKey), ["flag"])
+    }
+
+    func testParentWithoutExposureIdentityHasNoCacheVerdictOrAdmission() throws {
+        var root = holdoutAssignment
+        root.dependencyEvaluations = [.success(flagKey: "parent", isPresentInAssignment: true)]
+        var parent = holdoutAssignment
+        parent.variationKey = ""
+        let exposureLogger = ExposureLoggingSpy(wrapping: ExposureLogger(
+            dateProvider: DateProviderMock(),
+            featureScope: FeatureScopeMock()
+        ))
+        let client = makeClient(
+            flags: ["root": root, "parent": parent],
+            exposureLogger: exposureLogger
+        )
+
+        let rootResult = try XCTUnwrap(client.resolveDetails(key: "root", defaultValue: false))
+        let encoded = try XCTUnwrap(rootResult.telemetry?.extendedEvaluationDetails)
+        let decoded = try XCTUnwrap(ExtendedEvaluationDetailsCodec.decode(encoded))
+
+        XCTAssertEqual(decoded.parentEvaluations.count, 1)
+        XCTAssertNil(try XCTUnwrap(decoded.parentEvaluations.first).exposureCacheHit)
+        XCTAssertEqual(exposureLogger.decisionCalls.map(\.flagKey), ["root"])
+
+        let validClient = makeClient(flags: ["parent": holdoutAssignment], exposureLogger: exposureLogger)
+        let valid = try XCTUnwrap(validClient.resolveDetails(key: "parent", defaultValue: false))
+
+        XCTAssertTrue(valid.exposure.shouldSend)
+        XCTAssertEqual(valid.telemetry?.exposureCacheHit, false)
+        XCTAssertEqual(exposureLogger.decisionCalls.map(\.flagKey), ["root", "parent"])
     }
 
     func testObserveEvaluationUsesCarriedPolicyAndCacheVerdict() {
