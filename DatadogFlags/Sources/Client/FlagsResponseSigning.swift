@@ -91,37 +91,9 @@ extension Flags {
             case rust
         }
 
-        /// An environment that serves signed assignments: its assignment endpoint host, its configured site and
-        /// its built-in roots. The expected leaf SAN host is `ff-cdn.` + the site, not the endpoint host.
-        internal struct SigningEnvironment {
-            let endpointHost: String
-            let site: String
-            let roots: [Data]
-        }
-
-        /// One entry for each environment. Only staging (`datad0g.com`) serves signed assignments in this release.
-        /// `DatadogSite` has no staging case, so staging is selected with `customFlagsEndpoint`. A custom or proxy
-        /// endpoint has no entry: `required` fails closed with `unsupported-site`. An environment can have more
-        /// than one root, so a new root can be added before the old root is removed.
-        internal static let environments: [SigningEnvironment] = [
-            SigningEnvironment(endpointHost: "preview.ff-cdn.datad0g.com", site: "datad0g.com", roots: [stagingRoot])
-        ]
-
-        /// The environment of an `https` endpoint on the default port, with no user or password.
-        internal static func environment(for endpoint: URL?) -> SigningEnvironment? {
-            guard let endpoint = endpoint,
-                let parts = URLComponents(url: endpoint, resolvingAgainstBaseURL: false),
-                parts.scheme?.lowercased() == "https", let host = parts.host?.lowercased(),
-                parts.port == nil || parts.port == 443, parts.user == nil, parts.password == nil
-            else {
-                return nil
-            }
-            return environments.first { $0.endpointHost == host }
-        }
-
-        /// The staging assignment edge, the only endpoint in `environments`.
+        /// The staging assignment edge, the only endpoint in `FlagsSigningChainVerifier.environments`.
         internal static func isStagingEndpoint(_ endpoint: URL?) -> Bool {
-            environment(for: endpoint) != nil
+            FlagsSigningChainVerifier.trust(for: endpoint) != nil
         }
 
         /// Returns the configuration that the feature applies to `customFlagsEndpoint`.
@@ -162,38 +134,65 @@ extension Flags {
             return .infinity
         }
 
+        /// The pinned roots and the site of `endpoint`: the test roots when a test sets them, else the built-in trust
+        /// of the environment of `endpoint`. `nil` for an endpoint with no environment.
+        internal func trust(for endpoint: URL?) -> FlagsSigningChainVerifier.Trust? {
+            if !trustedRootCertificates.isEmpty {
+                return FlagsSigningChainVerifier.Trust(roots: trustedRootCertificates, site: trustedSite)
+            }
+            return FlagsSigningChainVerifier.trust(for: endpoint)
+        }
+
         internal func roots(for endpoint: URL?) -> [Data] {
-            if !trustedRootCertificates.isEmpty {
-                return trustedRootCertificates
-            }
-            return Self.environment(for: endpoint)?.roots ?? []
+            trust(for: endpoint)?.roots ?? []
         }
-
-        /// The host that one leaf SAN entry must equal: `ff-cdn.` + the configured site. `nil` with no environment.
-        internal func signingHost(for endpoint: URL?) -> String? {
-            if !trustedRootCertificates.isEmpty {
-                return "ff-cdn." + trustedSite
-            }
-            return Self.environment(for: endpoint).map { "ff-cdn." + $0.site }
-        }
-
-        /// `CN=Datadog Customer Signing Root CA - staging`, the built-in staging anchor.
-        /// SHA-256 of the DER: `0e469f3cecc9cd51fd64373879636540512d56e99eecd70361c78b98c47ea934`.
-        /// Subject key identifier: `aa5e91e52cdb130d175eed1010a501c0ef45d60d`. Valid until 2036-11-16.
-        /// Leaf and intermediate certificates rotate on the server and are never pinned.
-        internal static let stagingRoot: Data = {
-            let base64 =
-                "MIIB0TCCAXigAwIBAgIUeuKLTmp+6/G7at2Gdr8kEvQXr+MwCgYIKoZIzj0EAwIwNTEzMDEGA1UEAxMqRGF0YWRvZyBDdXN0b21l" +
-                "ciBTaWduaW5nIFJvb3QgQ0EgLSBzdGFnaW5nMB4XDTI2MTExOTIzNTYzOVoXDTM2MTExNjIzNTcwOVowNTEzMDEGA1UEAxMqRGF0" +
-                "YWRvZyBDdXN0b21lciBTaWduaW5nIFJvb3QgQ0EgLSBzdGFnaW5nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEnqgqgmas0ot4" +
-                "6nCUq418zkd+SCG5EzGmtxKAFSAT4rGTtmylNee/9Asw5nKeV5eLN5Ki7zZ/3wBgIBL/owvov6NmMGQwDgYDVR0PAQH/BAQDAgEG" +
-                "MBIGA1UdEwEB/wQIMAYBAf8CAQIwHQYDVR0OBBYEFKpekeUs2xMNF17tEBClAcDvRdYNMB8GA1UdIwQYMBaAFKpekeUs2xMNF17t" +
-                "EBClAcDvRdYNMAoGCCqGSM49BAMCA0cAMEQCIC6R3Cx6TgUbrKOr+jG2wvrbmNLt97tVUqEOne3nKrdtAiAXfSsjQefOVfiEFg+5" +
-                "G3ksGZzZTkfOPxf0Zl1WOqmrgA=="
-            // swiftlint:disable:next force_unwrapping
-            return Data(base64Encoded: base64)!
-        }()
     }
+}
+
+extension FlagsSigningError {
+    /// What failed, for the user log.
+    var failure: String {
+        switch self {
+        case .unsupportedRequest: return "the SDK cannot sign this request shape"
+        case .unavailableCrypto: return "the platform crypto API is not available"
+        case .missingAnchor: return "no trusted root is configured for this site"
+        case .missingProof: return "the response has no signature headers"
+        case .invalidProof: return "the signature headers are present but not valid"
+        case .responseTooLarge: return "the body is larger than the signed size limit"
+        case .invalidCertificate:
+            return "the certificate chain does not chain to the pinned root, or a chain rule fails"
+        case .invalidSignature: return "the signature does not match the request and response"
+        case .expiredProof: return "the proof is expired or not yet valid"
+        case .unsupportedSite: return "signing is not available on this Datadog site"
+        case .revokedCertificate: return "the leaf certificate is older than the minimum leaf not-before value"
+        }
+    }
+
+    /// How to fix it, for the user log.
+    var hint: String {
+        switch self {
+        case .unsupportedRequest: return "Use the default flags endpoint and request options"
+        case .unavailableCrypto: return "Use a supported OS version"
+        case .missingAnchor: return "Response signing supports only the staging site in this release"
+        case .missingProof:
+            return "A proxy, CDN or custom endpoint removed the signature headers, or the organization is not enrolled"
+        case .invalidProof: return "A proxy or CDN changed the response headers"
+        case .responseTooLarge: return "Contact Datadog support"
+        case .invalidCertificate:
+            return "The response did not come from Datadog, or the network intercepts TLS. Contact Datadog support"
+        case .invalidSignature: return "The response changed in transit"
+        case .expiredProof: return "Check the device clock"
+        case .unsupportedSite:
+            return "Response signing supports only the staging site in this release. Production is not supported yet"
+        case .revokedCertificate: return "The draft revocation rule rejected this certificate"
+        }
+    }
+
+    /// The public reason of `FlagsError.responseSigningFailed`, with the same code.
+    var publicReason: Flags.ResponseSigningFailureReason { .init(rawValue: rawValue) }
+
+    /// `Flag response signing failed (<code>): <what failed>. <fix hint>.`
+    var logMessage: String { "Flag response signing failed (\(rawValue)): \(failure). \(hint)." }
 }
 
 /// Created by verification in this fetcher only. Deliberately never serialized to disk.
@@ -558,22 +557,10 @@ internal final class KeychainSigningFloorStore: FlagsSigningFloorStore {
 }
 
 internal final class FlagsResponseVerifier {
-    static let maximumIntermediates = 3
-    static let prefix = "x-datadog-feature-flags-"
-    static let maximumResponseBytes = 2 * 1_024 * 1_024
-    static let flagSelectionIgnoredHeader = "dd-flag-selection-ignored"
     /// The build floor (2026-11-25T00:00:00Z), in Unix seconds. The verifier never uses a device clock before it, so a
     /// leaf that expired before this release never verifies again. The release process sets it to the release date
     /// or shortly before it. It must never be later than the release build time.
     static let buildFloor: UInt64 = 1_795_564_800
-
-    /// The longest leaf validity, `notAfter - notBefore`: 72 hours and 5 minutes, as the edge and the issuance policy.
-    static let maximumLeafLifetime: TimeInterval = 259_500
-
-    /// F16: a leaf never spans more than the issuance policy, as the edge checks before it signs.
-    static func isAllowedLeafLifetime(notBefore: TimeInterval, notAfter: TimeInterval) -> Bool {
-        notAfter - notBefore <= maximumLeafLifetime
-    }
 
     static func leafFloorKey(_ anchorKey: String) -> String { "minimum-leaf-not-before-" + anchorKey }
     static func highWaterMarkKey(_ anchorKey: String) -> String { "issued-at-high-water-mark-" + anchorKey }
@@ -581,10 +568,6 @@ internal final class FlagsResponseVerifier {
     let configuration: Flags.ResponseSigningConfiguration
     let floorStore: any FlagsSigningFloorStore
     let uptime: () -> TimeInterval
-    /// The configured and bundled roots, parsed once instead of on each verification.
-    let parsedRoots: [Data: FlagsSigningCertificate]
-    /// The rule failure of a root that the anchor rules reject, for example a root with nameConstraints.
-    let rootFailures: [Data: FlagsSigningRuleFailure]
 
     init(
         configuration: Flags.ResponseSigningConfiguration,
@@ -594,22 +577,7 @@ internal final class FlagsResponseVerifier {
         self.configuration = configuration
         self.floorStore = floorStore
         self.uptime = uptime
-        var parsedRoots: [Data: FlagsSigningCertificate] = [:]
-        var rootFailures: [Data: FlagsSigningRuleFailure] = [:]
-        let builtIn = Flags.ResponseSigningConfiguration.environments.flatMap(\.roots)
-        for data in configuration.trustedRootCertificates + builtIn {
-            do {
-                parsedRoots[data] = try FlagsSigningCertificate(der: data, role: .anchor)
-            } catch let failure as FlagsSigningRuleFailure {
-                rootFailures[data] = failure
-            } catch {
-                continue
-            }
-        }
-        self.parsedRoots = parsedRoots
-        self.rootFailures = rootFailures
     }
-
     /// Hash only configuration/identity, excluding nonce and subject. Subject matching is a separate repository gate.
     func cacheScope(
         request: URLRequest,
@@ -715,147 +683,41 @@ internal final class FlagsResponseVerifier {
         return ProofClock(deviceNow: deviceNow, timeFloor: timeFloor, seconds: max(deviceNow, timeFloor))
     }
 
-    static func checkProofTime(issuedAt: UInt64, expiresAt: UInt64, at seconds: TimeInterval) throws {
-        guard Double(issuedAt) <= seconds + 30, Double(expiresAt) > seconds,
-            expiresAt > issuedAt, expiresAt - issuedAt <= 300
-        else {
-            throw FlagsSigningError.expiredProof
-        }
-    }
-
-    /// A leaf and its intermediates that chain to `anchor`, a configured root.
-    struct VerifiedChain {
-        let leaf: FlagsSigningCertificate
-        let anchor: Data
-    }
-
-    /// The chain rules, in the corpus order: the certificate profiles, the chain links, the nameConstraints of
-    /// each intermediate, the site host, the leaf lifetime, then the time rules. A root that issued the chain but
-    /// is outside its validity window is `expired-proof`, as in the browser and Android. With `verifySignatures`
-    /// set to `false`, every rule runs except the certificate signatures (the Rust core checks them).
-    func checkChain(
-        leafDER: Data,
-        intermediateDERs: [Data],
-        roots: [Data],
-        expectedHost: String,
-        issuedAt: UInt64,
-        expiresAt: UInt64,
-        at seconds: TimeInterval,
-        verifySignatures: Bool = true
-    ) throws -> VerifiedChain {
-        // Step 1 of the check order: the size of each certificate, the pinned root included (`certificate-size`).
-        guard roots.allSatisfy({ $0.count <= 4_096 }) else {
-            throw FlagsSigningRuleFailure(.invalidProof, "certificate-size")
-        }
-        func link(_ child: FlagsSigningCertificate, to parent: FlagsSigningCertificate) throws {
-            if verifySignatures {
-                try Self.verifyChild(child, parent: parent)
-            } else {
-                try child.validateLink(to: parent)
-            }
-        }
-        let leaf = try FlagsSigningCertificate(der: leafDER, role: .leaf)
-        let intermediates = try intermediateDERs.map { try FlagsSigningCertificate(der: $0, role: .intermediate) }
-        // libdd-rc finds the leaf by its SKI, so no other certificate of the chain can have the same SKI.
-        guard !intermediates.contains(where: { $0.subjectKeyID == leaf.subjectKeyID }) else {
-            throw FlagsSigningError.invalidCertificate
-        }
-        // Path: leaf -> intermediate[0] -> ... -> intermediate[n-1] -> pinned root.
-        var child = leaf
-        for (index, intermediate) in intermediates.enumerated() {
-            guard let pathLength = intermediate.pathLength, pathLength >= index else {
-                throw FlagsSigningError.invalidCertificate
-            }
-            try link(child, to: intermediate)
-            child = intermediate
-        }
-        guard let last = intermediates.last else {
-            throw FlagsSigningError.invalidProof
-        }
-        var anchor: Data?
-        var issuerOutsideWindow = false
-        for data in roots {
-            guard let root = parsedRoots[data],
-                root.pathLength.map({ $0 >= intermediates.count }) ?? true,
-                (try? link(last, to: root)) != nil
-            else { continue }
-            guard root.notBefore <= seconds, seconds < root.notAfter,
-                Double(issuedAt) >= root.notBefore, Double(expiresAt) <= root.notAfter
-            else {
-                issuerOutsideWindow = true
-                continue
-            }
-            guard root.subjectKeyID != leaf.subjectKeyID else {
-                continue
-            }
-            anchor = data
-            break
-        }
-        guard let anchor else {
-            if !issuerOutsideWindow, let failure = roots.lazy.compactMap({ self.rootFailures[$0] }).first {
-                throw failure
-            }
-            throw issuerOutsideWindow ? FlagsSigningError.expiredProof : FlagsSigningError.invalidCertificate
-        }
-        // Each name-constrained intermediate applies. Its permitted subtrees are a union.
-        for subtrees in intermediates.compactMap(\.permittedSubtrees) {
-            guard leaf.dnsNames.allSatisfy({ name in subtrees.contains { FlagsSigningCertificate.isInside(name, subtree: $0) } }) else {
-                throw FlagsSigningRuleFailure(.invalidCertificate, "name-constraints-permitted")
-            }
-        }
-        let host = expectedHost.lowercased()
-        guard leaf.dnsNames.contains(host) else {
-            throw FlagsSigningRuleFailure(.invalidCertificate, "leaf-site-host")
-        }
-        guard Self.isAllowedLeafLifetime(notBefore: leaf.notBefore, notAfter: leaf.notAfter) else {
-            throw FlagsSigningError.invalidCertificate
-        }
-        for certificate in [leaf] + intermediates {
-            guard certificate.notBefore <= seconds, seconds < certificate.notAfter,
-                Double(issuedAt) >= certificate.notBefore, Double(expiresAt) <= certificate.notAfter
-            else {
-                throw FlagsSigningError.expiredProof
-            }
-        }
-        return VerifiedChain(leaf: leaf, anchor: anchor)
-    }
-
     /// Runs after the signature check: applies the leaf floor, moves the client state and builds the proof.
     func admit(
-        chain: VerifiedChain,
-        issuedAt: UInt64,
-        expiresAt: UInt64,
+        chain: FlagsSigningChainVerifier.VerifiedChain,
+        created: UInt64,
+        expires: UInt64,
         clock: ProofClock,
-        responseHeaders: [(name: String, value: String?)],
+        responseHeaders: [(name: String, value: String)],
         minimumNotBefore: UInt64?
     ) throws -> FlagsResponseVerification {
-        let leaf = chain.leaf
         // The floor applies to the leaf only. It is never compared with an intermediate.
         let anchorKey = Self.hex(Self.digest(chain.anchor))
         let required = configuration.mode == .required
         if let stored = floorStore.value(forKey: Self.leafFloorKey(anchorKey), waitForRead: required),
-            leaf.notBefore < Double(stored) {
+            chain.leafNotBefore < Double(stored) {
             throw FlagsSigningError.revokedCertificate
         }
         // Every check passed. One response moves the mark at most 30 s past the device clock, so a leaked key
         // cannot move it far into the future.
         let deviceNow = clock.deviceNow
         if deviceNow + 30 >= 0 {
-            floorStore.store(min(issuedAt, UInt64(deviceNow + 30)), forKey: Self.highWaterMarkKey(anchorKey))
+            floorStore.store(min(created, UInt64(deviceNow + 30)), forKey: Self.highWaterMarkKey(anchorKey))
         }
-        var verification = FlagsResponseVerification(scope: scope, verifiedAt: deviceNow, expiresAt: Double(expiresAt))
-        // A proof that arrives late in its window keeps its deadline: `verify` accepts `issued-at` up to 30 s after
-        // the effective time, and the proof is never fresh longer than `expires-at - issued-at`.
-        verification.monotonicBaseline = max(clock.seconds, Double(issuedAt))
+        var verification = FlagsResponseVerification(scope: scope, verifiedAt: deviceNow, expiresAt: Double(expires))
+        // A proof that arrives late in its window keeps its deadline: `verify` accepts `created` up to 30 s after
+        // the effective time, and the proof is never fresh longer than `expires - created`.
+        verification.monotonicBaseline = max(clock.seconds, Double(created))
         verification.verifiedUptime = uptime()
         verification.timeFloor = clock.timeFloor
-        verification.anchor = Self.anchorID(chain.anchor)?.base64EncodedString()
+        verification.anchor = chain.anchorID
         for (name, value) in responseHeaders {
             verification.verifiedResponseHeaders[name] = .some(value)
         }
         if let minimumNotBefore {
             // A response must never revoke its own leaf.
-            if Double(minimumNotBefore) > leaf.notBefore {
+            if Double(minimumNotBefore) > chain.leafNotBefore {
                 verification.ignoredMinimumNotBefore = true
             } else {
                 floorStore.store(minimumNotBefore, forKey: Self.leafFloorKey(anchorKey))
@@ -864,154 +726,89 @@ internal final class FlagsResponseVerifier {
         return verification
     }
 
-    static func defaultPort(_ scheme: String) -> Int { scheme == "https" ? 443 : 80 }
-
-    static func verifyChild(_ child: FlagsSigningCertificate, parent: FlagsSigningCertificate) throws {
-        try child.validateLink(to: parent)
-        do {
-            try verifySignature(child.signature, bytes: child.tbs, key: parent.publicKey)
-        } catch FlagsSigningError.invalidSignature {
-            // A certificate that its issuer did not sign is a chain failure, as in the browser verifier.
-            throw FlagsSigningError.invalidCertificate
-        }
-    }
-
-    static func verifySignature(_ signature: Data, bytes: Data, key: Data) throws {
-        try FlagsSigningCertificate.validateSignature(signature)
-        guard let publicKey = try? P256.Signing.PublicKey(x963Representation: key),
-            let parsed = try? P256.Signing.ECDSASignature(derRepresentation: signature),
-            publicKey.isValidSignature(parsed, for: bytes)
-        else {
-            throw FlagsSigningError.invalidSignature
-        }
-    }
-
-    static func seconds(_ string: String) throws -> UInt64 {
-        guard !string.isEmpty, string.utf8.count <= 16, string.utf8.allSatisfy({ (48...57).contains($0) }),
-            string == "0" || !string.hasPrefix("0"), let value = UInt64(string), value <= 9_007_199_254_740_991
-        else {
-            throw FlagsSigningError.invalidProof
-        }
-        return value
-    }
-
-    static func digest(_ data: Data) -> Data { Data(SHA256.hash(data: data)) }
-    static func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
+    static func digest(_ data: Data) -> Data { FlagsResponseSignature.digest(data) }
+    static func hex(_ data: Data) -> String { FlagsResponseSignature.hex(data) }
     static func appendInteger<T: FixedWidthInteger>(_ value: T, to output: inout Data) {
         var bigEndian = value.bigEndian
         withUnsafeBytes(of: &bigEndian) { output.append(contentsOf: $0) }
     }
 }
 
-// MARK: - Experimental: the libdd-rc verify core
+// MARK: - The chain and signature verifiers
 
 extension FlagsResponseVerifier {
-    /// The chain rules (rule 8), then `beforeSignature`, then the leaf signature over `message` (rule 11). `message`
-    /// and `signature` are `nil` for a chain-only check. `configuration.verifierImplementation` selects the verifier.
+    /// Step 9, the chain rules of `FlagsSigningChainVerifier`. Then steps 10 and 11: the body digest and the leaf
+    /// signature over the signature base. `configuration.verifierImplementation` selects the verifier of step 11.
     func checkChainAndSignature(
-        leafDER: Data,
-        intermediateDERs: [Data],
-        roots: [Data],
-        expectedHost: String,
-        issuedAt: UInt64,
-        expiresAt: UInt64,
-        at seconds: TimeInterval,
-        message: Data?,
-        signature: Data?,
-        beforeSignature: () throws -> Void = {}
-    ) throws -> VerifiedChain {
+        proof: FlagsResponseSignature.Proof,
+        body: Data,
+        trust: FlagsSigningChainVerifier.Trust,
+        at seconds: TimeInterval
+    ) throws -> FlagsSigningChainVerifier.VerifiedChain {
+        let result = FlagsSigningChainVerifier.verifyChain(
+            leaf: proof.leafDER,
+            intermediates: proof.intermediateDERs,
+            trust: trust,
+            created: proof.created,
+            expires: proof.expires,
+            now: seconds
+        )
+        let chain = try result.get()
         switch configuration.verifierImplementation {
         case .native:
-            let chain = try checkChain(
-                leafDER: leafDER,
-                intermediateDERs: intermediateDERs,
-                roots: roots,
-                expectedHost: expectedHost,
-                issuedAt: issuedAt,
-                expiresAt: expiresAt,
-                at: seconds
-            )
-            try beforeSignature()
-            if let message, let signature {
-                try Self.verifyRawSignature(signature, message: message, key: chain.leaf.publicKey)
-            }
-            return chain
+            try FlagsResponseSignature.verifySignature(proof, body: body, leafPublicKey: chain.leafPublicKey)
         case .rust:
-            let (chain, signatureIsValid) = try checkChainWithRustCore(
-                leafDER: leafDER,
-                intermediateDERs: intermediateDERs,
-                roots: roots,
-                expectedHost: expectedHost,
-                issuedAt: issuedAt,
-                expiresAt: expiresAt,
-                at: seconds,
-                message: message,
-                signature: signature
-            )
-            try beforeSignature()
-            if let signature {
-                try Self.checkRawSignatureEncoding(signature)
-                guard signatureIsValid else {
-                    throw FlagsSigningRuleFailure(.invalidSignature, "signature-mismatch")
-                }
+            let signatureIsValid = try checkWithRustCore(proof: proof, chain: chain, trust: trust, at: seconds)
+            try FlagsResponseSignature.checkBody(proof, body: body)
+            try FlagsResponseSignature.checkSignatureEncoding(proof.signature)
+            guard signatureIsValid else {
+                throw FlagsResponseSignature.Failure(.invalidSignature, "signature-mismatch")
             }
-            return chain
         }
+        return chain
     }
 
-    /// Option A of the Rust core verifies the RC `DetachedSignature` protocol, not the FFE profile. So every rule of
-    /// `checkChain` runs in Swift first, in the same order, without the certificate signatures. Then the core
-    /// checks the chain path, the chain signatures, the time, nameConstraints, the SAN host and the leaf signature.
-    /// A reject of the core is a reject. The SDK never falls back to `.native`.
-    func checkChainWithRustCore(
-        leafDER: Data,
-        intermediateDERs: [Data],
-        roots: [Data],
-        expectedHost: String,
-        issuedAt: UInt64,
-        expiresAt: UInt64,
-        at seconds: TimeInterval,
-        message: Data?,
-        signature: Data?
-    ) throws -> (VerifiedChain, signatureIsValid: Bool) {
+    /// Experimental. The libdd-rc verify core checks the chain again under the root that anchors it, and checks the
+    /// leaf signature. Option A of the core verifies the RC `DetachedSignature` protocol, not the FFE profile, so the
+    /// FFE chain rules run first in `FlagsSigningChainVerifier`. A reject of the core is a reject. The SDK never falls
+    /// back to `.native`. Returns the leaf signature result of the core.
+    func checkWithRustCore(
+        proof: FlagsResponseSignature.Proof,
+        chain: FlagsSigningChainVerifier.VerifiedChain,
+        trust: FlagsSigningChainVerifier.Trust,
+        at seconds: TimeInterval
+    ) throws -> Bool {
         guard let entry = FlagsRustVerifyCore.entry else {
-            throw FlagsSigningRuleFailure(.unavailableCrypto, "crypto-provider")
+            throw FlagsSigningRejection(.unavailableCrypto, "crypto-provider")
         }
-        let chain = try checkChain(
-            leafDER: leafDER,
-            intermediateDERs: intermediateDERs,
-            roots: roots,
-            expectedHost: expectedHost,
-            issuedAt: issuedAt,
-            expiresAt: expiresAt,
-            at: seconds,
-            verifySignatures: false
-        )
+        // The chain verifier accepted the leaf, so its profile check gives the subject key identifier.
+        var leaf = try FlagsSigningCertificate(der: proof.leafDER)
+        try leaf.checkProfile(.leaf, index: 0)
         let code = FlagsRustVerifyCore.verify(
             entry: entry,
-            roots: roots.filter { parsedRoots[$0] != nil },
-            certificates: [leafDER] + intermediateDERs,
-            host: expectedHost.lowercased(),
+            roots: [chain.anchor],
+            certificates: [proof.leafDER] + proof.intermediateDERs,
+            host: trust.leafHost,
             now: Int64(seconds.rounded(.down)),
-            message: message ?? Data(),
-            certificateID: chain.leaf.subjectKeyID ?? Data(),
-            signature: signature ?? Data()
+            message: Data(proof.signatureBase.utf8),
+            certificateID: leaf.subjectKeyID ?? Data(),
+            signature: proof.signature
         )
         // The shared map of the core results, the same in iOS and Android.
         switch code {
         case FlagsRustVerifyCore.accepted, FlagsRustVerifyCore.signature:
             // 17 is `signature-mismatch`, after the digest and the signature encoding checks.
-            return (chain, code == FlagsRustVerifyCore.accepted)
+            return code == FlagsRustVerifyCore.accepted
         case FlagsRustVerifyCore.certExpired, FlagsRustVerifyCore.certFutureValidity:
-            throw FlagsSigningError.expiredProof
+            throw FlagsSigningRejection(.expiredProof)
         case FlagsRustVerifyCore.leafNameMismatch:
-            throw FlagsSigningRuleFailure(.invalidCertificate, "leaf-site-host")
+            throw FlagsSigningRejection(.invalidCertificate, "leaf-site-host")
         case FlagsRustVerifyCore.chainNameConstraint:
-            throw FlagsSigningRuleFailure(.invalidCertificate, "name-constraints-permitted")
+            throw FlagsSigningRejection(.invalidCertificate, "name-constraints-permitted")
         case FlagsRustVerifyCore.invalidArgument, FlagsRustVerifyCore.internalError, FlagsRustVerifyCore.callbackMissing:
-            throw FlagsSigningRuleFailure(.unavailableCrypto, "crypto-provider")
+            throw FlagsSigningRejection(.unavailableCrypto, "crypto-provider")
         default:
-            throw FlagsSigningRuleFailure(.invalidCertificate, "chain")
+            throw FlagsSigningRejection(.invalidCertificate, "chain")
         }
     }
 }
@@ -1062,7 +859,13 @@ internal enum FlagsRustVerifyCore {
         let keyData = Data(bytes: key, count: keyCount)
         let messageData = message.map { Data(bytes: $0, count: messageCount) } ?? Data()
         let signatureData = Data(bytes: signature, count: signatureCount)
-        return (try? FlagsResponseVerifier.verifySignature(signatureData, bytes: messageData, key: keyData)) != nil
+        guard FlagsSigningCertificate.isStrictSignature(signatureData),
+            let publicKey = try? P256.Signing.PublicKey(x963Representation: keyData),
+            let parsed = try? P256.Signing.ECDSASignature(derRepresentation: signatureData)
+        else {
+            return false
+        }
+        return publicKey.isValidSignature(parsed, for: messageData)
     }
 
     /// A list of (u32 little-endian length, DER), the `CertList` format of the core.

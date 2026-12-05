@@ -5,6 +5,7 @@ on:
       - 'ci/*precomputed*'
       - 'DatadogFlags/Tests/Models/CanonicalPrecomputedTests.swift'
       - 'DatadogFlags/Tests/Client/FFEV1ChainCasesTests.swift'
+      - 'DatadogFlags/Tests/Client/FlagsResponseSigningTests.swift'
       - '.github/workflows/feature-flags-precomputed-fixtures.yml'
   schedule:
     - cron: '23 8 * * 1'

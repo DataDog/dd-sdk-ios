@@ -179,7 +179,7 @@ final class FlagsResponseSigningTests: XCTestCase {
         }
         let headers = today.request.allHTTPHeaderFields ?? [:]
         XCTAssertNil(today.request.value(forHTTPHeaderField: "X-stream"))
-        XCTAssertFalse(headers.keys.contains { $0.lowercased().hasPrefix(FlagsResponseVerifier.prefix) })
+        XCTAssertFalse(headers.keys.contains { $0.lowercased().hasPrefix(FlagsResponseSignature.prefix) })
         XCTAssertNil(today.request.value(forHTTPHeaderField: "Accept-Signature"))
         XCTAssertNil(today.request.value(forHTTPHeaderField: "Content-Digest"))
         XCTAssertNil(today.request.value(forHTTPHeaderField: "x-dd-feature-flags-signing"))
@@ -187,7 +187,7 @@ final class FlagsResponseSigningTests: XCTestCase {
         // The default feature configuration installs no signing component.
         let feature = FlagsFeature(configuration: .init(), featureScope: FeatureScopeMock(), core: FeatureRegistrationCoreMock())
         XCTAssertEqual(feature.flagAssignmentsFetcher.responseSigningMode, .off)
-        XCTAssertTrue((feature.messageReceiver as? TrackingConsentObserver) === feature.trackingConsentObserver)
+        XCTAssertTrue(feature.messageReceiver is ExposureTrackingConsent)
     }
 
     private let nonStagingEndpoints: [URL?] = [
@@ -217,7 +217,7 @@ final class FlagsResponseSigningTests: XCTestCase {
                 core: FeatureRegistrationCoreMock()
             )
             XCTAssertEqual(feature.flagAssignmentsFetcher.responseSigningMode, .off)
-            XCTAssertTrue((feature.messageReceiver as? TrackingConsentObserver) === feature.trackingConsentObserver)
+            XCTAssertTrue(feature.messageReceiver is ExposureTrackingConsent)
             // The gated configuration sends exactly the opted-out request.
             let gated = try capturedRequest(responseSigning: configuration.effective(customFlagsEndpoint: endpoint), endpoint: endpoint)
             let today = try capturedRequest(responseSigning: nil, endpoint: endpoint)
@@ -368,10 +368,9 @@ final class FlagsResponseSigningTests: XCTestCase {
             XCTAssertEqual(feature.flagAssignmentsFetcher.responseSigningMode, mode)
             let receivers = try XCTUnwrap(feature.messageReceiver as? FlagsContextReceivers)
             XCTAssertTrue(receivers.receivers.contains { $0 is FlagsSigningScopeReceiver })
-            XCTAssertTrue(receivers.receivers.contains { ($0 as? TrackingConsentObserver) === feature.trackingConsentObserver })
+            XCTAssertTrue(receivers.receivers.contains { $0 is ExposureTrackingConsent })
             // Both receivers get the context message.
             XCTAssertTrue(receivers.receive(message: .context(.mockWith(trackingConsent: .granted)), from: PassthroughCoreMock()))
-            XCTAssertEqual(feature.trackingConsentObserver.trackingConsent, .granted)
         }
         var request = URLRequest(url: staging)
         request.httpMethod = "POST"
@@ -389,7 +388,7 @@ final class FlagsResponseSigningTests: XCTestCase {
         )
         func nonce(_ request: URLRequest) throws -> String {
             let accept = try XCTUnwrap(request.value(forHTTPHeaderField: "Accept-Signature"))
-            XCTAssertTrue(accept.hasPrefix("ffe=("), accept)
+            XCTAssertTrue(accept.hasPrefix("feature-flags=("), accept)
             XCTAssertTrue(accept.hasSuffix(#";tag="datadog.feature-flags.precomputed-assignments.v1";alg="ecdsa-p256-sha256""#), accept)
             let start = try XCTUnwrap(accept.range(of: #"nonce=""#)).upperBound
             return String(accept[start...].prefix(32))
@@ -402,32 +401,22 @@ final class FlagsResponseSigningTests: XCTestCase {
     func testStagingRootIsTheOnlyBuiltInAnchorAndAnchorsTheStagingIntermediate() throws {
         let staging = URL(string: "https://preview.ff-cdn.datad0g.com/precompute-assignments")
         let builtIn = Flags.ResponseSigningConfiguration(mode: .required).roots(for: staging)
-        XCTAssertEqual(builtIn, [Flags.ResponseSigningConfiguration.stagingRoot])
-        let root = try FlagsSigningCertificate(der: Flags.ResponseSigningConfiguration.stagingRoot, role: .anchor)
-        XCTAssertEqual(root.pathLength, 2)
-        XCTAssertEqual(
-            root.subjectKeyID.map { $0.map { String(format: "%02x", $0) }.joined() },
-            "aa5e91e52cdb130d175eed1010a501c0ef45d60d"
-        )
+        XCTAssertEqual(builtIn, [FlagsSigningChainVerifier.stagingRoot])
+        let root = try FlagsSigningCertificate(der: FlagsSigningChainVerifier.stagingRoot, role: .anchor)
         // The us1 staging DC intermediate, index 1 in the served chain, chains to the built-in root.
         let intermediate = try FlagsSigningCertificate(der: SigningChainFixture.root("staging-us1-dc-intermediate"), role: .intermediate)
         XCTAssertGreaterThanOrEqual(try XCTUnwrap(intermediate.pathLength), 1)
-        XCTAssertNoThrow(try FlagsResponseVerifier.verifyChild(intermediate, parent: root))
+        XCTAssertEqual(intermediate.issuer, root.subject)
+        XCTAssertTrue(FlagsSigningChainVerifier.isSigned(intermediate, by: root.publicKey))
         // A test root never anchors the staging intermediate.
         let other = try FlagsSigningCertificate(der: SigningChainFixture.root("root-a"), role: .anchor)
-        XCTAssertThrowsError(try FlagsResponseVerifier.verifyChild(intermediate, parent: other))
+        XCTAssertFalse(FlagsSigningChainVerifier.isSigned(intermediate, by: other.publicKey))
     }
 
-    /// D-anchors: the exact `x-dd-feature-flags-signing` value for the built-in staging root. The anchor id is the base64 SHA-256 of
-    /// the root DER SubjectPublicKeyInfo (`openssl x509 -pubkey | openssl pkey -pubin -outform der | sha256`).
-    func testSigningHintHeaderHasTheExactValueForTheStagingRoot() throws {
-        let staging = "profiles=(\"ffe-v1\"), anchors=(:3ujO5rUEw4vgI4KKr00NYc9q4ZJJszrtzCNUt9HQzQc=:)"
-        XCTAssertEqual(FlagsResponseVerifier.signingHintHeaderValue(roots: [Flags.ResponseSigningConfiguration.stagingRoot]), staging)
-        // Pin order, one anchor for each root. No pinned root sends no header.
-        let rootA = try SigningChainFixture.root("root-a")
-        let two = try XCTUnwrap(FlagsResponseVerifier.signingHintHeaderValue(roots: [Flags.ResponseSigningConfiguration.stagingRoot, rootA]))
-        XCTAssertTrue(two.hasPrefix("profiles=(\"ffe-v1\"), anchors=(:3ujO5rUEw4vgI4KKr00NYc9q4ZJJszrtzCNUt9HQzQc=: :"))
-        XCTAssertNil(FlagsResponseVerifier.signingHintHeaderValue(roots: []))
+    /// D-anchors: the signed request sends the exact `x-dd-feature-flags-signing` value of the staging endpoint. The
+    /// chain verifier builds the value (`FlagsSigningChainVerifier.signingHeaderValue(for:)`).
+    func testSignedRequestSendsTheExactSigningHeaderForTheStagingRoot() throws {
+        let staging = #"profiles=("feature-flags-v1"), anchors=(:3ujO5rUEw4vgI4KKr00NYc9q4ZJJszrtzCNUt9HQzQc=:)"#
 
         // Every mode that sends `Accept-Signature` sends the hint. It is not a covered component.
         var request = URLRequest(url: URL(string: "https://preview.ff-cdn.datad0g.com/precompute-assignments")!)
@@ -446,8 +435,8 @@ final class FlagsResponseSigningTests: XCTestCase {
         let configuration = Flags.ResponseSigningConfiguration(mode: .required)
         let staging = URL(string: "https://preview.ff-cdn.datad0g.com/precompute-assignments")
         // The expected leaf SAN host is `ff-cdn.` + the site, not the request host.
-        XCTAssertEqual(configuration.signingHost(for: staging), "ff-cdn.datad0g.com")
-        XCTAssertEqual(configuration.signingHost(for: URL(string: "https://PREVIEW.ff-cdn.datad0g.com:443/x")), "ff-cdn.datad0g.com")
+        XCTAssertEqual(configuration.trust(for: staging)?.leafHost, "ff-cdn.datad0g.com")
+        XCTAssertEqual(configuration.trust(for: URL(string: "https://PREVIEW.ff-cdn.datad0g.com:443/x"))?.leafHost, "ff-cdn.datad0g.com")
         for custom in [
             "https://flags-proxy.example.com/precompute-assignments",
             "https://preview.ff-cdn.datadoghq.com/precompute-assignments",
@@ -456,7 +445,7 @@ final class FlagsResponseSigningTests: XCTestCase {
             "https://user@preview.ff-cdn.datad0g.com/precompute-assignments"
         ] {
             let url = URL(string: custom)
-            XCTAssertNil(configuration.signingHost(for: url), custom)
+            XCTAssertNil(configuration.trust(for: url), custom)
             XCTAssertEqual(configuration.roots(for: url), [], custom)
             var request = URLRequest(url: try XCTUnwrap(url))
             request.httpMethod = "POST"
@@ -470,7 +459,7 @@ final class FlagsResponseSigningTests: XCTestCase {
             trustedRootCertificates: [try SigningChainFixture.root("root-a")],
             trustedSite: "example.test"
         )
-        XCTAssertEqual(test.signingHost(for: URL(string: "https://flags.example.test")), "ff-cdn.example.test")
+        XCTAssertEqual(test.trust(for: URL(string: "https://flags.example.test"))?.leafHost, "ff-cdn.example.test")
     }
 
     func testRequestHostLeafIsLeafSiteHostAndCodeSigningLeafIsAccepted() throws {
@@ -496,7 +485,7 @@ final class FlagsResponseSigningTests: XCTestCase {
         }
         XCTAssertNoThrow(try verify("codesigning-leaf"))
         XCTAssertThrowsError(try verify("request-host-leaf")) {
-            XCTAssertEqual($0 as? FlagsSigningRuleFailure, FlagsSigningRuleFailure(.invalidCertificate, "leaf-site-host"))
+            XCTAssertEqual(FlagsSigningRejection.of($0), FlagsSigningRejection(.invalidCertificate, "leaf-site-host"))
         }
     }
 
@@ -578,49 +567,6 @@ final class FlagsResponseSigningTests: XCTestCase {
                 XCTFail("Unexpected \(mode) outcome: \(String(describing: result))")
             }
         }
-    }
-
-    /// X.690 11.2.2: a DER named bit list removes trailing zero bits. A leaf keyUsage with an extra zero octet
-    /// (`03 03 07 80 00`) is not the canonical `03 02 07 80`, so the leaf is rejected.
-    /// This replaces the removed single-intermediate `ResponseSigningKeyUsage.json` supplement.
-    func testLeafKeyUsageMustBeCanonicalNamedBitList() throws {
-        let leaf = try SigningChainFixture.credential("two-intermediates").leaf
-        XCTAssertNoThrow(try FlagsSigningCertificate(der: leaf, role: .leaf))
-        func tlv(_ tag: UInt8, _ content: Data) -> Data {
-            var length = Data()
-            var count = content.count
-            if count < 128 {
-                length.append(UInt8(count))
-            } else {
-                var bytes: [UInt8] = []
-                while count > 0 { bytes.insert(UInt8(count & 255), at: 0); count >>= 8 }
-                length.append(128 | UInt8(bytes.count))
-                length.append(contentsOf: bytes)
-            }
-            return Data([tag]) + length + content
-        }
-        func rebuild(_ node: FlagsSigningDER, _ transform: (FlagsSigningDER) -> Data?) -> Data {
-            if let replaced = transform(node) {
-                return replaced
-            }
-            guard !node.children.isEmpty else {
-                return node.raw
-            }
-            return tlv(node.tag, node.children.map { rebuild($0, transform) }.reduce(Data(), +))
-        }
-        let keyUsage = Data([6, 3, 85, 29, 15])
-        let mutated = rebuild(try FlagsSigningDER.parse(leaf)) { node in
-            guard node.tag == 48, node.children.first?.raw == keyUsage, let value = node.children.last else {
-                return nil
-            }
-            XCTAssertEqual(value.content, Data([3, 2, 7, 128]))
-            let items = node.children.dropLast().map(\.raw) + [tlv(4, Data([3, 3, 7, 128, 0]))]
-            return tlv(48, items.reduce(Data(), +))
-        }
-        XCTAssertNotEqual(mutated, leaf)
-        XCTAssertThrowsError(try FlagsSigningCertificate(der: mutated, role: .leaf))
-        // The rebuild itself is exact: an identity transform returns the original bytes.
-        XCTAssertEqual(rebuild(try FlagsSigningDER.parse(leaf)) { _ in nil }, leaf)
     }
 
     func testRequiredNeedsAnExplicitAnchorAndObserveDoesNotInventOne() throws {
@@ -739,7 +685,7 @@ final class FlagsResponseSigningTests: XCTestCase {
                         ordinaryCalls += 1
                         XCTAssertNil(request.value(forHTTPHeaderField: "X-stream"))
                         XCTAssertNil(
-                            request.value(forHTTPHeaderField: FlagsResponseVerifier.prefix + "signature-version")
+                            request.value(forHTTPHeaderField: FlagsResponseSignature.prefix + "signature-version")
                         )
                         completion(.success((.mockAnyFlagAssignmentsResponse(), .mockAny())))
                     }
@@ -1449,7 +1395,7 @@ final class FlagsResponseSigningTests: XCTestCase {
                     try verifier.verify(request: prepared, response: response, body: body, now: now),
                     name
                 ) { error in
-                    XCTAssertEqual(FlagsSigningError.reason(of: error), .invalidCertificate, name)
+                    XCTAssertEqual(FlagsSigningRejection.of(error)?.reason, .invalidCertificate, name)
                 }
             }
         }
@@ -1459,7 +1405,7 @@ final class FlagsResponseSigningTests: XCTestCase {
         let (verifier, request) = try signedRequest()
         let body = Data.mockAnyFlagAssignmentsResponse()
         let fixture = try SigningChainFixture.credential("two-intermediates")
-        let prefix = FlagsResponseVerifier.prefix
+        let prefix = FlagsResponseSignature.prefix
         let valid = try fixture.signedHeaders(request: request, body: body)
         let now = Date(timeIntervalSince1970: SigningChainFixture.now)
         XCTAssertNoThrow(try verifier.verify(request: request, response: response(request, valid), body: body, now: now))
@@ -1485,12 +1431,12 @@ final class FlagsResponseSigningTests: XCTestCase {
     }
 
     /// Each of the five proof headers, when absent, is `missing-proof` with the rule `missing-proof`. An empty value
-    /// is a present header: an empty `Signature-Input` or `Signature` is an empty dictionary with no `ffe` member, so it
+    /// is a present header: an empty `Signature-Input` or `Signature` is an empty dictionary with no `feature-flags` member, so it
     /// is also `missing-proof`. An empty certificate, chain or digest value fails a later syntax rule (`invalid-proof`).
     func testEachAbsentProofHeaderIsMissingProof() throws {
         let (verifier, request) = try signedRequest()
         let body = Data.mockAnyFlagAssignmentsResponse()
-        let prefix = FlagsResponseVerifier.prefix
+        let prefix = FlagsResponseSignature.prefix
         let valid = try SigningChainFixture.credential("two-intermediates").signedHeaders(request: request, body: body)
         let now = Date(timeIntervalSince1970: SigningChainFixture.now)
         XCTAssertNoThrow(try verifier.verify(request: request, response: response(request, valid), body: body, now: now))
@@ -1510,47 +1456,13 @@ final class FlagsResponseSigningTests: XCTestCase {
                     try verifier.verify(request: request, response: response(request, headers), body: body, now: now),
                     label
                 ) { error in
-                    XCTAssertEqual(FlagsSigningError.reason(of: error), value == nil ? .missingProof : emptyReason, label)
+                    XCTAssertEqual(FlagsSigningRejection.of(error)?.reason, value == nil ? .missingProof : emptyReason, label)
                     if value == nil {
-                        XCTAssertEqual((error as? FlagsSigningRuleFailure)?.rule, "missing-proof", label)
+                        XCTAssertEqual(FlagsSigningRejection.of(error)?.rule, "missing-proof", label)
                     }
                 }
             }
         }
-    }
-
-    func testChainProfileDecodesBasicConstraintsAndExtendedKeyUsage() throws {
-        typealias Certificate = FlagsSigningCertificate
-        XCTAssertTrue(try Certificate.basicConstraints(Data([48, 0])) == (false, nil))
-        XCTAssertTrue(try Certificate.basicConstraints(Data([48, 3, 1, 1, 255])) == (true, nil))
-        XCTAssertTrue(try Certificate.basicConstraints(Data([48, 6, 1, 1, 255, 2, 1, 0])) == (true, 0))
-        XCTAssertTrue(try Certificate.basicConstraints(Data([48, 6, 1, 1, 255, 2, 1, 3])) == (true, 3))
-        XCTAssertTrue(try Certificate.basicConstraints(Data([48, 7, 1, 1, 255, 2, 2, 0, 255])) == (true, 255))
-        for invalid in [
-            Data([48, 7, 1, 1, 255, 2, 2, 1, 0]), // pathLen 256, above the webpki limit
-            Data([48, 3, 1, 1, 0]), // cA FALSE must be omitted in DER
-            Data([48, 6, 1, 1, 255, 2, 1, 255]), // negative pathLen
-            Data([48, 3, 2, 1, 0]), // pathLen without cA
-            Data([48, 9, 1, 1, 255, 2, 1, 0, 2, 1, 0]), // extra element
-            Data([49, 0])
-        ] {
-            XCTAssertThrowsError(try Certificate.basicConstraints(invalid), "\(Array(invalid))")
-        }
-        let ffe = Data([6, 10, 43, 6, 1, 4, 1, 134, 141, 31, 1, 1])
-        let any = Data([6, 4, 85, 29, 37, 0])
-        let codeSigning = Data([6, 8, 43, 6, 1, 5, 5, 7, 3, 3])
-        func sequence(_ items: Data...) -> Data {
-            let content = items.reduce(Data(), +)
-            return Data([48, UInt8(content.count)]) + content
-        }
-        XCTAssertEqual(try Certificate.extendedKeyUsages(sequence(codeSigning, ffe)), [
-            Data(codeSigning.dropFirst(2)), Certificate.assignmentSigningUsage
-        ])
-        XCTAssertEqual(try Certificate.extendedKeyUsages(sequence(any)), [Certificate.anyExtendedKeyUsage])
-        XCTAssertThrowsError(try Certificate.extendedKeyUsages(sequence()))
-        XCTAssertThrowsError(try Certificate.extendedKeyUsages(sequence(Data([2, 1, 1]))))
-        XCTAssertEqual(Data([6, 10]) + Certificate.assignmentSigningUsage, ffe)
-        XCTAssertEqual(Data([6, 4]) + Certificate.anyExtendedKeyUsage, any)
     }
 
     func testChainRootExtendedKeyUsageAndPathLength() throws {
@@ -1560,7 +1472,8 @@ final class FlagsResponseSigningTests: XCTestCase {
         // Each root has the same key and subject; only the named extension differs.
         let expected: [(root: String, accept: Bool)] = [
             ("root-eku-none", true),
-            ("root-eku-ffe", true),
+            // The earlier FFE OID alone is not a root usage of the chain verifier.
+            ("root-eku-ffe", false),
             ("root-eku-any", true),
             ("root-eku-codesigning-ffe", true),
             ("root-eku-codesigning", true),
@@ -1584,7 +1497,7 @@ final class FlagsResponseSigningTests: XCTestCase {
                     try verifier.verify(request: prepared, response: response, body: body, now: now),
                     row.root
                 ) { error in
-                    XCTAssertEqual(FlagsSigningError.reason(of: error), .invalidCertificate, row.root)
+                    XCTAssertEqual(FlagsSigningRejection.of(error)?.reason, .invalidCertificate, row.root)
                 }
             }
         }
@@ -2000,14 +1913,14 @@ extension FlagsResponseSigningTests {
         XCTAssertEqual(store.values[try floorKey()], floor)
         // The old leaf is now revoked. The new leaf still verifies.
         XCTAssertThrowsError(try verify(verifier, signedFixtureResponse(verifier, "two-intermediates"))) {
-            XCTAssertEqual(FlagsSigningError.reason(of: $0), .revokedCertificate)
+            XCTAssertEqual(FlagsSigningRejection.of($0)?.reason, .revokedCertificate)
         }
         XCTAssertNoThrow(try verify(verifier, signedFixtureResponse(verifier, "rotated-lower-intermediate")))
 
         // A restart creates a new verifier with the same persisted store.
         let restarted = try requiredVerifier(store: store)
         XCTAssertThrowsError(try verify(restarted, signedFixtureResponse(restarted, "two-intermediates"))) {
-            XCTAssertEqual(FlagsSigningError.reason(of: $0), .revokedCertificate)
+            XCTAssertEqual(FlagsSigningRejection.of($0)?.reason, .revokedCertificate)
         }
     }
 
@@ -2067,24 +1980,12 @@ extension FlagsResponseSigningTests {
         // The leaf is valid at the fixture clock. With the floor, the device clock cannot go back to that time.
         let signed = try signedFixtureResponse(withFloor, "two-intermediates")
         XCTAssertThrowsError(try verify(withFloor, signed, at: deviceNow)) {
-            XCTAssertEqual(FlagsSigningError.reason(of: $0), .expiredProof)
+            XCTAssertEqual(FlagsSigningRejection.of($0)?.reason, .expiredProof)
         }
         XCTAssertThrowsError(try verify(withFloor, signed)) {
-            XCTAssertEqual(FlagsSigningError.reason(of: $0), .expiredProof)
+            XCTAssertEqual(FlagsSigningRejection.of($0)?.reason, .expiredProof)
         }
         XCTAssertNoThrow(try verify(try requiredVerifier(store: MinimumNotBeforeStoreMock()), signed))
-    }
-
-    func testLeafLifetimeLimitIs72HoursAnd5Minutes() throws {
-        XCTAssertEqual(FlagsResponseVerifier.maximumLeafLifetime, 259_500)
-        let notBefore: TimeInterval = 1_795_564_800
-        XCTAssertTrue(FlagsResponseVerifier.isAllowedLeafLifetime(notBefore: notBefore, notAfter: notBefore + 259_500))
-        XCTAssertFalse(FlagsResponseVerifier.isAllowedLeafLifetime(notBefore: notBefore, notAfter: notBefore + 259_501))
-        // Every fixture leaf is inside the limit.
-        for name in ["one-intermediate", "two-intermediates"] {
-            let leaf = try FlagsSigningCertificate(der: SigningChainFixture.credential(name).leaf, role: .leaf)
-            XCTAssertTrue(FlagsResponseVerifier.isAllowedLeafLifetime(notBefore: leaf.notBefore, notAfter: leaf.notAfter), name)
-        }
     }
 
     func testHighWaterMarkRejectsAnOlderProofAfterAClockRollbackAndARestart() throws {
@@ -2102,7 +2003,7 @@ extension FlagsResponseSigningTests {
             XCTAssertThrowsError(
                 try verify(current, signedFixtureResponse(current, "two-intermediates", now: earlier), at: earlier)
             ) {
-                XCTAssertEqual(FlagsSigningError.reason(of: $0), .expiredProof)
+                XCTAssertEqual(FlagsSigningRejection.of($0)?.reason, .expiredProof)
             }
         }
     }
@@ -2140,7 +2041,7 @@ extension FlagsResponseSigningTests {
         XCTAssertThrowsError(
             try verify(restarted, signedFixtureResponse(restarted, "two-intermediates", now: earlier), at: earlier)
         ) {
-            XCTAssertEqual(FlagsSigningError.reason(of: $0), .expiredProof)
+            XCTAssertEqual(FlagsSigningRejection.of($0)?.reason, .expiredProof)
         }
     }
 
@@ -2158,7 +2059,7 @@ extension FlagsResponseSigningTests {
         XCTAssertThrowsError(
             try verify(verifier, signedFixtureResponse(verifier, "two-intermediates", now: earlier), at: earlier)
         ) {
-            XCTAssertEqual(FlagsSigningError.reason(of: $0), .expiredProof)
+            XCTAssertEqual(FlagsSigningRejection.of($0)?.reason, .expiredProof)
         }
     }
 
@@ -2303,7 +2204,7 @@ extension FlagsResponseSigningTests {
             floorStore: DataStoreSigningFloorStore(dataStore: slow, readTimeout: 0.1)
         )
         XCTAssertThrowsError(try verify(required, signedFixtureResponse(required, "two-intermediates"))) {
-            XCTAssertEqual(FlagsSigningError.reason(of: $0), .revokedCertificate)
+            XCTAssertEqual(FlagsSigningRejection.of($0)?.reason, .revokedCertificate)
         }
 
         // `observe` waits only for the short read timeout. The next verification uses the finished read.
@@ -2351,14 +2252,14 @@ extension FlagsResponseSigningTests {
             floorStore: store
         )
         let value = try SigningChainFixture.credential("one-intermediate").leafNotBefore()
-        let name = FlagsResponseVerifier.prefix + "minimum-leaf-not-before"
+        let name = FlagsResponseSignature.prefix + "minimum-leaf-not-before"
         // Changed.
         XCTAssertThrowsError(try verify(verifier, signedFixtureResponse(verifier, "one-intermediate", minimumNotBefore: value, changeHeader: { $0[name] = String(value - 1) }))) {
-            XCTAssertEqual(FlagsSigningError.reason(of: $0), .invalidSignature)
+            XCTAssertEqual(FlagsSigningRejection.of($0)?.reason, .invalidSignature)
         }
         // Removed: the signature covers it, so it must be present.
         XCTAssertThrowsError(try verify(verifier, signedFixtureResponse(verifier, "one-intermediate", minimumNotBefore: value, changeHeader: { $0[name] = nil }))) {
-            XCTAssertEqual($0 as? FlagsSigningRuleFailure, FlagsSigningRuleFailure(.invalidProof, "covered-component-absent"))
+            XCTAssertEqual(FlagsSigningRejection.of($0), FlagsSigningRejection(.invalidProof, "covered-component-absent"))
         }
         // Added to a response that was signed without it: the signature does not cover it, so the SDK ignores it.
         let added = try verify(verifier, signedFixtureResponse(verifier, "one-intermediate", changeHeader: { $0[name] = String(value) }))
@@ -2424,7 +2325,7 @@ extension FlagsResponseSigningTests {
 
     /// The `anchors` telemetry value of `telemetryFetcher`, which pins `root-a` only.
     private func rootAAnchors() throws -> String {
-        try XCTUnwrap(FlagsResponseVerifier.anchorsValue(roots: [SigningChainFixture.root("root-a")]))
+        try XCTUnwrap(FlagsResponseVerifier.anchorsValue(trust: .init(roots: [SigningChainFixture.root("root-a")], site: "datad0g.com")))
     }
 
     private func signingEvents(_ scope: FeatureScopeMock) -> [(id: String, attributes: [String: String])] {
@@ -2846,11 +2747,11 @@ extension FlagsResponseSigningTests {
     func testBodyLargerThanTheSignedLimitIsRejected() throws {
         let verifier = try requiredVerifier(store: MinimumNotBeforeStoreMock())
         let prepared = try fixtureRequest(verifier)
-        let body = Data(repeating: 32, count: FlagsResponseVerifier.maximumResponseBytes + 1)
+        let body = Data(repeating: 32, count: FlagsResponseSignature.maximumResponseBytes + 1)
         let headers = try SigningChainFixture.credential("two-intermediates").signedHeaders(request: prepared, body: Data("{}".utf8))
         XCTAssertThrowsError(try verifier.verify(
             request: prepared, response: try response(prepared, headers), body: body, now: Date(timeIntervalSince1970: SigningChainFixture.now)
-        )) { XCTAssertEqual(FlagsSigningError.reason(of: $0), .responseTooLarge) }
+        )) { XCTAssertEqual(FlagsSigningRejection.of($0)?.reason, .responseTooLarge) }
     }
 
     func testMoreThanFourRootsFailPrepareClosedInRequiredAndUnsignedInObserve() throws {
@@ -2879,7 +2780,7 @@ extension FlagsResponseSigningTests {
                     XCTAssertNil(response.verification)
                     // observe sends the ordinary request, with no signing headers.
                     XCTAssertEqual(sent.count, 1)
-                    XCTAssertNil(sent.first?.value(forHTTPHeaderField: FlagsResponseVerifier.prefix + "request-nonce"))
+                    XCTAssertNil(sent.first?.value(forHTTPHeaderField: FlagsResponseSignature.prefix + "request-nonce"))
                 default: XCTFail("\(mode): \(result)")
                 }
             }
@@ -2888,58 +2789,6 @@ extension FlagsResponseSigningTests {
     }
 
     // MARK: - Verifier parity with the browser
-
-    func testCertificateNotSignedByItsIssuerIsAnInvalidCertificate() throws {
-        let fixture = try SigningChainFixture.credential("two-intermediates")
-        var leafDER = fixture.leaf
-        leafDER[leafDER.count - 1] ^= 0x01 // the last byte of the leaf signature
-        let leaf = try FlagsSigningCertificate(der: leafDER, role: .leaf)
-        let issuer = try FlagsSigningCertificate(der: XCTUnwrap(fixture.intermediates.first), role: .intermediate)
-        XCTAssertThrowsError(try FlagsResponseVerifier.verifyChild(leaf, parent: issuer)) {
-            XCTAssertEqual(FlagsSigningError.reason(of: $0), .invalidCertificate)
-        }
-    }
-
-    func testMalformedTimeValuesAreRejectedAnywhereInTheDER() {
-        func sequence(_ tag: UInt8, _ value: String) -> Data {
-            let time = [tag, UInt8(value.utf8.count)] + Array(value.utf8)
-            return Data([48, UInt8(time.count)] + time)
-        }
-        XCTAssertNoThrow(try FlagsSigningDER.parse(sequence(23, "261121000000Z")))
-        XCTAssertNoThrow(try FlagsSigningDER.parse(sequence(24, "20261121000000Z")))
-        for (tag, value) in [(UInt8(23), "26112100000Z"), (23, "2611210000a0Z"), (23, "261321000000Z"), (24, "20261121000000"), (24, "2026112100000+Z")] {
-            XCTAssertThrowsError(try FlagsSigningDER.parse(sequence(tag, value)), value)
-        }
-    }
-
-    /// The shared vectors pin only a non-critical PolicyMappings. NameConstraints, PolicyConstraints and
-    /// InhibitAnyPolicy must also fail when they are not critical. The leaf parser rejects them before any
-    /// signature check, so a swapped OID byte isolates the rule.
-    func testNonCriticalConstraintExtensionsAreRejected() throws {
-        let url = try SharedSigningFixtures.url("response-signing-v1", "corpus", "json")
-        let profile = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
-        let cases = try XCTUnwrap(profile["cases"] as? [[String: Any]])
-        let vector = try XCTUnwrap(cases.first { $0["id"] as? String == "noncritical-policy-mappings" })
-        let response = try XCTUnwrap(vector["response"] as? [String: Any])
-        let headers = try XCTUnwrap(response["headers"] as? [[String]])
-        let encoded = try XCTUnwrap(headers.first { $0.first == FlagsResponseVerifier.prefix + "signing-certificate" }?.last)
-        let leaf = try XCTUnwrap(Data(base64Encoded: encoded))
-        let policyMappings = Data([6, 3, 85, 29, 33])
-        let range = try XCTUnwrap(leaf.range(of: policyMappings))
-        func swappingLastOIDByte(_ byte: UInt8) -> Data {
-            var data = leaf
-            data[range.upperBound - 1] = byte
-            return data
-        }
-        // Control: certificatePolicies (2.5.29.32) is not a constraint, so the same non-critical slot parses.
-        XCTAssertNoThrow(try FlagsSigningCertificate(der: swappingLastOIDByte(32), role: .leaf))
-        // NameConstraints (2.5.29.30), PolicyMappings (.33), PolicyConstraints (.36), InhibitAnyPolicy (.54).
-        for byte: UInt8 in [30, 33, 36, 54] {
-            XCTAssertThrowsError(try FlagsSigningCertificate(der: swappingLastOIDByte(byte), role: .leaf), "2.5.29.\(byte)") {
-                XCTAssertEqual(FlagsSigningError.reason(of: $0), .invalidCertificate, "2.5.29.\(byte)")
-            }
-        }
-    }
 
     // MARK: - Scope update work and session lifetime
 
@@ -3411,7 +3260,7 @@ internal struct SigningChainFixture {
         status: Int = 200,
         responseHeaders: [(name: String, value: String?)] = responseHeaders
     ) throws -> [String: String] {
-        let prefix = FlagsResponseVerifier.prefix
+        let prefix = FlagsResponseSignature.prefix
         var headers: [String: String] = [:]
         for case let (name, value?) in responseHeaders {
             headers[name] = value
@@ -3463,8 +3312,8 @@ internal struct SigningChainFixture {
         var lines = covered.map { "\($0): " + value($0) }
         lines.append("\"@signature-params\": " + list)
         let signature = Self.lowS(try key.signature(for: Data(lines.joined(separator: "\n").utf8)).rawRepresentation)
-        headers["signature-input"] = "ffe=" + list
-        headers["signature"] = "ffe=:" + signature.base64EncodedString() + ":"
+        headers["signature-input"] = "feature-flags=" + list
+        headers["signature"] = "feature-flags=:" + signature.base64EncodedString() + ":"
         return headers
     }
 

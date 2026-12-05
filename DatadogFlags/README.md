@@ -96,7 +96,7 @@ Flags.enable(with: .init(
 ```
 
 The SDK pins one built-in anchor: `CN=Datadog Customer Signing Root CA - staging` (SHA-256 `0e469f3cecc9cd51fd64373879636540512d56e99eecd70361c78b98c47ea934`, key ID `aa5e91e52cdb130d175eed1010a501c0ef45d60d`). It applies only to `https://preview.ff-cdn.datad0g.com` on port 443.
-One table (`Flags.ResponseSigningConfiguration.environments`) maps each signing endpoint to its built-in roots and its configured site. An environment can have more than one root, so a new root can be added before the old root is removed. A custom or proxy endpoint has no entry: `observe` is a no-op, and `required` fails closed with `unsupported-site`.
+One table (`FlagsSigningChainVerifier.environments`) maps each signing endpoint to its built-in roots and its configured site. An environment can have more than one root, so a new root can be added before the old root is removed. A custom or proxy endpoint has no entry: `observe` is a no-op, and `required` fails closed with `unsupported-site`.
 The application's `env` value does not select a root. There is no public API to add roots, and no roots are downloaded. Tests inject their own roots through an internal initializer.
 Use required mode for the staging pilot; keep production signing off. Fresh sessions provide observations across rotations without adding polling.
 
@@ -108,12 +108,12 @@ Use required mode for the staging pilot; keep production signing off. Fresh sess
 
 The staging root remains fixed while responses carry the current leaf and intermediate certificates. The server rotates the leaf daily (previous, current and next leaves, each valid for 72 hours). The SDK never pins or caches a leaf or intermediate; any valid leaf under the root passes. An intermediate can rotate under the same parent without an SDK update. The SDK checks `notBefore <= now < notAfter` and validity nesting for every certificate, including the root. It adds no issuance freshness rule. Routine certificate rotation does not require an SDK update or a record of earlier rotations. Root validity still bounds support for unchanged SDKs. The restricted DER parser enforces the certificate profile and does not fetch issuer certificates, system roots, AIA or OCSP.
 
-The certificate profile is the RC certificate profile. The full text is in [`PROFILE.md`](https://github.com/DataDog/ffe-system-test-data/blob/82c96bbd079e601c8019657ccb2aa2864770d58c/response-signing/v1/PROFILE.md), "Chain and certificate rules". The main points:
+The certificate profile is the RC certificate profile. The full text is in [`PROFILE.md`](https://github.com/DataDog/ffe-system-test-data/blob/97dbcf6c9a042de4ab6740ee95daffdff44d10ab/response-signing/v1/PROFILE.md), "Chain and certificate rules". The main points:
 - The chain has 1 to 3 intermediates under the pinned root.
 - The profile follows the libdd-rc and webpki rules, so the Swift verifier and the Rust core give the same verdict.
 - The leaf EKU is required and contains codeSigning (webpki `required_if_present(codeSigning)`). Other OIDs are allowed. The earlier FFE OID `1.3.6.1.4.1.99999.1.1` alone or `anyExtendedKeyUsage` alone is a reject.
 - An intermediate EKU is optional. When present, it contains codeSigning.
-- webpki does not check the EKU of the root. When present, it has codeSigning, the earlier FFE OID or `anyExtendedKeyUsage`.
+- webpki does not check the EKU of the root. When present, it has codeSigning or `anyExtendedKeyUsage`. The earlier FFE OID alone is a reject (`root-eku`).
 - The leaf and each intermediate have an SKI and an AKI keyIdentifier of 16 to 64 bytes. The root has an SKI of 16 to 64 bytes, and its AKI is optional. Each AKI equals the SKI of its issuer. No other certificate of the chain has the SKI of the leaf.
 - A pathLenConstraint is 0 to 255.
 - A dNSName in the leaf SAN or in a permitted subtree has the preferred name syntax: 1 to 253 bytes, labels of 1 to 63 letters, digits and hyphens, with no hyphen first or last. An empty label, a leading or trailing dot, a wildcard, `_` or a space is a reject.
@@ -126,7 +126,7 @@ The certificate profile is the RC certificate profile. The full text is in [`PRO
 
 These five rule codes have the reason `invalid-certificate`. The other chain rules report the reason only.
 
-Experimental: `verifierImplementation` (`@_spi(Internal)`, not in the stable API) selects the verifier of the chain and the signatures. `.native` (default) is the Swift verifier. `.rust` is the libdd-rc no_std verify core, linked only by the optional `DatadogFlagsRustVerifier` target. The header parsing, the endpoint table, the floors and the gate stay in Swift for both. See `DatadogFlags/RustVerifier/README.md` for the build, the rules that Swift checks around the core, the known Rust gaps and the size.
+Experimental: `verifierImplementation` (`@_spi(Internal)`, not in the stable API) selects the verifier of the chain and the signatures. `.native` (default) is the Swift verifier. `.rust` is the libdd-rc no_std verify core, linked only by the optional `DatadogFlagsRustVerifier` target. The header parsing, the endpoint table, the floors and the gate stay in Swift for both. With `.rust`, the Swift chain verifier runs first, then the core checks the chain again and the leaf signature. See `DatadogFlags/RustVerifier/README.md` for the build, the rules that Swift checks around the core, the known Rust gaps and the size.
 
 Signing-enabled requests reject redirects, use a fresh 16-byte nonce and cover the exact emitted URL/query, the request body digest, the effective client token, the covered request and response headers, the response body digest and the complete public chain. Verification runs before JSON decoding and cache admission, with expiry checked again at admission and evaluation. Response verification is bounded to 2 MiB and request signing to 1 MiB. Responses are buffered application bytes after HTTP decompression; this draft does not add a signed streaming or critical-flags protocol.
 
@@ -134,13 +134,13 @@ At signing cutover, the staging edge can serve unsigned 200 responses until the 
 
 ## The RFC 9421 profile
 
-The SDK has one signing protocol, v1. [`PROFILE.md`](https://github.com/DataDog/ffe-system-test-data/blob/82c96bbd079e601c8019657ccb2aa2864770d58c/response-signing/v1/PROFILE.md) in ffe-system-test-data defines the request, the verifier rules in their order, the rule codes, the covered headers and the signature base. The rule codes are the `rejection_reason` codes of the shared corpus. The user log adds `Rule: <code>.` to the message. The `flags.response_signing` telemetry event adds a `rule` field, and the event id ends with `:<rule>`. The rule code never carries a header value. The reason codes are in [Signing errors and reason codes](#signing-errors-and-reason-codes).
+The SDK has one signing protocol, v1. [`PROFILE.md`](https://github.com/DataDog/ffe-system-test-data/blob/97dbcf6c9a042de4ab6740ee95daffdff44d10ab/response-signing/v1/PROFILE.md) in ffe-system-test-data defines the request, the verifier rules in their order, the rule codes, the covered headers and the signature base. The RFC 9421 rules are in `FlagsResponseSignature`, and the chain rules are in `FlagsSigningChainVerifier`. `FlagsResponseVerifier` connects them to the time floor and the client state. The rule codes are the `rejection_reason` codes of the shared corpus. The user log adds `Rule: <code>.` to the message. The `flags.response_signing` telemetry event adds a `rule` field, and the event id ends with `:<rule>`. The rule code never carries a header value. The reason codes are in [Signing errors and reason codes](#signing-errors-and-reason-codes).
 
 iOS notes:
 
 - The nonce is 16 bytes from `SecRandomCopyBytes`. The SDK does not compress the request body.
 - `FlagsStructuredFields` is a strict RFC 8941 parser. It rejects RFC 9651 dates and display strings, and non-canonical base64 in a byte sequence. It keeps duplicate keys, so the verifier can reject them.
-- The verifier builds the signature base from the SDK's own request copy and from the response. It serializes the parsed `ffe` member of `Signature-Input` again for the `@signature-params` line. It never copies the received bytes.
+- The verifier builds the signature base from the SDK's own request copy and from the response. It serializes the parsed `feature-flags` member of `Signature-Input` again for the `@signature-params` line. It never copies the received bytes.
 - CryptoKit verifies the raw `r || s` signature (`P256.Signing.ECDSASignature(rawRepresentation:)`). The verifier rejects a high-S signature (`signature-high-s`) before that check. The edge must emit low-S signatures before an SDK with this rule reaches staging users.
 - `URLRequest` joins repeated request lines with `,`, and `HTTPURLResponse` joins repeated response lines with `, `. So the SDK reads a comma in a covered value as a repeated line, except in `x-dd-feature-flags-capabilities` and in the chain header. A repeated capabilities line is not detectable on iOS. For the corpus cases with repeated field lines (`rule_code_informative`), the SDK reports the same reason code, but it can report another rule code.
 - The SDK never logs the signature base. It contains the client token in clear text.
@@ -192,7 +192,7 @@ The verified-flags cache scope does not include the RUM application ID or the RU
 
 ## Covered headers
 
-The covered set, the allowed request headers and the act-on response headers (`dd-flag-selection-ignored` and `x-datadog-feature-flags-minimum-leaf-not-before`) are in [`PROFILE.md`](https://github.com/DataDog/ffe-system-test-data/blob/82c96bbd079e601c8019657ccb2aa2864770d58c/response-signing/v1/PROFILE.md). The SDK acts on an act-on response header only when the signature covers it. A response that fails verification in `observe` reports no ignored selection.
+The covered set, the allowed request headers and the act-on response headers (`dd-flag-selection-ignored` and `x-datadog-feature-flags-minimum-leaf-not-before`) are in [`PROFILE.md`](https://github.com/DataDog/ffe-system-test-data/blob/97dbcf6c9a042de4ab6740ee95daffdff44d10ab/response-signing/v1/PROFILE.md). The SDK acts on an act-on response header only when the signature covers it. A response that fails verification in `observe` reports no ignored selection.
 
 ## Minimum leaf not-before revocation (draft wire)
 
@@ -227,6 +227,7 @@ The corpus is the `response-signing-v1` source, fetched into `DatadogFlags/Fixtu
 `ci/feature-flags-precomputed-fixtures.json` pins the signing sources from ffe-system-test-data, in the same pipeline as the precomputed corpus. `make feature-flags-fixtures-pull` fetches them into git-ignored folders outside every SwiftPM target:
 
 - `response-signing-chain` (`response-signing/chain/`) into `DatadogFlags/Fixtures/response-signing-chain`.
+- `feature-flags-v1-chain` (`response-signing/rc-detached/feature-flags-v1/`) into `DatadogFlags/Fixtures/feature-flags-v1-chain`.
 - `response-signing-v1` into `DatadogFlags/Fixtures/response-signing-v1`.
 
 Each folder has a `SOURCE.json` with the commit and the file checksums.

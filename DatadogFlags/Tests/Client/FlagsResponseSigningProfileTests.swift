@@ -13,8 +13,10 @@ import DatadogInternal
 @_spi(Internal)
 @testable import DatadogFlags
 
-/// Response signing v1: the FFE profile of RFC 9421 (`PROFILE.md` in ffe-system-test-data). One test group for each
-/// verifier rule. The test signer builds the signature base on its own, from the profile text.
+/// Response signing v1 in the flags fetch: the request that `FlagsResponseVerifier` builds, and the response check of
+/// `verify`, which joins the RFC 9421 verifier, the chain verifier and the client state. The rules of each verifier
+/// have their own tests (`FlagsResponseSignatureTests`, `FlagsSigningChainVerifierTests`). The test signer builds the
+/// signature base on its own, from the profile text.
 final class FlagsResponseSigningProfileTests: XCTestCase {
     private typealias Verifier = FlagsResponseVerifier
     private let body = Data.mockAnyFlagAssignmentsResponse()
@@ -142,8 +144,8 @@ final class FlagsResponseSigningProfileTests: XCTestCase {
             let base = lines.joined(separator: "\n")
             var signature = SigningChainFixture.lowS(try fixture.key.signature(for: Data(base.utf8)).rawRepresentation)
             signature = signatureBytes?(signature) ?? signature
-            headers["signature-input"] = "ffe=" + list
-            headers["signature"] = "ffe=:" + signature.base64EncodedString() + ":"
+            headers["signature-input"] = "feature-flags=" + list
+            headers["signature"] = "feature-flags=:" + signature.base64EncodedString() + ":"
             tamper?(&headers)
             return (headers, base)
         }
@@ -182,7 +184,7 @@ final class FlagsResponseSigningProfileTests: XCTestCase {
         _ body: () throws -> Void
     ) {
         XCTAssertThrowsError(try body(), file: file, line: line) { error in
-            XCTAssertEqual(error as? FlagsSigningRuleFailure, FlagsSigningRuleFailure(reason, rule), file: file, line: line)
+            XCTAssertEqual(FlagsSigningRejection.of(error), FlagsSigningRejection(reason, rule), file: file, line: line)
         }
     }
 
@@ -217,7 +219,7 @@ final class FlagsResponseSigningProfileTests: XCTestCase {
         let nonce = try Self.nonce(first)
         XCTAssertEqual(
             first.value(forHTTPHeaderField: "Accept-Signature"),
-            #"ffe=("@status" "content-type" "x-datadog-feature-flags-content-digest" "#
+            #"feature-flags=("@status" "content-type" "x-datadog-feature-flags-content-digest" "#
                 + #""x-datadog-feature-flags-signing-certificate" "x-datadog-feature-flags-signing-chain" "@method";req "#
                 + #""@authority";req "@path";req "@query";req "content-digest";req "dd-client-token";req);nonce=""#
                 + nonce + #"";tag="datadog.feature-flags.precomputed-assignments.v1";alg="ecdsa-p256-sha256""#
@@ -235,56 +237,17 @@ final class FlagsResponseSigningProfileTests: XCTestCase {
         XCTAssertNotEqual(try Self.nonce(makeRequest(verifier)), nonce, "Each request has a new nonce")
     }
 
-    func testPrepareRejectsACommaOrANonASCIIValueInASignedRequestHeader() throws {
-        let verifier = try makeVerifier()
-        for (name, value, rule) in [
-            ("dd-service", "a,b", "combined-semantic-header"),
-            ("dd-assignment-token", "t\u{e9}", "request-header-not-ascii"),
-            ("dd-client-token", "a,b", "combined-semantic-header")
-        ] {
-            assertRejects(rule, .unsupportedRequest) { _ = try self.makeRequest(verifier, headers: [name: value]) }
-        }
-        // The capabilities value is a list, so a comma is allowed.
-        XCTAssertNoThrow(try makeRequest(verifier, headers: ["x-dd-feature-flags-capabilities": "a,b"]))
-    }
-
-    func testRequestCopyMustAskForExactlyTheProfileRequiredSet() throws {
-        let verifier = try makeVerifier()
-        let request = try makeRequest(verifier)
-        let accept = try XCTUnwrap(request.value(forHTTPHeaderField: "Accept-Signature"))
-        for changed in [
-            accept.replacingOccurrences(of: #" "dd-client-token";req"#, with: ""),
-            accept.replacingOccurrences(of: #""dd-client-token";req"#, with: #""dd-client-token";req "dd-service";req"#),
-            accept.replacingOccurrences(of: #""dd-client-token";req"#, with: #""dd-client-token";req "@method";req"#),
-            accept + #";keyid="x""#,
-            accept + ", " + accept
-        ] {
-            var copy = request
-            copy.setValue(changed, forHTTPHeaderField: "Accept-Signature")
-            assertRejects("accept-signature", .unsupportedRequest) { try verify(verifier, copy) }
-        }
-    }
-
-    func testVerifyRejectsAChangedRequestCopy() throws {
-        let verifier = try makeVerifier()
-        var copy = try makeRequest(verifier)
-        copy.httpBody = Data("{}".utf8)
-        assertRejects("request-digest", .unsupportedRequest) { try verify(verifier, copy) }
-        copy = try makeRequest(verifier)
-        copy.setValue(nil, forHTTPHeaderField: "Accept-Signature")
-        assertRejects("accept-signature", .unsupportedRequest) { try verify(verifier, copy, Signer(parameters: ";created=1")) }
-    }
-
     // MARK: - Accepted response and the signature base
 
     func testValidResponseIsAcceptedAndTheBaseMatchesTheProfile() throws {
         let verifier = try makeVerifier()
         let request = try makeRequest(verifier, url: "https://Preview.FF-CDN.datad0g.com:443/precompute-assignments")
         let signed = try Signer().sign(request, body: body)
-        let proof = try Verifier.signedProof(
+        let proof = try FlagsResponseSignature.checkResponse(
             request: request,
-            sent: Verifier.signedRequest(request),
-            response: response(request, signed.headers)
+            response: response(request, signed.headers),
+            body: body,
+            now: Date(timeIntervalSince1970: SigningChainFixture.now)
         )
         let lines = proof.signatureBase.split(separator: "\n").map(String.init)
         XCTAssertEqual(Array(lines.prefix(1)), [#""@status": 200"#])
@@ -298,206 +261,15 @@ final class FlagsResponseSigningProfileTests: XCTestCase {
         XCTAssertTrue(verification.verifiedResponseHeaders.isEmpty)
     }
 
-    func testQueryKeepsTheRequestEscapingAndAnEmptyQueryIsAQuestionMark() throws {
-        let verifier = try makeVerifier()
-        for (url, expected) in [
-            ("https://preview.ff-cdn.datad0g.com/precompute-assignments?", "?"),
-            ("https://preview.ff-cdn.datad0g.com/precompute-assignments?dd_env=a%20b&x=1", "?dd_env=a%20b&x=1"),
-            ("https://[::1]:8443/p%2Fq", "?")
-        ] {
-            let request = try makeRequest(verifier, url: url)
-            let proof = try Verifier.signedProof(
-                request: request,
-                sent: Verifier.signedRequest(request),
-                response: response(request, Signer(components: Signer.minimal).sign(request, body: body).headers)
-            )
-            XCTAssertTrue(proof.signatureBase.contains("\"@query\";req: \(expected)\n"), url)
-        }
-        let ipv6 = try makeRequest(verifier, url: "https://[::1]:8443/p%2Fq")
-        let base = try Verifier.signedProof(
-            request: ipv6,
-            sent: Verifier.signedRequest(ipv6),
-            response: response(ipv6, Signer(components: Signer.minimal).sign(ipv6, body: body).headers)
-        ).signatureBase
-        XCTAssertTrue(base.contains("\"@authority\";req: [::1]:8443\n"))
-        XCTAssertTrue(base.contains("\"@path\";req: /p%2Fq\n"))
-    }
-
-    // MARK: - Rule 1, 2: required and allowed components
-
-    func testRule1EveryRequiredComponentMustBeCovered() throws {
-        let verifier = try makeVerifier()
-        let request = try makeRequest(verifier)
-        for removed in Signer.required {
-            var signer = Signer()
-            signer.components = Signer().defaultComponents(request, headers: [:]).filter { $0 != removed }
-            assertRejects("required-component-missing", .invalidProof) { try verify(verifier, request, signer) }
-        }
-        // Any order is accepted.
-        XCTAssertNoThrow(try verify(verifier, request, Signer(components: Signer().defaultComponents(request, headers: [:]).reversed())))
-    }
-
-    func testRule2OnlyTheAllowedSetAndTheBareReqParameterAreAccepted() throws {
-        let verifier = try makeVerifier()
-        let request = try makeRequest(verifier)
-        let base = Signer().defaultComponents(request, headers: [:])
-        // `;req=?1` is the same parsed value as `;req`.
-        XCTAssertNoThrow(try verify(verifier, request, Signer(components: base.map { $0.replacingOccurrences(of: ";req", with: ";req=?1") })))
-        let extras = [
-            #""@scheme";req"#, #""x-use-cache";req"#, #""@status";req"#, #""@method""#, #""dd-client-token""#,
-            #""content-type";sf"#, #""content-type";req;bs"#, #""Content-Type""#, #""signature""#
-        ]
-        for extra in extras {
-            assertRejects("component-not-allowed", .invalidProof) { try verify(verifier, request, Signer(components: base + [extra])) }
-        }
-        assertRejects("component-duplicate", .invalidProof) {
-            try verify(verifier, request, Signer(components: base + [#""@method";req"#]))
-        }
-    }
-
-    // MARK: - Rule 3: bind what you sent
-
-    // MARK: - Rule 4: act only on covered headers
-
-    func testRule4ActOnHeadersAreUsedOnlyWhenCovered() throws {
-        let store = InMemorySigningFloorStore()
-        let verifier = try makeVerifier(store: store)
-        let request = try makeRequest(verifier)
-        let leafNotBefore = try SigningChainFixture.credential("two-intermediates").leafNotBefore()
-        var signer = Signer()
-        signer.responseHeaders["dd-flag-selection-ignored"] = "invalid"
-        signer.responseHeaders["x-datadog-feature-flags-minimum-leaf-not-before"] = String(leafNotBefore)
-        let covered = try verify(verifier, request, signer)
-        XCTAssertEqual(covered.verifiedResponseHeader("dd-flag-selection-ignored"), "invalid")
-        XCTAssertEqual(store.value(forKey: Verifier.leafFloorKey(try anchorKey()), waitForRead: true), leafNotBefore)
-
-        let otherStore = InMemorySigningFloorStore()
-        let other = try self.makeVerifier(store: otherStore)
-        let otherRequest = try self.makeRequest(other)
-        signer.components = Signer.minimal
-        let uncovered = try verify(other, otherRequest, signer)
-        XCTAssertNil(uncovered.verifiedResponseHeaders["dd-flag-selection-ignored"] ?? nil)
-        XCTAssertNil(otherStore.value(forKey: Verifier.leafFloorKey(try anchorKey()), waitForRead: true))
-    }
-
-    // MARK: - Rule 5: single values only
-
-    func testRule5RepeatedOrNonASCIICoveredResponseHeaderIsRejected() throws {
-        let verifier = try makeVerifier()
-        let request = try makeRequest(verifier)
-        // `HTTPURLResponse` joins repeated lines with ", ".
-        assertRejects("combined-response-header", .invalidProof) {
-            try verify(verifier, request, Signer(responseHeaders: ["content-type": "application/json, text/plain"]))
-        }
-        assertRejects("header-value-not-ascii", .invalidProof) {
-            try verify(verifier, request, Signer(responseHeaders: ["content-type": "application/js\u{f6}n"]))
-        }
-        // A repeated chain line arrives as "<chain>, <chain>": the space fails the chain encoding.
-        assertRejects("chain-encoding", .invalidProof) {
-            try verify(verifier, request, Signer(tamper: { $0["x-datadog-feature-flags-signing-chain"]! += ", AAAA" }))
-        }
-    }
-
-    // MARK: - Rule 6: parameters
-
-    func testRule6EveryParameterIsChecked() throws {
-        let verifier = try makeVerifier()
-        let request = try makeRequest(verifier)
-        let fixture = try SigningChainFixture.credential("two-intermediates")
-        let keyID = SHA256.hash(data: fixture.leaf).map { String(format: "%02x", $0) }.joined()
-        let requestNonce = try Self.nonce(request)
-        let now = UInt64(SigningChainFixture.now)
-        func params(
-            created: String? = "\(now)",
-            expires: String? = "\(now + 300)",
-            nonce: String? = nil,
-            keyid: String? = nil,
-            alg: String? = #""ecdsa-p256-sha256""#,
-            tag: String? = #""datadog.feature-flags.precomputed-assignments.v1""#
-        ) -> String {
-            let pairs = [
-                ("created", created), ("expires", expires), ("nonce", nonce ?? "\"\(requestNonce)\""), ("keyid", keyid ?? "\"\(keyID)\""),
-                ("alg", alg), ("tag", tag)
-            ]
-            return pairs
-                .compactMap { key, value in value.map { ";\(key)=\($0)" } }
-                .joined()
-        }
-        let cases: [(String, String)] = [
-            (params(alg: nil), "parameter-alg"),
-            (params(alg: #""ecdsa-p256-sha512""#), "parameter-alg"),
-            (params(alg: "ecdsa-p256-sha256"), "parameter-alg"),
-            (params(tag: nil), "parameter-tag"),
-            (params(tag: #""datadog.feature-flags.precomputed-assignments.v2""#), "parameter-tag"),
-            (params(nonce: #""00000000000000000000000000000000""#), "parameter-nonce"),
-            (params(nonce: "1"), "parameter-nonce"),
-            (params(keyid: "\"" + String(repeating: "0", count: 64) + "\""), "parameter-keyid"),
-            (params(keyid: "\"" + keyID.uppercased() + "\""), "parameter-keyid"),
-            (params(created: nil), "parameter-created"),
-            (params(created: "-1"), "parameter-created"),
-            (params(created: "\"\(now)\""), "parameter-created"),
-            (params(expires: nil), "parameter-expires"),
-            (params(expires: "1.5"), "parameter-expires")
-        ]
-        for (parameters, rule) in cases {
-            assertRejects(rule, .invalidProof) { try verify(verifier, request, Signer(parameters: parameters)) }
-        }
-        // A parameter that rule 6 does not name is rejected.
-        assertRejects("parameter-unknown", .invalidProof) {
-            try verify(verifier, request, Signer(parameters: params() + #";ext="x""#))
-        }
-        // A parameter key that occurs twice is a syntax error.
-        assertRejects("signature-input-syntax", .invalidProof) {
-            try verify(verifier, request, Signer(parameters: params() + ";created=\(now)"))
-        }
-    }
-
-    // MARK: - Rule 7: one signature
-
-    func testRule7ExactlyOneFFELabelAndOtherLabelsAreIgnored() throws {
-        let verifier = try makeVerifier()
-        let request = try makeRequest(verifier)
-        XCTAssertNoThrow(try verify(verifier, request, Signer(tamper: { headers in
-            headers["signature-input"] = #"sig1=("@status");created=1, "# + headers["signature-input"]!
-            headers["signature"] = "sig1=:AAAA:, " + headers["signature"]!
-        })))
-        // A repeated field line arrives joined with ", ".
-        assertRejects("duplicate-proof", .invalidProof) {
-            try verify(verifier, request, Signer(tamper: { $0["signature-input"] = $0["signature-input"]! + ", " + $0["signature-input"]! }))
-        }
-        assertRejects("duplicate-proof", .invalidProof) {
-            try verify(verifier, request, Signer(tamper: { $0["signature"] = $0["signature"]! + ", " + $0["signature"]! }))
-        }
-        assertRejects("missing-proof", .missingProof) {
-            try verify(verifier, request, Signer(tamper: { $0["signature-input"] = #"other=("@status")"# }))
-        }
-        assertRejects("missing-proof", .missingProof) { try verify(verifier, request, Signer(tamper: { $0["signature"] = nil })) }
-        assertRejects("missing-proof", .missingProof) {
-            try verify(verifier, request, Signer(tamper: { $0["x-datadog-feature-flags-content-digest"] = nil }))
-        }
-        assertRejects("signature-input-syntax", .invalidProof) {
-            try verify(verifier, request, Signer(tamper: { $0["signature-input"] = $0["signature-input"]! + "," }))
-        }
-        assertRejects("signature-input-syntax", .invalidProof) {
-            try verify(verifier, request, Signer(tamper: { $0["signature-input"] = #"ffe=("@status" @method);created=1"# }))
-        }
-        assertRejects("signature-syntax", .invalidProof) {
-            try verify(verifier, request, Signer(tamper: { $0["signature"] = #"ffe="AAAA""# }))
-        }
-        assertRejects("signature-syntax", .invalidProof) {
-            try verify(verifier, request, Signer(tamper: { $0["signature"] = "ffe=:AAA:" }))
-        }
-    }
-
     // MARK: - Rule 8, 9, 10: v1 chain, time and client state
 
     func testRule8RootOutsideItsWindowIsAnExpiredProof() throws {
-        let rootNotBefore = try FlagsSigningCertificate(der: SigningChainFixture.root("root-a"), role: .anchor).notBefore
+        let rootNotBefore = try FlagsSigningCertificate(der: SigningChainFixture.root("root-a")).notBefore
         let verifier = try makeVerifier()
         let request = try makeRequest(verifier)
         let early = rootNotBefore - 1
         XCTAssertThrowsError(try verify(verifier, request, Signer(now: early), at: early)) { error in
-            XCTAssertEqual(FlagsSigningError.reason(of: error), .expiredProof)
+            XCTAssertEqual(FlagsSigningRejection.of(error), FlagsSigningRejection(.expiredProof, "certificate-time"))
         }
     }
 
@@ -516,72 +288,6 @@ final class FlagsResponseSigningProfileTests: XCTestCase {
         store.store(leafNotBefore + 1, forKey: Verifier.leafFloorKey(try anchorKey()))
         XCTAssertThrowsError(try verify(verifier, try makeRequest(verifier))) { error in
             XCTAssertEqual(error as? FlagsSigningError, .revokedCertificate)
-        }
-    }
-
-    // MARK: - Rule 11: signature
-
-    func testRule11SignatureIsRawRAndSOfExactly64BytesInRange() throws {
-        let verifier = try makeVerifier()
-        let request = try makeRequest(verifier)
-        let order = Data([
-            0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
-            0xBC, 0xE6, 0xFA, 0xAD, 0xA7, 0x17, 0x9E, 0x84, 0xF3, 0xB9, 0xCA, 0xC2, 0xFC, 0x63, 0x25, 0x51
-        ])
-        assertRejects("signature-length", .invalidProof) {
-            try verify(verifier, request, Signer(signatureBytes: { $0.prefix(63) }))
-        }
-        assertRejects("signature-length", .invalidProof) {
-            try verify(verifier, request, Signer(signatureBytes: { (try? P256.Signing.ECDSASignature(rawRepresentation: $0))!.derRepresentation }))
-        }
-        assertRejects("signature-encoding", .invalidProof) {
-            try verify(verifier, request, Signer(signatureBytes: { $0.prefix(32) + Data(count: 32) }))
-        }
-        assertRejects("signature-encoding", .invalidProof) {
-            try verify(verifier, request, Signer(signatureBytes: { order + $0.suffix(32) }))
-        }
-        assertRejects("signature-mismatch", .invalidSignature) {
-            try verify(verifier, request, Signer(signatureBytes: { var data = $0; data[10] ^= 1; return data }))
-        }
-        // A high-S signature (n - s) is a second encoding of the same signature. The profile requires low-S.
-        assertRejects("signature-high-s", .invalidProof) {
-            try verify(verifier, request, Signer(signatureBytes: SigningChainFixture.flipS))
-        }
-        // The high-S check runs before the signature check: a high-S value that does not verify is `signature-high-s`.
-        assertRejects("signature-high-s", .invalidProof) {
-            try verify(verifier, request, Signer(signatureBytes: { var data = SigningChainFixture.flipS($0); data[10] ^= 1; return data }))
-        }
-        // `s = (n - 1) / 2` is the largest low-S value: the check accepts it, and the signature check rejects it.
-        let half = Data([
-            0x7F, 0xFF, 0xFF, 0xFF, 0x80, 0x00, 0x00, 0x00, 0x7F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
-            0xDE, 0x73, 0x7D, 0x56, 0xD3, 0x8B, 0xCF, 0x42, 0x79, 0xDC, 0xE5, 0x61, 0x7E, 0x31, 0x92, 0xA8
-        ])
-        assertRejects("signature-mismatch", .invalidSignature) {
-            try verify(verifier, request, Signer(signatureBytes: { $0.prefix(32) + half }))
-        }
-        var halfPlusOne = [UInt8](half)
-        halfPlusOne[31] += 1
-        assertRejects("signature-high-s", .invalidProof) {
-            try verify(verifier, request, Signer(signatureBytes: { $0.prefix(32) + halfPlusOne }))
-        }
-        XCTAssertNoThrow(try verify(verifier, request))
-    }
-
-    // MARK: - Rule 12: body
-
-    func testRule12BodyMustMatchTheResponseDigest() throws {
-        let verifier = try makeVerifier()
-        let request = try makeRequest(verifier)
-        assertRejects("response-digest", .invalidSignature) { try verify(verifier, request, body: Data("{}".utf8)) }
-        for value in ["sha-512=:AAAA:", "sha-256=:AAAA:", "sha-256=AAAA", "sha-256=:\(Data(count: 32).base64EncodedString()):;x"] {
-            var signer = Signer()
-            signer.tamper = { $0["x-datadog-feature-flags-content-digest"] = value }
-            XCTAssertThrowsError(try verify(verifier, request, signer)) { error in
-                XCTAssertEqual(FlagsSigningError.reason(of: error), .invalidProof, value)
-            }
-        }
-        XCTAssertThrowsError(try verify(verifier, request, Signer(responseHeaders: ["content-type": "application/json"]), body: Data(count: 2 * 1_024 * 1_024 + 1))) { error in
-            XCTAssertEqual(error as? FlagsSigningError, .responseTooLarge)
         }
     }
 
@@ -634,7 +340,8 @@ final class FlagsResponseSigningProfileTests: XCTestCase {
     }
 }
 
-/// Conformance with the shared corpus (`corpus.json` in ffe-system-test-data).
+/// Conformance of the full response check (the RFC 9421 verifier, then the chain verifier) with the shared corpus
+/// (`corpus.json` in ffe-system-test-data). Each case must give the corpus verdict, reason and rule code.
 final class FlagsResponseSigningCorpusTests: XCTestCase {
     private struct Corpus: Decodable {
         let anchor_der_base64: String
@@ -663,14 +370,6 @@ final class FlagsResponseSigningCorpusTests: XCTestCase {
         let rule_code_informative: Bool?
         let platform_dependent: Bool?
     }
-
-    /// The chain rule codes (step 9). The SDK reports their reason code and no rule code.
-    private static let chainRuleCodes: Set<String> = [
-        "certificate-time", "certificate-encoding", "chain-root", "chain-link", "chain-name", "leaf-eku", "root-eku",
-        "root-path-length", "intermediate-path-length", "leaf-basic-constraints", "leaf-key-usage", "leaf-lifetime",
-        "intermediate-basic-constraints", "intermediate-key-usage", "intermediate-eku", "critical-extension",
-        "unsupported-constraint", "key-identifier", "validity-containment"
-    ]
 
     /// The SDK's own request copy. `URLRequest` joins repeated lines with ",".
     private func request(_ message: Message) throws -> URLRequest {
@@ -740,11 +439,7 @@ final class FlagsResponseSigningCorpusTests: XCTestCase {
                     continue
                 }
                 acceptedCount += 1
-                let proof = try FlagsResponseVerifier.signedProof(
-                    request: request,
-                    sent: FlagsResponseVerifier.signedRequest(request),
-                    response: response
-                )
+                let proof = try FlagsResponseSignature.checkResponse(request: request, response: response, body: body, now: now)
                 var verified: [String: String] = [:]
                 for case let (name, value?) in verification.verifiedResponseHeaders {
                     verified[name] = value
@@ -762,16 +457,12 @@ final class FlagsResponseSigningCorpusTests: XCTestCase {
                 guard vector.platform_dependent != true else {
                     continue
                 }
-                let reason = FlagsSigningError.reason(of: error)?.rawValue
-                if reason != vector.sdk_reason {
-                    differ("reason \(reason ?? "\(error)"), expected \(vector.sdk_reason ?? "") \(vector.rejection_reason ?? "")")
-                } else if let failure = error as? FlagsSigningRuleFailure {
+                let rejection = FlagsSigningRejection.of(error)
+                if rejection?.reason.rawValue != vector.sdk_reason {
+                    differ("reason \(rejection?.reason.rawValue ?? "\(error)"), expected \(vector.sdk_reason ?? "") \(vector.rejection_reason ?? "")")
+                } else if vector.rule_code_informative != true, rejection?.rule != vector.rejection_reason {
                     // A repeated field line arrives joined, so its rule code is informative.
-                    if vector.rule_code_informative != true, failure.rule != vector.rejection_reason {
-                        differ("rule \(failure.rule), expected \(vector.rejection_reason ?? "")")
-                    }
-                } else if !Self.chainRuleCodes.contains(vector.rejection_reason ?? "") {
-                    differ("reason \(error) for rule \(vector.rejection_reason ?? "")")
+                    differ("rule \(rejection?.rule ?? "none"), expected \(vector.rejection_reason ?? "")")
                 }
             }
         }
@@ -782,44 +473,21 @@ final class FlagsResponseSigningCorpusTests: XCTestCase {
     }
 }
 
-/// The strict RFC 8941 parser and serializer.
-final class FlagsStructuredFieldsTests: XCTestCase {
-    private typealias SF = FlagsStructuredFields
+/// The libdd-rc verify core for the tests: the simulator dylib of `DatadogFlags/RustVerifier/build-xcframework.sh`.
+enum RustVerifyCore {
+    static let dylib = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent() // Client
+        .deletingLastPathComponent() // Tests
+        .deletingLastPathComponent() // DatadogFlags
+        .appendingPathComponent("RustVerifier/build/sim/libddrc_webpki.dylib")
 
-    private func roundTrip(_ value: String) throws -> String {
-        try SF.parseDictionary(value)
-            .map { key, member in
-                switch member {
-                case .item(let item):
-                    return item.value == .boolean(true) ? key + SF.serialize(parameters: item.parameters) : key + "=" + SF.serialize(item: item)
-                case let .innerList(items, parameters):
-                    return key + "=" + SF.serialize(innerList: items, parameters: parameters)
-                }
-            }
-            .joined(separator: ", ")
-    }
-
-    func testParsesAndSerializesEveryBareItemType() throws {
-        XCTAssertEqual(
-            try roundTrip(#"a=1, b=-2, c=1.50, d="x\"y\\z", e=tok/en:1, f=:AAEC:, g=?0, h, i;p=?1;q=0.0"#),
-            #"a=1, b=-2, c=1.5, d="x\"y\\z", e=tok/en:1, f=:AAEC:, g=?0, h, i;p;q=0.0"#
-        )
-        XCTAssertEqual(try roundTrip(#"sig=("@a";req "b"  "c");created=1;k="v""#), #"sig=("@a";req "b" "c");created=1;k="v""#)
-        XCTAssertEqual(try roundTrip("  a=1 ,\tb=2  "), "a=1, b=2")
-        XCTAssertTrue(try SF.parseDictionary("").isEmpty)
-    }
-
-    func testKeepsDuplicateKeysSoTheCallerCanRejectThem() throws {
-        XCTAssertEqual(try SF.parseDictionary("a=1, a=2").map(\.key), ["a", "a"])
-    }
-
-    func testRejectsEverythingOutsideRFC8941() {
-        for value in [
-            "a=1,", "A=1", "a=@1", #"a=%"x""#, "a=1234567890123456", "a=1.2345", "a=1234567890123.1", "a=:AAA:",
-            "a=:AA=A:", #"a="\x""#, "a=\"x", "a=(1 2", "a=(1,2)", "a=?2", "a=1 b=2", "a=\u{e9}", "a=\"\u{1}\"", ",a=1",
-            "a=1;", "a=-", "a=1.", "a=\"x\"y"
-        ] {
-            XCTAssertThrowsError(try SF.parseDictionary(value), value)
+    /// Loads the core before the first `.rust` verification. Skips the test when the dylib is not built.
+    static func load() throws {
+        guard isLoaded else {
+            throw XCTSkip("Run `DatadogFlags/RustVerifier/build-xcframework.sh` to build the Rust verify core")
         }
+        XCTAssertNotNil(FlagsRustVerifyCore.entry)
     }
+
+    private static let isLoaded: Bool = dlopen(dylib.path, RTLD_NOW | RTLD_GLOBAL) != nil
 }

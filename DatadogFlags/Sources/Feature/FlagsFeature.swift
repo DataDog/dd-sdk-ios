@@ -163,4 +163,3 @@ internal struct FlagsContextReceivers: FeatureMessageReceiver {
         receivers.reduce(false) { consumed, receiver in receiver.receive(message: message, from: core) || consumed }
     }
 }
-

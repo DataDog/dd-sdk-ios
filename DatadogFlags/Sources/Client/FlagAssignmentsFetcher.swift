@@ -332,7 +332,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
                     telemetry: SigningTelemetryContext(
                         sdkVersion: context.sdkVersion,
                         site: Self.signingSite(request.url),
-                        anchors: FlagsResponseVerifier.anchorsValue(roots: verifier.configuration.roots(for: request.url))
+                        anchors: FlagsResponseVerifier.anchorsValue(trust: verifier.configuration.trust(for: request.url))
                     ),
                     completion: completion
                 )
@@ -371,8 +371,9 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
     ) {
         let prepared: URLRequest?
         do { prepared = try verifier.prepare(request) } catch {
-            let reason = FlagsSigningError.reason(of: error) ?? .unsupportedRequest
-            reportSigning(reason, telemetry: telemetry, rule: (error as? FlagsSigningRuleFailure)?.rule)
+            let rejection = FlagsSigningRejection.of(error)
+            let reason = rejection?.reason ?? .unsupportedRequest
+            reportSigning(reason, telemetry: telemetry, rule: rejection?.rule)
             guard responseSigningMode == .observe else {
                 completion(.failure(.responseSigningFailed(reason: reason.publicReason)))
                 return
@@ -448,11 +449,12 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
                                 DD.logger.debug("Flag response signing: minimum-not-before-ignored.")
                             }
                         } catch {
-                            let reason = FlagsSigningError.reason(of: error) ?? .invalidProof
+                            let rejection = FlagsSigningRejection.of(error)
+                            let reason = rejection?.reason ?? .invalidProof
                             self.reportSigning(
                                 reason,
                                 telemetry: telemetry,
-                                rule: (error as? FlagsSigningRuleFailure)?.rule,
+                                rule: rejection?.rule,
                                 signingSkipped: Self.signingSkippedReason(response)
                             )
                             guard self.responseSigningMode == .observe else {
@@ -577,7 +579,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
         featureScope.telemetry.debug(id: "flags.response_signing:" + key, message: "flags.response_signing", attributes: attributes)
     }
 
-    static let signingSkippedHeader = FlagsResponseVerifier.prefix + "signing-skipped"
+    static let signingSkippedHeader = FlagsResponseSignature.prefix + "signing-skipped"
 
     /// The `x-datadog-feature-flags-signing-skipped` value of an unsigned response, for the debug log and observe
     /// telemetry only. The header is not signed, so the SDK never acts on it. A value that is not one short lowercase
@@ -630,7 +632,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
             // A signed response binds `DD-Flag-Selection-Ignored` in its response list. The SDK then uses only the
             // verified value: a proxy cannot add or remove it. An unverified signed response reports nothing.
             let ignoredValue = signedRequest
-                ? verification?.verifiedResponseHeader(FlagsResponseVerifier.flagSelectionIgnoredHeader)
+                ? verification?.verifiedResponseHeader(FlagsResponseSignature.flagSelectionIgnoredHeader)
                 : httpResponse.value(forHTTPHeaderField: flagSelectionIgnoredHeader)
             let ignoredReason = requestCarriedFlagSelection
                 ? reportedFlagSelectionIgnoredReason(ignoredValue, redact: requestCarriedAssignmentToken)

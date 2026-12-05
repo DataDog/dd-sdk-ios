@@ -50,22 +50,21 @@ The host crypto callback uses CryptoKit, ECDSA P-256 with SHA-256:
 
 The inputs:
 
-- `roots`: the pinned roots of the endpoint that the Swift anchor rules accept.
+- `roots`: the pinned root that anchors the chain, after the Swift chain verifier accepts the chain.
 - `certs`: the leaf and the intermediates from the response headers.
 - `host`: `ff-cdn.` + the site of the endpoint table.
 - `envelope`: `DetachedSignature { cert_id = leaf SKI, signature = the DER form of the RFC 9421 signature }`.
 
 ## What Swift checks
 
-Option A verifies the RC `DetachedSignature` protocol, not the FFE profile. So every rule of `checkChain` runs in Swift before the Rust call, in the same order as `.native`, without the certificate signatures:
+Option A verifies the RC `DetachedSignature` protocol, not the FFE profile. So `FlagsSigningChainVerifier` runs every chain rule first, with the certificate signatures, as with `.native`:
 
 - The header limits: 1 to 3 intermediates, 4,096 bytes for each certificate.
 - The certificate profiles (`FlagsSigningCertificate`): the DER limits, the algorithms, the critical extensions, basicConstraints, keyUsage, the strict EKU, the SAN and nameConstraints form.
-- The chain order and links: the issuer name, the key identifiers, and the validity of each certificate inside its issuer.
-- The root selection: the root pathLen and validity window. Roots that the anchor rules reject are not given to the core.
-- nameConstraints permitted subtrees, the leaf site host, the leaf lifetime (72 hours and 5 minutes), and the `created` and `expires` time rules.
+- The chain order and links: the certificate signatures, the issuer name, the key identifiers, and the validity of each certificate inside its issuer.
+- The root rules, nameConstraints permitted subtrees, the leaf site host, the leaf lifetime (72 hours and 5 minutes), and the time rules of each certificate.
 
-Then the core checks the chain path, the chain signatures, the time, nameConstraints, the SAN host and the leaf signature. After the core, Swift checks the response digest and the raw signature encoding (length, range, low-S), then uses the leaf signature result of the core.
+A chain that Swift rejects never reaches the core, so a reject has the rule code of the Swift chain verifier. Then the core checks the chain again under the root that anchors it: the chain path, the chain signatures, the time, nameConstraints, the SAN host and the leaf signature. After the core, Swift checks the response digest and the raw signature encoding (length, range, low-S), then uses the leaf signature result of the core.
 
 Every result other than `ACCEPTED` rejects. The map is the same in iOS and Android:
 
@@ -81,12 +80,13 @@ Every result other than `ACCEPTED` rejects. The map is the same in iOS and Andro
 
 ## Corpus results
 
-The tests run each corpus (ffe-system-test-data `82c96bb`) against both implementations. Each implementation must give the corpus verdict, reason and rule code on every case. There is no known-gap list.
+The tests run the RFC 9421 response corpus (ffe-system-test-data `97dbcf6`) through the full response check, once with each implementation. Each implementation must give the corpus verdict, reason and rule code on every case. There is no known-gap list.
 
 | Corpus | `.native` | `.rust` |
 | --- | --- | --- |
-| ffe-v1 chain cases, 1,135 (189 accept) | 0 differences | 0 differences |
 | RFC 9421 response corpus, 264 (59 accept, 205 reject) | 0 differences | 0 differences |
+
+The feature-flags-v1 chain cases test `FlagsSigningChainVerifier` alone (`FFEV1ChainCasesTests`). `.rust` runs the same Swift chain rules before the core, so these cases have no separate `.rust` run.
 
 The FFE profile follows the libdd-rc and webpki rules, so the two implementations agree:
 
