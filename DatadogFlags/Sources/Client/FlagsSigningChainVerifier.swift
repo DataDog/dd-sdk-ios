@@ -1,0 +1,249 @@
+/*
+ * Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
+ * This product includes software developed at Datadog (https://www.datadoghq.com/).
+ * Copyright 2019-Present Datadog, Inc.
+ */
+
+import Foundation
+import CryptoKit
+
+/// The feature-flags-v1 certificate chain verifier of response signing: the "Chain and certificate rules" of `PROFILE.md`
+/// in ffe-system-test-data, with the RC certificate profile. Nothing calls it yet. A later change connects it to the
+/// flags fetch, with the RFC 9421 response verifier.
+internal enum FlagsSigningChainVerifier {
+    /// The pinned roots of an environment and its site. The expected leaf SAN host is `ff-cdn.` + the site.
+    struct Trust: Equatable {
+        let roots: [Data]
+        let site: String
+
+        var leafHost: String { "ff-cdn." + site.lowercased() }
+
+        /// The anchor id of each root that parses, in pin order.
+        var anchorIDs: [String] {
+            roots.compactMap { try? FlagsSigningCertificate(der: $0) }.map { anchorID(of: $0.subjectPublicKeyInfo) }
+        }
+    }
+
+    /// An environment that serves signed assignments: its assignment endpoint host and its trust.
+    struct Environment {
+        let endpointHost: String
+        let trust: Trust
+    }
+
+    /// A leaf and its intermediates that chain to `anchor`, a pinned root.
+    struct VerifiedChain: Equatable {
+        /// The SEC1 uncompressed P-256 point of the leaf (65 bytes), the key input of the response signature check.
+        let leafPublicKey: Data
+        let leafNotBefore: TimeInterval
+        /// The DER of the root that anchors the chain.
+        let anchor: Data
+        /// The anchor id of `anchor`, for telemetry.
+        let anchorID: String
+    }
+
+    static let maximumIntermediates = 3
+    static let maximumCertificateSize = FlagsSigningDER.maximumSize
+    /// The longest leaf validity, `notAfter - notBefore`: 72 hours and 5 minutes, as the edge and the issuance policy.
+    static let maximumLeafLifetime: TimeInterval = 259_500
+
+    /// One entry for each environment. Only staging (`datad0g.com`) serves signed assignments. An environment can
+    /// have more than one root, so a new root can be added before the old root is removed.
+    static let environments: [Environment] = [
+        Environment(endpointHost: "preview.ff-cdn.datad0g.com", trust: Trust(roots: [stagingRoot], site: "datad0g.com"))
+    ]
+
+    /// The trust of an `https` endpoint on the default port, with no user or password. `nil` for every other endpoint.
+    static func trust(for endpoint: URL?) -> Trust? {
+        guard let endpoint = endpoint,
+            let parts = URLComponents(url: endpoint, resolvingAgainstBaseURL: false),
+            parts.scheme?.lowercased() == "https", let host = parts.host?.lowercased(),
+            parts.port == nil || parts.port == 443, parts.user == nil, parts.password == nil
+        else {
+            return nil
+        }
+        return environments.first { $0.endpointHost == host }?.trust
+    }
+
+    /// `CN=Datadog Customer Signing Root CA - staging`, the built-in staging anchor.
+    /// SHA-256 of the DER: `0e469f3cecc9cd51fd64373879636540512d56e99eecd70361c78b98c47ea934`.
+    /// Subject key identifier: `aa5e91e52cdb130d175eed1010a501c0ef45d60d`. Valid until 2036-11-16.
+    /// Leaf and intermediate certificates rotate on the server and are never pinned.
+    static let stagingRoot: Data = {
+        let base64 =
+            "MIIB0TCCAXigAwIBAgIUeuKLTmp+6/G7at2Gdr8kEvQXr+MwCgYIKoZIzj0EAwIwNTEzMDEGA1UEAxMqRGF0YWRvZyBDdXN0b21l" +
+            "ciBTaWduaW5nIFJvb3QgQ0EgLSBzdGFnaW5nMB4XDTI2MTExOTIzNTYzOVoXDTM2MTExNjIzNTcwOVowNTEzMDEGA1UEAxMqRGF0" +
+            "YWRvZyBDdXN0b21lciBTaWduaW5nIFJvb3QgQ0EgLSBzdGFnaW5nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEnqgqgmas0ot4" +
+            "6nCUq418zkd+SCG5EzGmtxKAFSAT4rGTtmylNee/9Asw5nKeV5eLN5Ki7zZ/3wBgIBL/owvov6NmMGQwDgYDVR0PAQH/BAQDAgEG" +
+            "MBIGA1UdEwEB/wQIMAYBAf8CAQIwHQYDVR0OBBYEFKpekeUs2xMNF17tEBClAcDvRdYNMB8GA1UdIwQYMBaAFKpekeUs2xMNF17t" +
+            "EBClAcDvRdYNMAoGCCqGSM49BAMCA0cAMEQCIC6R3Cx6TgUbrKOr+jG2wvrbmNLt97tVUqEOne3nKrdtAiAXfSsjQefOVfiEFg+5" +
+            "G3ksGZzZTkfOPxf0Zl1WOqmrgA=="
+        // swiftlint:disable:next force_unwrapping
+        return Data(base64Encoded: base64)!
+    }()
+
+    // MARK: - Signing request header
+
+    /// The name of the request header that tells the server which profiles and anchors the client accepts.
+    static let signingHeaderName = "x-dd-feature-flags-signing"
+    /// The profile tag of this verifier.
+    static let profile = "feature-flags-v1"
+
+    /// The base64 SHA-256 of the DER SubjectPublicKeyInfo of a root, the HPKP `pin-sha256` form.
+    static func anchorID(of subjectPublicKeyInfo: Data) -> String {
+        Data(SHA256.hash(data: subjectPublicKeyInfo)).base64EncodedString()
+    }
+
+    /// The `x-dd-feature-flags-signing` value for `endpoint`: an RFC 9651 dictionary with the profile tags and the
+    /// anchor id of each pinned root, in pin order. `nil` for an endpoint with no environment. The value is the same
+    /// for every install of one build. It is a hint only, and is not a covered component of the response signature:
+    /// the client verifies against its own pins, so a changed value can only cause a fail-closed result.
+    static func signingHeaderValue(for endpoint: URL?) -> String? {
+        guard let trust = trust(for: endpoint) else {
+            return nil
+        }
+        let anchors = trust.anchorIDs.map { ":\($0):" }.joined(separator: " ")
+        return "profiles=(\"\(profile)\"), anchors=(\(anchors))"
+    }
+
+    // MARK: - Entry points
+
+    /// Verifies the chain of a response from `endpoint` with the built-in trust of its environment. An endpoint
+    /// with no environment is `unsupported-site`.
+    static func verifyChain(
+        leaf: Data,
+        intermediates: [Data],
+        endpoint: URL?,
+        created: UInt64,
+        expires: UInt64,
+        now: TimeInterval
+    ) -> Result<VerifiedChain, FlagsSigningRuleFailure> {
+        guard let trust = trust(for: endpoint) else {
+            return .failure(FlagsSigningRuleFailure(.unsupportedSite))
+        }
+        return verifyChain(leaf: leaf, intermediates: intermediates, trust: trust, created: created, expires: expires, now: now)
+    }
+
+    /// Verifies `leaf -> intermediates[0] -> ... -> intermediates[n-1] -> a root of trust` at the effective time
+    /// `now`, for a proof valid from `created` to `expires` (Unix seconds, the RFC 9421 signature parameters). The
+    /// failure has the corpus rule code of the first rule that failed, and its reason code.
+    static func verifyChain(
+        leaf: Data,
+        intermediates: [Data],
+        trust: Trust,
+        created: UInt64,
+        expires: UInt64,
+        now: TimeInterval
+    ) -> Result<VerifiedChain, FlagsSigningRuleFailure> {
+        guard (1...maximumIntermediates).contains(intermediates.count) else {
+            return .failure(FlagsSigningRuleFailure(.chainCount))
+        }
+        // A new root can come before the old root is removed. The first root that verifies the chain wins. Else the
+        // result is the first failure that is not `chain-root`, and `chain-root` only when every root gives it, as on
+        // Android. With several roots, that failure can come from a root that did not issue the chain.
+        var failures: [FlagsSigningRuleFailure] = []
+        for root in trust.roots {
+            do {
+                return .success(
+                    try checkChain(
+                        leafDER: leaf,
+                        intermediateDERs: intermediates,
+                        rootDER: root,
+                        expectedHost: trust.leafHost,
+                        created: created,
+                        expires: expires,
+                        at: now
+                    )
+                )
+            } catch {
+                failures.append((error as? FlagsSigningRuleFailure) ?? FlagsSigningRuleFailure(.certificateEncoding))
+            }
+        }
+        guard let first = failures.first else {
+            return .failure(FlagsSigningRuleFailure(.missingAnchor))
+        }
+        return .failure(failures.first { $0.rule != .chainRoot } ?? first)
+    }
+
+    // MARK: - Chain rules
+
+    /// A leaf never spans more than the issuance policy, as the edge checks before it signs.
+    static func isAllowedLeafLifetime(notBefore: TimeInterval, notAfter: TimeInterval) -> Bool {
+        notAfter - notBefore <= maximumLeafLifetime
+    }
+
+    /// The chain rules under one pinned root, in the order of the corpus reference verifier, so the first rule that
+    /// fails gives the corpus rule code: the encoding of each certificate, the profile of each certificate (leaf,
+    /// intermediates, root), the duplicate leaf SKI, the links, the nameConstraints of each intermediate, the site
+    /// host, the leaf lifetime, the time rules for each certificate (the root too), then the serials.
+    // swiftlint:disable:next function_parameter_count
+    static func checkChain(
+        leafDER: Data,
+        intermediateDERs: [Data],
+        rootDER: Data,
+        expectedHost: String,
+        created: UInt64,
+        expires: UInt64,
+        at seconds: TimeInterval
+    ) throws -> VerifiedChain {
+        var leaf = try FlagsSigningCertificate(der: leafDER)
+        var intermediates = try intermediateDERs.map { try FlagsSigningCertificate(der: $0) }
+        var root = try FlagsSigningCertificate(der: rootDER)
+        try leaf.checkProfile(.leaf, index: 0)
+        for index in intermediates.indices {
+            try intermediates[index].checkProfile(.intermediate, index: index)
+        }
+        try root.checkProfile(.anchor, index: intermediates.count)
+        // Path: leaf -> intermediate[0] -> ... -> intermediate[n-1] -> pinned root.
+        let path = [leaf] + intermediates + [root]
+        // libdd-rc finds the leaf by its SKI, so no other certificate of the chain can have the same SKI.
+        try signingCheck(path.dropFirst().allSatisfy { $0.subjectKeyID != leaf.subjectKeyID }, .keyIdentifier)
+        for index in 1..<path.count {
+            try checkLink(path[index - 1], issuer: path[index], isRoot: index == path.count - 1)
+        }
+        // Each name-constrained intermediate applies. Its permitted subtrees are a union.
+        for subtrees in intermediates.compactMap(\.permittedSubtrees) {
+            try signingCheck(
+                leaf.dnsNames.allSatisfy { name in subtrees.contains { FlagsSigningCertificate.isInside(name, subtree: $0) } },
+                .nameConstraintsPermitted
+            )
+        }
+        try signingCheck(leaf.dnsNames.contains(expectedHost.lowercased()), .leafSiteHost)
+        try signingCheck(isAllowedLeafLifetime(notBefore: leaf.notBefore, notAfter: leaf.notAfter), .leafLifetime)
+        for certificate in path {
+            try signingCheck(
+                certificate.notBefore <= seconds && seconds < certificate.notAfter
+                    && Double(created) >= certificate.notBefore && Double(expires) <= certificate.notAfter,
+                .certificateTime
+            )
+        }
+        try signingCheck(path.allSatisfy { FlagsSigningCertificate.isValidSerial($0.serial) }, .certificateSerial)
+        // The leaf point must be on the curve. The issuer points are checked by the link signatures.
+        try signingCheck((try? P256.Signing.PublicKey(x963Representation: leaf.publicKey)) != nil, .certificateEncoding)
+        return VerifiedChain(
+            leafPublicKey: leaf.publicKey,
+            leafNotBefore: leaf.notBefore,
+            anchor: rootDER,
+            anchorID: anchorID(of: root.subjectPublicKeyInfo)
+        )
+    }
+
+    /// The link rules of `child` and its issuer: the certificate signature, the names, the key identifiers and the
+    /// validity nesting. A signature or name failure at the pinned root is `chain-root`.
+    static func checkLink(_ child: FlagsSigningCertificate, issuer: FlagsSigningCertificate, isRoot: Bool) throws {
+        try signingCheck(isSigned(child, by: issuer.publicKey), isRoot ? .chainRoot : .chainLink)
+        try signingCheck(child.issuer == issuer.subject, isRoot ? .chainRoot : .chainName)
+        try signingCheck(child.authorityKeyID == issuer.subjectKeyID, .keyIdentifier)
+        try signingCheck(issuer.notBefore <= child.notBefore && child.notAfter <= issuer.notAfter, .validityContainment)
+    }
+
+    /// `ecdsa-with-SHA256` over the TBS certificate of `child`, with a strict DER `Ecdsa-Sig-Value`.
+    static func isSigned(_ child: FlagsSigningCertificate, by key: Data) -> Bool {
+        guard FlagsSigningCertificate.isStrictSignature(child.signature),
+            let publicKey = try? P256.Signing.PublicKey(x963Representation: key),
+            let signature = try? P256.Signing.ECDSASignature(derRepresentation: child.signature)
+        else {
+            return false
+        }
+        return publicKey.isValidSignature(signature, for: child.tbs)
+    }
+}
