@@ -1691,11 +1691,7 @@ public enum FlagsClientState: Sendable
     public struct ResponseSigningConfiguration
         public var mode: ResponseSigningMode
         public var expireVerifiedFlags: Bool
-        public var verifierImplementation: VerifierImplementation = .native
         public init(mode: ResponseSigningMode = .off,expireVerifiedFlags: Bool = false)
-        public enum VerifierImplementation
-            case native
-            case rust
 public protocol FlagsStateListener: AnyObject
     func flagsStateDidChange(_ newState: FlagsClientState)
 public protocol FlagsStateObservable: AnyObject

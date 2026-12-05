@@ -395,20 +395,13 @@ final class FlagsResponseSigningCorpusTests: XCTestCase {
     }
 
     func testEveryResponseCaseOfThePinnedCorpus() throws {
-        let differences = try run(.native)
-        XCTAssertEqual(differences, [:], differences.values.sorted().joined(separator: "\n"))
-    }
-
-    /// The same cases through the libdd-rc verify core. It must give the same verdict, reason and rule code.
-    func testEveryResponseCaseOfThePinnedCorpusWithTheRustCore() throws {
-        try RustVerifyCore.load()
-        let differences = try run(.rust)
+        let differences = try runCorpus()
         XCTAssertEqual(differences, [:], differences.values.sorted().joined(separator: "\n"))
     }
 
     /// The case ID of each difference from the corpus, with a description.
     // swiftlint:disable:next function_body_length cyclomatic_complexity
-    private func run(_ implementation: Flags.ResponseSigningConfiguration.VerifierImplementation) throws -> [String: String] {
+    private func runCorpus() throws -> [String: String] {
         let data = try Data(contentsOf: SharedSigningFixtures.url("response-signing-v1", "corpus", "json"))
         let manifest = try JSONSerialization.jsonObject(
             with: Data(contentsOf: SharedSigningFixtures.url("response-signing-v1", "manifest", "json"))
@@ -425,8 +418,7 @@ final class FlagsResponseSigningCorpusTests: XCTestCase {
         for vector in corpus.cases {
             func differ(_ description: String) { differences[vector.id] = "\(vector.id): \(description)" }
             let anchor = try XCTUnwrap(Data(base64Encoded: vector.anchor_der_base64 ?? corpus.anchor_der_base64))
-            var configuration = Flags.ResponseSigningConfiguration(mode: .required, trustedRootCertificates: [anchor])
-            configuration.verifierImplementation = implementation
+            let configuration = Flags.ResponseSigningConfiguration(mode: .required, trustedRootCertificates: [anchor])
             let verifier = FlagsResponseVerifier(configuration: configuration)
             let request = try request(vector.request)
             let response = try response(vector.response, url: try XCTUnwrap(request.url))
@@ -466,28 +458,9 @@ final class FlagsResponseSigningCorpusTests: XCTestCase {
                 }
             }
         }
-        print("RFC 9421 corpus (\(implementation)): \(acceptedCount) accepted, \(rejected) rejected, \(differences.count) differences")
+        print("RFC 9421 corpus: \(acceptedCount) accepted, \(rejected) rejected, \(differences.count) differences")
         XCTAssertEqual(acceptedCount, 59)
         XCTAssertEqual(rejected, 205)
         return differences
     }
-}
-
-/// The libdd-rc verify core for the tests: the simulator dylib of `DatadogFlags/RustVerifier/build-xcframework.sh`.
-enum RustVerifyCore {
-    static let dylib = URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent() // Client
-        .deletingLastPathComponent() // Tests
-        .deletingLastPathComponent() // DatadogFlags
-        .appendingPathComponent("RustVerifier/build/sim/libddrc_webpki.dylib")
-
-    /// Loads the core before the first `.rust` verification. Skips the test when the dylib is not built.
-    static func load() throws {
-        guard isLoaded else {
-            throw XCTSkip("Run `DatadogFlags/RustVerifier/build-xcframework.sh` to build the Rust verify core")
-        }
-        XCTAssertNotNil(FlagsRustVerifyCore.entry)
-    }
-
-    private static let isLoaded: Bool = dlopen(dylib.path, RTLD_NOW | RTLD_GLOBAL) != nil
 }

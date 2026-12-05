@@ -110,7 +110,7 @@ The staging root remains fixed while responses carry the current leaf and interm
 
 The certificate profile is the RC certificate profile. The full text is in [`PROFILE.md`](https://github.com/DataDog/ffe-system-test-data/blob/97dbcf6c9a042de4ab6740ee95daffdff44d10ab/response-signing/v1/PROFILE.md), "Chain and certificate rules". The main points:
 - The chain has 1 to 3 intermediates under the pinned root.
-- The profile follows the libdd-rc and webpki rules, so the Swift verifier and the Rust core give the same verdict.
+- The profile follows the libdd-rc and webpki rules.
 - The leaf EKU is required and contains codeSigning (webpki `required_if_present(codeSigning)`). Other OIDs are allowed. The earlier FFE OID `1.3.6.1.4.1.99999.1.1` alone or `anyExtendedKeyUsage` alone is a reject.
 - An intermediate EKU is optional. When present, it contains codeSigning.
 - webpki does not check the EKU of the root. When present, it has codeSigning or `anyExtendedKeyUsage`. The earlier FFE OID alone is a reject (`root-eku`).
@@ -125,8 +125,6 @@ The certificate profile is the RC certificate profile. The full text is in [`PRO
 - The leaf lifetime is at most 259500 s.
 
 These five rule codes have the reason `invalid-certificate`. The other chain rules report the reason only.
-
-Experimental: `verifierImplementation` (`@_spi(Internal)`, not in the stable API) selects the verifier of the chain and the signatures. `.native` (default) is the Swift verifier. `.rust` is the libdd-rc no_std verify core, linked only by the optional `DatadogFlagsRustVerifier` target. The header parsing, the endpoint table, the floors and the gate stay in Swift for both. With `.rust`, the Swift chain verifier runs first, then the core checks the chain again and the leaf signature. See `DatadogFlags/RustVerifier/README.md` for the build, the rules that Swift checks around the core, the known Rust gaps and the size.
 
 Signing-enabled requests reject redirects, use a fresh 16-byte nonce and cover the exact emitted URL/query, the request body digest, the effective client token, the covered request and response headers, the response body digest and the complete public chain. Verification runs before JSON decoding and cache admission, with expiry checked again at admission and evaluation. Response verification is bounded to 2 MiB and request signing to 1 MiB. Responses are buffered application bytes after HTTP decompression; this draft does not add a signed streaming or critical-flags protocol.
 
@@ -222,7 +220,7 @@ Tests verify the shared fixtures at their own clock, which is before the build f
 
 ## Validation and shared fixtures
 
-The corpus is the `response-signing-v1` source, fetched into `DatadogFlags/Fixtures/response-signing-v1`. `FlagsResponseSigningCorpusTests` checks the manifest checksum and counts, and verifies all 264 response cases (59 accepted, 205 rejected), once with `.native` and once with `.rust`. The signer cases are server-only, so the SDK skips them. For each accepted case, it compares the exact signature base and the verified act-on headers. For each rejected case, it compares the reason code, and the rule code when the case does not mark it informative. For the cases with repeated field lines (`rule_code_informative`), the test compares the reason code only. For `repeated-capabilities-request-lines` (`platform_dependent`), it checks only that the SDK rejects the response.
+The corpus is the `response-signing-v1` source, fetched into `DatadogFlags/Fixtures/response-signing-v1`. `FlagsResponseSigningCorpusTests` checks the manifest checksum and counts, and verifies all 264 response cases (59 accepted, 205 rejected) through the full response check. The signer cases are server-only, so the SDK skips them. For each accepted case, it compares the exact signature base and the verified act-on headers. For each rejected case, it compares the reason code, and the rule code when the case does not mark it informative. For the cases with repeated field lines (`rule_code_informative`), the test compares the reason code only. For `repeated-capabilities-request-lines` (`platform_dependent`), it checks only that the SDK rejects the response.
 
 `ci/feature-flags-precomputed-fixtures.json` pins the signing sources from ffe-system-test-data, in the same pipeline as the precomputed corpus. `make feature-flags-fixtures-pull` fetches them into git-ignored folders outside every SwiftPM target:
 
