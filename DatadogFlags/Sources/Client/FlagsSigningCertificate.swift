@@ -26,8 +26,9 @@ internal enum FlagsSigningError: String, Error {
     }
 }
 
-/// The rule codes of the chain verifier, in the check order. The raw values are the rule codes of the ffe-v1 corpus
-/// (ffe-system-test-data `response-signing/rc-detached/ffe-v1/README.md`), as on Android and the browser.
+/// The rule codes of the chain verifier, in the check order. The raw values are the rule codes of the
+/// feature-flags-v1 corpus (ffe-system-test-data `response-signing/rc-detached/feature-flags-v1/README.md`), as on
+/// Android and the browser.
 internal enum FlagsSigningRule: String {
     case chainCount = "chain-count"
     case certificateSize = "certificate-size"
@@ -314,6 +315,8 @@ internal struct FlagsSigningCertificate {
     let serial: Data
     /// The uncompressed P-256 point.
     let publicKey: Data
+    /// The DER of the SubjectPublicKeyInfo, the input of the anchor id.
+    let subjectPublicKeyInfo: Data
     let subject: Data
     let issuer: Data
     let notBefore: TimeInterval
@@ -338,15 +341,12 @@ internal struct FlagsSigningCertificate {
     private static let booleanTrue: [UInt8] = [1, 1, 255]
     private static let leafKeyUsage: [UInt8] = [3, 2, 7, 128]
     private static let issuerKeyUsage: [UInt8] = [3, 2, 1, 6]
-    /// The earlier FFE assignment-signing EKU OID `1.3.6.1.4.1.99999.1.1`, as OID content bytes. It is a placeholder
-    /// in an arc that Datadog does not own. It no longer replaces codeSigning on the leaf or an intermediate.
-    static let assignmentSigningUsage = Data([43, 6, 1, 4, 1, 134, 141, 31, 1, 1])
     /// anyExtendedKeyUsage 2.5.29.37.0, OID content bytes.
     static let anyExtendedKeyUsage = Data([85, 29, 37, 0])
     /// id-kp-codeSigning 1.3.6.1.5.5.7.3.3, OID content bytes. The RC certificate profile leaf EKU.
     static let codeSigningUsage = Data([43, 6, 1, 5, 5, 7, 3, 3])
-    /// webpki does not check the EKU of a trust anchor. When present, it allows one of these.
-    private static let rootUsages = [assignmentSigningUsage, codeSigningUsage, anyExtendedKeyUsage]
+    /// webpki does not check the EKU of a trust anchor. When present, the profile allows one of these.
+    private static let rootUsages = [codeSigningUsage, anyExtendedKeyUsage]
 
     // id-ce extension numbers (2.5.29.x).
     private static let subjectKeyIdentifierID: UInt8 = 14
@@ -427,6 +427,7 @@ internal struct FlagsSigningCertificate {
         signature = Data(bytes[(signatureBits.contentStart + 1)..<signatureBits.end])
         serial = fields[1].content
         publicKey = Data(bytes[(key.contentStart + 1)..<key.end])
+        subjectPublicKeyInfo = spki.raw
         issuer = fields[3].raw
         subject = fields[5].raw
     }
@@ -491,8 +492,9 @@ internal struct FlagsSigningCertificate {
                 try signingCheck(!decoded.isCA && decoded.pathLength == nil, .leafBasicConstraints)
             }
             try signingCheck(Self.hasKeyUsage(keyUsage, Self.leafKeyUsage), .leafKeyUsage)
-            // Required, and it contains codeSigning (webpki `required_if_present(codeSigning)`). Other OIDs are allowed.
-            try signingCheck(purposes?.contains(Self.codeSigningUsage) == true, .leafEKU)
+            // Optional. When present, it contains codeSigning (libdd-rc and webpki `required_if_present(codeSigning)`).
+            // Other OIDs are allowed. anyExtendedKeyUsage alone is a reject.
+            try signingCheck(purposes.map { $0.contains(Self.codeSigningUsage) } ?? true, .leafEKU)
         case .intermediate:
             guard let basic = values[Self.basicConstraintsID] else {
                 throw FlagsSigningRuleFailure(.intermediateBasicConstraints)
@@ -502,7 +504,7 @@ internal struct FlagsSigningCertificate {
             // The path length is a lower bound: intermediate `index` has at least `index` CAs below it.
             try signingCheck(decoded.pathLength.map { (index...Self.maximumPathLength).contains($0) } == true, .intermediatePathLength)
             try signingCheck(Self.hasKeyUsage(keyUsage, Self.issuerKeyUsage), .intermediateKeyUsage)
-            // Optional. When present, it contains codeSigning, as webpki requires.
+            // Optional. When present, it contains codeSigning, as for the leaf.
             try signingCheck(purposes.map { $0.contains(Self.codeSigningUsage) } ?? true, .intermediateEKU)
             pathLength = decoded.pathLength
         case .anchor:

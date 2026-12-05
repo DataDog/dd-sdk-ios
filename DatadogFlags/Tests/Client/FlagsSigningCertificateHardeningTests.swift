@@ -41,7 +41,7 @@ final class FlagsSigningCertificateHardeningTests: XCTestCase {
         let now: UInt64
     }
 
-    /// The two-intermediate chain of the ffe-v1 corpus and the root that issued it.
+    /// The two-intermediate chain of the feature-flags-v1 corpus and the root that issued it.
     private func chain() throws -> Chain {
         let c = try FFEV1ChainCorpus.case("v1-rules.json", "chain_2_intermediates")
         XCTAssertEqual(c.intermediates.count, 2)

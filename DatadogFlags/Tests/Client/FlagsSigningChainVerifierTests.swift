@@ -133,13 +133,46 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
         XCTAssertEqual(root.notAfter, try FlagsSigningCertificate.time(tag: 23, content: Data("361116235709Z".utf8)))
     }
 
+    // MARK: - Signing request header
+
+    func testSigningHeaderValueForTheStagingEndpoint() {
+        XCTAssertEqual(Verifier.signingHeaderName, "x-dd-feature-flags-signing")
+        // The pin-sha256 of the staging root, as `openssl x509 -pubkey | openssl pkey -pubin -outform der | sha256`.
+        XCTAssertEqual(
+            Verifier.signingHeaderValue(for: URL(string: "https://preview.ff-cdn.datad0g.com/precompute-assignments")),
+            #"profiles=("feature-flags-v1"), anchors=(:3ujO5rUEw4vgI4KKr00NYc9q4ZJJszrtzCNUt9HQzQc=:)"#
+        )
+        XCTAssertEqual(Verifier.environments[0].trust.anchorIDs, ["3ujO5rUEw4vgI4KKr00NYc9q4ZJJszrtzCNUt9HQzQc="])
+        XCTAssertNil(Verifier.signingHeaderValue(for: URL(string: "https://preview.ff-cdn.datadoghq.com/")))
+        XCTAssertNil(Verifier.signingHeaderValue(for: URL(string: "http://preview.ff-cdn.datad0g.com/")))
+    }
+
+    func testSigningHeaderListsEveryAnchorInPinOrder() throws {
+        let c = try FFEV1ChainCorpus.case("v1-rules.json", "chain_2_intermediates")
+        let trust = Verifier.Trust(roots: [Verifier.stagingRoot, c.root], site: c.site)
+        let ids = trust.anchorIDs
+        XCTAssertEqual(ids.count, 2)
+        XCTAssertEqual(ids[0], "3ujO5rUEw4vgI4KKr00NYc9q4ZJJszrtzCNUt9HQzQc=")
+        // The verified chain reports the anchor id of the root that anchored it.
+        XCTAssertEqual(try verify(c, trust: trust).get().anchorID, ids[1])
+    }
+
     // MARK: - Entry point
 
     func testAcceptedChainReturnsTheLeafKeyAndTheAnchor() throws {
         let c = try FFEV1ChainCorpus.case("v1-rules.json", "chain_2_intermediates")
         let chain = try verify(c).get()
         let leaf = try FlagsSigningCertificate(der: c.leaf, role: .leaf)
-        XCTAssertEqual(chain, .init(leafPublicKey: leaf.publicKey, leafNotBefore: leaf.notBefore, anchor: c.root))
+        let root = try FlagsSigningCertificate(der: c.root)
+        XCTAssertEqual(
+            chain,
+            .init(
+                leafPublicKey: leaf.publicKey,
+                leafNotBefore: leaf.notBefore,
+                anchor: c.root,
+                anchorID: Data(SHA256.hash(data: root.subjectPublicKeyInfo)).base64EncodedString()
+            )
+        )
         XCTAssertEqual(chain.leafPublicKey.count, 65)
     }
 
@@ -255,16 +288,26 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
             return Data([48, UInt8(content.count)]) + content
         }
         func usages(_ bytes: Data) throws -> [Data] { try Certificate.extendedKeyUsages(value(bytes), .leafEKU) }
-        XCTAssertEqual(try usages(sequence(codeSigning, ffe)), [Certificate.codeSigningUsage, Certificate.assignmentSigningUsage])
+        // The sample OID 1.3.6.1.4.1.99999.1.1 of the corpus is another OID only.
+        XCTAssertEqual(try usages(sequence(codeSigning, ffe)), [Certificate.codeSigningUsage, ffe.dropFirst(2)])
         XCTAssertEqual(try usages(sequence(any)), [Certificate.anyExtendedKeyUsage])
         for invalid in [sequence(), sequence(Data([2, 1, 1]))] {
             XCTAssertThrowsError(try usages(invalid)) {
                 XCTAssertEqual($0 as? FlagsSigningRuleFailure, FlagsSigningRuleFailure(.leafEKU))
             }
         }
-        XCTAssertEqual(Data([6, 10]) + Certificate.assignmentSigningUsage, ffe)
         XCTAssertEqual(Data([6, 4]) + Certificate.anyExtendedKeyUsage, any)
         XCTAssertEqual(Data([6, 8]) + Certificate.codeSigningUsage, codeSigning)
+    }
+
+    func testAnEKUIsOptionalAndContainsCodeSigningWhenPresent() throws {
+        // libdd-rc `required_if_present(codeSigning)`: a leaf or an intermediate with no EKU is accepted.
+        for (file, name) in [("v1-rules.json", "leaf_eku_missing"), ("v1-rc-profile.json", "rc_leaf_eku_missing")] {
+            XCTAssertNoThrow(try verify(FFEV1ChainCorpus.case(file, name)).get(), name)
+        }
+        // The sample OID 1.3.6.1.4.1.99999.1.1 alone does not satisfy the root EKU rule.
+        let c = try FFEV1ChainCorpus.case("v1-rules.json", "root_eku_ffe")
+        XCTAssertEqual(failure(verify(c))?.rule, .rootEKU)
     }
 
     func testLeafKeyUsageMustBeCanonicalNamedBitList() throws {

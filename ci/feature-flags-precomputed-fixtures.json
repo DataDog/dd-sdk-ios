@@ -14,13 +14,13 @@
       }
     },
     {
-      "name": "ffe-v1-chain",
+      "name": "feature-flags-v1-chain",
       "kind": "files",
-      "prefix": "response-signing/rc-detached/ffe-v1/",
+      "prefix": "response-signing/rc-detached/feature-flags-v1/",
       "update": false,
-      "note": "update false keeps this pin in the weekly --update run, because main has no ffe-v1 folder before ffe-system-test-data#95 merges. Remove it when the pin moves to the #95 merge commit.",
-      "destination": "DatadogFlags/Fixtures/ffe-v1-chain",
-      "commit": "82c96bbd079e601c8019657ccb2aa2864770d58c",
+      "note": "update false keeps this pin in the weekly --update run, because main has no feature-flags-v1 folder before ffe-system-test-data#95 merges. Remove it when the pin moves to the #95 merge commit.",
+      "destination": "DatadogFlags/Fixtures/feature-flags-v1-chain",
+      "commit": "97dbcf6c9a042de4ab6740ee95daffdff44d10ab",
       "files": {
         "LICENSE": "LICENSE",
         "NOTICE": "NOTICE"

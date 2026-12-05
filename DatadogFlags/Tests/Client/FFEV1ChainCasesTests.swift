@@ -7,25 +7,29 @@
 import XCTest
 @testable import DatadogFlags
 
-/// The chain-only ffe-v1 cases of ffe-system-test-data (`response-signing/rc-detached/ffe-v1/`), pinned in
-/// `ci/feature-flags-precomputed-fixtures.json`. Each case runs `FlagsSigningChainVerifier.verifyChain`. The expected
-/// leaf SAN host is `ff-cdn.` + the case `site`. For a chain case, the verdict and the rule code must equal the case
-/// verdict and `rule_code`, and the SDK reason must equal the `sdk_reason` of the rule code, from the rule table of
-/// `response-signing/v1/README.md`. The leaf signature belongs to the RFC 9421 verifier, so a case with a
+/// The chain-only feature-flags-v1 cases of ffe-system-test-data (`response-signing/rc-detached/feature-flags-v1/`),
+/// pinned in `ci/feature-flags-precomputed-fixtures.json`. Each case runs `FlagsSigningChainVerifier.verifyChain`. The
+/// expected leaf SAN host is `ff-cdn.` + the case `site`. For a chain case, the verdict and the rule code must equal
+/// the case verdict and `rule_code`, and the SDK reason must equal the `sdk_reason` of the rule code, from the rule
+/// table of `response-signing/v1/README.md`. The leaf signature belongs to the RFC 9421 verifier, so a case with a
 /// `leaf_signature` (the 262 Wycheproof P1363 cases) checks only that its chain is accepted.
 final class FFEV1ChainCasesTests: XCTestCase {
     func testEveryFFEV1ChainCase() throws {
         let folder = try FFEV1ChainCorpus.folder()
         let files = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasPrefix("v1-") }.sorted()
         XCTAssertEqual(files.count, 10)
-        var total = 0, leafSignatureCases = 0
+        var total = 0, leafSignatureCases = 0, corpusAccepts = 0
         var differences: [String: String] = [:]
         var report: [String] = []
         for file in files {
             let group = try FFEV1ChainCorpus.group(file)
+            XCTAssertEqual(group.profile, FlagsSigningChainVerifier.profile, file)
             var accepted = 0, chainOnly = 0
             for c in group.cases {
                 let name = "\(group.name)/\(c.name)"
+                corpusAccepts += c.expectsAccept ? 1 : 0
+                // The corpus verdict and rule code agree: an accept has no rule code, and a reject has one.
+                XCTAssertEqual(c.expectsAccept, c.ruleCode == nil, name)
                 let got = c.verify()
                 if got == nil { accepted += 1 }
                 // A leaf-signature case has a valid chain: the RFC 9421 verifier decides its verdict.
@@ -41,14 +45,15 @@ final class FFEV1ChainCasesTests: XCTestCase {
             leafSignatureCases += chainOnly
             report.append("\(group.name): \(group.cases.count) cases, \(accepted) chains accepted, \(chainOnly) chain-only")
         }
-        print("ffe-v1 chain cases:\n" + report.joined(separator: "\n") + "\ntotal: \(total) cases, \(differences.count) differences")
+        print("feature-flags-v1 chain cases:\n" + report.joined(separator: "\n") + "\ntotal: \(total) cases, \(differences.count) differences")
         XCTAssertEqual(total, 1_135)
         XCTAssertEqual(leafSignatureCases, 262)
+        XCTAssertEqual(corpusAccepts, 190)
         XCTAssertEqual(differences, [:], differences.values.sorted().joined(separator: "\n"))
     }
 }
 
-/// The pinned ffe-v1 chain cases. The fixtures are git-ignored and fetched by `make feature-flags-fixtures-pull`.
+/// The pinned feature-flags-v1 chain cases. The fixtures are git-ignored and fetched by `make feature-flags-fixtures-pull`.
 internal enum FFEV1ChainCorpus {
     /// The `sdk_reason` of each chain rule code (`response-signing/v1/README.md`, rules 6 and 9). Every other chain
     /// and certificate rule code is `invalid-certificate`. This table is separate from `FlagsSigningRule.reason`, so
@@ -100,6 +105,7 @@ internal enum FFEV1ChainCorpus {
 
     struct Group {
         let name: String
+        let profile: String?
         let cases: [Case]
     }
 
@@ -108,11 +114,11 @@ internal enum FFEV1ChainCorpus {
             .deletingLastPathComponent() // Client
             .deletingLastPathComponent() // Tests
             .deletingLastPathComponent() // DatadogFlags
-            .appendingPathComponent("Fixtures/ffe-v1-chain")
+            .appendingPathComponent("Fixtures/feature-flags-v1-chain")
         #if targetEnvironment(simulator) || os(macOS)
         // Missing fixtures fail, as in `CanonicalPrecomputedTests`: a skip would hide every signing test.
         guard FileManager.default.fileExists(atPath: url.appendingPathComponent("SOURCE.json").path) else {
-            XCTFail("Run `make feature-flags-fixtures-pull` to fetch the ffe-v1 cases")
+            XCTFail("Run `make feature-flags-fixtures-pull` to fetch the feature-flags-v1 cases")
             throw CocoaError(.fileNoSuchFile)
         }
         #else
@@ -125,7 +131,7 @@ internal enum FFEV1ChainCorpus {
         let data = try Data(contentsOf: folder().appendingPathComponent(file))
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let cases = try XCTUnwrap(json["cases"] as? [[String: Any]]).map(decode)
-        return Group(name: json["group"] as? String ?? file, cases: cases)
+        return Group(name: json["group"] as? String ?? file, profile: json["profile"] as? String, cases: cases)
     }
 
     /// One case of a group file, for example `case("v1-rules.json", "chain_2_intermediates")`.
@@ -136,7 +142,7 @@ internal enum FFEV1ChainCorpus {
     private static func decode(_ c: [String: Any]) throws -> Case {
         func bytes(_ value: Any?) throws -> Data { try XCTUnwrap(Data(base64Encoded: try XCTUnwrap(value as? String))) }
         func seconds(_ key: String) throws -> UInt64 { try XCTUnwrap((c[key] as? NSNumber)?.uint64Value) }
-        let expected = try XCTUnwrap((c["expected"] as? [String: Any])?["ffe-v1"] as? [String: Any])
+        let expected = try XCTUnwrap((c["expected"] as? [String: Any])?[FlagsSigningChainVerifier.profile] as? [String: Any])
         let signed = c["leaf_signature"] as? [String: Any]
         return Case(
             name: try XCTUnwrap(c["name"] as? String),

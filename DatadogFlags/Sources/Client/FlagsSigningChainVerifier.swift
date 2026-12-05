@@ -7,7 +7,7 @@
 import Foundation
 import CryptoKit
 
-/// The ffe-v1 certificate chain verifier of response signing: the "Chain and certificate rules" of `PROFILE.md`
+/// The feature-flags-v1 certificate chain verifier of response signing: the "Chain and certificate rules" of `PROFILE.md`
 /// in ffe-system-test-data, with the RC certificate profile. Nothing calls it yet. A later change connects it to the
 /// flags fetch, with the RFC 9421 response verifier.
 internal enum FlagsSigningChainVerifier {
@@ -17,6 +17,11 @@ internal enum FlagsSigningChainVerifier {
         let site: String
 
         var leafHost: String { "ff-cdn." + site.lowercased() }
+
+        /// The anchor id of each root that parses, in pin order.
+        var anchorIDs: [String] {
+            roots.compactMap { try? FlagsSigningCertificate(der: $0) }.map { anchorID(of: $0.subjectPublicKeyInfo) }
+        }
     }
 
     /// An environment that serves signed assignments: its assignment endpoint host and its trust.
@@ -32,6 +37,8 @@ internal enum FlagsSigningChainVerifier {
         let leafNotBefore: TimeInterval
         /// The DER of the root that anchors the chain.
         let anchor: Data
+        /// The anchor id of `anchor`, for telemetry.
+        let anchorID: String
     }
 
     static let maximumIntermediates = 3
@@ -73,6 +80,30 @@ internal enum FlagsSigningChainVerifier {
         // swiftlint:disable:next force_unwrapping
         return Data(base64Encoded: base64)!
     }()
+
+    // MARK: - Signing request header
+
+    /// The name of the request header that tells the server which profiles and anchors the client accepts.
+    static let signingHeaderName = "x-dd-feature-flags-signing"
+    /// The profile tag of this verifier.
+    static let profile = "feature-flags-v1"
+
+    /// The base64 SHA-256 of the DER SubjectPublicKeyInfo of a root, the HPKP `pin-sha256` form.
+    static func anchorID(of subjectPublicKeyInfo: Data) -> String {
+        Data(SHA256.hash(data: subjectPublicKeyInfo)).base64EncodedString()
+    }
+
+    /// The `x-dd-feature-flags-signing` value for `endpoint`: an RFC 9651 dictionary with the profile tags and the
+    /// anchor id of each pinned root, in pin order. `nil` for an endpoint with no environment. The value is the same
+    /// for every install of one build. It is a hint only, and is not a covered component of the response signature:
+    /// the client verifies against its own pins, so a changed value can only cause a fail-closed result.
+    static func signingHeaderValue(for endpoint: URL?) -> String? {
+        guard let trust = trust(for: endpoint) else {
+            return nil
+        }
+        let anchors = trust.anchorIDs.map { ":\($0):" }.joined(separator: " ")
+        return "profiles=(\"\(profile)\"), anchors=(\(anchors))"
+    }
 
     // MARK: - Entry points
 
@@ -188,7 +219,12 @@ internal enum FlagsSigningChainVerifier {
         try signingCheck(path.allSatisfy { FlagsSigningCertificate.isValidSerial($0.serial) }, .certificateSerial)
         // The leaf point must be on the curve. The issuer points are checked by the link signatures.
         try signingCheck((try? P256.Signing.PublicKey(x963Representation: leaf.publicKey)) != nil, .certificateEncoding)
-        return VerifiedChain(leafPublicKey: leaf.publicKey, leafNotBefore: leaf.notBefore, anchor: rootDER)
+        return VerifiedChain(
+            leafPublicKey: leaf.publicKey,
+            leafNotBefore: leaf.notBefore,
+            anchor: rootDER,
+            anchorID: anchorID(of: root.subjectPublicKeyInfo)
+        )
     }
 
     /// The link rules of `child` and its issuer: the certificate signature, the names, the key identifiers and the
