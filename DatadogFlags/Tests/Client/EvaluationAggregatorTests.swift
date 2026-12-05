@@ -14,6 +14,51 @@ import TestUtilities
 class EvaluationAggregatorTests: XCTestCase {
     private let featureScope = FeatureScopeMock()
 
+    func testRecordEvaluationUsesCarriedEvaluationTimestamp() throws {
+        let aggregator = EvaluationAggregator(
+            dateProvider: DateProviderMock(now: Date(timeIntervalSince1970: 99)),
+            featureScope: featureScope,
+            flushInterval: 100
+        )
+
+        aggregator.recordEvaluation(
+            for: "flag",
+            assignment: .mockAnyBoolean(),
+            evaluationContext: .mockAny(),
+            flagError: nil,
+            evaluatedAtMs: 123
+        )
+        aggregator.sendEvaluations()
+
+        let event = try XCTUnwrap(featureScope.eventsWritten(ofType: FlagEvaluationEvent.self).first)
+        XCTAssertEqual(event.firstEvaluation, 123)
+        XCTAssertEqual(event.lastEvaluation, 123)
+    }
+
+    func testRecordEvaluationTracksTimestampRangeWhenObservationsArriveOutOfOrder() throws {
+        let aggregator = EvaluationAggregator(
+            dateProvider: DateProviderMock(),
+            featureScope: featureScope,
+            flushInterval: 100
+        )
+
+        for timestamp in [200, 100, 300] {
+            aggregator.recordEvaluation(
+                for: "flag",
+                assignment: .mockAnyBoolean(),
+                evaluationContext: .mockAny(),
+                flagError: nil,
+                evaluatedAtMs: Int64(timestamp)
+            )
+        }
+        aggregator.sendEvaluations()
+
+        let event = try XCTUnwrap(featureScope.eventsWritten(ofType: FlagEvaluationEvent.self).first)
+        XCTAssertEqual(event.firstEvaluation, 100)
+        XCTAssertEqual(event.lastEvaluation, 300)
+        XCTAssertEqual(event.evaluationCount, 3)
+    }
+
     func testTelemetryUsesEffectiveReasonAndPreservesErrorClassification() throws {
         for originalReason in ["DEFAULT", "TARGETING_MATCH"] {
             for cached in [false, true] {
@@ -42,7 +87,7 @@ class EvaluationAggregatorTests: XCTestCase {
                     )
                     aggregator.sendEvaluations()
                     let event = try XCTUnwrap(scope.eventsWritten(ofType: FlagEvaluationEvent.self).first)
-                    let isDefault = (!cached && originalReason == "DEFAULT") || error != nil
+                    let isDefault = error != nil
                     XCTAssertEqual(event.runtimeDefaultUsed, isDefault ? true : nil)
                     XCTAssertEqual(event.variant?.key, isDefault ? nil : "variant")
                     XCTAssertEqual(event.allocation?.key, isDefault ? nil : "allocation")
@@ -88,10 +133,47 @@ class EvaluationAggregatorTests: XCTestCase {
                 let events = scope.eventsWritten(ofType: FlagEvaluationEvent.self)
                 XCTAssertEqual(events.count, 1)
                 XCTAssertEqual(events.first?.evaluationCount, 2)
-                XCTAssertEqual(events.first?.runtimeDefaultUsed, (defaultFirst && !projected) ? true : nil)
-                XCTAssertEqual(events.first?.variant?.key, (defaultFirst && !projected) ? nil : "variant")
-                XCTAssertEqual(events.first?.allocation?.key, (defaultFirst && !projected) ? nil : "allocation")
+                XCTAssertNil(events.first?.runtimeDefaultUsed)
+                XCTAssertEqual(events.first?.variant?.key, "variant")
+                XCTAssertEqual(events.first?.allocation?.key, "allocation")
             }
+        }
+    }
+
+    func testRuntimeDefaultWithoutAssignmentIdentityOmitsAllocationAndVariant() throws {
+        let missingIdentity: [(allocationKey: String, variationKey: String)] = [
+            ("", "variant"),
+            ("allocation", ""),
+            (" \t", "variant"),
+            ("allocation", " \n")
+        ]
+        for (allocationKey, variationKey) in missingIdentity {
+            let scope = FeatureScopeMock()
+            let aggregator = EvaluationAggregator(
+                dateProvider: DateProviderMock(),
+                featureScope: scope,
+                flushInterval: 100
+            )
+            let assignment = FlagAssignment(
+                allocationKey: allocationKey,
+                variationKey: variationKey,
+                variation: .boolean(false),
+                reason: "DEFAULT",
+                doLog: false
+            )
+
+            aggregator.recordEvaluation(
+                for: "flag",
+                assignment: assignment,
+                evaluationContext: .mockAny(),
+                flagError: nil
+            )
+            aggregator.sendEvaluations()
+
+            let event = try XCTUnwrap(scope.eventsWritten(ofType: FlagEvaluationEvent.self).first)
+            XCTAssertEqual(event.runtimeDefaultUsed, true)
+            XCTAssertNil(event.variant)
+            XCTAssertNil(event.allocation)
         }
     }
 

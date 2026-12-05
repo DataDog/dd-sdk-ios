@@ -40,6 +40,103 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertEqual(evaluations.logEvaluationCalls.first?.context.attributes, ["plan": .string("premium")])
     }
 
+    func testTrackEvaluationsFalseSuppressesEveryNativeEarlyOutcome() {
+        let context = FlagsEvaluationContext(targetingKey: "subject")
+
+        func assertSuppressed(
+            _ expectedError: FlagEvaluationError,
+            repository: FlagsRepositoryMock,
+            file: StaticString = #filePath,
+            line: UInt = #line
+        ) {
+            let exposures = ExposureLoggerMock()
+            let evaluations = EvaluationLoggerMock()
+            let rum = RUMFlagEvaluationReporterMock()
+            let client = FlagsClient(
+                repository: repository,
+                exposureLogger: exposures,
+                evaluationLogger: evaluations,
+                rumFlagEvaluationReporter: rum,
+                configuration: .init(trackEvaluations: false)
+            )
+
+            let details = client.getStringDetails(key: "flag", defaultValue: "default")
+
+            XCTAssertEqual(details.error, expectedError, file: file, line: line)
+            XCTAssertTrue(evaluations.logEvaluationCalls.isEmpty, file: file, line: line)
+            XCTAssertTrue(rum.sendFlagEvaluationCalls.isEmpty, file: file, line: line)
+            XCTAssertTrue(exposures.logExposureCalls.isEmpty, file: file, line: line)
+        }
+
+        let general = FlagsRepositoryMock()
+        general.evaluationError = .general
+        general.requestedContext = context
+        assertSuppressed(.general, repository: general)
+
+        let invalidContext = FlagsRepositoryMock()
+        invalidContext.evaluationError = .invalidContext
+        invalidContext.requestedContext = context
+        assertSuppressed(.invalidContext, repository: invalidContext)
+
+        assertSuppressed(.providerNotReady, repository: FlagsRepositoryMock())
+
+        let parseError = FlagsRepositoryMock(flagsData: .init(flags: [:], context: context, date: .mockAny()))
+        parseError.evaluationError = .parseError
+        assertSuppressed(.parseError, repository: parseError)
+
+        assertSuppressed(
+            .flagNotFound,
+            repository: FlagsRepositoryMock(flagsData: .init(flags: [:], context: context, date: .mockAny()))
+        )
+        assertSuppressed(
+            .typeMismatch,
+            repository: FlagsRepositoryMock(flagsData: .init(
+                flags: ["flag": .mockAnyBoolean()],
+                context: context,
+                date: .mockAny()
+            ))
+        )
+    }
+
+    func testNativeRUMAdmissionFollowsEvaluationPolicy() {
+        let cases: [(TelemetryDetailLevel, Bool, Bool, Bool)] = [
+            (.none, false, false, false),
+            (.anonymous, false, true, true),
+            (.pseudonymous, false, false, true),
+            (.full, true, false, true)
+        ]
+
+        for (expectedPolicy, observeFullEvaluationData, optedOut, expectedRUM) in cases {
+            let context = FlagsEvaluationContext(
+                targetingKey: "subject",
+                attributes: ["dd_evaluation_telemetry_opt_out": .bool(optedOut)]
+            )
+            let evaluations = EvaluationLoggerMock()
+            let rum = RUMFlagEvaluationReporterMock()
+            let client = FlagsClient(
+                repository: FlagsRepositoryMock(flagsData: .init(
+                    flags: ["flag": .mockAnyBoolean()],
+                    context: context,
+                    date: .mockAny(),
+                    observeFullEvaluationData: observeFullEvaluationData
+                )),
+                exposureLogger: ExposureLoggerMock(),
+                evaluationLogger: evaluations,
+                rumFlagEvaluationReporter: rum,
+                configuration: .init(
+                    enableEvaluationTelemetryOptOutParameter: true,
+                    trackExposures: false,
+                    trackEvaluations: expectedPolicy != .none
+                )
+            )
+
+            _ = client.getBooleanDetails(key: "flag", defaultValue: false)
+
+            XCTAssertEqual(evaluations.logEvaluationCalls.count, expectedPolicy == .none ? 0 : 1, expectedPolicy.rawValue)
+            XCTAssertEqual(rum.sendFlagEvaluationCalls.count, expectedRUM ? 1 : 0, expectedPolicy.rawValue)
+        }
+    }
+
     func testDifferentSubjectCannotReenableInstalledSubjectsTelemetryDuringRefresh() throws {
         let fixture = makeSubjectTransitionFixture()
         fixture.client.setEvaluationContext(telemetryContext(.bool(true), subject: "A")) { _ in }
@@ -48,15 +145,16 @@ final class FlagsClientTests: XCTestCase {
         fixture.client.setEvaluationContext(telemetryContext(.bool(false), subject: "B")) { _ in }
         XCTAssertTrue(fixture.client.getBooleanValue(key: "flag", defaultValue: false))
         fixture.aggregator.sendEvaluations()
-        XCTAssertTrue(fixture.scope.eventsWritten.isEmpty)
-        XCTAssertTrue(fixture.rum.sendFlagEvaluationCalls.isEmpty)
+        XCTAssertEqual(fixture.scope.eventsWritten(ofType: FlagEvaluationEvent.self).count, 1)
+        XCTAssertNil(fixture.scope.eventsWritten(ofType: FlagEvaluationEvent.self).first?.targetingKey)
+        XCTAssertEqual(fixture.rum.sendFlagEvaluationCalls.count, 1)
         XCTAssertEqual(fixture.exposures.logExposureCalls.count, 1)
 
         fixture.complete(1, .success(()))
         XCTAssertTrue(fixture.client.getBooleanValue(key: "flag", defaultValue: false))
         fixture.aggregator.sendEvaluations()
-        XCTAssertEqual(fixture.scope.eventsWritten(ofType: FlagEvaluationEvent.self).count, 1)
-        XCTAssertEqual(fixture.rum.sendFlagEvaluationCalls.count, 1)
+        XCTAssertEqual(fixture.scope.eventsWritten(ofType: FlagEvaluationEvent.self).count, 2)
+        XCTAssertEqual(fixture.rum.sendFlagEvaluationCalls.count, 2)
         XCTAssertEqual(fixture.exposures.logExposureCalls.count, 2)
     }
 
@@ -72,6 +170,11 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertEqual(fixture.scope.eventsWritten(ofType: FlagEvaluationEvent.self).count, 1)
         XCTAssertEqual(fixture.rum.sendFlagEvaluationCalls.count, 1)
         XCTAssertEqual(fixture.exposures.logExposureCalls.first?.context.targetingKey, "A")
+
+        // Finish both refreshes before the fixture is released. Leaving their callbacks in flight can
+        // race the next watchOS test process while this local repository is being torn down.
+        fixture.complete(1, .success(()))
+        fixture.complete(2, .success(()))
     }
 
     func testLateAssignmentResponseCannotRestoreAnOlderSubjectsOptIn() {
@@ -86,12 +189,13 @@ final class FlagsClientTests: XCTestCase {
         fixture.complete(1, .success(()))
         XCTAssertTrue(fixture.client.getBooleanValue(key: "flag", defaultValue: false))
         fixture.aggregator.sendEvaluations()
-        XCTAssertTrue(fixture.scope.eventsWritten.isEmpty)
-        XCTAssertTrue(fixture.rum.sendFlagEvaluationCalls.isEmpty)
+        XCTAssertEqual(fixture.scope.eventsWritten(ofType: FlagEvaluationEvent.self).count, 1)
+        XCTAssertNil(fixture.scope.eventsWritten(ofType: FlagEvaluationEvent.self).first?.targetingKey)
+        XCTAssertEqual(fixture.rum.sendFlagEvaluationCalls.count, 1)
         XCTAssertEqual(fixture.exposures.logExposureCalls.count, 1)
     }
 
-    func testNewSubjectOptOutSuppressesPreviouslyAllowedAssignmentsImmediately() {
+    func testNewSubjectOptOutMakesPreviouslyAllowedAssignmentsAnonymousImmediately() {
         let fixture = makeSubjectTransitionFixture()
         fixture.client.setEvaluationContext(telemetryContext(.bool(false), subject: "A")) { _ in }
         fixture.complete(0, .success(()))
@@ -99,8 +203,9 @@ final class FlagsClientTests: XCTestCase {
         fixture.client.setEvaluationContext(telemetryContext(.bool(true), subject: "B")) { _ in }
         XCTAssertTrue(fixture.client.getBooleanValue(key: "flag", defaultValue: false))
         fixture.aggregator.sendEvaluations()
-        XCTAssertTrue(fixture.scope.eventsWritten.isEmpty)
-        XCTAssertTrue(fixture.rum.sendFlagEvaluationCalls.isEmpty)
+        XCTAssertEqual(fixture.scope.eventsWritten(ofType: FlagEvaluationEvent.self).count, 1)
+        XCTAssertNil(fixture.scope.eventsWritten(ofType: FlagEvaluationEvent.self).first?.targetingKey)
+        XCTAssertEqual(fixture.rum.sendFlagEvaluationCalls.count, 1)
         XCTAssertEqual(fixture.exposures.logExposureCalls.count, 1)
     }
 
@@ -123,16 +228,20 @@ final class FlagsClientTests: XCTestCase {
         fixture.aggregator.sendEvaluations()
 
         // Then
-        XCTAssertTrue(fixture.scope.eventsWritten.isEmpty)
-        XCTAssertTrue(fixture.rum.sendFlagEvaluationCalls.isEmpty)
+        let anonymous = fixture.scope.eventsWritten(ofType: FlagEvaluationEvent.self)
+        XCTAssertEqual(anonymous.count, 1)
+        XCTAssertEqual(anonymous.first?.evaluationCount, 3)
+        XCTAssertNil(anonymous.first?.targetingKey)
+        XCTAssertNil(anonymous.first?.context)
+        XCTAssertEqual(fixture.rum.sendFlagEvaluationCalls.count, 3)
         XCTAssertEqual(fixture.exposures.logExposureCalls.count, 3)
         XCTAssertTrue(fixture.exposures.logExposureCalls.allSatisfy { $0.context.targetingKey == "A" })
 
         fixture.complete(1, .success(()))
         XCTAssertTrue(fixture.client.getBooleanValue(key: "flag", defaultValue: false))
         fixture.aggregator.sendEvaluations()
-        XCTAssertEqual(fixture.scope.eventsWritten(ofType: FlagEvaluationEvent.self).count, 1)
-        XCTAssertEqual(fixture.rum.sendFlagEvaluationCalls.count, 1)
+        XCTAssertEqual(fixture.scope.eventsWritten(ofType: FlagEvaluationEvent.self).count, 2)
+        XCTAssertEqual(fixture.rum.sendFlagEvaluationCalls.count, 4)
         XCTAssertEqual(fixture.exposures.logExposureCalls.last?.context.targetingKey, "B")
     }
 
@@ -145,8 +254,10 @@ final class FlagsClientTests: XCTestCase {
         complete: (Int, Result<Void, FlagsError>) -> Void
     ) {
         let scope = FeatureScopeMock(context: .mockWith(source: "ios"))
-        var pending: [(Result<FlagAssignmentsResponse, FlagsError>) -> Void] = []
-        let fetcher = FlagAssignmentsFetcherMock { _, completion in pending.append(completion) }
+        let pending = ReadWriteLock(wrappedValue: [(Result<FlagAssignmentsResponse, FlagsError>) -> Void]())
+        let fetcher = FlagAssignmentsFetcherMock { _, completion in
+            pending.mutate { $0.append(completion) }
+        }
         let repository = FlagsRepository(
             clientName: "subject-transitions",
             flagAssignmentsFetcher: fetcher,
@@ -170,7 +281,18 @@ final class FlagsClientTests: XCTestCase {
             (obfuscation?.lookupKey(for: $0.key) ?? $0.key, $0.value)
         })
         return (client, aggregator, scope, rum, exposures, { index, result in
-            pending[index](result.map { FlagAssignmentsResponse(flags: flags, obfuscation: obfuscation) })
+            let completions = pending.wrappedValue
+            guard completions.indices.contains(index) else {
+                XCTFail("Missing pending assignment response at index \(index)")
+                return
+            }
+            completions[index](result.map {
+                FlagAssignmentsResponse(
+                    flags: flags,
+                    obfuscation: obfuscation,
+                    observeFullEvaluationData: true
+                )
+            })
         })
     }
 
@@ -200,9 +322,10 @@ final class FlagsClientTests: XCTestCase {
                 XCTAssertEqual(details.allocationKey, "allocation")
                 XCTAssertEqual(details.reason, "TARGETING_MATCH")
                 XCTAssertNil(details.error)
-                let expectedCount = enabled && value == .bool(true) ? 0 : 1
-                XCTAssertEqual(fixture.evaluations.logEvaluationCalls.count, expectedCount, "enabled=\(enabled), value=\(String(describing: value))")
-                XCTAssertEqual(fixture.rum.sendFlagEvaluationCalls.count, expectedCount)
+                let optedOut = enabled && value == .bool(true)
+                XCTAssertEqual(fixture.evaluations.logEvaluationCalls.count, 1, "enabled=\(enabled), value=\(String(describing: value))")
+                XCTAssertEqual(fixture.evaluations.logEvaluationCalls.first?.context, optedOut ? .empty : context)
+                XCTAssertEqual(fixture.rum.sendFlagEvaluationCalls.count, 1)
                 XCTAssertEqual(fixture.exposures.logExposureCalls.count, 1)
                 XCTAssertEqual(fixture.repository.context?.attributes["dd_evaluation_telemetry_opt_out"], value)
                 XCTAssertEqual(fixture.exposures.logExposureCalls.first?.context.attributes["dd_evaluation_telemetry_opt_out"], value)
@@ -210,14 +333,16 @@ final class FlagsClientTests: XCTestCase {
         }
     }
 
-    func testOptOutSuppressesAllEvaluationErrorsAndDefaults() {
+    func testOptOutMakesAllEvaluationErrorsAndDefaultsAnonymous() {
         let fixture = makeTelemetryFixture(enabled: true)
         fixture.client.setEvaluationContext(telemetryContext(.bool(true))) { _ in }
         XCTAssertEqual(fixture.client.getDetails(key: "missing", defaultValue: false).error, .flagNotFound)
         XCTAssertEqual(fixture.client.getDetails(key: "flag", defaultValue: "fallback").error, .typeMismatch)
         fixture.repository.flagsData = nil
         XCTAssertEqual(fixture.client.getDetails(key: "flag", defaultValue: false).error, .providerNotReady)
-        XCTAssertTrue(fixture.evaluations.logEvaluationCalls.isEmpty)
+        XCTAssertEqual(fixture.evaluations.logEvaluationCalls.map(\.error), ["FLAG_NOT_FOUND", "TYPE_MISMATCH", "PROVIDER_NOT_READY"])
+        XCTAssertTrue(fixture.evaluations.logEvaluationCalls.allSatisfy { $0.context == .empty })
+        XCTAssertTrue(fixture.evaluations.logEvaluationCalls.allSatisfy { !$0.assignment.observeFullEvaluationData })
         XCTAssertTrue(fixture.rum.sendFlagEvaluationCalls.isEmpty)
         XCTAssertTrue(fixture.exposures.logExposureCalls.isEmpty)
     }
@@ -237,13 +362,14 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertEqual(requested.count, 2)
         XCTAssertEqual(fixture.repository.context, telemetryContext(.bool(true)))
         _ = fixture.client.getDetails(key: "flag", defaultValue: false)
-        XCTAssertTrue(fixture.evaluations.logEvaluationCalls.isEmpty)
+        XCTAssertEqual(fixture.evaluations.logEvaluationCalls.count, 1)
+        XCTAssertEqual(fixture.evaluations.logEvaluationCalls.first?.context, .empty)
         fixture.client.setEvaluationContext(telemetryContext(.bool(false))) { _ in completed += 1 }
         _ = fixture.client.getDetails(key: "flag", defaultValue: false)
         XCTAssertEqual(completed, 2)
         XCTAssertEqual(requested.count, 3)
-        XCTAssertEqual(fixture.evaluations.logEvaluationCalls.count, 1)
-        XCTAssertEqual(fixture.rum.sendFlagEvaluationCalls.count, 1)
+        XCTAssertEqual(fixture.evaluations.logEvaluationCalls.count, 2)
+        XCTAssertEqual(fixture.rum.sendFlagEvaluationCalls.count, 2)
         XCTAssertEqual(fixture.repository.context, telemetryContext(.bool(false)))
 
         // Repeating the same full context preserves the existing explicit refresh behavior.
@@ -282,28 +408,28 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertFalse(completed)
         XCTAssertEqual(pending.count, 2)
         XCTAssertEqual(fixture.client.getDetails(key: "flag", defaultValue: false).error, .providerNotReady)
-        XCTAssertTrue(fixture.evaluations.logEvaluationCalls.isEmpty)
+        XCTAssertEqual(fixture.evaluations.logEvaluationCalls.count, 1)
 
         fixture.repository.flagsData = telemetryFlagsData(context: pending[0].0)
         pending[0].1(.success(()))
         XCTAssertTrue(fixture.client.getDetails(key: "flag", defaultValue: false).value)
-        XCTAssertTrue(fixture.evaluations.logEvaluationCalls.isEmpty)
+        XCTAssertEqual(fixture.evaluations.logEvaluationCalls.count, 2)
 
         pending[1].1(.failure(.invalidResponse))
         XCTAssertTrue(completed)
         XCTAssertTrue(fixture.client.getDetails(key: "flag", defaultValue: false).value)
-        XCTAssertTrue(fixture.evaluations.logEvaluationCalls.isEmpty)
+        XCTAssertEqual(fixture.evaluations.logEvaluationCalls.count, 3)
 
         fixture.client.setEvaluationContext(telemetryContext(.bool(true), subject: "other-user")) { _ in }
         XCTAssertEqual(pending.count, 3)
         fixture.repository.flagsData = nil
         pending[2].1(.failure(.invalidResponse))
         XCTAssertEqual(fixture.client.getDetails(key: "flag", defaultValue: false).error, .providerNotReady)
-        XCTAssertTrue(fixture.evaluations.logEvaluationCalls.isEmpty)
+        XCTAssertEqual(fixture.evaluations.logEvaluationCalls.count, 4)
         fixture.client.setEvaluationContext(telemetryContext(.bool(false), subject: "other-user")) { _ in }
         XCTAssertEqual(pending.count, 4)
         _ = fixture.client.getDetails(key: "flag", defaultValue: false)
-        XCTAssertEqual(fixture.evaluations.logEvaluationCalls.count, 1)
+        XCTAssertEqual(fixture.evaluations.logEvaluationCalls.count, 5)
     }
 
     func testTelemetryPolicyIsIndependentAcrossClientsAndCachedAssignments() {
@@ -314,7 +440,8 @@ final class FlagsClientTests: XCTestCase {
         normal.client.setEvaluationContext(telemetryContext(.bool(false))) { _ in }
         XCTAssertEqual(optedOut.client.getDetails(key: "flag", defaultValue: false).reason, "CACHED")
         XCTAssertTrue(normal.client.getDetails(key: "flag", defaultValue: false).value)
-        XCTAssertTrue(optedOut.evaluations.logEvaluationCalls.isEmpty)
+        XCTAssertEqual(optedOut.evaluations.logEvaluationCalls.count, 1)
+        XCTAssertEqual(optedOut.evaluations.logEvaluationCalls.first?.context, .empty)
         XCTAssertEqual(normal.evaluations.logEvaluationCalls.count, 1)
         XCTAssertEqual(optedOut.exposures.logExposureCalls.count, 1)
     }
@@ -327,8 +454,8 @@ final class FlagsClientTests: XCTestCase {
             fixture.client.sendFlagEvaluation(key: "flag", assignment: assignment, context: telemetryContext(.string("true")))
             XCTAssertEqual(fixture.exposures.logExposureCalls.count, 2)
             XCTAssertEqual(fixture.exposures.logExposureCalls.map { $0.context.attributes["dd_evaluation_telemetry_opt_out"] }, [.bool(true), .string("true")])
-            XCTAssertEqual(fixture.evaluations.logEvaluationCalls.count, enabled ? 1 : 2)
-            XCTAssertEqual(fixture.rum.sendFlagEvaluationCalls.count, enabled ? 1 : 2)
+            XCTAssertEqual(fixture.evaluations.logEvaluationCalls.count, 2)
+            XCTAssertEqual(fixture.rum.sendFlagEvaluationCalls.count, 2)
         }
     }
 
@@ -389,9 +516,14 @@ final class FlagsClientTests: XCTestCase {
                 XCTAssertEqual(success.observeFullEvaluationData, consent)
                 XCTAssertEqual(missing.observeFullEvaluationData, consent)
                 XCTAssertEqual(mismatch.observeFullEvaluationData, consent)
-                XCTAssertEqual(fixture.evaluations.logEvaluationCalls.count, enabled ? 0 : 3)
-                XCTAssertTrue(fixture.evaluations.logEvaluationCalls.allSatisfy { $0.assignment.observeFullEvaluationData == consent })
-                XCTAssertEqual(fixture.rum.sendFlagEvaluationCalls.count, enabled ? 0 : 1)
+                XCTAssertEqual(fixture.evaluations.logEvaluationCalls.count, 3)
+                XCTAssertTrue(fixture.evaluations.logEvaluationCalls.allSatisfy {
+                    $0.assignment.observeFullEvaluationData == (enabled ? false : consent)
+                })
+                XCTAssertTrue(fixture.evaluations.logEvaluationCalls.allSatisfy {
+                    $0.context == (enabled ? .empty : telemetryContext(.bool(true)))
+                })
+                XCTAssertEqual(fixture.rum.sendFlagEvaluationCalls.count, 1)
                 XCTAssertEqual(fixture.exposures.logExposureCalls.count, 1)
             }
         }
@@ -482,7 +614,7 @@ final class FlagsClientTests: XCTestCase {
                     XCTAssertEqual(event.evaluationCount, 2)
                     XCTAssertEqual(event.context?.evaluation, consent ? context.attributes : nil)
                     XCTAssertEqual(event.error?.message, scenario.error)
-                    XCTAssertEqual(event.runtimeDefaultUsed, scenario.reason == "TARGETING_MATCH" ? nil : true)
+                    XCTAssertEqual(event.runtimeDefaultUsed, scenario.error == nil ? nil : true)
                     let data = try JSONEncoder().encode(event)
                     let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
                     XCTAssertEqual(json["targeting_key"] as? String, expectedKey)
@@ -524,12 +656,12 @@ final class FlagsClientTests: XCTestCase {
             let fixture = makeTelemetryFixture(enabled: enabled)
             fixture.repository.flagsData = telemetryFlagsData(context: telemetryContext(.bool(true)))
             XCTAssertTrue(fixture.client.getDetails(key: "flag", defaultValue: false).value)
-            XCTAssertEqual(fixture.evaluations.logEvaluationCalls.count, enabled ? 0 : 1)
+            XCTAssertEqual(fixture.evaluations.logEvaluationCalls.count, 1)
             XCTAssertEqual(fixture.exposures.logExposureCalls.count, 1)
             fixture.repository.setEvaluationContextStub = { _, _ in }
             fixture.client.setEvaluationContext(telemetryContext(.bool(false))) { _ in }
             XCTAssertTrue(fixture.client.getDetails(key: "flag", defaultValue: false).value)
-            XCTAssertEqual(fixture.evaluations.logEvaluationCalls.count, enabled ? 1 : 2)
+            XCTAssertEqual(fixture.evaluations.logEvaluationCalls.count, 2)
         }
     }
 
@@ -543,7 +675,8 @@ final class FlagsClientTests: XCTestCase {
         .init(
             flags: ["flag": .init(allocationKey: "allocation", variationKey: "variant", variation: .boolean(true), reason: "TARGETING_MATCH", doLog: true)],
             context: context,
-            date: .mockAny()
+            date: .mockAny(),
+            observeFullEvaluationData: true
         )
     }
 
@@ -820,7 +953,8 @@ final class FlagsClientTests: XCTestCase {
                         ),
                     ],
                     context: .mockAny(),
-                    date: .mockAny()
+                    date: .mockAny(),
+                    observeFullEvaluationData: true
                 )
             ),
             exposureLogger: exposureLogger,
@@ -902,6 +1036,7 @@ final class FlagsClientTests: XCTestCase {
           "data": {
             "type": "precomputed-assignments",
             "attributes": {
+              "observeFullEvaluationData": true,
               "flags": {
                 "root-flag": {
                   "allocationKey": "root-allocation",
@@ -936,7 +1071,12 @@ final class FlagsClientTests: XCTestCase {
         let rumReporter = RUMFlagEvaluationReporterMock()
         let client = FlagsClient(
             repository: FlagsRepositoryMock(
-                flagsData: .init(flags: response.flags, context: .mockAny(), date: .mockAny())
+                flagsData: .init(
+                    flags: response.flags,
+                    context: .mockAny(),
+                    date: .mockAny(),
+                    observeFullEvaluationData: response.observeFullEvaluationData
+                )
             ),
             exposureLogger: exposureLogger,
             evaluationLogger: evaluationLogger,
@@ -1053,7 +1193,8 @@ final class FlagsClientTests: XCTestCase {
                         ),
                     ],
                     context: .mockAny(),
-                    date: .mockAny()
+                    date: .mockAny(),
+                    observeFullEvaluationData: true
                 )
             ),
             exposureLogger: exposureLogger,
@@ -1070,12 +1211,35 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertEqual(rumFlagEvaluationReporter.sendFlagEvaluationCalls.count, 1)
     }
 
+    func testPseudonymousPolicyTracksRUMAndOtherTelemetry() {
+        let exposures = ExposureLoggerMock()
+        let evaluations = EvaluationLoggerMock()
+        let rum = RUMFlagEvaluationReporterMock()
+        let client = FlagsClient(
+            repository: FlagsRepositoryMock(flagsData: .init(
+                flags: ["flag": .mockAnyBoolean(doLog: true)],
+                context: .mockAny(),
+                date: .mockAny()
+            )),
+            exposureLogger: exposures,
+            evaluationLogger: evaluations,
+            rumFlagEvaluationReporter: rum
+        )
+
+        _ = client.getBooleanValue(key: "flag", defaultValue: false)
+
+        XCTAssertEqual(evaluations.logEvaluationCalls.count, 1)
+        XCTAssertEqual(exposures.logExposureCalls.count, 1)
+        XCTAssertEqual(rum.sendFlagEvaluationCalls.map { $0.0 }, ["flag"])
+    }
+
     func testExposureTrackingDisabled() throws {
         // Given
         let initialState = FlagsData(
             flags: ["test": .mockAnyString()],
             context: .mockAny(),
-            date: .mockAny()
+            date: .mockAny(),
+            observeFullEvaluationData: true
         )
         let data = try JSONEncoder().encode(initialState)
         let messageReceiver = FeatureMessageReceiverMock()
@@ -1104,7 +1268,8 @@ final class FlagsClientTests: XCTestCase {
         let initialState = FlagsData(
             flags: ["test": .mockAnyString()],
             context: .mockAny(),
-            date: .mockAny()
+            date: .mockAny(),
+            observeFullEvaluationData: true
         )
         let data = try JSONEncoder().encode(initialState)
         let messageReceiver = FeatureMessageReceiverMock()
@@ -1146,7 +1311,8 @@ final class FlagsClientTests: XCTestCase {
             FlagsData(
                 flags: ["test": Self.cachedAssignment],
                 context: FlagsEvaluationContext(targetingKey: "subject"),
-                date: .mockAny()
+                date: .mockAny(),
+                observeFullEvaluationData: true
             )
         )
         return SingleFeatureCoreMock<FlagsFeature>(
@@ -1903,11 +2069,9 @@ final class FlagsClientTests: XCTestCase {
 
                 client.sendFlagRUMEvaluation(key: "flag", variant: "variant", context: context)
 
-                XCTAssertEqual(fixture.rum.sendFlagEvaluationCalls.count, expectedCount, configuration)
-                if expectedCount == 1 {
-                    XCTAssertEqual(fixture.rum.sendFlagEvaluationCalls.first?.0, "flag", configuration)
-                    XCTAssertEqual(fixture.rum.sendFlagEvaluationCalls.first?.1 as? String, "variant", configuration)
-                }
+                XCTAssertEqual(fixture.rum.sendFlagEvaluationCalls.count, 1, configuration)
+                XCTAssertEqual(fixture.rum.sendFlagEvaluationCalls.first?.0, "flag", configuration)
+                XCTAssertEqual(fixture.rum.sendFlagEvaluationCalls.first?.1 as? String, "variant", configuration)
                 XCTAssertEqual(fixture.exposures.logExposureCalls.count, 1, configuration)
                 XCTAssertEqual(fixture.evaluations.logEvaluationCalls.count, expectedCount, configuration)
                 XCTAssertEqual(fixture.repository.context, telemetryContext(nil), configuration)
@@ -2140,41 +2304,46 @@ final class FlagsClientTests: XCTestCase {
         )
 
         let context = FlagsEvaluationContext(targetingKey: "user-123")
-        let booleanAssignment = FlagAssignment(
+        var booleanAssignment = FlagAssignment(
             allocationKey: "alloc-1",
             variationKey: "var-1",
             variation: .boolean(true),
             reason: "TARGETING_MATCH",
             doLog: true
         )
-        let stringAssignment = FlagAssignment(
+        booleanAssignment.observeFullEvaluationData = true
+        var stringAssignment = FlagAssignment(
             allocationKey: "alloc-2",
             variationKey: "var-2",
             variation: .string("test"),
             reason: "TARGETING_MATCH",
             doLog: true
         )
-        let integerAssignment = FlagAssignment(
+        stringAssignment.observeFullEvaluationData = true
+        var integerAssignment = FlagAssignment(
             allocationKey: "alloc-3",
             variationKey: "var-3",
             variation: .integer(42),
             reason: "TARGETING_MATCH",
             doLog: true
         )
-        let doubleAssignment = FlagAssignment(
+        integerAssignment.observeFullEvaluationData = true
+        var doubleAssignment = FlagAssignment(
             allocationKey: "alloc-4",
             variationKey: "var-4",
             variation: .double(3.14),
             reason: "TARGETING_MATCH",
             doLog: true
         )
-        let objectAssignment = FlagAssignment(
+        doubleAssignment.observeFullEvaluationData = true
+        var objectAssignment = FlagAssignment(
             allocationKey: "alloc-5",
             variationKey: "var-5",
             variation: .object(.dictionary(["key": .string("value")])),
             reason: "TARGETING_MATCH",
             doLog: true
         )
+        objectAssignment.observeFullEvaluationData = true
 
         // When
         client.sendFlagEvaluation(key: "bool-flag", assignment: booleanAssignment, context: context)
@@ -2353,7 +2522,7 @@ final class FlagsClientExposureDecisionTests: XCTestCase {
         XCTAssertEqual(result.exposure.features["holdout.key"], .string("h-1"))
     }
 
-    func testBlankAllocationOrVariantIsNotAnExposureAndDatadogStillReceivesIt() throws {
+    func testBlankAllocationOrVariantIsNotAnExposureAndDatadogReceivesOnlyPresentIdentity() throws {
         for (allocationKey, variationKey) in [("", "on"), (" ", "on"), ("allocation", ""), ("allocation", "\t")] {
             let scope = FeatureScopeMock()
             var assignment = holdoutAssignment
@@ -2365,7 +2534,13 @@ final class FlagsClientExposureDecisionTests: XCTestCase {
 
             XCTAssertFalse(result.exposure.isExposure, "\(allocationKey)/\(variationKey)")
             XCTAssertFalse(result.exposure.shouldSend, "\(allocationKey)/\(variationKey)")
-            XCTAssertEqual(scope.eventsWritten(ofType: ExposureEvent.self).count, 1, "\(allocationKey)/\(variationKey)")
+            let hasAssignmentIdentity = !allocationKey.allSatisfy(\.isWhitespace)
+                && !variationKey.allSatisfy(\.isWhitespace)
+            XCTAssertEqual(
+                scope.eventsWritten(ofType: ExposureEvent.self).count,
+                hasAssignmentIdentity ? 1 : 0,
+                "\(allocationKey)/\(variationKey)"
+            )
         }
     }
 
@@ -2514,6 +2689,328 @@ final class FlagsClientExposureDecisionTests: XCTestCase {
         XCTAssertEqual(exposures.count, newExposures)
         XCTAssertEqual(exposures.count, 1)
         XCTAssertEqual(exposures.first?.features, ["cohort": .string("c")])
+    }
+
+    func testResolveDetailsDefersAllTelemetryUntilFinalObservation() throws {
+        let exposures = ExposureLoggerMock()
+        let evaluations = EvaluationLoggerMock()
+        let rum = RUMFlagEvaluationReporterMock()
+        let client = FlagsClient(
+            repository: FlagsRepositoryMock(flagsData: FlagsData(flags: ["flag": holdoutAssignment], context: context, date: .mockAny())),
+            exposureLogger: exposures,
+            evaluationLogger: evaluations,
+            rumFlagEvaluationReporter: rum
+        )
+
+        let result = try XCTUnwrap(client.resolveDetails(key: "flag", defaultValue: false))
+
+        XCTAssertTrue(result.exposure.shouldSend)
+        XCTAssertTrue(exposures.logExposureCalls.isEmpty)
+        XCTAssertTrue(evaluations.logEvaluationCalls.isEmpty)
+        XCTAssertTrue(rum.sendFlagEvaluationCalls.isEmpty)
+    }
+
+    func testResolveDetailsCarriesRawCacheVerdictWhenPublicHookExposureIsFiltered() throws {
+        var assignment = holdoutAssignment
+        assignment.allocationKey = ""
+        let client = makeClient(
+            flags: ["flag": assignment],
+            exposureLogger: ExposureLogger(dateProvider: DateProviderMock(), featureScope: FeatureScopeMock())
+        )
+
+        let first = try XCTUnwrap(client.resolveDetails(key: "flag", defaultValue: false))
+        let repeated = try XCTUnwrap(client.resolveDetails(key: "flag", defaultValue: false))
+
+        XCTAssertFalse(first.exposure.isExposure)
+        XCTAssertFalse(repeated.exposure.isExposure)
+        XCTAssertEqual(first.telemetry?.exposureCacheHit, false)
+        XCTAssertEqual(repeated.telemetry?.exposureCacheHit, true)
+    }
+
+    func testObserveEvaluationUsesCarriedPolicyAndCacheVerdict() {
+        let serialID: Int64 = 9_007_199_254_740_993
+        let exposures = ExposureLoggerMock()
+        let evaluations = EvaluationLoggerMock()
+        let rum = RUMFlagEvaluationReporterMock()
+        let client = FlagsClient(
+            repository: FlagsRepositoryMock(),
+            exposureLogger: exposures,
+            evaluationLogger: evaluations,
+            rumFlagEvaluationReporter: rum
+        )
+        let observation = FlagEvaluationObservation(
+            flagKey: "flag",
+            value: .bool(true),
+            variant: "on",
+            reason: "TARGETING_MATCH",
+            errorCode: nil,
+            allocationKey: "allocation",
+            flagMetadata: DatadogFlagEvaluationMetadata.adding(
+                policy: TelemetryPolicy(evaluations: .pseudonymous, exposures: .full),
+                evaluatedAtMs: 123,
+                legacyObserveFullEvaluationData: false,
+                to: [
+                    "__dd_exposure_feature.cohort": .string("c"),
+                    "__dd_evaluation_feature.cohort": .string("evaluation"),
+                    "__dd_evaluation_feature.group": .double(2)
+                ]
+            ),
+            valueType: "boolean",
+            doLog: true,
+            serialID: serialID,
+            exposureCacheHit: false
+        )
+
+        client.observeEvaluation(observation, context: context)
+
+        XCTAssertEqual(evaluations.logEvaluationCalls.count, 1)
+        XCTAssertEqual(evaluations.logEvaluationCalls[0].assignment.serialID, Int(exactly: serialID))
+        XCTAssertFalse(evaluations.logEvaluationCalls[0].assignment.observeFullEvaluationData)
+        XCTAssertEqual(rum.sendFlagEvaluationCalls.count, 1)
+        XCTAssertEqual(exposures.logExposureCalls.count, 1)
+        XCTAssertEqual(evaluations.logEvaluationCalls[0].evaluatedAtMs, 123)
+        XCTAssertEqual(exposures.logExposureCalls[0].evaluatedAtMs, 123)
+        XCTAssertEqual(exposures.logExposureCalls[0].assignment.features.values(for: .exposure), ["cohort": .string("c")])
+        XCTAssertEqual(
+            evaluations.logEvaluationCalls[0].assignment.features.values(for: .evaluation),
+            ["cohort": .string("evaluation"), "group": .double(2)]
+        )
+    }
+
+    func testObserveEvaluationFailsClosedForHitOrAbsentCacheVerdict() {
+        let cacheVerdicts: [Bool?] = [true, nil]
+        for cacheVerdict in cacheVerdicts {
+            let exposures = ExposureLoggerMock()
+            let evaluations = EvaluationLoggerMock()
+            let rum = RUMFlagEvaluationReporterMock()
+            let client = FlagsClient(
+                repository: FlagsRepositoryMock(),
+                exposureLogger: exposures,
+                evaluationLogger: evaluations,
+                rumFlagEvaluationReporter: rum
+            )
+            let observation = FlagEvaluationObservation(
+                flagKey: "flag",
+                value: .bool(true),
+                variant: "on",
+                reason: "TARGETING_MATCH",
+                errorCode: nil,
+                allocationKey: "allocation",
+                flagMetadata: DatadogFlagEvaluationMetadata.adding(
+                    policy: TelemetryPolicy(evaluations: .full, exposures: .full),
+                    evaluatedAtMs: 123,
+                    legacyObserveFullEvaluationData: true,
+                    to: [:]
+                ),
+                valueType: "boolean",
+                doLog: true,
+                serialID: 7,
+                exposureCacheHit: cacheVerdict
+            )
+
+            client.observeEvaluation(observation, context: context)
+
+            XCTAssertEqual(evaluations.logEvaluationCalls.count, 1)
+            XCTAssertEqual(rum.sendFlagEvaluationCalls.count, 1)
+            XCTAssertTrue(exposures.logExposureCalls.isEmpty)
+        }
+    }
+
+    func testObserveEvaluationPreservesAbsentAndExplicitlyEmptyTargetingKeys() throws {
+        let cases: [(telemetryTargetingKey: String?, expectedPresence: Bool)] = [(nil, false), ("", true)]
+        for (telemetryTargetingKey, expectedPresence) in cases {
+            let evaluations = EvaluationLoggerMock()
+            let client = FlagsClient(
+                repository: FlagsRepositoryMock(),
+                exposureLogger: ExposureLoggerMock(),
+                evaluationLogger: evaluations,
+                rumFlagEvaluationReporter: RUMFlagEvaluationReporterMock()
+            )
+            let observation = FlagEvaluationObservation(
+                flagKey: "flag",
+                value: nil,
+                variant: nil,
+                reason: "ERROR",
+                errorCode: "PROVIDER_NOT_READY",
+                allocationKey: nil,
+                flagMetadata: DatadogFlagEvaluationMetadata.adding(
+                    policy: TelemetryPolicy(evaluations: .full, exposures: .none),
+                    evaluatedAtMs: 123,
+                    legacyObserveFullEvaluationData: true,
+                    to: [:]
+                ),
+                valueType: "boolean",
+                doLog: false,
+                serialID: nil,
+                exposureCacheHit: nil,
+                telemetryTargetingKey: telemetryTargetingKey
+            )
+
+            client.observeEvaluation(observation, context: .empty)
+
+            XCTAssertEqual(evaluations.logEvaluationCalls.count, 1)
+            let recordedContext = try XCTUnwrap(evaluations.logEvaluationCalls.first).context
+            XCTAssertEqual(recordedContext.hasTargetingKey, expectedPresence)
+            XCTAssertEqual(recordedContext.targetingKey, "")
+        }
+    }
+
+    func testProviderRUMAdmissionFollowsCarriedEvaluationPolicy() {
+        for policy in [TelemetryDetailLevel.none, .anonymous, .pseudonymous, .full] {
+            let exposures = ExposureLoggerMock()
+            let evaluations = EvaluationLoggerMock()
+            let rum = RUMFlagEvaluationReporterMock()
+            let client = FlagsClient(
+                repository: FlagsRepositoryMock(),
+                exposureLogger: exposures,
+                evaluationLogger: evaluations,
+                rumFlagEvaluationReporter: rum
+            )
+            let observation = FlagEvaluationObservation(
+                flagKey: "flag",
+                value: .bool(true),
+                variant: "on",
+                reason: "TARGETING_MATCH",
+                errorCode: nil,
+                allocationKey: "allocation",
+                flagMetadata: DatadogFlagEvaluationMetadata.adding(
+                    policy: TelemetryPolicy(evaluations: policy, exposures: .none),
+                    evaluatedAtMs: 123,
+                    legacyObserveFullEvaluationData: policy == .full,
+                    to: [:]
+                ),
+                valueType: "boolean",
+                doLog: false,
+                serialID: 7,
+                exposureCacheHit: false
+            )
+
+            client.observeEvaluation(observation, context: context)
+
+            XCTAssertEqual(evaluations.logEvaluationCalls.count, policy == .none ? 0 : 1, policy.rawValue)
+            XCTAssertEqual(rum.sendFlagEvaluationCalls.count, policy == .none ? 0 : 1, policy.rawValue)
+            XCTAssertTrue(exposures.logExposureCalls.isEmpty, policy.rawValue)
+        }
+    }
+
+    func testFinalObservationUsesEffectiveFailureAndSuppressesSuccessOnlyTelemetry() {
+        let exposures = ExposureLoggerMock()
+        let evaluations = EvaluationLoggerMock()
+        let rum = RUMFlagEvaluationReporterMock()
+        let client = FlagsClient(
+            repository: FlagsRepositoryMock(),
+            exposureLogger: exposures,
+            evaluationLogger: evaluations,
+            rumFlagEvaluationReporter: rum
+        )
+        let observation = FlagEvaluationObservation(
+            flagKey: "flag",
+            value: .bool(false),
+            variant: "retained-variant",
+            reason: "ERROR",
+            errorCode: nil,
+            allocationKey: "allocation",
+            flagMetadata: DatadogFlagEvaluationMetadata.adding(
+                policy: TelemetryPolicy(evaluations: .full, exposures: .full),
+                evaluatedAtMs: 123,
+                legacyObserveFullEvaluationData: true,
+                to: [:]
+            ),
+            valueType: "boolean",
+            doLog: true,
+            serialID: 7,
+            exposureCacheHit: false
+        )
+
+        client.observeEvaluation(observation, context: context)
+
+        XCTAssertEqual(evaluations.logEvaluationCalls.count, 1)
+        XCTAssertEqual(evaluations.logEvaluationCalls[0].error, "GENERAL")
+        XCTAssertEqual(evaluations.logEvaluationCalls[0].assignment.variation, .boolean(false))
+        XCTAssertTrue(rum.sendFlagEvaluationCalls.isEmpty)
+        XCTAssertTrue(exposures.logExposureCalls.isEmpty)
+    }
+
+    func testConfiguredDefaultAssignmentEmitsSuccessOnlyTelemetry() {
+        let exposures = ExposureLoggerMock()
+        let evaluations = EvaluationLoggerMock()
+        let rum = RUMFlagEvaluationReporterMock()
+        let client = FlagsClient(
+            repository: FlagsRepositoryMock(),
+            exposureLogger: exposures,
+            evaluationLogger: evaluations,
+            rumFlagEvaluationReporter: rum
+        )
+        let observation = FlagEvaluationObservation(
+            flagKey: "flag",
+            value: .bool(false),
+            variant: "configured-default",
+            reason: "DEFAULT",
+            errorCode: nil,
+            allocationKey: "allocation",
+            flagMetadata: DatadogFlagEvaluationMetadata.adding(
+                policy: TelemetryPolicy(evaluations: .full, exposures: .full),
+                evaluatedAtMs: 123,
+                legacyObserveFullEvaluationData: true,
+                to: [:]
+            ),
+            valueType: "boolean",
+            doLog: true,
+            serialID: 7,
+            exposureCacheHit: false
+        )
+
+        client.observeEvaluation(observation, context: context)
+
+        XCTAssertEqual(evaluations.logEvaluationCalls.count, 1)
+        XCTAssertEqual(rum.sendFlagEvaluationCalls.count, 1)
+        XCTAssertEqual(exposures.logExposureCalls.count, 1)
+    }
+
+    func testRuntimeDefaultWithoutAssignmentIdentitySuppressesSuccessOnlyTelemetry() {
+        let missingIdentity: [(allocationKey: String?, variant: String?)] = [
+            (nil, "retained-variant"),
+            ("retained-allocation", nil),
+            ("", "retained-variant"),
+            ("retained-allocation", ""),
+            (" \t", "retained-variant"),
+            ("retained-allocation", " \n")
+        ]
+        for (allocationKey, variant) in missingIdentity {
+            let exposures = ExposureLoggerMock()
+            let evaluations = EvaluationLoggerMock()
+            let rum = RUMFlagEvaluationReporterMock()
+            let client = FlagsClient(
+                repository: FlagsRepositoryMock(),
+                exposureLogger: exposures,
+                evaluationLogger: evaluations,
+                rumFlagEvaluationReporter: rum
+            )
+            let observation = FlagEvaluationObservation(
+                flagKey: "flag",
+                value: .bool(false),
+                variant: variant,
+                reason: "DEFAULT",
+                errorCode: nil,
+                allocationKey: allocationKey,
+                flagMetadata: DatadogFlagEvaluationMetadata.adding(
+                    policy: TelemetryPolicy(evaluations: .full, exposures: .full),
+                    evaluatedAtMs: 123,
+                    legacyObserveFullEvaluationData: true,
+                    to: [:]
+                ),
+                valueType: "boolean",
+                doLog: true,
+                serialID: 7,
+                exposureCacheHit: false
+            )
+
+            client.observeEvaluation(observation, context: context)
+
+            XCTAssertEqual(evaluations.logEvaluationCalls.count, 1)
+            XCTAssertTrue(rum.sendFlagEvaluationCalls.isEmpty)
+            XCTAssertTrue(exposures.logExposureCalls.isEmpty)
+        }
     }
 }
 

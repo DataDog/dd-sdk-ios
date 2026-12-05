@@ -1613,6 +1613,8 @@ public final class FlagsClient
     public func setEvaluationContext(_ context: FlagsEvaluationContext,completion: @escaping (Result<Void, FlagsError>) -> Void)
     public func getDetails<T>(key: String, defaultValue: T) -> FlagDetails<T> where T: Equatable, T: FlagValue
 [?] extension FlagsClient: FlagsClientInternal
+    public func resolveDetails<T>(key: String, defaultValue: T) -> FlagDetailsWithExposure<T>? where T: Equatable, T: FlagValue
+    public func observeEvaluation(_ evaluation: FlagEvaluationObservation, context: FlagsEvaluationContext)
     public func getDetailsWithExposure<T>(key: String, defaultValue: T) -> FlagDetailsWithExposure<T>? where T: Equatable, T: FlagValue
     public func getFlagAssignments() -> [String: FlagAssignment]?
     public func sendFlagEvaluation(key: String, assignment: FlagAssignment, context: FlagsEvaluationContext)
@@ -1623,6 +1625,8 @@ public final class FlagsClient
 [?] extension FlagsClient
     public func getFlagAssignmentsWithConsent() -> (assignments: [String: FlagAssignment], observeFullEvaluationData: Bool)?
 public protocol FlagsClientInternal: AnyObject
+    func resolveDetails<T>(key: String, defaultValue: T) -> FlagDetailsWithExposure<T>? where T: Equatable, T: FlagValue
+    func observeEvaluation(_ evaluation: FlagEvaluationObservation, context: FlagsEvaluationContext)
     func getDetailsWithExposure<T>(key: String, defaultValue: T) -> FlagDetailsWithExposure<T>? where T: Equatable, T: FlagValue
     func getFlagAssignments() -> [String: FlagAssignment]?
     func getFlagAssignmentsWithConsent() -> (assignments: [String: FlagAssignment], observeFullEvaluationData: Bool)?
@@ -1632,6 +1636,8 @@ public protocol FlagsClientInternal: AnyObject
     func sendFlagEvaluationEvent(key: String,assignment: FlagAssignment?,context: FlagsEvaluationContext,telemetryTargetingKey: String?,observeFullEvaluationData: Bool,errorCode: String?)
     func sendFlagRUMEvaluation(key: String, variant: String, context: FlagsEvaluationContext)
 [?] extension FlagsClientInternal
+    public func resolveDetails<T>(key: String, defaultValue: T) -> FlagDetailsWithExposure<T>? where T: Equatable, T: FlagValue
+    public func observeEvaluation(_ evaluation: FlagEvaluationObservation, context: FlagsEvaluationContext)
     public func getDetailsWithExposure<T>(key: String, defaultValue: T) -> FlagDetailsWithExposure<T>? where T: Equatable, T: FlagValue
     public func getFlagAssignments() -> [String: FlagAssignment]?
     public func sendFlagEvaluation(key: String, assignment: FlagAssignment, context: FlagsEvaluationContext)
@@ -1648,6 +1654,20 @@ public struct FlagExposureDecision: Equatable
     public let features: [String: AnyValue]
     public var shouldSend: Bool
     public init(isExposure: Bool, isCacheHit: Bool, targetingKey: String?, features: [String: AnyValue])
+public struct FlagEvaluationObservation: Equatable
+    public let flagKey: String
+    public let value: AnyValue?
+    public let variant: String?
+    public let reason: String
+    public let errorCode: String?
+    public let allocationKey: String?
+    public let telemetryTargetingKey: String?
+    public let flagMetadata: [String: AnyValue]
+    public let valueType: String?
+    public let doLog: Bool
+    public let serialID: Int64?
+    public let exposureCacheHit: Bool?
+    public init(flagKey: String,value: AnyValue?,variant: String?,reason: String,errorCode: String?,allocationKey: String?,flagMetadata: [String: AnyValue],valueType: String?,doLog: Bool,serialID: Int64?,exposureCacheHit: Bool?,telemetryTargetingKey: String? = nil)
 public struct FlagDetailsWithExposure<T: Equatable>
     public let details: FlagDetails<T>
     public let exposure: FlagExposureDecision
@@ -1660,11 +1680,12 @@ public struct FlagEvaluationTelemetry: Equatable
     public let observeFullEvaluationData: Bool
     public let valueType: String?
     public let doLog: Bool
+    public let exposureCacheHit: Bool
     public let serialID: Int64?
     public let targetingRuleKey: String?
     public let exposureFeatures: [String: AnyValue]
     public let evaluationFeatures: [String: AnyValue]
-    public init(evaluatedAtMs: Int64,evaluationsPolicy: String,exposuresPolicy: String,observeFullEvaluationData: Bool,valueType: String?,doLog: Bool,serialID: Int64?,targetingRuleKey: String?,exposureFeatures: [String: AnyValue],evaluationFeatures: [String: AnyValue])
+    public init(evaluatedAtMs: Int64,evaluationsPolicy: String,exposuresPolicy: String,observeFullEvaluationData: Bool,valueType: String?,doLog: Bool,exposureCacheHit: Bool,serialID: Int64?,targetingRuleKey: String?,exposureFeatures: [String: AnyValue],evaluationFeatures: [String: AnyValue])
     public var flagMetadata: [String: AnyValue]
 public protocol FlagsClientProtocol: AnyObject
     var state: FlagsStateObservable

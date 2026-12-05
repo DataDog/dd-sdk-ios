@@ -36,7 +36,8 @@ final class FlagsRUMIntegrationTests: XCTestCase {
                 targetingKey: "user-123",
                 attributes: ["foo": .string("bar")]
             ),
-            date: .mockAny()
+            date: .mockAny(),
+            observeFullEvaluationData: true
         )
     }
 

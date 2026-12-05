@@ -18,13 +18,13 @@ client.setEvaluationContext(
 )
 ```
 
-The option defaults to `false`. When enabled and the context is known, only a typed boolean `true` suppresses new evaluation events, evaluation counts, and automatic RUM flag annotations. Missing, false, null, numeric, and string values do not suppress them.
+The option defaults to `false`. When enabled and the context is known, only a typed boolean `true` makes new evaluation events and counts anonymous. Successful evaluations still add the flag and variant to RUM. Missing, false, null, numeric, and string values retain the normal evaluation detail level.
 
-Telemetry suppression does not change flag evaluation, exposure logging, or unrelated telemetry. It does not remove events or annotations recorded before the update.
+Anonymization does not change flag evaluation, exposure logging, successful RUM flag annotations, or unrelated telemetry. It does not rewrite events or annotations recorded before the update.
 
 The attribute remains available in assignment requests, stored context, and exposure attributes. Applications can use it in targeting rules. Changes use the normal assignment refresh and exposure deduplication behavior. A targeting rule can therefore change an assignment when this attribute changes.
 
-The latest requested context controls telemetry suppression immediately, including while an assignment refresh is pending or fails. Before the first context update, cached context controls suppression. When the option is enabled, evaluation telemetry is suppressed while that initial cache read is pending because its policy is not yet known. Reporting resumes if the read finds no opt-out or an explicitly supplied context allows it. The client configuration still determines whether suppression is enabled.
+The latest requested context controls evaluation detail immediately, including while an assignment refresh is pending or fails. Before the first context update, cached context controls the detail level. When the option is enabled, evaluation events are anonymous while that initial cache read is pending because its policy is not yet known. Normal detail resumes if the read finds no opt-out or an explicitly supplied context allows it. The client configuration still determines whether the control is enabled.
 
 Each client keeps its own configuration and current policy. If a client name already exists, `create` returns that client and keeps its original configuration.
 
@@ -163,7 +163,7 @@ The current SDK still reads unfiltered snapshots in versions 1 and 2. Filtered s
 
 Experimentation opt-out does not disable evaluation telemetry or RUM flag annotations.
 With either enabled mode, pending, failed, and invalid contexts retain the requested subject identity in evaluation telemetry.
-The independent [`enableEvaluationTelemetryOptOutParameter`](#evaluation-telemetry-control) option can suppress that telemetry without changing assignments or exposures. Excluded experiment allocations do not produce exposures.
+The independent [`enableEvaluationTelemetryOptOutParameter`](#evaluation-telemetry-control) option can anonymize evaluation events without changing assignments, successful RUM annotations, or exposures. Use `trackEvaluations: false` to disable evaluation reporting. Excluded experiment allocations do not produce exposures.
 Older allocations retained by future mode still produce their normal exposures. No withdrawal event is added.
 Immediate withdrawal can change an enrolled subject's experience. Account for that change in experiment analysis.
 
@@ -230,7 +230,7 @@ The raw targeting key and the evaluation context are sent only when the flags co
 
 Evaluation errors are reported only as `PROVIDER_NOT_READY`, `PROVIDER_FATAL`, `FLAG_NOT_FOUND`, `PARSE_ERROR`, `TYPE_MISMATCH`, `TARGETING_KEY_MISSING`, `INVALID_CONTEXT`, or `GENERAL`. Any other error is reported as `GENERAL`.
 
-These rules apply to evaluation telemetry only. They do not change assignment requests, targeting, or exposure events. The [evaluation telemetry control](#evaluation-telemetry-control) still suppresses evaluation telemetry for opted-out subjects.
+These rules apply to evaluation telemetry only. They do not change assignment requests, targeting, successful RUM annotations, or exposure events. The [evaluation telemetry control](#evaluation-telemetry-control) makes opted-out subjects' evaluation events anonymous; `trackEvaluations: false` disables evaluation reporting.
 
 ## Split features and exposures
 

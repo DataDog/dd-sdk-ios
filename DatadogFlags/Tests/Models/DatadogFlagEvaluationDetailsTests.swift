@@ -169,6 +169,7 @@ final class DatadogFlagEvaluationDetailsTests: XCTestCase {
             observeFullEvaluationData: false,
             valueType: "boolean",
             doLog: true,
+            exposureCacheHit: false,
             serialID: largeSerialID,
             targetingRuleKey: "rule",
             exposureFeatures: [:],
