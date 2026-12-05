@@ -13,7 +13,7 @@ extension Flags {
     /// Experimental. Response signing is in preview and works only on the Datadog staging endpoint. The API can change or be removed in a minor release, based on customer feedback.
     ///
     /// Controls optional verification of assignment responses.
-    public enum ResponseSigningMode {
+    internal enum ResponseSigningMode {
         /// Preserve ordinary request and cache behavior without signing work.
         case off
         /// Accept otherwise-valid assignments when verification fails. Intended for initial rollout.
@@ -30,19 +30,19 @@ extension Flags {
     /// For any other endpoint, `observe` has no effect: the SDK logs a warning and sends the ordinary request.
     /// For any other endpoint, `required` fails closed: the SDK logs an error, sends no assignment request,
     /// and returns `FlagsError.responseSigningFailed(reason: .unsupportedSite)` on every fetch.
-    public struct ResponseSigningConfiguration {
-        public var mode: ResponseSigningMode
+    internal struct ResponseSigningConfiguration {
+        internal var mode: ResponseSigningMode
         /// Experimental. Controls what `required` mode does when the proof of the last verified response expires.
         ///
         /// - `false` (default): the client keeps serving the last verified flags, and its state changes to `stale`.
         ///   A network attacker can block refreshes and keep the flags at their last verified values. The attacker
         ///   cannot forge values. The guarantee is "verified once", not "fresh". To limit this time, set
-        ///   `Flags.Configuration.maxStaleAge`: it applies from the time that the client received the flags.
+        ///   `Flags.Configuration.expireAfter`: it applies from the start of the request that fetched the flags.
         /// - `true`: the client state changes to `error`, and evaluations return defaults. This is the strict guarantee.
         ///
         /// A new verified response returns the state to `ready` in both settings. `required` mode persists no flag data,
         /// so after a restart evaluations return defaults until the first verified response. No effect in `observe` or `off`.
-        public var expireVerifiedFlags: Bool
+        internal var expireVerifiedFlags: Bool
         /// Test-only trust anchors in DER form. Production code never sets them, and a response never supplies them.
         internal var trustedRootCertificates: [Data]
         /// Test-only site of `trustedRootCertificates`. The expected leaf SAN host is `ff-cdn.` + this site.
@@ -50,10 +50,9 @@ extension Flags {
         /// The lowest time, in Unix seconds, that the verifier uses as the device clock. See `FlagsResponseVerifier.buildFloor`.
         internal var buildFloor: UInt64
         /// Experimental and not in the stable API. The verifier of the chain and the signatures. The default is `.native`.
-        @_spi(Internal)
-        public var verifierImplementation: VerifierImplementation = .native
+        internal var verifierImplementation: VerifierImplementation = .native
 
-        public init(
+        internal init(
             mode: ResponseSigningMode = .off,
             expireVerifiedFlags: Bool = false
         ) {
@@ -82,8 +81,7 @@ extension Flags {
         }
 
         /// Experimental and not in the stable API. The verifier of the certificate chain and the signatures.
-        @_spi(Internal)
-        public enum VerifierImplementation {
+        internal enum VerifierImplementation {
             /// The Swift verifier (CryptoKit). The default.
             case native
             /// The libdd-rc no_std verify core (Rust). The app must link `DDRCVerify.xcframework`. If the core is not
@@ -125,8 +123,8 @@ extension Flags {
         }
 
         /// The time after proof expiry that `required` mode serves the last verified flags: no limit, unless
-        /// `expireVerifiedFlags` is set. 0 in `observe` and `off`. `Flags.Configuration.maxStaleAge` is a separate
-        /// limit from receipt, which the repository applies in every mode.
+        /// `expireVerifiedFlags` is set. 0 in `observe` and `off`. `Flags.Configuration.expireAfter` and `staleAfter`
+        /// are separate limits from the request start, which the repository applies in every mode.
         internal var effectiveStaleAge: TimeInterval {
             guard mode == .required, !expireVerifiedFlags else {
                 return 0
@@ -253,13 +251,6 @@ internal struct FlagsResponseVerification: Equatable {
         let fresh = verifiedAt - Self.backwardClockTolerance <= now.timeIntervalSince1970 && expiresAt > time
         let usableStale = staleAge > 0 && expiresAt + staleAge > time
         return self.scope == scope && (fresh || usableStale)
-    }
-}
-
-/// A clock that the device owner cannot set. On Darwin, `CLOCK_MONOTONIC` also counts the time that the device sleeps.
-internal enum FlagsMonotonicClock {
-    static func now() -> TimeInterval {
-        TimeInterval(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1_000_000_000
     }
 }
 
