@@ -2766,7 +2766,7 @@ final class FlagsClientExposureDecisionTests: XCTestCase {
         XCTAssertEqual(evaluations.logEvaluationCalls.count, 1)
         XCTAssertEqual(evaluations.logEvaluationCalls[0].assignment.serialID, Int(exactly: serialID))
         XCTAssertFalse(evaluations.logEvaluationCalls[0].assignment.observeFullEvaluationData)
-        XCTAssertEqual(rum.sendFlagEvaluationCalls.count, 1)
+        XCTAssertEqual(rum.sendFlagEvaluationCalls.map { $0.0 }, ["flag"])
         XCTAssertEqual(exposures.logExposureCalls.count, 1)
         XCTAssertEqual(evaluations.logEvaluationCalls[0].evaluatedAtMs, 123)
         XCTAssertEqual(exposures.logExposureCalls[0].evaluatedAtMs, 123)
@@ -2855,6 +2855,36 @@ final class FlagsClientExposureDecisionTests: XCTestCase {
         }
     }
 
+    func testObserveEvaluationWarnsWhenExtendedDetailsAreMalformed() {
+        let dd = DD.mockWith(logger: CoreLoggerMock())
+        defer { dd.reset() }
+        let client = FlagsClient(
+            repository: FlagsRepositoryMock(),
+            exposureLogger: ExposureLoggerMock(),
+            evaluationLogger: EvaluationLoggerMock(),
+            rumFlagEvaluationReporter: RUMFlagEvaluationReporterMock()
+        )
+        let observation = FlagEvaluationObservation(
+            flagKey: "flag",
+            value: .bool(true),
+            variant: "on",
+            reason: "TARGETING_MATCH",
+            errorCode: nil,
+            allocationKey: "allocation",
+            flagMetadata: [extendedEvaluationDetailsMetadataKey: .string("not-json")],
+            valueType: "boolean",
+            doLog: false,
+            serialID: nil,
+            exposureCacheHit: nil
+        )
+
+        client.observeEvaluation(observation, context: context)
+
+        XCTAssertTrue(dd.logger.warnMessages.contains(
+            "Invalid extended evaluation details envelope; parent telemetry was dropped"
+        ))
+    }
+
     func testProviderRUMAdmissionFollowsCarriedEvaluationPolicy() {
         for policy in [TelemetryDetailLevel.none, .anonymous, .pseudonymous, .full] {
             let exposures = ExposureLoggerMock()
@@ -2890,6 +2920,256 @@ final class FlagsClientExposureDecisionTests: XCTestCase {
             XCTAssertEqual(evaluations.logEvaluationCalls.count, policy == .none ? 0 : 1, policy.rawValue)
             XCTAssertEqual(rum.sendFlagEvaluationCalls.count, policy == .none ? 0 : 1, policy.rawValue)
             XCTAssertTrue(exposures.logExposureCalls.isEmpty, policy.rawValue)
+        }
+    }
+
+    func testObserveEvaluationProcessesParentRecordsThenRootWithoutCrossChannelLeakage() throws {
+        let exposures = ExposureLoggerMock()
+        let evaluations = EvaluationLoggerMock()
+        let rum = RUMFlagEvaluationReporterMock()
+        let client = FlagsClient(
+            repository: FlagsRepositoryMock(),
+            exposureLogger: exposures,
+            evaluationLogger: evaluations,
+            rumFlagEvaluationReporter: rum
+        )
+        let parentFeatures = RoutedFeaturesWire(
+            values: [
+                RoutedFeatureWireEntry(key: "parent-channel", value: .string("x")),
+                RoutedFeatureWireEntry(key: "parent-channel", value: .string("e")),
+            ],
+            exposureEvent: [0],
+            evaluationEvent: [1]
+        )
+        let envelope = ExtendedEvaluationDetailsWire(parentEvaluations: [
+            ParentEvaluationDetailsWire(
+                flagKey: "parent-one",
+                reason: "TARGETING_MATCH",
+                doLog: true,
+                isPresentInAssignment: true,
+                value: .bool(true),
+                valueType: .boolean,
+                variant: "on",
+                allocationKey: "parent-allocation",
+                serialId: 1,
+                exposureCacheHit: false,
+                features: parentFeatures
+            ),
+            ParentEvaluationDetailsWire(
+                flagKey: "parent-two",
+                reason: "STATIC",
+                doLog: false,
+                isPresentInAssignment: true,
+                value: .string("control"),
+                valueType: .string,
+                variant: "control"
+            ),
+        ])
+        let encoded = try XCTUnwrap(ExtendedEvaluationDetailsCodec.encode(envelope))
+        let metadata = DatadogFlagEvaluationMetadata.adding(
+            policy: TelemetryPolicy(evaluations: .full, exposures: .full),
+            evaluatedAtMs: 123,
+            legacyObserveFullEvaluationData: true,
+            to: [
+                extendedEvaluationDetailsMetadataKey: .string(encoded),
+                "__dd_exposure_feature.root-exposure": .string("rx"),
+                "__dd_evaluation_feature.root-evaluation": .string("re"),
+            ]
+        )
+        let observation = FlagEvaluationObservation(
+            flagKey: "root",
+            value: .bool(true),
+            variant: "root-on",
+            reason: "TARGETING_MATCH",
+            errorCode: nil,
+            allocationKey: "root-allocation",
+            flagMetadata: metadata,
+            valueType: "boolean",
+            doLog: true,
+            serialID: 2,
+            exposureCacheHit: false
+        )
+
+        client.observeEvaluation(observation, context: context)
+
+        XCTAssertEqual(evaluations.logEvaluationCalls.map(\.flagKey), ["parent-one", "parent-two", "root"])
+        XCTAssertEqual(exposures.logExposureCalls.map(\.flagKey), ["parent-one", "root"])
+        XCTAssertEqual(
+            evaluations.logEvaluationCalls.map { $0.assignment.features.values(for: .evaluation) },
+            [
+                ["parent-channel": .string("e")],
+                [:],
+                ["root-evaluation": .string("re")],
+            ]
+        )
+        XCTAssertEqual(
+            exposures.logExposureCalls.map { $0.assignment.features.values(for: .exposure) },
+            [
+                ["parent-channel": .string("x")],
+                ["root-exposure": .string("rx")],
+            ]
+        )
+    }
+
+    func testParentsInheritRootEvaluationPolicyForEvaluationAndRUM() throws {
+        let envelope = ExtendedEvaluationDetailsWire(parentEvaluations: [
+            ParentEvaluationDetailsWire(
+                flagKey: "parent",
+                reason: "TARGETING_MATCH",
+                doLog: false,
+                isPresentInAssignment: true,
+                value: .bool(true),
+                valueType: .boolean,
+                variant: "parent-on",
+                allocationKey: "parent-allocation"
+            )
+        ])
+        let encoded = try XCTUnwrap(ExtendedEvaluationDetailsCodec.encode(envelope))
+
+        for policy in [TelemetryDetailLevel.none, .anonymous, .pseudonymous, .full] {
+            let evaluations = EvaluationLoggerMock()
+            let rum = RUMFlagEvaluationReporterMock()
+            let client = FlagsClient(
+                repository: FlagsRepositoryMock(),
+                exposureLogger: ExposureLoggerMock(),
+                evaluationLogger: evaluations,
+                rumFlagEvaluationReporter: rum
+            )
+            let metadata = DatadogFlagEvaluationMetadata.adding(
+                policy: TelemetryPolicy(evaluations: policy, exposures: .none),
+                evaluatedAtMs: 123,
+                legacyObserveFullEvaluationData: policy == .full,
+                to: [extendedEvaluationDetailsMetadataKey: .string(encoded)]
+            )
+            let observation = FlagEvaluationObservation(
+                flagKey: "root",
+                value: .bool(true),
+                variant: "root-on",
+                reason: "TARGETING_MATCH",
+                errorCode: nil,
+                allocationKey: "root-allocation",
+                flagMetadata: metadata,
+                valueType: "boolean",
+                doLog: false,
+                serialID: nil,
+                exposureCacheHit: false,
+                telemetryTargetingKey: context.targetingKey
+            )
+
+            client.observeEvaluation(observation, context: context)
+
+            let expectedKeys: [String] = policy == .none ? [] : ["parent", "root"]
+            XCTAssertEqual(evaluations.logEvaluationCalls.map(\.flagKey), expectedKeys, policy.rawValue)
+            XCTAssertEqual(rum.sendFlagEvaluationCalls.map { $0.0 }, expectedKeys, policy.rawValue)
+            XCTAssertTrue(evaluations.logEvaluationCalls.allSatisfy {
+                $0.assignment.observeFullEvaluationData == (policy == .full)
+            }, policy.rawValue)
+            XCTAssertTrue(evaluations.logEvaluationCalls.allSatisfy {
+                $0.context == (policy == .anonymous ? .empty : context)
+            }, policy.rawValue)
+        }
+    }
+
+    func testRootFailureSuppressesParentSuccessOnlyTelemetryButRetainsEvaluations() throws {
+        let envelope = ExtendedEvaluationDetailsWire(parentEvaluations: [
+            ParentEvaluationDetailsWire(
+                flagKey: "parent",
+                reason: "TARGETING_MATCH",
+                doLog: true,
+                isPresentInAssignment: true,
+                value: .bool(true),
+                valueType: .boolean,
+                variant: "parent-on",
+                allocationKey: "parent-allocation",
+                exposureCacheHit: false
+            )
+        ])
+        let encoded = try XCTUnwrap(ExtendedEvaluationDetailsCodec.encode(envelope))
+        let evaluations = EvaluationLoggerMock()
+        let exposures = ExposureLoggerMock()
+        let rum = RUMFlagEvaluationReporterMock()
+        let client = FlagsClient(
+            repository: FlagsRepositoryMock(),
+            exposureLogger: exposures,
+            evaluationLogger: evaluations,
+            rumFlagEvaluationReporter: rum
+        )
+        let observation = FlagEvaluationObservation(
+            flagKey: "root",
+            value: .bool(false),
+            variant: nil,
+            reason: "ERROR",
+            errorCode: "GENERAL",
+            allocationKey: nil,
+            flagMetadata: DatadogFlagEvaluationMetadata.adding(
+                policy: TelemetryPolicy(evaluations: .full, exposures: .full),
+                evaluatedAtMs: 123,
+                legacyObserveFullEvaluationData: true,
+                to: [extendedEvaluationDetailsMetadataKey: .string(encoded)]
+            ),
+            valueType: "boolean",
+            doLog: false,
+            serialID: nil,
+            exposureCacheHit: false
+        )
+
+        client.observeEvaluation(observation, context: context)
+
+        XCTAssertEqual(evaluations.logEvaluationCalls.map(\.flagKey), ["parent", "root"])
+        XCTAssertTrue(rum.sendFlagEvaluationCalls.isEmpty)
+        XCTAssertTrue(exposures.logExposureCalls.isEmpty)
+    }
+
+    func testWhitespaceRootIdentitySuppressesParentSuccessOnlyTelemetryButRetainsEvaluations() throws {
+        let envelope = ExtendedEvaluationDetailsWire(parentEvaluations: [
+            ParentEvaluationDetailsWire(
+                flagKey: "parent",
+                reason: "TARGETING_MATCH",
+                doLog: true,
+                isPresentInAssignment: true,
+                value: .bool(true),
+                valueType: .boolean,
+                variant: "parent-on",
+                allocationKey: "parent-allocation",
+                exposureCacheHit: false
+            )
+        ])
+        let encoded = try XCTUnwrap(ExtendedEvaluationDetailsCodec.encode(envelope))
+
+        for (allocationKey, variant) in [(" \t", "root-on"), ("root-allocation", " \n")] {
+            let evaluations = EvaluationLoggerMock()
+            let exposures = ExposureLoggerMock()
+            let rum = RUMFlagEvaluationReporterMock()
+            let client = FlagsClient(
+                repository: FlagsRepositoryMock(),
+                exposureLogger: exposures,
+                evaluationLogger: evaluations,
+                rumFlagEvaluationReporter: rum
+            )
+            let observation = FlagEvaluationObservation(
+                flagKey: "root",
+                value: .bool(true),
+                variant: variant,
+                reason: "TARGETING_MATCH",
+                errorCode: nil,
+                allocationKey: allocationKey,
+                flagMetadata: DatadogFlagEvaluationMetadata.adding(
+                    policy: TelemetryPolicy(evaluations: .full, exposures: .full),
+                    evaluatedAtMs: 123,
+                    legacyObserveFullEvaluationData: true,
+                    to: [extendedEvaluationDetailsMetadataKey: .string(encoded)]
+                ),
+                valueType: "boolean",
+                doLog: true,
+                serialID: nil,
+                exposureCacheHit: false
+            )
+
+            client.observeEvaluation(observation, context: context)
+
+            XCTAssertEqual(evaluations.logEvaluationCalls.map(\.flagKey), ["parent", "root"])
+            XCTAssertTrue(rum.sendFlagEvaluationCalls.isEmpty)
+            XCTAssertTrue(exposures.logExposureCalls.isEmpty)
         }
     }
 
@@ -2931,7 +3211,7 @@ final class FlagsClientExposureDecisionTests: XCTestCase {
         XCTAssertTrue(exposures.logExposureCalls.isEmpty)
     }
 
-    func testConfiguredDefaultAssignmentEmitsSuccessOnlyTelemetry() {
+    func testConfiguredDefaultAssignmentAndParentsEmitSuccessOnlyTelemetry() throws {
         let exposures = ExposureLoggerMock()
         let evaluations = EvaluationLoggerMock()
         let rum = RUMFlagEvaluationReporterMock()
@@ -2941,6 +3221,20 @@ final class FlagsClientExposureDecisionTests: XCTestCase {
             evaluationLogger: evaluations,
             rumFlagEvaluationReporter: rum
         )
+        let envelope = ExtendedEvaluationDetailsWire(parentEvaluations: [
+            ParentEvaluationDetailsWire(
+                flagKey: "parent",
+                reason: "TARGETING_MATCH",
+                doLog: true,
+                isPresentInAssignment: true,
+                value: .bool(true),
+                valueType: .boolean,
+                variant: "parent-on",
+                allocationKey: "parent-allocation",
+                exposureCacheHit: false
+            )
+        ])
+        let encoded = try XCTUnwrap(ExtendedEvaluationDetailsCodec.encode(envelope))
         let observation = FlagEvaluationObservation(
             flagKey: "flag",
             value: .bool(false),
@@ -2952,7 +3246,7 @@ final class FlagsClientExposureDecisionTests: XCTestCase {
                 policy: TelemetryPolicy(evaluations: .full, exposures: .full),
                 evaluatedAtMs: 123,
                 legacyObserveFullEvaluationData: true,
-                to: [:]
+                to: [extendedEvaluationDetailsMetadataKey: .string(encoded)]
             ),
             valueType: "boolean",
             doLog: true,
@@ -2962,9 +3256,9 @@ final class FlagsClientExposureDecisionTests: XCTestCase {
 
         client.observeEvaluation(observation, context: context)
 
-        XCTAssertEqual(evaluations.logEvaluationCalls.count, 1)
-        XCTAssertEqual(rum.sendFlagEvaluationCalls.count, 1)
-        XCTAssertEqual(exposures.logExposureCalls.count, 1)
+        XCTAssertEqual(evaluations.logEvaluationCalls.map(\.flagKey), ["parent", "flag"])
+        XCTAssertEqual(rum.sendFlagEvaluationCalls.map(\.0), ["parent", "flag"])
+        XCTAssertEqual(exposures.logExposureCalls.map(\.flagKey), ["parent", "flag"])
     }
 
     func testRuntimeDefaultWithoutAssignmentIdentitySuppressesSuccessOnlyTelemetry() {
