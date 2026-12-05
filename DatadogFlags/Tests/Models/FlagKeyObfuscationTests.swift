@@ -621,7 +621,10 @@ final class FlagKeyObfuscationTests: XCTestCase {
                 XCTAssertNil(client.snapshot())
                 XCTAssertTrue(exposures.logExposureCalls.isEmpty)
                 XCTAssertTrue(rum.sendFlagEvaluationCalls.isEmpty)
-                XCTAssertEqual(evaluations.logEvaluationCalls.count, enabled && value == .bool(true) ? 0 : 2)
+                XCTAssertEqual(evaluations.logEvaluationCalls.count, 2)
+                if enabled && value == .bool(true) {
+                    XCTAssertTrue(evaluations.logEvaluationCalls.allSatisfy { $0.context == .empty })
+                }
             }
         }
     }
@@ -655,9 +658,11 @@ final class FlagKeyObfuscationTests: XCTestCase {
             rumFlagEvaluationReporter: rum
         )
         for salt in [salt, String(repeating: "f", count: 32), salt] {
-            let encoding = try XCTUnwrap(decode(flags: [:], metadata: metadata(salt: salt)).obfuscation)
+            var telemetryMetadata = metadata(salt: salt)
+            telemetryMetadata["observeFullEvaluationData"] = true
+            let encoding = try XCTUnwrap(decode(flags: [:], metadata: telemetryMetadata).obfuscation)
             let key = encoding.lookupKey(for: "flag")
-            networkData = try payload(flags: [key: assignment], metadata: metadata(salt: salt))
+            networkData = try payload(flags: [key: assignment], metadata: telemetryMetadata)
             let completed = expectation(description: "new assignments")
             client.setEvaluationContext(.mockAny()) { result in
                 if case .failure = result {

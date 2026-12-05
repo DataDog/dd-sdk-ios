@@ -59,17 +59,39 @@ final class ExposureLoggerMock: ExposureLogging {
     var logExposureCalls: [(
         flagKey: String,
         assignment: FlagAssignment,
-        context: FlagsEvaluationContext
+        context: FlagsEvaluationContext,
+        evaluatedAtMs: Int64?
     )] = []
 
     var decision: ExposureDecision?
+
+    func decision(
+        for flagKey: String,
+        assignment: FlagAssignment,
+        evaluationContext: FlagsEvaluationContext
+    ) -> ExposureDecision {
+        decision ?? ExposureDecision(isExposure: assignment.doLog, isCacheHit: false)
+    }
+
+    func finalizeExposure(
+        for flagKey: String,
+        assignment: FlagAssignment,
+        evaluationContext: FlagsEvaluationContext,
+        decision: ExposureDecision,
+        evaluatedAtMs: Int64? = nil
+    ) {
+        guard decision.shouldSend else {
+            return
+        }
+        logExposureCalls.append((flagKey, assignment, evaluationContext, evaluatedAtMs))
+    }
 
     func logExposure(
         for flagKey: String,
         assignment: FlagAssignment,
         evaluationContext: FlagsEvaluationContext
     ) -> ExposureDecision {
-        logExposureCalls.append((flagKey, assignment, evaluationContext))
+        logExposureCalls.append((flagKey, assignment, evaluationContext, nil))
         return decision ?? ExposureDecision(isExposure: assignment.doLog, isCacheHit: false)
     }
 }

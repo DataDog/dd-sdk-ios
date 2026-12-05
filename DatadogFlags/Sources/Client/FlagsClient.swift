@@ -60,9 +60,9 @@ public final class FlagsClient {
         /// This controls flag evaluation reporting, not Datadog SDK internal telemetry.
         /// Do not use it to disable SDK diagnostics.
         ///
-        /// When enabled, setting `dd_evaluation_telemetry_opt_out` to boolean `true` suppresses new evaluation events,
-        /// evaluation counts, and automatic RUM flag annotations.
-        /// Before the first context update, evaluation telemetry is also suppressed until the cached policy is loaded.
+        /// When enabled, setting `dd_evaluation_telemetry_opt_out` to boolean `true` makes evaluation events anonymous.
+        /// It does not suppress automatic RUM flag annotations, which contain only the evaluated flag and variant.
+        /// Before the first context update, evaluation events are anonymous until the cached policy is loaded.
         /// Flag evaluation and experiment exposure logging remain unchanged.
         /// Previously recorded telemetry is not removed.
         /// The attribute remains available for targeting and exposure reporting.
@@ -402,25 +402,48 @@ extension FlagsClient: FlagsClientProtocol {
         evaluate(key: key, defaultValue: defaultValue).details
     }
 
-    fileprivate func evaluate<T>(key: String, defaultValue: T) -> FlagDetailsWithExposure<T> where T: Equatable, T: FlagValue {
+    fileprivate func evaluate<T>(
+        key: String,
+        defaultValue: T,
+        emitTelemetry: Bool = true
+    ) -> FlagDetailsWithExposure<T> where T: Equatable, T: FlagValue {
         let snapshot = repository.evaluationSnapshot(for: key)
+        let evaluatedAtMs = Date().timeIntervalSince1970.dd.toInt64Milliseconds
         let context = snapshot.context
         let evaluationTelemetryOptedOut = configuration.enableEvaluationTelemetryOptOutParameter && snapshot.telemetryOptedOut
-        let trackEvaluationTelemetry = !evaluationTelemetryOptedOut
+        let telemetryPolicy = TelemetryPolicy.resolve(
+            observeFullEvaluationData: snapshot.observeFullEvaluationData,
+            evaluationTelemetryOptedOut: evaluationTelemetryOptedOut,
+            trackEvaluations: configuration.trackEvaluations,
+            trackExposures: configuration.trackExposures
+        )
         var defaultAssignment = Self.defaultAssignment
         defaultAssignment.observeFullEvaluationData = snapshot.observeFullEvaluationData
+        let processError = { [self] (assignment: FlagAssignment, context: FlagsEvaluationContext, errorCode: String) in
+            guard emitTelemetry else {
+                return
+            }
+            processTelemetry(
+                key: key,
+                assignment: assignment,
+                context: context,
+                policy: telemetryPolicy,
+                decision: .notAnExposure,
+                errorCode: errorCode,
+                evaluatedAtMs: evaluatedAtMs
+            )
+        }
 
         if snapshot.error == .general {
-            logEvaluation(
-                enabled: trackEvaluationTelemetry,
-                for: key,
-                assignment: Self.defaultAssignment,
-                evaluationContext: snapshot.requestedContext ?? .empty,
-                flagError: EvaluationError.general
+            processError(
+                Self.defaultAssignment,
+                snapshot.requestedContext ?? .empty,
+                EvaluationError.general
             )
             return withExposure(
                 FlagDetails(key: key, value: defaultValue, reason: Self.errorReason, error: .general),
                 context: snapshot.requestedContext ?? .empty,
+                evaluatedAtMs: evaluatedAtMs,
                 observeFullEvaluationData: snapshot.observeFullEvaluationData,
                 evaluationTelemetryOptedOut: evaluationTelemetryOptedOut
             )
@@ -428,86 +451,61 @@ extension FlagsClient: FlagsClientProtocol {
 
         if snapshot.error == .invalidContext {
             let evaluationContext = snapshot.requestedContext ?? .empty
-            logEvaluation(
-                enabled: trackEvaluationTelemetry,
-                for: key,
-                assignment: defaultAssignment,
-                evaluationContext: evaluationContext,
-                flagError: EvaluationError.invalidContext
-            )
+            processError(defaultAssignment, evaluationContext, EvaluationError.invalidContext)
             return withExposure(
                 FlagDetails(key: key, value: defaultValue, reason: Self.errorReason, error: .invalidContext),
                 context: evaluationContext,
+                evaluatedAtMs: evaluatedAtMs,
                 observeFullEvaluationData: snapshot.observeFullEvaluationData,
                 evaluationTelemetryOptedOut: evaluationTelemetryOptedOut
             )
         }
         guard let context else {
             let evaluationContext = snapshot.requestedContext ?? .empty
-            logEvaluation(
-                enabled: trackEvaluationTelemetry,
-                for: key,
-                assignment: defaultAssignment,
-                evaluationContext: evaluationContext,
-                flagError: EvaluationError.providerNotReady
-            )
+            processError(defaultAssignment, evaluationContext, EvaluationError.providerNotReady)
             return withExposure(
                 FlagDetails(key: key, value: defaultValue, reason: Self.errorReason, error: .providerNotReady),
                 context: evaluationContext,
+                evaluatedAtMs: evaluatedAtMs,
                 observeFullEvaluationData: snapshot.observeFullEvaluationData,
                 evaluationTelemetryOptedOut: evaluationTelemetryOptedOut
             )
         }
 
         if snapshot.error == .parseError {
-            logEvaluation(
-                enabled: trackEvaluationTelemetry,
-                for: key,
-                assignment: defaultAssignment,
-                evaluationContext: context,
-                flagError: EvaluationError.parseError
-            )
+            processError(defaultAssignment, context, EvaluationError.parseError)
             var details = FlagDetails(key: key, value: defaultValue, reason: Self.errorReason, error: .parseError)
             details.observeFullEvaluationData = snapshot.observeFullEvaluationData
             return withExposure(
                 details,
                 context: context,
+                evaluatedAtMs: evaluatedAtMs,
                 observeFullEvaluationData: snapshot.observeFullEvaluationData,
                 evaluationTelemetryOptedOut: evaluationTelemetryOptedOut
             )
         }
 
         guard let flagAssignment = snapshot.assignment else {
-            logEvaluation(
-                enabled: trackEvaluationTelemetry,
-                for: key,
-                assignment: defaultAssignment,
-                evaluationContext: context,
-                flagError: EvaluationError.flagNotFound
-            )
+            processError(defaultAssignment, context, EvaluationError.flagNotFound)
             var details = FlagDetails(key: key, value: defaultValue, reason: Self.errorReason, error: .flagNotFound)
             details.observeFullEvaluationData = snapshot.observeFullEvaluationData
             return withExposure(
                 details,
                 context: context,
+                evaluatedAtMs: evaluatedAtMs,
                 observeFullEvaluationData: snapshot.observeFullEvaluationData,
                 evaluationTelemetryOptedOut: evaluationTelemetryOptedOut
             )
         }
 
         guard let value = flagAssignment.variation(as: T.self) else {
-            logEvaluation(
-                enabled: trackEvaluationTelemetry,
-                for: key,
-                assignment: flagAssignment,
-                evaluationContext: context,
-                flagError: EvaluationError.typeMismatch
-            )
+            processError(flagAssignment, context, EvaluationError.typeMismatch)
             var details = FlagDetails(key: key, value: defaultValue, reason: Self.errorReason, error: .typeMismatch)
             details.observeFullEvaluationData = snapshot.observeFullEvaluationData
             return withExposure(
                 details,
                 context: context,
+                evaluatedAtMs: evaluatedAtMs,
                 observeFullEvaluationData: snapshot.observeFullEvaluationData,
                 evaluationTelemetryOptedOut: evaluationTelemetryOptedOut
             )
@@ -523,7 +521,18 @@ extension FlagsClient: FlagsClientProtocol {
         details.flagMetadata = flagAssignment.features.hookMetadata()
 
         details.observeFullEvaluationData = snapshot.observeFullEvaluationData
-        let decision = trackEvaluation(key: key, assignment: flagAssignment, context: context, trackEvaluationTelemetry: trackEvaluationTelemetry)
+        let decision = exposureLogger.decision(for: key, assignment: flagAssignment, evaluationContext: context)
+        if emitTelemetry {
+            processTelemetry(
+                key: key,
+                assignment: flagAssignment,
+                context: context,
+                policy: telemetryPolicy,
+                decision: decision,
+                errorCode: nil,
+                evaluatedAtMs: evaluatedAtMs
+            )
+        }
 
         // The provider's hook counts an exposure only with an allocation and a variant, as the Android SDK does.
         // The Datadog send keeps its doLog-only rule.
@@ -533,34 +542,55 @@ extension FlagsClient: FlagsClientProtocol {
             context: context,
             features: flagAssignment.features,
             decision: hookDecision,
+            telemetryDecision: decision,
             rootAssignment: flagAssignment,
+            evaluatedAtMs: evaluatedAtMs,
             observeFullEvaluationData: snapshot.observeFullEvaluationData,
             evaluationTelemetryOptedOut: evaluationTelemetryOptedOut
         )
     }
 
     @discardableResult
-    private func trackEvaluation(key: String, assignment: FlagAssignment, context: FlagsEvaluationContext, trackEvaluationTelemetry: Bool) -> ExposureDecision {
-        let decision = exposureLogger.logExposure(for: key, assignment: assignment, evaluationContext: context)
-
-        guard trackEvaluationTelemetry else {
-            return decision
+    private func processTelemetry(
+        key: String,
+        assignment: FlagAssignment,
+        context: FlagsEvaluationContext,
+        policy: TelemetryPolicy,
+        decision: ExposureDecision,
+        errorCode: String?,
+        evaluatedAtMs: Int64? = nil
+    ) {
+        if policy.evaluations != .none {
+            var evaluationAssignment = assignment
+            evaluationAssignment.observeFullEvaluationData = policy.evaluations == .full
+            let evaluationContext = policy.evaluations == .anonymous ? FlagsEvaluationContext.empty : context
+            evaluationLogger.logEvaluation(
+                for: key,
+                assignment: evaluationAssignment,
+                evaluationContext: evaluationContext,
+                flagError: errorCode,
+                evaluatedAtMs: evaluatedAtMs
+            )
         }
 
-        // Log directly instead of calling sendFlagEvaluationEvent, which would check context again.
-        // During a refresh, that context can be stale; use the snapshot's opt-out policy above.
-        evaluationLogger.logEvaluation(
-            for: key,
-            assignment: assignment,
-            evaluationContext: context,
-            flagError: nil
-        )
+        // `DEFAULT` is also a valid configured assignment reason. A runtime default is observable from
+        // an evaluation error or the absence of the assignment identity needed by success-only telemetry.
+        let isEffectiveSuccess = errorCode == nil
+            && assignment.reason != Self.errorReason
+            && assignment.hasExposureKeys
+        if policy.evaluations != .none, isEffectiveSuccess {
+            rumFlagEvaluationReporter.sendFlagEvaluation(flagKey: key, value: assignment.variationKey)
+        }
 
-        rumFlagEvaluationReporter.sendFlagEvaluation(
-            flagKey: key,
-            value: assignment.variationKey
-        )
-        return decision
+        if policy.exposures == .full, decision.shouldSend, isEffectiveSuccess {
+            exposureLogger.finalizeExposure(
+                for: key,
+                assignment: assignment,
+                evaluationContext: context,
+                decision: decision,
+                evaluatedAtMs: evaluatedAtMs
+            )
+        }
     }
 
     private func withExposure<T>(
@@ -568,7 +598,9 @@ extension FlagsClient: FlagsClientProtocol {
         context: FlagsEvaluationContext,
         features: [SplitFeature] = [],
         decision: ExposureDecision = .notAnExposure,
+        telemetryDecision: ExposureDecision? = nil,
         rootAssignment: FlagAssignment? = nil,
+        evaluatedAtMs: Int64? = nil,
         observeFullEvaluationData: Bool = false,
         evaluationTelemetryOptedOut: Bool = false
     ) -> FlagDetailsWithExposure<T> {
@@ -578,7 +610,8 @@ extension FlagsClient: FlagsClientProtocol {
             trackEvaluations: configuration.trackEvaluations,
             trackExposures: configuration.trackExposures
         )
-        let evaluatedAtMs = Date().timeIntervalSince1970.dd.toInt64Milliseconds
+        let evaluatedAtMs = evaluatedAtMs ?? Date().timeIntervalSince1970.dd.toInt64Milliseconds
+        let telemetryDecision = telemetryDecision ?? decision
         return FlagDetailsWithExposure(
             details: input,
             exposure: FlagExposureDecision(
@@ -594,6 +627,7 @@ extension FlagsClient: FlagsClientProtocol {
                 observeFullEvaluationData: observeFullEvaluationData,
                 valueType: valueType(T.self)?.rawValue,
                 doLog: rootAssignment?.doLog ?? false,
+                exposureCacheHit: telemetryDecision.isCacheHit,
                 serialID: rootAssignment?.serialID.map(Int64.init),
                 targetingRuleKey: nil,
                 exposureFeatures: features.values(for: .exposure),
@@ -621,19 +655,6 @@ extension FlagsClient: FlagsClientProtocol {
         return nil
     }
 
-    private func logEvaluation(
-        enabled: Bool,
-        for key: String,
-        assignment: FlagAssignment,
-        evaluationContext: FlagsEvaluationContext,
-        flagError: String
-    ) {
-        guard enabled else {
-            return
-        }
-        evaluationLogger.logEvaluation(for: key, assignment: assignment, evaluationContext: evaluationContext, flagError: flagError)
-    }
-
     private func isEvaluationTelemetryOptedOut(in context: FlagsEvaluationContext?) -> Bool {
         configuration.enableEvaluationTelemetryOptOutParameter && context?.attributes[Self.telemetryOptOutAttribute] == .bool(true)
     }
@@ -642,6 +663,68 @@ extension FlagsClient: FlagsClientProtocol {
 // MARK: - Internal methods consumed by the React Native SDK
 
 extension FlagsClient: FlagsClientInternal {
+    @_spi(Internal)
+    public func resolveDetails<T>(key: String, defaultValue: T) -> FlagDetailsWithExposure<T>? where T: Equatable, T: FlagValue {
+        evaluate(key: key, defaultValue: defaultValue, emitTelemetry: false)
+    }
+
+    @_spi(Internal)
+    public func observeEvaluation(_ evaluation: FlagEvaluationObservation, context: FlagsEvaluationContext) {
+        let sanitizedContext = context.extractingAssignmentAuthorization().context
+        var context = FlagsEvaluationContext(
+            targetingKey: evaluation.telemetryTargetingKey ?? "",
+            attributes: sanitizedContext.attributes
+        )
+        context.hasTargetingKey = evaluation.telemetryTargetingKey != nil
+        let details = DatadogFlagEvaluationNormalizer.rehydrate(
+            DatadogFlagEvaluationInput(
+                flagKey: evaluation.flagKey,
+                value: evaluation.value,
+                valueType: evaluation.valueType.flatMap(DatadogFlagValueType.init(rawValue:)),
+                variant: evaluation.variant,
+                reason: evaluation.reason,
+                errorCode: evaluation.errorCode.map { OpenFeatureErrorCode(rawValue: $0) ?? .general }
+                    ?? (evaluation.reason == Self.errorReason ? .general : nil),
+                errorMessage: nil,
+                allocationKey: evaluation.allocationKey,
+                targetingRuleKey: nil,
+                serialId: evaluation.serialID,
+                doLog: evaluation.doLog,
+                isPresentInAssignment: evaluation.errorCode == nil
+                    && evaluation.reason != Self.errorReason
+                    && evaluation.variant != nil,
+                exposureCacheHit: evaluation.exposureCacheHit,
+                flagMetadata: evaluation.flagMetadata
+            ),
+            fallbackEvaluatedAtMs: Date().timeIntervalSince1970.dd.toInt64Milliseconds
+        )
+        var assignment = FlagAssignment(
+            allocationKey: details.allocationKey ?? "",
+            variationKey: details.variant ?? "",
+            variation: observedVariation(details.value, valueType: details.valueType?.rawValue),
+            reason: details.reason,
+            doLog: details.doLog,
+            serialID: details.serialId.flatMap(Int.init(exactly:))
+        )
+        assignment.features = observedFeatures(
+            exposure: details.features?.exposureEvent ?? [:],
+            evaluation: details.features?.evaluationEvent ?? [:]
+        )
+        let decision = ExposureDecision(
+            isExposure: details.doLog,
+            isCacheHit: details.exposureCacheHit ?? true
+        )
+        processTelemetry(
+            key: details.flagKey,
+            assignment: assignment,
+            context: context,
+            policy: details.telemetryPolicy,
+            decision: decision,
+            errorCode: details.errorCode?.rawValue,
+            evaluatedAtMs: details.evaluatedAtMs
+        )
+    }
+
     @_spi(Internal)
     public func getDetailsWithExposure<T>(key: String, defaultValue: T) -> FlagDetailsWithExposure<T>? where T: Equatable, T: FlagValue {
         evaluate(key: key, defaultValue: defaultValue)
@@ -655,11 +738,20 @@ extension FlagsClient: FlagsClientInternal {
     @_spi(Internal)
     public func sendFlagEvaluation(key: String, assignment: FlagAssignment, context: FlagsEvaluationContext) {
         let context = context.extractingAssignmentAuthorization().context
-        trackEvaluation(
+        let optedOut = isEvaluationTelemetryOptedOut(in: context)
+        let policy = TelemetryPolicy.resolve(
+            observeFullEvaluationData: assignment.observeFullEvaluationData,
+            evaluationTelemetryOptedOut: optedOut,
+            trackEvaluations: configuration.trackEvaluations,
+            trackExposures: configuration.trackExposures
+        )
+        processTelemetry(
             key: key,
             assignment: assignment,
             context: context,
-            trackEvaluationTelemetry: !isEvaluationTelemetryOptedOut(in: context)
+            policy: policy,
+            decision: exposureLogger.decision(for: key, assignment: assignment, evaluationContext: context),
+            errorCode: nil
         )
     }
 
@@ -704,17 +796,56 @@ extension FlagsClient: FlagsClientInternal {
             for: key,
             assignment: assignment,
             evaluationContext: telemetryContext,
-            flagError: EvaluationErrorCode.sanitized(errorCode)
+            flagError: EvaluationErrorCode.sanitized(errorCode),
+            evaluatedAtMs: nil
         )
     }
 
     @_spi(Internal)
     public func sendFlagRUMEvaluation(key: String, variant: String, context: FlagsEvaluationContext) {
         let context = context.extractingAssignmentAuthorization().context
-        guard !isEvaluationTelemetryOptedOut(in: context) else {
+        let policy = TelemetryPolicy.resolve(
+            observeFullEvaluationData: false,
+            evaluationTelemetryOptedOut: isEvaluationTelemetryOptedOut(in: context),
+            trackEvaluations: configuration.trackEvaluations,
+            trackExposures: configuration.trackExposures
+        )
+        guard policy.evaluations != .none else {
             return
         }
         rumFlagEvaluationReporter.sendFlagEvaluation(flagKey: key, value: variant)
+    }
+
+    private func observedVariation(_ value: AnyValue?, valueType: String?) -> FlagAssignment.Variation {
+        switch (valueType, value) {
+        case (DatadogFlagValueType.boolean.rawValue, .bool(let value)): return .boolean(value)
+        case (DatadogFlagValueType.string.rawValue, .string(let value)): return .string(value)
+        case (DatadogFlagValueType.integer.rawValue, .int(let value)): return .integer(value)
+        case (DatadogFlagValueType.double.rawValue, .double(let value)): return .double(value)
+        case (DatadogFlagValueType.object.rawValue, let value?): return .object(value)
+        default: return .unknown(valueType ?? "unknown")
+        }
+    }
+
+    private func observedFeatures(
+        exposure: [String: AnyValue],
+        evaluation: [String: AnyValue]
+    ) -> [SplitFeature] {
+        let exposureFeatures = exposure.map {
+            SplitFeature(
+                key: $0.key,
+                value: $0.value,
+                destinations: [SplitFeature.Destination.exposure.rawValue]
+            )
+        }
+        let evaluationFeatures = evaluation.map {
+            SplitFeature(
+                key: $0.key,
+                value: $0.value,
+                destinations: [SplitFeature.Destination.evaluation.rawValue]
+            )
+        }
+        return exposureFeatures + evaluationFeatures
     }
 }
 

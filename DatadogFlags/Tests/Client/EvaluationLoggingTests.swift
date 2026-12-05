@@ -520,8 +520,8 @@ class EvaluationLoggingTests: XCTestCase {
 
     // MARK: - EVALLOG.8: Omit Undefined Optional Keys
 
-    // EVALLOG.8: Omit variant.key, allocation.key when undefined (DEFAULT/ERROR reasons)
-    func testGivenRuntimeDefault_whenAggregated_itOmitsVariantAndAllocation() throws {
+    // EVALLOG.8: Retain assignment identity for configured defaults and omit it for runtime errors.
+    func testGivenConfiguredDefaultAndRuntimeError_whenAggregated_itDistinguishesTheirIdentity() throws {
         // Given
         let featureScope = FeatureScopeMock()
         let aggregator = EvaluationAggregator(
@@ -565,9 +565,9 @@ class EvaluationLoggingTests: XCTestCase {
         XCTAssertEqual(events.count, 2)
 
         let defaultEvent = try XCTUnwrap(events.first { $0.flag.key == "default-flag" })
-        XCTAssertNil(defaultEvent.variant, "Should omit variant for DEFAULT reason")
-        XCTAssertNil(defaultEvent.allocation, "Should omit allocation for DEFAULT reason")
-        XCTAssertEqual(defaultEvent.runtimeDefaultUsed, true)
+        XCTAssertEqual(defaultEvent.variant?.key, "var-1")
+        XCTAssertEqual(defaultEvent.allocation?.key, "alloc-1")
+        XCTAssertNil(defaultEvent.runtimeDefaultUsed)
 
         let errorEvent = try XCTUnwrap(events.first { $0.flag.key == "error-flag" })
         XCTAssertNil(errorEvent.variant, "Should omit variant for ERROR with error message")

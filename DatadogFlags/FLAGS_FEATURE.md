@@ -241,7 +241,7 @@ See [the README](README.md#subject-authorization-for-assignment-downloads) for t
 - Both are written through the SDK's storage, so they follow tracking consent like other events.
 - **Split features:** each assignment can carry `features` with `HOOK`, `EXPOSURE` or `EVALUATION` destinations. `HOOK` features appear in `FlagDetails.flagMetadata` and reach the OpenFeature provider's exposure hook, `EXPOSURE` features in a `features` object on exposure events, and `EVALUATION` features in the evaluation bucket key and rows.
 - **Exposure decisions:** the SDK makes one decision per evaluation and gives it to the Datadog OpenFeature provider through `@_spi(Internal)` `getDetailsWithExposure(key:defaultValue:)`. The provider's `ExposureHook` passes it to customer code. With `trackExposures` set to `false`, the SDK stops sending exposures and keeps deduplicating them. The per-client `FlagsClient.Configuration.trackExposures` differs; see below.
-- With `enableEvaluationTelemetryOptOutParameter`, a context attribute `dd_evaluation_telemetry_opt_out: .bool(true)` suppresses evaluation events and RUM annotations for that subject, but not exposures. See `DatadogFlags/README.md`.
+- With `enableEvaluationTelemetryOptOutParameter`, a context attribute `dd_evaluation_telemetry_opt_out: .bool(true)` makes evaluation events anonymous for that subject. Successful evaluations still annotate RUM with the flag and variant; exposures are unchanged. See `DatadogFlags/README.md`.
 - `FlagsClient.Configuration.trackExposures` and `trackEvaluations` turn tracking off for one client, for example to read a flag without recording it and record the exposure later through another client. They only narrow the SDK-wide `Flags.Configuration` settings. A client with `trackExposures: false` treats its evaluations as not exposures: it sends none, gives the OpenFeature provider's `ExposureHook` none, and records nothing in its exposure cache. Unlike the SDK-wide setting, it does not keep exposures for the hook. Another client still logs its exposure for the same subject and flag. A client with `trackEvaluations: false` sends no evaluation events and no RUM flag evaluations. Flag values are unchanged.
 
 ### Experimentation Opt-Out
@@ -305,12 +305,10 @@ See [the README](README.md#subject-authorization-for-assignment-downloads) for t
 
 **Solutions:** Confirm `trackExposures`, that the flag runs an experiment allocation, and the tracking consent value. The OpenFeature provider's `ExposureHook` shows the decision for each evaluation: `isExposure` and `isCacheHit`.
 
-### "No RUM annotations or evaluation data for some users"
-**Causes:**
-- `enableEvaluationTelemetryOptOutParameter` is `true` and the context has `dd_evaluation_telemetry_opt_out: .bool(true)`. Until the cached policy loads at startup, evaluation telemetry is also suppressed.
-- The evaluations go through a client created with `FlagsClient.Configuration(trackEvaluations: false)`.
+### "No RUM annotations or evaluation data"
+**Cause:** The evaluations go through a client created with `FlagsClient.Configuration(trackEvaluations: false)`.
 
-**Solutions:** Check the context attributes for those users and which client evaluates the flag. This is expected behavior when the opt-out is set or the client turns off evaluation tracking.
+**Solution:** Check which client evaluates the flag. The subject opt-out makes evaluation events anonymous; it does not suppress them or successful RUM flag annotations. Disabling client evaluation tracking suppresses both.
 
 ### "`setEvaluationContext` fails with `.initializationTimedOut`"
 **Causes:** The first fetch took longer than `initializationTimeout` (default 5 s), often on a slow network. The fetch keeps running and the client may become `.ready` later.

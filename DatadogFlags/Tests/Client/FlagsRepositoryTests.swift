@@ -194,7 +194,7 @@ final class FlagsRepositoryTests: XCTestCase {
         assertRequestedContextTelemetry(mode: .immediate, suppress: false, outcome: "pending")
     }
 
-    func testImmediatePendingSuppressedTelemetryUsesRequestedContext() {
+    func testImmediatePendingOptOutMakesTelemetryAnonymous() {
         assertRequestedContextTelemetry(mode: .immediate, suppress: true, outcome: "pending")
     }
 
@@ -202,7 +202,7 @@ final class FlagsRepositoryTests: XCTestCase {
         assertRequestedContextTelemetry(mode: .futureExperimentsOnly, suppress: false, outcome: "pending")
     }
 
-    func testFutureExperimentsOnlyPendingSuppressedTelemetryUsesRequestedContext() {
+    func testFutureExperimentsOnlyPendingOptOutMakesTelemetryAnonymous() {
         assertRequestedContextTelemetry(mode: .futureExperimentsOnly, suppress: true, outcome: "pending")
     }
 
@@ -210,7 +210,7 @@ final class FlagsRepositoryTests: XCTestCase {
         assertRequestedContextTelemetry(mode: .immediate, suppress: false, outcome: "failed")
     }
 
-    func testImmediateFailedSuppressedTelemetryUsesRequestedContext() {
+    func testImmediateFailedOptOutMakesTelemetryAnonymous() {
         assertRequestedContextTelemetry(mode: .immediate, suppress: true, outcome: "failed")
     }
 
@@ -218,7 +218,7 @@ final class FlagsRepositoryTests: XCTestCase {
         assertRequestedContextTelemetry(mode: .futureExperimentsOnly, suppress: false, outcome: "failed")
     }
 
-    func testFutureExperimentsOnlyFailedSuppressedTelemetryUsesRequestedContext() {
+    func testFutureExperimentsOnlyFailedOptOutMakesTelemetryAnonymous() {
         assertRequestedContextTelemetry(mode: .futureExperimentsOnly, suppress: true, outcome: "failed")
     }
 
@@ -226,7 +226,7 @@ final class FlagsRepositoryTests: XCTestCase {
         assertRequestedContextTelemetry(mode: .immediate, suppress: false, outcome: "invalid")
     }
 
-    func testImmediateInvalidSuppressedTelemetryUsesRequestedContext() {
+    func testImmediateInvalidOptOutMakesTelemetryAnonymous() {
         assertRequestedContextTelemetry(mode: .immediate, suppress: true, outcome: "invalid")
     }
 
@@ -234,7 +234,7 @@ final class FlagsRepositoryTests: XCTestCase {
         assertRequestedContextTelemetry(mode: .futureExperimentsOnly, suppress: false, outcome: "invalid")
     }
 
-    func testFutureExperimentsOnlyInvalidSuppressedTelemetryUsesRequestedContext() {
+    func testFutureExperimentsOnlyInvalidOptOutMakesTelemetryAnonymous() {
         assertRequestedContextTelemetry(mode: .futureExperimentsOnly, suppress: true, outcome: "invalid")
     }
 
@@ -271,11 +271,10 @@ final class FlagsRepositoryTests: XCTestCase {
         let details = client.getDetails(key: "flag", defaultValue: false)
         XCTAssertFalse(details.value)
         XCTAssertEqual(details.error, outcome == "invalid" ? .invalidContext : .providerNotReady)
-        XCTAssertEqual(evaluations.logEvaluationCalls.count, suppress ? 0 : 1)
-        if !suppress {
-            XCTAssertEqual(evaluations.logEvaluationCalls.first?.context, context)
-            XCTAssertEqual(evaluations.logEvaluationCalls.first?.error, outcome == "invalid" ? "INVALID_CONTEXT" : "PROVIDER_NOT_READY")
-        }
+        XCTAssertEqual(evaluations.logEvaluationCalls.count, 1)
+        XCTAssertEqual(evaluations.logEvaluationCalls.first?.context, suppress ? .empty : context)
+        XCTAssertEqual(evaluations.logEvaluationCalls.first?.assignment.observeFullEvaluationData, false)
+        XCTAssertEqual(evaluations.logEvaluationCalls.first?.error, outcome == "invalid" ? "INVALID_CONTEXT" : "PROVIDER_NOT_READY")
         XCTAssertTrue(exposures.logExposureCalls.isEmpty)
         XCTAssertTrue(rum.sendFlagEvaluationCalls.isEmpty)
         XCTAssertEqual(responses.count, outcome == "invalid" ? 0 : 1)
@@ -928,7 +927,7 @@ final class FlagsRepositoryTests: XCTestCase {
         }
     }
 
-    func testTelemetryPolicy_whenInitialCacheReadIsDelayed_suppressesUntilPolicyIsKnown() throws {
+    func testTelemetryPolicy_whenInitialCacheReadIsDelayed_anonymizesUntilPolicyIsKnown() throws {
         for enabled in [false, true] {
             for cachedOptOut: Bool? in [nil, false, true] {
                 // Given a cache read that outlasts the synchronous getter's timeout
@@ -939,7 +938,8 @@ final class FlagsRepositoryTests: XCTestCase {
                             targetingKey: "cached-user",
                             attributes: ["dd_evaluation_telemetry_opt_out": .bool(optedOut)]
                         ),
-                        date: .mockAny()
+                        date: .mockAny(),
+                        observeFullEvaluationData: true
                     )
                 }
                 let cachedValue = try cachedData.map {
@@ -975,11 +975,12 @@ final class FlagsRepositoryTests: XCTestCase {
                 // When evaluated before any context or cached policy is known
                 let initialDetails = client.getDetails(key: "flag", defaultValue: false)
 
-                // Then the default is returned, with telemetry suppressed only when the control is enabled
+                // Then the default is returned without identity while context and policy are unknown.
                 XCTAssertEqual(initialDetails.error, .providerNotReady)
                 XCTAssertFalse(initialDetails.value)
-                let initialEventCount = enabled ? 0 : 1
-                XCTAssertEqual(evaluations.logEvaluationCalls.count, initialEventCount)
+                XCTAssertEqual(evaluations.logEvaluationCalls.count, 1)
+                XCTAssertEqual(evaluations.logEvaluationCalls.first?.context, .empty)
+                XCTAssertEqual(evaluations.logEvaluationCalls.first?.assignment.observeFullEvaluationData, false)
                 XCTAssertTrue(exposures.logExposureCalls.isEmpty)
                 XCTAssertTrue(rum.sendFlagEvaluationCalls.isEmpty)
 
@@ -987,10 +988,13 @@ final class FlagsRepositoryTests: XCTestCase {
                 dataStore.resumeRead()
                 dataStore.flush()
                 let details = client.getDetails(key: "flag", defaultValue: false)
-                let shouldSuppress = enabled && cachedOptOut == true
-                XCTAssertEqual(evaluations.logEvaluationCalls.count, initialEventCount + (shouldSuppress ? 0 : 1))
+                let shouldAnonymize = enabled && cachedOptOut == true
+                XCTAssertEqual(evaluations.logEvaluationCalls.count, 2)
+                if shouldAnonymize {
+                    XCTAssertEqual(evaluations.logEvaluationCalls.last?.context, .empty)
+                }
                 XCTAssertEqual(exposures.logExposureCalls.count, cachedData == nil ? 0 : 1)
-                XCTAssertEqual(rum.sendFlagEvaluationCalls.count, cachedData != nil && !shouldSuppress ? 1 : 0)
+                XCTAssertEqual(rum.sendFlagEvaluationCalls.count, cachedData != nil ? 1 : 0)
                 XCTAssertEqual(details.error, cachedData == nil ? .providerNotReady : nil)
                 XCTAssertEqual(details.value, cachedData?.flags["flag"]?.variation(as: Bool.self) ?? false)
             }
