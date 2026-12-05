@@ -2255,13 +2255,15 @@ final class FlagsClientExposureDecisionTests: XCTestCase {
 
     private func makeClient(
         flags: [String: FlagAssignment]?,
-        exposureLogger: any ExposureLogging = ExposureLoggerMock()
+        exposureLogger: any ExposureLogging = ExposureLoggerMock(),
+        configuration: FlagsClient.Configuration = .init()
     ) -> FlagsClient {
         FlagsClient(
             repository: FlagsRepositoryMock(flagsData: flags.map { FlagsData(flags: $0, context: context, date: .mockAny()) }),
             exposureLogger: exposureLogger,
             evaluationLogger: EvaluationLoggerMock(),
-            rumFlagEvaluationReporter: RUMFlagEvaluationReporterMock()
+            rumFlagEvaluationReporter: RUMFlagEvaluationReporterMock(),
+            configuration: configuration
         )
     }
 
@@ -2305,6 +2307,25 @@ final class FlagsClientExposureDecisionTests: XCTestCase {
         XCTAssertTrue(repeated.exposure.isExposure)
         XCTAssertTrue(repeated.exposure.isCacheHit)
         XCTAssertFalse(repeated.exposure.shouldSend)
+        XCTAssertEqual(first.telemetry?.evaluationsPolicy, "PSEUDONYMOUS")
+        XCTAssertEqual(first.telemetry?.exposuresPolicy, "FULL")
+        XCTAssertEqual(first.telemetry?.valueType, "boolean")
+        XCTAssertEqual(first.telemetry?.doLog, true)
+        XCTAssertEqual(first.telemetry?.serialID, 7)
+        XCTAssertEqual(first.telemetry?.exposureFeatures, ["cohort": .string("c")])
+        XCTAssertEqual(first.telemetry?.evaluationFeatures, ["group": .double(2)])
+    }
+
+    func testClientTrackingControlsNarrowProviderTelemetryPolicy() throws {
+        let client = makeClient(
+            flags: ["flag": holdoutAssignment],
+            configuration: .init(trackExposures: false, trackEvaluations: false)
+        )
+
+        let result = try evaluate(client, "flag", false)
+
+        XCTAssertEqual(result.telemetry?.evaluationsPolicy, "NONE")
+        XCTAssertEqual(result.telemetry?.exposuresPolicy, "NONE")
     }
 
     func testFailedEvaluationsAreNonExposuresAndRecordNothing() throws {
