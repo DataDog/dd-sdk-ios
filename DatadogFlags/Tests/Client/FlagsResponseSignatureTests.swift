@@ -276,6 +276,10 @@ final class FlagsResponseSignatureTests: XCTestCase {
         var copy = try makeRequest()
         copy.httpBody = Data("{}".utf8)
         assertRejects("request-digest", .unsupportedRequest) { try verify(copy) }
+        // The first failed rule gives the code: a changed body and a repeated header line are `request-digest`.
+        copy.addValue("a", forHTTPHeaderField: "dd-service")
+        copy.addValue("b", forHTTPHeaderField: "dd-service")
+        assertRejects("request-digest", .unsupportedRequest) { try verify(copy) }
         copy = try makeRequest()
         copy.setValue(nil, forHTTPHeaderField: "Accept-Signature")
         assertRejects("accept-signature", .unsupportedRequest) { try verify(copy, signer { $0.parameters = ";created=1" }) }
@@ -550,6 +554,10 @@ final class FlagsResponseSignatureTests: XCTestCase {
         assertRejects("parameter-unknown", .invalidProof) {
             try verify(request, signer { $0.parameters = params() + #";ext="x""# })
         }
+        // The six named parameters come first: a wrong `alg` with an unknown parameter is `parameter-alg`.
+        assertRejects("parameter-alg", .invalidProof) {
+            try verify(request, signer { $0.parameters = params(alg: #""ed25519""#) + #";ext="x""# })
+        }
         // A parameter key that occurs twice is a syntax error.
         assertRejects("signature-input-syntax", .invalidProof) {
             try verify(request, signer { $0.parameters = params() + ";created=\(now)" })
@@ -614,6 +622,10 @@ final class FlagsResponseSignatureTests: XCTestCase {
         XCTAssertNoThrow(try verify(request, signer { $0.intermediates = Array(repeating: Data(count: 4_096), count: 3) }))
         assertRejects("chain-count", .invalidProof) { try verify(request, signer { $0.intermediates = Array(repeating: Data([1]), count: 4) }) }
         assertRejects("chain-count", .invalidProof) { try verify(request, signer { $0.tamper = { $0["x-datadog-feature-flags-signing-chain"] = "AQ==,AQ==,AQ==,AQ==" } }) }
+        // One oversized entry is `certificate-size`, not `chain-count`: the count is valid.
+        assertRejects("certificate-size", .invalidProof) {
+            try verify(request, signer { $0.tamper = { $0["x-datadog-feature-flags-signing-chain"] = String(repeating: "A", count: 17_000) } })
+        }
         assertRejects("chain-encoding", .invalidProof) {
             try verify(request, signer { $0.tamper = { $0["x-datadog-feature-flags-signing-chain"] = "AQ==,," } })
         }

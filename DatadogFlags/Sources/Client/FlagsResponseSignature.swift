@@ -170,20 +170,6 @@ internal enum FlagsResponseSignature {
         else {
             throw fail("request-shape")
         }
-        // Rule 5 for the request: `URLRequest` joins repeated lines with ",", so a comma is a repeated line.
-        var sentHeaders: [String] = []
-        for name in requestHeaders where name != requestDigestHeader {
-            guard let value = request.value(forHTTPHeaderField: name) else {
-                continue
-            }
-            guard isPrintableASCII(value) else {
-                throw fail("request-header-not-ascii")
-            }
-            guard name == "x-dd-feature-flags-capabilities" || !value.contains(",") else {
-                throw fail("combined-semantic-header")
-            }
-            sentHeaders.append(name)
-        }
         guard let token = request.value(forHTTPHeaderField: "dd-client-token"), !trimmed(token).isEmpty else {
             throw fail("request-shape")
         }
@@ -200,12 +186,26 @@ internal enum FlagsResponseSignature {
         else {
             throw fail("accept-signature")
         }
+        // The body hash right after the digest syntax, so a changed body is `request-digest` before a header rule.
         guard let digestValue = request.value(forHTTPHeaderField: requestDigestHeader),
             let sent = try? sha256Digest(digestValue), sent == digest(request.httpBody ?? Data())
         else {
             throw fail("request-digest")
         }
-        sentHeaders.insert(requestDigestHeader, at: 0)
+        // Rule 5 for the request: `URLRequest` joins repeated lines with ",", so a comma is a repeated line.
+        var sentHeaders = [requestDigestHeader]
+        for name in requestHeaders where name != requestDigestHeader {
+            guard let value = request.value(forHTTPHeaderField: name) else {
+                continue
+            }
+            guard isPrintableASCII(value) else {
+                throw fail("request-header-not-ascii")
+            }
+            guard name == "x-dd-feature-flags-capabilities" || !value.contains(",") else {
+                throw fail("combined-semantic-header")
+            }
+            sentHeaders.append(name)
+        }
         return SignedRequest(nonce: nonce, required: required, sentHeaders: sentHeaders)
     }
 
@@ -504,11 +504,16 @@ internal enum FlagsResponseSignature {
 
     /// The chain header rules: 1 to 3 standard base64 DER entries joined by "," with no spaces.
     private static func signingChain(_ value: String) throws -> [Data] {
-        let entries = value.split(separator: ",", omittingEmptySubsequences: false)
-        guard value.utf8.count <= maximumIntermediates * 5_465 - 1, (1...maximumIntermediates).contains(entries.count) else {
+        // The split stops after one entry more than the limit, so a long header costs no more than four entries, and
+        // one oversized entry reaches the size check below.
+        let entries = value.split(separator: ",", maxSplits: maximumIntermediates, omittingEmptySubsequences: false)
+        guard (1...maximumIntermediates).contains(entries.count) else {
             throw Failure(.invalidProof, "chain-count")
         }
         return try entries.map { entry in
+            guard entry.utf8.count <= 4 * ((4_096 + 2) / 3) else {
+                throw Failure(.invalidProof, "certificate-size")
+            }
             guard let decoded = Data(base64Encoded: String(entry)), !decoded.isEmpty,
                 decoded.base64EncodedString() == entry
             else {
