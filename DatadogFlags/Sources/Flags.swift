@@ -66,11 +66,10 @@ public enum Flags {
         /// Experimental. Response signing is in preview and works only on the Datadog staging endpoint. The API can change or be removed in a minor release, based on customer feedback.
         ///
         /// Optional assignment response verification. Default: off.
-        /// Internal in this SDK version: no public configuration can turn it on. Only tests set it.
         /// Staging only; production is not supported yet. Set `customFlagsEndpoint` to the staging endpoint.
         /// On other endpoints, `observe` is ignored with a warning, and `required` fails closed with an error.
         /// Required mode keeps verified flags in memory only and returns defaults after a restart. At proof expiry it keeps them as stale, unless expireVerifiedFlags is true.
-        internal var experimentalResponseSigning: ResponseSigningConfiguration
+        public var experimentalResponseSigning: ResponseSigningConfiguration
 
         /// The maximum age of the flags that a client serves, in seconds.
         ///
@@ -173,6 +172,7 @@ public enum Flags {
         ///   - rumIntegrationEnabled: Enables the RUM integration for flag evaluations. Default: `true`.
         ///   - flagSelection: Loads only the flags that match these tags or key patterns. Default: `nil`.
         ///   - maxStaleAge: The maximum age of served flags from their receipt, in seconds. Default: `nil` (no limit).
+        ///   - experimentalResponseSigning: Experimental. Optional verification. Staging only; production is not supported yet. Default: off.
         public init(
             gracefulModeEnabled: Bool = true,
             customFlagsEndpoint: URL? = nil,
@@ -185,7 +185,8 @@ public enum Flags {
             evaluationFlushInterval: TimeInterval = 10.0,
             rumIntegrationEnabled: Bool = true,
             flagSelection: FlagSelection? = nil,
-            maxStaleAge: TimeInterval? = nil
+            maxStaleAge: TimeInterval? = nil,
+            experimentalResponseSigning: ResponseSigningConfiguration = .init()
         ) {
             self.gracefulModeEnabled = gracefulModeEnabled
             self.customFlagsEndpoint = customFlagsEndpoint
@@ -197,12 +198,12 @@ public enum Flags {
             self.trackEvaluations = trackEvaluations
             self.evaluationFlushInterval = evaluationFlushInterval
             self.rumIntegrationEnabled = rumIntegrationEnabled
-            self.experimentalResponseSigning = .init()
+            self.experimentalResponseSigning = experimentalResponseSigning
             self.flagSelection = flagSelection
             self.maxStaleAge = maxStaleAge
         }
 
-        /// Creates a configuration for the Datadog Flags feature without a maximum stale age.
+        /// Creates a configuration for the Datadog Flags feature without response signing.
         public init(
             gracefulModeEnabled: Bool,
             customFlagsEndpoint: URL?,
@@ -228,7 +229,7 @@ public enum Flags {
                 evaluationFlushInterval: evaluationFlushInterval,
                 rumIntegrationEnabled: rumIntegrationEnabled,
                 flagSelection: flagSelection,
-                maxStaleAge: nil
+                experimentalResponseSigning: .init()
             )
         }
 

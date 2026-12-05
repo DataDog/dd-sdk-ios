@@ -49,6 +49,14 @@ public enum FlagsError: Error {
     /// `ASSIGNMENT_AUTHORIZATION_FAILED`. The assignment token and response body are never exposed.
     case assignmentAuthorizationFailed
 
+    /// Experimental. Response signing rejected the assignment response, or could not sign the request.
+    ///
+    /// `reason` is a ``Flags/ResponseSigningFailureReason``. Its `rawValue` is the stable kebab-case code that all
+    /// Datadog flags SDKs share, for example `invalid-signature`, `missing-proof` or `unsupported-site`.
+    /// The SDK also logs `Flag response signing failed (<reason>): <what failed>. <fix hint>.`
+    /// The client applies no flags from the rejected response.
+    case responseSigningFailed(reason: Flags.ResponseSigningFailureReason)
+
     /// The flags reached ``Flags/Configuration/maxStaleAge`` from their receipt, so the client does not serve them.
     ///
     /// For example, a context update completes with this error when the flags reach the limit before the response
@@ -62,54 +70,34 @@ extension Flags {
     ///
     /// `rawValue` is the shared kebab-case code of all Datadog flags SDKs. New codes can be added in a minor release,
     /// so a `switch` over this type needs a `default` case.
-    internal struct ResponseSigningFailureReason: RawRepresentable, Hashable, Sendable {
-        internal let rawValue: String
+    public struct ResponseSigningFailureReason: RawRepresentable, Hashable, Sendable {
+        public let rawValue: String
 
-        internal init(rawValue: String) {
+        public init(rawValue: String) {
             self.rawValue = rawValue
         }
 
         /// The SDK cannot sign this request shape.
-        internal static let unsupportedRequest = Self(rawValue: "unsupported-request")
+        public static let unsupportedRequest = Self(rawValue: "unsupported-request")
         /// The platform crypto API is not available.
-        internal static let unavailableCrypto = Self(rawValue: "unavailable-crypto")
+        public static let unavailableCrypto = Self(rawValue: "unavailable-crypto")
         /// No trusted root is configured for this site.
-        internal static let missingAnchor = Self(rawValue: "missing-anchor")
+        public static let missingAnchor = Self(rawValue: "missing-anchor")
         /// The response has no signature headers.
-        internal static let missingProof = Self(rawValue: "missing-proof")
+        public static let missingProof = Self(rawValue: "missing-proof")
         /// The signature headers are present but not valid.
-        internal static let invalidProof = Self(rawValue: "invalid-proof")
+        public static let invalidProof = Self(rawValue: "invalid-proof")
         /// The body is larger than the signed size limit.
-        internal static let responseTooLarge = Self(rawValue: "response-too-large")
+        public static let responseTooLarge = Self(rawValue: "response-too-large")
         /// The certificate chain does not chain to the pinned root, or a chain rule fails.
-        internal static let invalidCertificate = Self(rawValue: "invalid-certificate")
+        public static let invalidCertificate = Self(rawValue: "invalid-certificate")
         /// The signature does not match the request and response.
-        internal static let invalidSignature = Self(rawValue: "invalid-signature")
+        public static let invalidSignature = Self(rawValue: "invalid-signature")
         /// The proof is expired or not yet valid.
-        internal static let expiredProof = Self(rawValue: "expired-proof")
+        public static let expiredProof = Self(rawValue: "expired-proof")
         /// Signing is not available on this Datadog site.
-        internal static let unsupportedSite = Self(rawValue: "unsupported-site")
+        public static let unsupportedSite = Self(rawValue: "unsupported-site")
         /// Draft revocation rule: the leaf is older than the stored minimum leaf not-before value.
-        internal static let revokedCertificate = Self(rawValue: "revoked-certificate")
-    }
-}
-
-/// A response signing failure. Response signing is internal in this SDK version, so the failure reaches the public API
-/// as `FlagsError.networkError` with this payload. No public configuration can turn signing on yet.
-internal struct FlagsResponseSigningFailure: Error, Equatable {
-    let reason: Flags.ResponseSigningFailureReason
-}
-
-extension FlagsError {
-    static func responseSigningFailed(reason: Flags.ResponseSigningFailureReason) -> FlagsError {
-        .networkError(FlagsResponseSigningFailure(reason: reason))
-    }
-
-    /// The reason of a response signing failure, or `nil` for another error.
-    var responseSigningFailureReason: Flags.ResponseSigningFailureReason? {
-        guard case .networkError(let error) = self else {
-            return nil
-        }
-        return (error as? FlagsResponseSigningFailure)?.reason
+        public static let revokedCertificate = Self(rawValue: "revoked-certificate")
     }
 }

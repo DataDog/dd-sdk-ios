@@ -61,7 +61,7 @@ Both default to `true` and can only narrow the SDK-wide `Flags.Configuration` se
 
 ## Maximum stale age
 
-`Flags.Configuration.maxStaleAge` (default `nil`, no limit) sets the maximum age of the flags that a client serves. The age counts from the time that the client received the flags from the server. The limit applies to flags in memory and to flags loaded from the local cache.
+`Flags.Configuration.maxStaleAge` (default `nil`, no limit) sets the maximum age of the flags that a client serves. The age counts from the time that the client received the flags from the server. The limit applies in every response signing mode (`off`, `observe` and `required`), to flags in memory and to flags loaded from the local cache.
 
 ```swift
 Flags.enable(with: .init(maxStaleAge: 24 * 60 * 60))
@@ -74,6 +74,175 @@ Flags.enable(with: .init(maxStaleAge: 24 * 60 * 60))
 - Flags loaded from the local cache have only the rest of the limit. Cached flags over the limit are not served.
 - The SDK schedules a timer at the end of the limit, and it checks again when the application reads a flag.
 - The value is in seconds. The SDK ignores a value that is 0 or less, or that is not finite (NaN or `.infinity`). It logs one warning when Flags is enabled, and there is no limit, as with `nil`.
+- In `required` mode, proof expiry keeps its own rule (`expireVerifiedFlags`). The two rules apply together: the first one that ends the flags wins.
+
+## Response signing (experimental)
+
+Experimental. Response signing is in preview and works only on the Datadog staging endpoint. The API can change or be removed in a minor release, based on customer feedback. The configuration property is `Flags.Configuration.experimentalResponseSigning`.
+
+Staging only; production is not supported yet. Production support comes in a later release.
+
+The SDK does not send `X-stream`. The edge buffers the responses that it signs. Until the edge buffering build is on staging, `required` on staging fails closed and `observe` reports `missing-proof`.
+
+The response-signing protocol is v1. It is the FFE profile of RFC 9421 HTTP Message Signatures. The profile is `PROFILE.md` in ffe-system-test-data. A response carries the leaf in `x-datadog-feature-flags-signing-certificate` and 1 to 3 intermediates in `x-datadog-feature-flags-signing-chain`. The chain header joins standard base64 DER entries with `,` and no spaces. Index 0 issued the leaf, and a pinned root issued the last entry. X.509 v3 certificate encoding is unchanged.
+
+Response signing is disabled by default. It is available only for the staging assignment endpoint. `DatadogSite` has no staging case, so set `customFlagsEndpoint` to the staging endpoint. For every other endpoint, `observe` is a no-op: the SDK logs a warning, sends the ordinary request, and does not verify flags. For every other endpoint, `required` fails closed: the SDK logs an error when Flags is enabled, and each fetcher logs the `unsupported-site` error the first time it reports that code. It sends no assignment request, puts the client in its error state, and returns `FlagsError.responseSigningFailed(reason: .unsupportedSite)` on every fetch. To use Flags outside staging, remove `required` or use `observe`. Signing protects response integrity; subject authorization remains separate.
+
+```swift
+Flags.enable(with: .init(
+    customFlagsEndpoint: URL(string: "https://preview.ff-cdn.datad0g.com/precompute-assignments"),
+    experimentalResponseSigning: .init(mode: .required)
+))
+```
+
+The SDK pins one built-in anchor: `CN=Datadog Customer Signing Root CA - staging` (SHA-256 `0e469f3cecc9cd51fd64373879636540512d56e99eecd70361c78b98c47ea934`, key ID `aa5e91e52cdb130d175eed1010a501c0ef45d60d`). It applies only to `https://preview.ff-cdn.datad0g.com` on port 443.
+One table (`FlagsSigningChainVerifier.environments`) maps each signing endpoint to its built-in roots and its configured site. An environment can have more than one root, so a new root can be added before the old root is removed. A custom or proxy endpoint has no entry: `observe` is a no-op, and `required` fails closed with `unsupported-site`.
+The application's `env` value does not select a root. There is no public API to add roots, and no roots are downloaded. Tests inject their own roots through an internal initializer.
+Use required mode for the staging pilot; keep production signing off. Fresh sessions provide observations across rotations without adding polling.
+
+`required` mode has no disk cache, and the first signed response from the staging edge can take tens of seconds. With the default `initializationTimeout` (5 s), the first context update can time out, and its completion receives `.initializationTimedOut`. If that request is still current and no assignments are available, the client enters `.error`. The fetch continues, and evaluations return defaults until the SDK accepts a signed response. For the staging pilot, raise `initializationTimeout`, for example to 30 s.
+
+`observe` attempts verification and records a bounded outcome, then accepts otherwise-valid responses when proof is absent, invalid or expired. Authentication, HTTP and JSON errors retain their ordinary failure behavior. Redirects fail the request in observe and required modes. Signing-off requests still follow redirects. If observe mode cannot prepare a signed request, it sends the ordinary request. Observation data uses a separate cache namespace hashed from the effective token, endpoint/query, environment, custom headers, mode and root pins; it never becomes a verified cache entry. The SDK waits for the current core scope before reading that namespace and never promotes client-name-only legacy data. A separately retained verified response remains available for same-context failure fallback until its original expiry.
+
+`required` accepts only a complete, valid response with a certificate chain under the pinned staging root. It never retries an unsigned request. Verified fallback is memory-only and tied to this feature instance, the request scope and the exact context. At the signed deadline it stays usable as `stale`, unless `expireVerifiedFlags` is `true`. To limit that time, set `Flags.Configuration.maxStaleAge` (see [Maximum stale age](#maximum-stale-age)). No flag data is trusted or written to disk in this mode; evaluation returns defaults after a context change without a fresh response, or after a restart. Proof expiry depends on `expireVerifiedFlags` (see below). Core context messages invalidate the old scope before further reads; reset, scope changes and superseded requests cannot restore old assignments. Stopping the SDK releases a feature-owned lifetime guard, permanently invalidating signing on retained clients and fetchers. Pending responses and later context messages cannot reactivate that instance. Configure the mode when enabling Flags; replace the feature instance through the ordinary SDK lifecycle to change trust configuration.
+
+The staging root remains fixed while responses carry the current leaf and intermediate certificates. The server rotates the leaf daily (previous, current and next leaves, each valid for 72 hours). The SDK never pins or caches a leaf or intermediate; any valid leaf under the root passes. An intermediate can rotate under the same parent without an SDK update. The SDK checks `notBefore <= now < notAfter` and validity nesting for every certificate, including the root. It adds no issuance freshness rule. Routine certificate rotation does not require an SDK update or a record of earlier rotations. Root validity still bounds support for unchanged SDKs. The restricted DER parser enforces the certificate profile and does not fetch issuer certificates, system roots, AIA or OCSP.
+
+The certificate profile is the RC certificate profile. The full text is in [`PROFILE.md`](https://github.com/DataDog/ffe-system-test-data/blob/97dbcf6c9a042de4ab6740ee95daffdff44d10ab/response-signing/v1/PROFILE.md), "Chain and certificate rules". The main points:
+- The chain has 1 to 3 intermediates under the pinned root.
+- The profile follows the libdd-rc and webpki rules.
+- The leaf EKU is required and contains codeSigning (webpki `required_if_present(codeSigning)`). Other OIDs are allowed. The earlier FFE OID `1.3.6.1.4.1.99999.1.1` alone or `anyExtendedKeyUsage` alone is a reject.
+- An intermediate EKU is optional. When present, it contains codeSigning.
+- webpki does not check the EKU of the root. When present, it has codeSigning or `anyExtendedKeyUsage`. The earlier FFE OID alone is a reject (`root-eku`).
+- The leaf and each intermediate have an SKI and an AKI keyIdentifier of 16 to 64 bytes. The root has an SKI of 16 to 64 bytes, and its AKI is optional. Each AKI equals the SKI of its issuer. No other certificate of the chain has the SKI of the leaf.
+- A pathLenConstraint is 0 to 255.
+- A dNSName in the leaf SAN or in a permitted subtree has the preferred name syntax: 1 to 253 bytes, labels of 1 to 63 letters, digits and hyphens, with no hyphen first or last. An empty label, a leading or trailing dot, a wildcard, `_` or a space is a reject.
+- An intermediate has no SAN (`intermediate-san`). The root SAN is not checked.
+- DER is strict for each certificate, the root included. Every UTCTime is `YYMMDDHHMMSSZ`, every GeneralizedTime is `YYYYMMDDHHMMSSZ`, and a time before 1970 is a reject, also in an extension value.
+- The leaf basicConstraints is optional. When present, it has cA FALSE and no path length.
+- The leaf has a SAN with dNSName entries only (`leaf-san`). One entry equals `ff-cdn.` + the configured site, for example `ff-cdn.datad0g.com` (`leaf-site-host`). The SDK uses the site of the endpoint table, not the request host `preview.ff-cdn.datad0g.com`.
+- nameConstraints is allowed only on an intermediate, only critical, and only with permitted dNSName subtrees (`name-constraints`). Every leaf SAN entry is inside one permitted subtree of each name-constrained intermediate (`name-constraints-permitted`).
+- The leaf lifetime is at most 259500 s.
+
+These five rule codes have the reason `invalid-certificate`. The other chain rules report the reason only.
+
+Signing-enabled requests reject redirects, use a fresh 16-byte nonce and cover the exact emitted URL/query, the request body digest, the effective client token, the covered request and response headers, the response body digest and the complete public chain. Verification runs before JSON decoding and cache admission, with expiry checked again at admission and evaluation. Response verification is bounded to 2 MiB and request signing to 1 MiB. Responses are buffered application bytes after HTTP decompression; this draft does not add a signed streaming or critical-flags protocol.
+
+At signing cutover, the staging edge can serve unsigned 200 responses until the credential rotator republishes the credential. `observe` accepts such a response unverified and reports a `missing-proof` outcome. `required` rejects it with `FlagsError.responseSigningFailed(reason: .missingProof)` and does not retry unsigned. Disabling edge signing cannot weaken `required` in an installed SDK. A required client keeps its verified flags in memory only. At the signed expiry, it keeps serving them as `stale`, or returns defaults when `expireVerifiedFlags` is `true`. `maxStaleAge`, when set, limits the `stale` time from the receipt of the flags. When the edge does not sign a response, it can send `x-datadog-feature-flags-signing-skipped: <reason>`. The SDK writes that value to the debug log and to `observe` telemetry only. The header is not signed, so the SDK never acts on it. Restore valid signed delivery to recover. Mobile rotation and application lifecycle validation remain required before rollout beyond staging.
+
+## The RFC 9421 profile
+
+The SDK has one signing protocol, v1. [`PROFILE.md`](https://github.com/DataDog/ffe-system-test-data/blob/97dbcf6c9a042de4ab6740ee95daffdff44d10ab/response-signing/v1/PROFILE.md) in ffe-system-test-data defines the request, the verifier rules in their order, the rule codes, the covered headers and the signature base. The RFC 9421 rules are in `FlagsResponseSignature`, and the chain rules are in `FlagsSigningChainVerifier`. `FlagsResponseVerifier` connects them to the time floor and the client state. The rule codes are the `rejection_reason` codes of the shared corpus. The user log adds `Rule: <code>.` to the message. The `flags.response_signing` telemetry event adds a `rule` field, and the event id ends with `:<rule>`. The rule code never carries a header value. The reason codes are in [Signing errors and reason codes](#signing-errors-and-reason-codes).
+
+iOS notes:
+
+- The nonce is 16 bytes from `SecRandomCopyBytes`. The SDK does not compress the request body.
+- `FlagsStructuredFields` is a strict RFC 8941 parser. It rejects RFC 9651 dates and display strings, and non-canonical base64 in a byte sequence. It keeps duplicate keys, so the verifier can reject them.
+- The verifier builds the signature base from the SDK's own request copy and from the response. It serializes the parsed `feature-flags` member of `Signature-Input` again for the `@signature-params` line. It never copies the received bytes.
+- CryptoKit verifies the raw `r || s` signature (`P256.Signing.ECDSASignature(rawRepresentation:)`). The verifier rejects a high-S signature (`signature-high-s`) before that check. The edge must emit low-S signatures before an SDK with this rule reaches staging users.
+- `URLRequest` joins repeated request lines with `,`, and `HTTPURLResponse` joins repeated response lines with `, `. So the SDK reads a comma in a covered value as a repeated line, except in `x-dd-feature-flags-capabilities` and in the chain header. A repeated capabilities line is not detectable on iOS. For the corpus cases with repeated field lines (`rule_code_informative`), the SDK reports the same reason code, but it can report another rule code.
+- The SDK never logs the signature base. It contains the client token in clear text.
+
+## Proof expiry (`expireVerifiedFlags`)
+
+`ResponseSigningConfiguration.expireVerifiedFlags` (default `false`) controls what `required` mode does at the `expires-at` time of the last verified proof. It has no effect in `observe` or `off` mode.
+
+- `expireVerifiedFlags: false` (default): the client keeps serving the last verified flags, and its state changes to `stale`. The application decides whether to refetch. A network attacker can block refreshes and keep the flags at their last verified values. The attacker cannot forge values. The guarantee is "verified once", not "fresh". Response signing sets no limit on the `stale` time. To limit it, set `Flags.Configuration.maxStaleAge` (see [Maximum stale age](#maximum-stale-age)): it counts from the receipt of the flags, not from `expires-at`.
+- `expireVerifiedFlags: true`: the client state changes to `error`, and evaluations return defaults. This is the strict guarantee.
+
+The SDK measures proof expiry on the monotonic clock (see [Clock floor](#clock-floor)), so a device clock change cannot extend it. The SDK schedules a timer at `expires-at`, and it checks again when the application reads a flag.
+
+A new verified response returns the state to `ready` in both settings. With `expireVerifiedFlags: true`, the state changes to `error` from `ready` and from `stale` (for example after a failed refresh). The state changes at the expiry time, and again when the application reads a flag. State listeners get each change. When the proof expires after the SDK accepted a response and before the context completion runs, the completion receives `responseSigningFailed(reason: .expiredProof)` with `expireVerifiedFlags: true`, and `.success` with the default setting (the state is then `stale`). The SDK logs a warning when proof expiry moves the client to `stale` or `error`, and it reports `expired-proof` in telemetry when it rejects a response at admission.
+
+## Signing errors and reason codes
+
+When `required` rejects a response, or the SDK cannot sign a request, the context completion returns `FlagsError.responseSigningFailed(reason:)`. The reason is a `Flags.ResponseSigningFailureReason`: a constant for each code below (for example `.missingProof`), with the code as its `rawValue`. New codes can be added in a minor release, so a `switch` over the reason needs a `default` case. The same codes appear in the user log, once for each code:
+
+`Flag response signing failed (<code>): <what failed>. <fix hint>.`
+
+`required` logs an error. `observe` accepts the response, logs a warning and adds "Flags are not verified."
+
+| Code | What failed | Fix hint |
+| --- | --- | --- |
+| `unsupported-request` | The SDK cannot sign this request shape. | Use the default flags endpoint and request options. |
+| `unavailable-crypto` | The platform crypto API is not available. | Use a supported OS version. |
+| `missing-anchor` | No trusted root is configured for this site. | Response signing supports only the staging site in this release. |
+| `missing-proof` | The response has no signature headers. | A proxy, CDN or custom endpoint removed the signature headers, or the organization is not enrolled. |
+| `invalid-proof` | The signature headers are present but not valid. | A proxy or CDN changed the response headers. |
+| `response-too-large` | The body is larger than the signed size limit. | Contact Datadog support. |
+| `invalid-certificate` | The certificate chain does not chain to the pinned root, or a chain rule fails. | The response did not come from Datadog, or the network intercepts TLS. Contact Datadog support. |
+| `invalid-signature` | The signature does not match the request and response. | The response changed in transit. |
+| `expired-proof` | The proof is expired or not yet valid. | Check the device clock. |
+| `unsupported-site` | Signing is not available on this Datadog site. | Response signing supports only the staging site in this release. Production is not supported yet. |
+| `revoked-certificate` | Draft revocation rule. | See the draft section below. |
+
+### Telemetry
+
+The SDK sends a `flags.response_signing` event through the core telemetry for each signing result. The event id carries `(mode, result, reason)` and the rule code. The events need RUM: the core telemetry goes through the RUM telemetry, which deduplicates events by id for each session and samples them (see `telemetrySampleRate`). So the counts are sampled, and the SDK sends no events when RUM is not enabled.
+
+- `observe` sends `verified` and `unverified` results.
+- `required` sends `unverified` results only.
+- `off` sends nothing.
+
+The event has only these fields: `mode` (`observe` or `required`), `result` (`verified` or `unverified`), `reason` (a code from the table, absent when verified), `rule` (the rule code, absent when verified), `sdk_version`, `site` (for example `datad0g.com`, or `custom` for another host), `anchors` (the `anchors` value of the `x-dd-feature-flags-signing` request header), and `anchor` (the anchor id of the pinned root that validated the chain, verified results only). In `observe`, the event also has `signing_skipped` when the response has `x-datadog-feature-flags-signing-skipped`, and the event id ends with `:skipped=<value>`. A value that is not one token of 1 to 64 characters from `a-z`, `0-9`, `_` and `-` is reported as `invalid`. An anchor id is the base64 SHA-256 of the root DER SubjectPublicKeyInfo. It is the same for every install of one build. It never carries flag keys or values, other headers, tokens, nonces, certificate bytes, serials, URLs or the targeting context.
+
+The verified-flags cache scope does not include the RUM application ID or the RUM session. A RUM start, a RUM stop or an application ID change does not invalidate verified flags or discard an in-flight response. Each response signature still covers `dd-application-id` when the request has it.
+
+## Covered headers
+
+The covered set, the allowed request headers and the act-on response headers (`dd-flag-selection-ignored` and `x-datadog-feature-flags-minimum-leaf-not-before`) are in [`PROFILE.md`](https://github.com/DataDog/ffe-system-test-data/blob/97dbcf6c9a042de4ab6740ee95daffdff44d10ab/response-signing/v1/PROFILE.md). The SDK acts on an act-on response header only when the signature covers it. A response that fails verification in `observe` reports no ignored selection.
+
+## Minimum leaf not-before revocation (draft wire)
+
+DRAFT: the edge does not send this header yet. The name and the rule can change.
+
+- A verified response can carry `x-datadog-feature-flags-minimum-leaf-not-before` (the leaf floor): unix seconds, a decimal integer with no sign and no leading zeros, from 0 to 2^53-1, in one header line.
+- When the header is present, the signature covers it. A change fails the signature, and a removal is `covered-component-absent`. A header that the signature does not cover is ignored.
+- The floor applies to the leaf only. The SDK never compares it with an intermediate.
+- The SDK accepts the value only from a fully verified response. It ignores a value that is greater than the `notBefore` of the leaf in the same response, because a response must never revoke its own leaf. It logs `minimum-not-before-ignored` at debug level. This is not a reason code or a telemetry attribute. It also ignores a value that is lower than the stored value.
+- The SDK stores the highest value for each trust anchor (key: SHA-256 of the root DER) in the Keychain. See [Clock floor](#clock-floor) for the storage and the fallback. This and the high-water mark are the only data that `required` mode persists. They hold no flag data.
+- On each verification, the SDK rejects a leaf with a `notBefore` lower than the stored value, with the reason `revoked-certificate`. `required` fails closed. `observe` accepts the response and reports the reason. Both modes store new values.
+- `required` waits for the first read of the stored value. If the Keychain read fails, that verification uses only a value that is already in memory. Without a Keychain entitlement, `observe` waits up to 0.5 s for the data-store read. If that read is not done, the verification uses the in-memory value, if any, and a later lookup reads the file again.
+- A new leaf under older intermediates is accepted. The floor cannot revoke an intermediate.
+
+## Clock floor
+
+The device owner can set the device clock. So the verifier never uses a time before `effectiveNow` = `max(now, build floor, high-water mark)`:
+
+- The build floor is a Unix time compiled into the SDK release (`FlagsResponseVerifier.buildFloor`, now `1795564800`, 2026-11-25T00:00:00Z). A leaf that expired before the release never verifies again. Each release sets it to the release date or shortly before it.
+- The high-water mark is the highest `issued-at` of a fully verified response, for each trust anchor. The SDK updates it only after every check passes, including the leaf floor. One response moves it to at most `min(issued_at, now + 30)`, so a leaked key cannot move it far into the future. It never goes down.
+- Every time check of the proof and the chain uses `effectiveNow`. A proof or a certificate that is expired at `effectiveNow` gives `expired-proof`, as before. The 30 s backward step allowance applies to the device clock only.
+- At each verification, the SDK records the later of `effectiveNow` and the proof `issued-at`, and a monotonic time (`CLOCK_MONOTONIC`, which also counts sleep). For the expiry of that proof and for `stale`, it uses `max(now, the build floor and high-water mark at the verification, that time + monotonic time since)`. So a clock change during the process does not extend a proof, and a proof that arrives late in its window keeps its original deadline.
+
+The leaf floor and the high-water mark are Keychain generic password items: service `com.datadoghq.flags.response-signing`, account `<kind>-<anchor>`, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`. The kinds are `minimum-leaf-not-before` and `issued-at-high-water-mark`. Without a Keychain entitlement (`errSecMissingEntitlement`), the SDK keeps the floors in the Flags data store, which the OS can delete. If the read of that file times out, a new value stays in memory and does not overwrite the unread file. When another Keychain call fails, the SDK keeps the value in memory for the process. A Keychain failure alone does not reject a response.
+
+Tests verify the shared fixtures at their own clock, which is before the build floor. The test-only configuration initializer turns the floor off unless a test sets it.
+
+## Validation and shared fixtures
+
+The corpus is the `response-signing-v1` source, fetched into `DatadogFlags/Fixtures/response-signing-v1`. `FlagsResponseSigningCorpusTests` checks the manifest checksum and counts, and verifies all 264 response cases (59 accepted, 205 rejected) through the full response check. The signer cases are server-only, so the SDK skips them. For each accepted case, it compares the exact signature base and the verified act-on headers. For each rejected case, it compares the reason code, and the rule code when the case does not mark it informative. For the cases with repeated field lines (`rule_code_informative`), the test compares the reason code only. For `repeated-capabilities-request-lines` (`platform_dependent`), it checks only that the SDK rejects the response.
+
+`ci/feature-flags-precomputed-fixtures.json` pins the signing sources from ffe-system-test-data, in the same pipeline as the precomputed corpus. `make feature-flags-fixtures-pull` fetches them into git-ignored folders outside every SwiftPM target:
+
+- `response-signing-chain` (`response-signing/chain/`) into `DatadogFlags/Fixtures/response-signing-chain`.
+- `feature-flags-v1-chain` (`response-signing/rc-detached/feature-flags-v1/`) into `DatadogFlags/Fixtures/feature-flags-v1-chain`.
+- `response-signing-v1` into `DatadogFlags/Fixtures/response-signing-v1`.
+
+Each folder has a `SOURCE.json` with the commit and the file checksums.
+The chain tests use `now` from `chain/manifest.json`.
+Server-only signing cases are excluded.
+The chain folder holds test-CA-issued chains, the OpenSSL root variants and `staging-us1-dc-intermediate.pem`.
+
+The weekly `Feature flags precomputed fixtures` workflow proposes the latest upstream commit for each source. Refresh or verify all sources locally:
+
+```shell
+python3 ci/sync-feature-flags-precomputed-fixtures.py
+python3 ci/sync-feature-flags-precomputed-fixtures.py --verify
+python3 ci/sync-feature-flags-precomputed-fixtures.py --update --ref <full-upstream-sha>
+```
+
+The implementation profile is SHA-256 `a32c6919d1f730b076994f89317ef441fa4c4b4556c093edf0216632a882f783`, with applicability profile `response-signing-public-v1`.
+
 
 ## Subject authorization for assignment downloads
 
@@ -107,7 +276,7 @@ The same boundary is established when the endpoint returns HTTP 401 with a JSON:
 
 A successful download or eligible same-subject stale fallback recovers the client and ends this boundary, matching the browser provider. Without a usable token or an `ASSIGNMENT_AUTHORIZATION_FAILED` rejection, the SDK does not establish a boundary, and evaluation follows the ordinary iOS behavior. With experimentation opt-out disabled, previous assignments may remain available while a later download is pending; if the download fails, only an exact-context fallback is eligible. Applications using subject authorization should include the appropriate token in each complete context update that requires it. Overlapping requests still cannot install superseded authorization results after recovery.
 
-Customer proxies must forward `DD-Assignment-Token`. Assignment requests follow HTTP redirects. Configure `customFlagsEndpoint` with its final HTTPS URL to avoid forwarding `DD-Assignment-Token` to a redirect destination. The SDK does not automatically refresh tokens, retry context updates, or verify signed assignment response payloads.
+Customer proxies must forward `DD-Assignment-Token`. When the effective signing mode is off, assignment requests follow HTTP redirects. Signing-enabled requests do not follow redirects. Configure `customFlagsEndpoint` with its final HTTPS URL to avoid forwarding `DD-Assignment-Token` to a redirect destination. The SDK does not automatically refresh tokens or retry context updates. To verify responses, see [Response signing (experimental)](#response-signing-experimental).
 
 ## Per-subject experimentation opt-out
 
