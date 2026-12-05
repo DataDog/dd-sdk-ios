@@ -103,6 +103,10 @@ Flags.enable(with: Flags.Configuration(
 - A response over the limit is not stored. The previously stored flags stay on disk, and the client does not serve them, because they are older than the limit.
 - State listeners, and the OpenFeature provider events that they drive, can see `.error` more than once while the flags are over the limit. For example, each failed refresh moves the state from `.reconciling` back to `.error`. The `.error` provider event has no error code.
 
+## Rust verifier (evaluation)
+
+`Flags.ResponseSigningConfiguration.verifierImplementation` (internal, not in the public API) selects the verifier of the chain and the signatures. `.native` (default) is the Swift verifier. `.rust` is the libdd-rc no_std verify core, linked only by the optional `DatadogFlagsRustVerifier` target. The header parsing, the endpoint table, the floors and the gate stay in Swift for both. With `.rust`, the Swift chain verifier runs first, then the core checks the chain again and the leaf signature. See `DatadogFlags/RustVerifier/README.md` for the build, the rules that Swift checks around the core, the known Rust gaps and the size.
+
 ## Subject authorization for assignment downloads
 
 Subject authorization prevents the SDK from returning retained assignments for one subject while the app requests assignments for another subject. If your environment requires subject authorization, obtain a JWT for the subject from your backend and include it in the complete evaluation context update:
