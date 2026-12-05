@@ -558,7 +558,8 @@ extension FlagsClient: FlagsClientProtocol {
         policy: TelemetryPolicy,
         decision: ExposureDecision,
         errorCode: String?,
-        evaluatedAtMs: Int64? = nil
+        evaluatedAtMs: Int64? = nil,
+        admitsSuccessOnlyTelemetry: Bool = true
     ) {
         if policy.evaluations != .none {
             var evaluationAssignment = assignment
@@ -575,7 +576,8 @@ extension FlagsClient: FlagsClientProtocol {
 
         // `DEFAULT` is also a valid configured assignment reason. A runtime default is observable from
         // an evaluation error or the absence of the assignment identity needed by success-only telemetry.
-        let isEffectiveSuccess = errorCode == nil
+        let isEffectiveSuccess = admitsSuccessOnlyTelemetry
+            && errorCode == nil
             && assignment.reason != Self.errorReason
             && assignment.hasExposureKeys
         if policy.evaluations != .none, isEffectiveSuccess {
@@ -676,7 +678,7 @@ extension FlagsClient: FlagsClientInternal {
             attributes: sanitizedContext.attributes
         )
         context.hasTargetingKey = evaluation.telemetryTargetingKey != nil
-        let details = DatadogFlagEvaluationNormalizer.rehydrate(
+        let details = ExtendedEvaluationDetailsCodec.rehydrate(
             DatadogFlagEvaluationInput(
                 flagKey: evaluation.flagKey,
                 value: evaluation.value,
@@ -691,13 +693,32 @@ extension FlagsClient: FlagsClientInternal {
                 serialId: evaluation.serialID,
                 doLog: evaluation.doLog,
                 isPresentInAssignment: evaluation.errorCode == nil
-                    && evaluation.reason != Self.errorReason
-                    && evaluation.variant != nil,
+                    && evaluation.allocationKey.map { !$0.allSatisfy(\.isWhitespace) } == true
+                    && evaluation.variant.map { !$0.allSatisfy(\.isWhitespace) } == true,
                 exposureCacheHit: evaluation.exposureCacheHit,
                 flagMetadata: evaluation.flagMetadata
             ),
-            fallbackEvaluatedAtMs: Date().timeIntervalSince1970.dd.toInt64Milliseconds
+            fallbackEvaluatedAtMs: Date().timeIntervalSince1970.dd.toInt64Milliseconds,
+            warn: { DD.logger.warn($0) }
         )
+        let rootAllowsSuccessOnlyTelemetry = details.root.errorCode == nil
+            && details.root.allocationKey.map { !$0.allSatisfy(\.isWhitespace) } == true
+            && details.root.variant.map { !$0.allSatisfy(\.isWhitespace) } == true
+        details.parentEvaluations.forEach {
+            processTelemetry(
+                details: $0,
+                context: context,
+                admitsSuccessOnlyTelemetry: rootAllowsSuccessOnlyTelemetry
+            )
+        }
+        processTelemetry(details: details.root, context: context)
+    }
+
+    private func processTelemetry(
+        details: DatadogFlagEvaluationDetails<AnyValue>,
+        context: FlagsEvaluationContext,
+        admitsSuccessOnlyTelemetry: Bool = true
+    ) {
         var assignment = FlagAssignment(
             allocationKey: details.allocationKey ?? "",
             variationKey: details.variant ?? "",
@@ -711,7 +732,7 @@ extension FlagsClient: FlagsClientInternal {
             evaluation: details.features?.evaluationEvent ?? [:]
         )
         let decision = ExposureDecision(
-            isExposure: details.doLog,
+            isExposure: details.doLog && details.isPresentInAssignment,
             isCacheHit: details.exposureCacheHit ?? true
         )
         processTelemetry(
@@ -721,7 +742,8 @@ extension FlagsClient: FlagsClientInternal {
             policy: details.telemetryPolicy,
             decision: decision,
             errorCode: details.errorCode?.rawValue,
-            evaluatedAtMs: details.evaluatedAtMs
+            evaluatedAtMs: details.evaluatedAtMs,
+            admitsSuccessOnlyTelemetry: admitsSuccessOnlyTelemetry
         )
     }
 
