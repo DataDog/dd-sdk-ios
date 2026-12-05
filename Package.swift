@@ -308,3 +308,28 @@ if ProcessInfo.processInfo.environment["DD_TEST_UTILITIES_ENABLED"] != nil {
         )
     )
 }
+
+// EXPERIMENTAL: the libdd-rc verify core for `verifierImplementation = .rust` (iOS only). The `DatadogFlags`
+// product links no Rust. Build the XCFramework first with `DatadogFlags/RustVerifier/build-xcframework.sh`.
+// See DatadogFlags/RustVerifier/README.md.
+if ProcessInfo.processInfo.environment["DD_FLAGS_RUST_VERIFIER"] != nil {
+    package.targets += [
+        .binaryTarget(
+            name: "DDRCWebpki",
+            path: "DatadogFlags/RustVerifier/DDRCWebpki.xcframework"
+        ),
+        .target(
+            name: "DatadogFlagsRustVerifier",
+            dependencies: [
+                .target(name: "DDRCWebpki", condition: .when(platforms: [.iOS])),
+            ],
+            path: "DatadogFlags/RustVerifier/Sources"
+        ),
+    ]
+    package.products.append(
+        .library(
+            name: "DatadogFlagsRustVerifier",
+            targets: ["DatadogFlagsRustVerifier"]
+        )
+    )
+}
