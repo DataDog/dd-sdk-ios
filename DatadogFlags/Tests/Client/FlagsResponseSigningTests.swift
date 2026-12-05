@@ -1583,14 +1583,16 @@ extension FlagsResponseSigningTests {
         }
     }
 
-    /// F8: after proof expiry, `required` serves the last verified flags as `stale`. `maxStaleAge` of the flags cache
-    /// limits that time from the receipt of the flags.
-    func testRequiredStaleFlagsBecomeErrorAtTheMaximumStaleAge() {
+    /// F8: after proof expiry, `required` serves the last verified flags as `stale`. `expireAfter` limits that time
+    /// from the start of the request of the flags.
+    func testRequiredStaleFlagsBecomeErrorAtExpireAfter() {
         let fetcher = SigningLifecycleFetcher(mode: .required)
         fetcher.trustExpired = true
         let clock = DateProviderMock(now: Date(timeIntervalSince1970: 100))
         let recorder = SigningStateRecorder()
+        var uptime: TimeInterval = 0
         var scheduled: [(delay: TimeInterval, work: () -> Void)] = []
+        var expirationChecks: [(delay: TimeInterval, work: () -> Void)] = []
         let repository = FlagsRepository(
             clientName: "signed",
             flagAssignmentsFetcher: fetcher,
@@ -1598,8 +1600,9 @@ extension FlagsResponseSigningTests {
             featureScope: FeatureScopeMock(),
             flagSelection: nil,
             initializationTimeout: nil,
-            maxStaleAge: 150,
-            uptime: { 0 },
+            expireAfter: 150,
+            uptime: { uptime },
+            scheduleExpirationCheck: { expirationChecks.append(($0, $1)); return {} },
             scheduleExpiry: { scheduled.append(($0, $1)) }
         )
         repository.state.addListener(recorder)
@@ -1607,19 +1610,23 @@ extension FlagsResponseSigningTests {
         repository.setEvaluationContext(FlagsEvaluationContext(targetingKey: "subject")) { _ in }
         fetcher.completeVerified(index: 0, expiry: 200)
         XCTAssertEqual(repository.state.currentState, .ready)
-        // One timer at `expires-at`, and one at the maximum stale age from the receipt.
-        XCTAssertEqual(scheduled.map(\.delay), [100, 150])
+        // One proof timer at `expires-at`, and one `expireAfter` timer from the request start.
+        XCTAssertEqual(scheduled.map(\.delay), [100])
+        XCTAssertEqual(expirationChecks.map(\.delay), [150])
 
         clock.now = Date(timeIntervalSince1970: 200)
+        uptime = 100
         scheduled[0].work()
         XCTAssertEqual(repository.state.currentState, .stale)
         XCTAssertNotNil(repository.flagAssignment(for: "flag"))
         clock.now = Date(timeIntervalSince1970: 249)
-        XCTAssertNotNil(repository.flagAssignment(for: "flag"), "Still inside the maximum stale age")
+        uptime = 149
+        XCTAssertNotNil(repository.flagAssignment(for: "flag"), "Still inside expireAfter")
         XCTAssertEqual(repository.state.currentState, .stale)
 
         clock.now = Date(timeIntervalSince1970: 250)
-        scheduled[1].work()
+        uptime = 150
+        expirationChecks[0].work()
         XCTAssertEqual(repository.state.currentState, .error)
         XCTAssertNil(repository.flagAssignment(for: "flag"), "Evaluations return defaults after the maximum stale age")
 
@@ -1674,7 +1681,7 @@ extension FlagsResponseSigningTests {
         }
     }
 
-    /// Without `maxStaleAge`, `required` serves the last verified flags as `stale` with no limit.
+    /// Without `expireAfter`, `required` serves the last verified flags as `stale` with no limit.
     func testRequiredStaleFlagsHaveNoLimitByDefault() {
         let fetcher = SigningLifecycleFetcher(mode: .required)
         fetcher.trustExpired = true
@@ -1699,13 +1706,15 @@ extension FlagsResponseSigningTests {
         repository.flush()
     }
 
-    /// The maximum stale age counts from the receipt, not from proof expiry. A proof installed after `expires-at`
-    /// is `stale` at once, and its flags keep the full limit from their receipt.
-    func testRequiredMaximumStaleAgeCountsFromTheReceipt() {
+    /// `expireAfter` counts from the request start, not from proof expiry. A proof installed after `expires-at`
+    /// is `stale` at once, and its flags keep the full limit from their request.
+    func testRequiredExpireAfterCountsFromTheRequest() {
         let fetcher = SigningLifecycleFetcher(mode: .required)
         fetcher.trustExpired = true
         let clock = DateProviderMock(now: Date(timeIntervalSince1970: 120))
+        var uptime: TimeInterval = 0
         var scheduled: [(delay: TimeInterval, work: () -> Void)] = []
+        var expirationChecks: [(delay: TimeInterval, work: () -> Void)] = []
         let repository = FlagsRepository(
             clientName: "signed",
             flagAssignmentsFetcher: fetcher,
@@ -1713,29 +1722,35 @@ extension FlagsResponseSigningTests {
             featureScope: FeatureScopeMock(),
             flagSelection: nil,
             initializationTimeout: nil,
-            maxStaleAge: 50,
-            uptime: { 0 },
+            expireAfter: 50,
+            uptime: { uptime },
+            scheduleExpirationCheck: { expirationChecks.append(($0, $1)); return {} },
             scheduleExpiry: { scheduled.append(($0, $1)) }
         )
         repository.setEvaluationContext(FlagsEvaluationContext(targetingKey: "subject")) { _ in }
         fetcher.completeVerified(index: 0, expiry: 110)
         XCTAssertEqual(repository.state.currentState, .stale)
-        XCTAssertEqual(scheduled.map(\.delay), [0, 50])
+        XCTAssertEqual(scheduled.map(\.delay), [0])
+        XCTAssertEqual(expirationChecks.map(\.delay), [50])
 
         clock.now = Date(timeIntervalSince1970: 169)
+        uptime = 49
         XCTAssertNotNil(repository.flagAssignment(for: "flag"))
         clock.now = Date(timeIntervalSince1970: 170)
-        scheduled[1].work()
+        uptime = 50
+        expirationChecks[0].work()
         XCTAssertEqual(repository.state.currentState, .error)
         XCTAssertNil(repository.flagAssignment(for: "flag"))
         repository.flush()
     }
 
-    /// `maxStaleAge` also applies in `observe`, which has no proof expiry rule.
-    func testObserveFlagsBecomeErrorAtTheMaximumStaleAge() {
+    /// `expireAfter` also applies in `observe`, which has no proof expiry rule.
+    func testObserveFlagsBecomeErrorAtExpireAfter() {
         let fetcher = SigningLifecycleFetcher(mode: .observe)
         let clock = DateProviderMock(now: Date(timeIntervalSince1970: 100))
+        var uptime: TimeInterval = 0
         var scheduled: [(delay: TimeInterval, work: () -> Void)] = []
+        var expirationChecks: [(delay: TimeInterval, work: () -> Void)] = []
         let repository = FlagsRepository(
             clientName: "signed",
             flagAssignmentsFetcher: fetcher,
@@ -1743,16 +1758,19 @@ extension FlagsResponseSigningTests {
             featureScope: FeatureScopeMock(),
             flagSelection: nil,
             initializationTimeout: nil,
-            maxStaleAge: 150,
-            uptime: { 0 },
+            expireAfter: 150,
+            uptime: { uptime },
+            scheduleExpirationCheck: { expirationChecks.append(($0, $1)); return {} },
             scheduleExpiry: { scheduled.append(($0, $1)) }
         )
         repository.setEvaluationContext(FlagsEvaluationContext(targetingKey: "subject")) { _ in }
         fetcher.completeVerified(index: 0, expiry: 200)
         XCTAssertEqual(repository.state.currentState, .ready)
-        XCTAssertEqual(scheduled.map(\.delay), [150])
+        XCTAssertTrue(scheduled.isEmpty)
+        XCTAssertEqual(expirationChecks.map(\.delay), [150])
         clock.now = Date(timeIntervalSince1970: 250)
-        scheduled[0].work()
+        uptime = 150
+        expirationChecks[0].work()
         XCTAssertEqual(repository.state.currentState, .error)
         XCTAssertNil(repository.flagAssignment(for: "flag"))
         repository.flush()

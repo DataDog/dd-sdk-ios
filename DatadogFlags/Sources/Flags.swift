@@ -72,25 +72,6 @@ public enum Flags {
         /// Required mode keeps verified flags in memory only and returns defaults after a restart. At proof expiry it keeps them as stale, unless expireVerifiedFlags is true.
         internal var experimentalResponseSigning: ResponseSigningConfiguration
 
-        /// The maximum age of the flags that a client serves, in seconds.
-        ///
-        /// The age counts from the time that the client received the flags from the server. The limit applies to flags
-        /// in memory and to flags loaded from the local cache, in every response signing mode. When the age reaches the
-        /// limit, the client state changes to ``FlagsClientState/error`` and evaluations return defaults until a new
-        /// response arrives. This limits how long a network failure, or an attacker that blocks refreshes, keeps old
-        /// flags in use.
-        ///
-        /// For flags received in this process, the monotonic clock also counts, so a step back of the device clock
-        /// cannot extend the age. For flags loaded from the local cache, the age uses the device clock.
-        ///
-        /// A context update whose response is already over the limit completes with ``FlagsError/maxStaleAgeExceeded``.
-        ///
-        /// The value is in seconds. `nil` is no limit. The SDK ignores a value that is 0 or less, or that is not finite
-        /// (NaN or `.infinity`): it logs a warning, and there is no limit, as with `nil`.
-        ///
-        /// Default: `nil`.
-        public var maxStaleAge: TimeInterval?
-
         /// The maximum time to wait for the first evaluation context to become ready.
         ///
         /// This timeout covers the complete initialization operation. It includes loading cached data,
@@ -106,6 +87,49 @@ public enum Flags {
         ///
         /// Default: `5` seconds.
         public var initializationTimeout: TimeInterval?
+
+        /// The age after which a client serves its flags with reason `STALE`, in seconds (`TimeInterval`).
+        ///
+        /// The age counts from the start of the request that fetched the flags, with the same clock rules as
+        /// ``expireAfter``. Past this age, the client still serves the flags. Evaluations return the flag value and
+        /// variant with reason `STALE` and no error, and a ``FlagsClientState/ready`` client changes to
+        /// ``FlagsClientState/stale``. While a context update is in progress, the state stays
+        /// ``FlagsClientState/reconciling``. A new response that is younger than this age returns the client to
+        /// ``FlagsClientState/ready``.
+        ///
+        /// If this value is not less than ``expireAfter``, the SDK logs a warning, and the flags expire without a stale
+        /// period.
+        ///
+        /// `nil` or `.infinity` is no limit. A negative value or NaN is 0: every served value has reason `STALE`.
+        ///
+        /// Default: `nil`.
+        public var staleAfter: TimeInterval?
+
+        /// The maximum age of the flags that a client serves, in seconds (`TimeInterval`).
+        ///
+        /// The age counts from the start of the request that fetched the flags. The limit applies to flags in memory and
+        /// to flags loaded from the local cache, on every fetch path. When the age reaches the limit, the client state
+        /// changes to ``FlagsClientState/error`` and evaluations return defaults. This limits how long a network failure,
+        /// or an attacker that blocks refreshes, keeps old flags in use.
+        ///
+        /// The client fetches flags only when the app calls ``FlagsClientProtocol/setEvaluationContext(_:completion:)``.
+        /// Past the limit, every flag returns its default until the app calls it again and the fetch succeeds. Call it
+        /// more often than the limit.
+        ///
+        /// For flags fetched in this process, a timer on the monotonic clock retires them, so a step back of the device
+        /// clock cannot extend the age. For flags loaded from the local cache, the age uses the stored request time on
+        /// the device clock. A stored time after now counts as age 0, and cached flags with no stored time count from
+        /// their load.
+        ///
+        /// A context update completes with ``FlagsError/flagsExpired`` when its response is already over the
+        /// limit, or when it fails after the limit retired the flags. A ``FlagsError/assignmentAuthorizationFailed``
+        /// failure keeps its own error. Before the first context update, the client state stays
+        /// ``FlagsClientState/notReady``.
+        ///
+        /// `nil` or `.infinity` is no limit. A negative value or NaN is 0: the client serves no flags.
+        ///
+        /// Default: `nil`.
+        public var expireAfter: TimeInterval?
 
         /// Custom server url for sending Flags exposure data.
         ///
@@ -172,7 +196,8 @@ public enum Flags {
         ///   - evaluationFlushInterval: The interval for flushing aggregated evaluation data. Default: `10.0` seconds.
         ///   - rumIntegrationEnabled: Enables the RUM integration for flag evaluations. Default: `true`.
         ///   - flagSelection: Loads only the flags that match these tags or key patterns. Default: `nil`.
-        ///   - maxStaleAge: The maximum age of served flags from their receipt, in seconds. Default: `nil` (no limit).
+        ///   - staleAfter: The age after which served flags have reason `STALE`, in seconds. Default: `nil` (no limit).
+        ///   - expireAfter: The maximum age of served flags from the start of their request, in seconds. Default: `nil` (no limit).
         public init(
             gracefulModeEnabled: Bool = true,
             customFlagsEndpoint: URL? = nil,
@@ -185,7 +210,8 @@ public enum Flags {
             evaluationFlushInterval: TimeInterval = 10.0,
             rumIntegrationEnabled: Bool = true,
             flagSelection: FlagSelection? = nil,
-            maxStaleAge: TimeInterval? = nil
+            staleAfter: TimeInterval? = nil,
+            expireAfter: TimeInterval? = nil
         ) {
             self.gracefulModeEnabled = gracefulModeEnabled
             self.customFlagsEndpoint = customFlagsEndpoint
@@ -199,10 +225,12 @@ public enum Flags {
             self.rumIntegrationEnabled = rumIntegrationEnabled
             self.experimentalResponseSigning = .init()
             self.flagSelection = flagSelection
-            self.maxStaleAge = maxStaleAge
+            self.staleAfter = staleAfter
+            self.expireAfter = expireAfter
         }
 
-        /// Creates a configuration for the Datadog Flags feature without a maximum stale age.
+        // Kept so binaries built against earlier releases still link.
+        /// Creates a configuration for the Datadog Flags feature without age limits.
         public init(
             gracefulModeEnabled: Bool,
             customFlagsEndpoint: URL?,
@@ -228,10 +256,12 @@ public enum Flags {
                 evaluationFlushInterval: evaluationFlushInterval,
                 rumIntegrationEnabled: rumIntegrationEnabled,
                 flagSelection: flagSelection,
-                maxStaleAge: nil
+                staleAfter: nil,
+                expireAfter: nil
             )
         }
 
+        // Kept so binaries built against earlier releases still link.
         /// Creates a configuration for the Datadog Flags feature without a flag selection.
         public init(
             gracefulModeEnabled: Bool,
