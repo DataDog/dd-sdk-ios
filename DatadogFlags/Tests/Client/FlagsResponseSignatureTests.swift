@@ -19,7 +19,7 @@ private func signedRequestCopy(_ original: URLRequest) throws -> URLRequest {
     }
     let nonce = (0..<16).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
     request.setValue(
-        #"ffe=("@status" "content-type" "x-datadog-feature-flags-content-digest" "#
+        #"feature-flags=("@status" "content-type" "x-datadog-feature-flags-content-digest" "#
             + #""x-datadog-feature-flags-signing-certificate" "x-datadog-feature-flags-signing-chain" "@method";req "#
             + #""@authority";req "@path";req "@query";req "content-digest";req "dd-client-token";req);nonce=""#
             + nonce + #"";tag="datadog.feature-flags.precomputed-assignments.v1";alg="ecdsa-p256-sha256""#,
@@ -157,8 +157,8 @@ final class FlagsResponseSignatureTests: XCTestCase {
             let base = lines.joined(separator: "\n")
             var signature = Self.lowS(try key.signature(for: Data(base.utf8)).rawRepresentation)
             signature = signatureBytes?(signature) ?? signature
-            headers["signature-input"] = "ffe=" + list
-            headers["signature"] = "ffe=:" + signature.base64EncodedString() + ":"
+            headers["signature-input"] = "feature-flags=" + list
+            headers["signature"] = "feature-flags=:" + signature.base64EncodedString() + ":"
             tamper?(&headers)
             return (headers, base)
         }
@@ -318,12 +318,12 @@ final class FlagsResponseSignatureTests: XCTestCase {
             accept.replacingOccurrences(of: nonce, with: String(nonce.dropLast())),
             accept.replacingOccurrences(of: nonce, with: nonce + "0"),
             accept.replacingOccurrences(of: nonce, with: "z" + nonce.dropFirst()),
-            accept.replacingOccurrences(of: "ffe=", with: "sig="),
+            accept.replacingOccurrences(of: "feature-flags=", with: "sig="),
             accept.replacingOccurrences(of: #";alg="ecdsa-p256-sha256""#, with: ""),
             accept.replacingOccurrences(of: "precomputed-assignments.v1", with: "precomputed-assignments.v2"),
             accept.replacingOccurrences(of: #""@method";req"#, with: #""@method";req;bs"#),
             accept + #";nonce="\#(nonce)""#,
-            "ffe=\"x\""
+            "feature-flags=\"x\""
         ] {
             var copy = request
             copy.setValue(changed, forHTTPHeaderField: "Accept-Signature")
@@ -585,13 +585,13 @@ final class FlagsResponseSignatureTests: XCTestCase {
             try verify(request, signer { $0.tamper = { $0["signature-input"] = $0["signature-input"]! + "," } })
         }
         assertRejects("signature-input-syntax", .invalidProof) {
-            try verify(request, signer { $0.tamper = { $0["signature-input"] = #"ffe=("@status" @method);created=1"# } })
+            try verify(request, signer { $0.tamper = { $0["signature-input"] = #"feature-flags=("@status" @method);created=1"# } })
         }
         assertRejects("signature-syntax", .invalidProof) {
-            try verify(request, signer { $0.tamper = { $0["signature"] = #"ffe="AAAA""# } })
+            try verify(request, signer { $0.tamper = { $0["signature"] = #"feature-flags="AAAA""# } })
         }
         assertRejects("signature-syntax", .invalidProof) {
-            try verify(request, signer { $0.tamper = { $0["signature"] = "ffe=:AAA:" } })
+            try verify(request, signer { $0.tamper = { $0["signature"] = "feature-flags=:AAA:" } })
         }
         assertRejects("response-status", .invalidProof) { try verify(request, status: 203) }
     }
@@ -753,7 +753,8 @@ final class FlagsResponseSignatureCorpusTests: XCTestCase {
         "certificate-time", "certificate-encoding", "chain-root", "chain-link", "chain-name", "leaf-eku", "root-eku",
         "root-path-length", "intermediate-path-length", "leaf-basic-constraints", "leaf-key-usage", "leaf-lifetime",
         "intermediate-basic-constraints", "intermediate-key-usage", "intermediate-eku", "critical-extension",
-        "unsupported-constraint", "key-identifier", "validity-containment", "leaf-site-host", "name-constraints"
+        "unsupported-constraint", "key-identifier", "validity-containment", "leaf-site-host", "name-constraints",
+        "certificate-serial"
     ]
 
     /// The cases of the pinned corpus whose expected rejection is a chain rule. This verifier must accept them.
@@ -929,7 +930,7 @@ final class FlagsStructuredFieldsTests: XCTestCase {
     func testParseTimeIsLinearInTheFieldSize() throws {
         let size = 256 * 1_024
         let shapes: [(String, (Int) -> String)] = [
-            ("inner list", { "ffe=(" + Array(repeating: #""@status";req"#, count: $0 / 14).joined(separator: " ") + ")" }),
+            ("inner list", { "feature-flags=(" + Array(repeating: #""@status";req"#, count: $0 / 14).joined(separator: " ") + ")" }),
             ("members", { Array(repeating: "a=1", count: $0 / 5).joined(separator: ", ") }),
             ("parameters", { "a" + String(repeating: ";k=?1", count: $0 / 5) }),
             ("byte sequence", { "a=:" + Data(count: $0 / 4 * 3).base64EncodedString() + ":" }),
@@ -963,7 +964,7 @@ final class FlagsStructuredFieldsTests: XCTestCase {
             url: try XCTUnwrap(request.url),
             statusCode: 200,
             httpVersion: "HTTP/1.1",
-            headerFields: ["signature-input": "ffe=(\(list));created=1", "signature": "ffe=:AAAA:"]
+            headerFields: ["signature-input": "feature-flags=(\(list));created=1", "signature": "feature-flags=:AAAA:"]
         ))
         let start = Date()
         XCTAssertThrowsError(try FlagsResponseSignature.checkResponse(request: request, response: response, body: Data(), now: Date()))

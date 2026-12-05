@@ -39,7 +39,7 @@ internal enum FlagsResponseSignature {
     static let prefix = "x-datadog-feature-flags-"
     static let maximumResponseBytes = 2 * 1_024 * 1_024
     static let maximumIntermediates = 3
-    static let signatureLabel = "ffe"
+    static let signatureLabel = "feature-flags"
     static let signatureTag = "datadog.feature-flags.precomputed-assignments.v1"
     static let signatureAlgorithm = "ecdsa-p256-sha256"
     static let acceptSignatureHeader = "accept-signature"
@@ -464,7 +464,7 @@ internal enum FlagsResponseSignature {
         }
     }
 
-    /// The members with the label `ffe` of every line of a dictionary header. Throws a syntax error.
+    /// The members with the label `feature-flags` of every line of a dictionary header. Throws a syntax error.
     private static func labelMembers(_ response: HTTPURLResponse, _ name: String) throws -> [StructuredFields.Member] {
         try headerValues(response, name).flatMap { value in
             try StructuredFields.parseDictionary(value).filter { $0.key == signatureLabel }.map(\.member)
