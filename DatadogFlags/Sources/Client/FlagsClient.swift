@@ -485,6 +485,59 @@ extension FlagsClient: FlagsClientProtocol {
             )
         }
 
+        if snapshot.hasInvalidDependencyGraph {
+            processError(defaultAssignment, context, EvaluationError.parseError)
+            var details = FlagDetails(
+                key: key,
+                value: defaultValue,
+                reason: Self.errorReason,
+                error: .general
+            )
+            details.observeFullEvaluationData = snapshot.observeFullEvaluationData
+            return withExposure(
+                details,
+                context: context,
+                evaluatedAtMs: evaluatedAtMs,
+                telemetryErrorCode: EvaluationError.parseError,
+                observeFullEvaluationData: snapshot.observeFullEvaluationData,
+                evaluationTelemetryOptedOut: evaluationTelemetryOptedOut
+            )
+        }
+
+        if let failure = snapshot.evaluationFailure {
+            let extendedEvaluationDetails = makeParentEnvelope(
+                snapshot.dependencyEvaluations,
+                context: context,
+                rootSucceeded: false
+            )
+            if emitTelemetry {
+                processParentTelemetry(
+                    extendedEvaluationDetails,
+                    context: context,
+                    policy: telemetryPolicy,
+                    evaluatedAtMs: evaluatedAtMs,
+                    rootSucceeded: false
+                )
+            }
+            processError(defaultAssignment, context, failure.errorCode)
+            var details = FlagDetails(
+                key: key,
+                value: defaultValue,
+                reason: Self.errorReason,
+                error: .general
+            )
+            details.observeFullEvaluationData = snapshot.observeFullEvaluationData
+            return withExposure(
+                details,
+                context: context,
+                evaluatedAtMs: evaluatedAtMs,
+                telemetryErrorCode: failure.errorCode,
+                extendedEvaluationDetails: extendedEvaluationDetails,
+                observeFullEvaluationData: snapshot.observeFullEvaluationData,
+                evaluationTelemetryOptedOut: evaluationTelemetryOptedOut
+            )
+        }
+
         guard let flagAssignment = snapshot.assignment else {
             processError(defaultAssignment, context, EvaluationError.flagNotFound)
             var details = FlagDetails(key: key, value: defaultValue, reason: Self.errorReason, error: .flagNotFound)
@@ -499,6 +552,20 @@ extension FlagsClient: FlagsClientProtocol {
         }
 
         guard let value = flagAssignment.variation(as: T.self) else {
+            let extendedEvaluationDetails = makeParentEnvelope(
+                snapshot.dependencyEvaluations,
+                context: context,
+                rootSucceeded: false
+            )
+            if emitTelemetry {
+                processParentTelemetry(
+                    extendedEvaluationDetails,
+                    context: context,
+                    policy: telemetryPolicy,
+                    evaluatedAtMs: evaluatedAtMs,
+                    rootSucceeded: false
+                )
+            }
             processError(flagAssignment, context, EvaluationError.typeMismatch)
             var details = FlagDetails(key: key, value: defaultValue, reason: Self.errorReason, error: .typeMismatch)
             details.observeFullEvaluationData = snapshot.observeFullEvaluationData
@@ -506,6 +573,7 @@ extension FlagsClient: FlagsClientProtocol {
                 details,
                 context: context,
                 evaluatedAtMs: evaluatedAtMs,
+                extendedEvaluationDetails: extendedEvaluationDetails,
                 observeFullEvaluationData: snapshot.observeFullEvaluationData,
                 evaluationTelemetryOptedOut: evaluationTelemetryOptedOut
             )
@@ -521,8 +589,27 @@ extension FlagsClient: FlagsClientProtocol {
         details.flagMetadata = flagAssignment.features.hookMetadata()
 
         details.observeFullEvaluationData = snapshot.observeFullEvaluationData
-        let decision = exposureLogger.decision(for: key, assignment: flagAssignment, evaluationContext: context)
+        let rootSucceeded = hasExposureIdentity(
+            allocationKey: flagAssignment.allocationKey,
+            variant: flagAssignment.variationKey
+        ) && flagAssignment.reason != Self.errorReason
+        let extendedEvaluationDetails = makeParentEnvelope(
+            snapshot.dependencyEvaluations,
+            context: context,
+            rootSucceeded: rootSucceeded
+        )
+        let isExposureCandidate = rootSucceeded && flagAssignment.doLog
+        let decision = isExposureCandidate
+            ? exposureLogger.decision(for: key, assignment: flagAssignment, evaluationContext: context)
+            : .notAnExposure
         if emitTelemetry {
+            processParentTelemetry(
+                extendedEvaluationDetails,
+                context: context,
+                policy: telemetryPolicy,
+                evaluatedAtMs: evaluatedAtMs,
+                rootSucceeded: rootSucceeded
+            )
             processTelemetry(
                 key: key,
                 assignment: flagAssignment,
@@ -542,12 +629,194 @@ extension FlagsClient: FlagsClientProtocol {
             context: context,
             features: flagAssignment.features,
             decision: hookDecision,
-            telemetryDecision: decision,
+            telemetryDecision: isExposureCandidate ? decision : nil,
             rootAssignment: flagAssignment,
             evaluatedAtMs: evaluatedAtMs,
+            extendedEvaluationDetails: extendedEvaluationDetails,
             observeFullEvaluationData: snapshot.observeFullEvaluationData,
             evaluationTelemetryOptedOut: evaluationTelemetryOptedOut
         )
+    }
+
+    private func makeParentEnvelope(
+        _ dependencies: [ResolvedDependencyEvaluation],
+        context: FlagsEvaluationContext,
+        rootSucceeded: Bool
+    ) -> String? {
+        guard !dependencies.isEmpty else {
+            return nil
+        }
+        func parent(
+            _ dependency: ResolvedDependencyEvaluation,
+            exposureCacheHit: Bool?
+        ) -> ParentEvaluationDetailsWire {
+            switch dependency {
+            case .success(let flagKey, let assignment, let isPresentInAssignment):
+                return parentEvaluationDetails(
+                    flagKey: flagKey,
+                    assignment: assignment,
+                    isPresentInAssignment: isPresentInAssignment,
+                    exposureCacheHit: exposureCacheHit
+                )
+            case .failure(let flagKey, let errorCode, let errorMessage):
+                return ParentEvaluationDetailsWire(
+                    flagKey: flagKey,
+                    reason: Self.errorReason,
+                    doLog: false,
+                    isPresentInAssignment: false,
+                    errorCode: OpenFeatureErrorCode(
+                        rawValue: EvaluationErrorCode.sanitized(errorCode) ?? EvaluationErrorCode.general
+                    ) ?? .general,
+                    sanitizedErrorMessage: errorMessage
+                )
+            }
+        }
+
+        // Prove that the worst-case envelope fits before mutating the exposure cache. `false` is one byte
+        // longer than `true`, so a successfully encoded provisional envelope guarantees the final one fits.
+        let provisionalParents = dependencies.map { dependency -> ParentEvaluationDetailsWire in
+            guard case .success(_, let assignment, let isPresentInAssignment) = dependency,
+                  rootSucceeded, isPresentInAssignment, assignment.doLog,
+                  assignment.reason != Self.errorReason,
+                  hasExposureIdentity(allocationKey: assignment.allocationKey, variant: assignment.variationKey)
+            else {
+                return parent(dependency, exposureCacheHit: nil)
+            }
+            return parent(dependency, exposureCacheHit: false)
+        }
+        guard ExtendedEvaluationDetailsCodec.encode(
+            ExtendedEvaluationDetailsWire(parentEvaluations: provisionalParents)
+        ) != nil else {
+            return nil
+        }
+
+        let parents = dependencies.map { dependency -> ParentEvaluationDetailsWire in
+            guard case .success(let flagKey, let assignment, let isPresentInAssignment) = dependency,
+                  rootSucceeded, isPresentInAssignment, assignment.doLog,
+                  assignment.reason != Self.errorReason,
+                  hasExposureIdentity(allocationKey: assignment.allocationKey, variant: assignment.variationKey)
+            else {
+                return parent(dependency, exposureCacheHit: nil)
+            }
+            let decision = exposureLogger.decision(
+                for: flagKey,
+                assignment: assignment,
+                evaluationContext: context
+            )
+            return parent(dependency, exposureCacheHit: decision.isCacheHit)
+        }
+        return ExtendedEvaluationDetailsCodec.encode(
+            ExtendedEvaluationDetailsWire(parentEvaluations: parents)
+        )
+    }
+
+    private func parentEvaluationDetails(
+        flagKey: String,
+        assignment: FlagAssignment,
+        isPresentInAssignment: Bool,
+        exposureCacheHit: Bool?
+    ) -> ParentEvaluationDetailsWire {
+        let value: AnyValue?
+        let valueType: DatadogFlagValueType?
+        if !assignment.hasRepresentableValue {
+            value = nil
+            switch assignment.variation {
+            case .integer: valueType = .integer
+            case .double: valueType = .double
+            default: valueType = nil
+            }
+        } else {
+            switch assignment.variation {
+            case .boolean(let variation):
+                value = .bool(variation)
+                valueType = .boolean
+            case .string(let variation):
+                value = .string(variation)
+                valueType = .string
+            case .integer(let variation):
+                value = .int(variation)
+                valueType = .integer
+            case .double(let variation):
+                value = .double(variation)
+                valueType = .double
+            case .object(let variation):
+                value = variation
+                valueType = .object
+            case .unknown:
+                value = nil
+                valueType = nil
+            }
+        }
+        return ParentEvaluationDetailsWire(
+            flagKey: flagKey,
+            reason: assignment.reason,
+            doLog: assignment.doLog,
+            isPresentInAssignment: isPresentInAssignment,
+            value: value,
+            valueType: valueType,
+            variant: assignment.variationKey,
+            allocationKey: assignment.allocationKey.isEmpty ? nil : assignment.allocationKey,
+            serialId: assignment.serialID.map(Int64.init),
+            exposureCacheHit: exposureCacheHit,
+            features: routedFeatures(assignment.features)
+        )
+    }
+
+    private func routedFeatures(_ features: [SplitFeature]) -> RoutedFeaturesWire? {
+        guard !features.isEmpty else {
+            return nil
+        }
+        func indices(for destination: SplitFeature.Destination) -> [Int]? {
+            let indices = features.indices.filter { features[$0].routes(to: destination) }
+            return indices.isEmpty ? nil : Array(indices)
+        }
+        return RoutedFeaturesWire(
+            values: features.map { RoutedFeatureWireEntry(key: $0.key, value: $0.value) },
+            publicHook: indices(for: .hook),
+            exposureEvent: indices(for: .exposure),
+            evaluationEvent: indices(for: .evaluation)
+        )
+    }
+
+    private func processParentTelemetry(
+        _ extendedEvaluationDetails: String?,
+        context: FlagsEvaluationContext,
+        policy: TelemetryPolicy,
+        evaluatedAtMs: Int64,
+        rootSucceeded: Bool
+    ) {
+        guard let extendedEvaluationDetails else {
+            return
+        }
+        var metadata = DatadogFlagEvaluationMetadata.adding(
+            policy: policy,
+            evaluatedAtMs: evaluatedAtMs,
+            legacyObserveFullEvaluationData: policy.evaluations == .full,
+            to: [:]
+        )
+        metadata[extendedEvaluationDetailsMetadataKey] = .string(extendedEvaluationDetails)
+        let extended = ExtendedEvaluationDetailsCodec.rehydrate(
+            DatadogFlagEvaluationInput<AnyValue>(
+                flagKey: "",
+                value: nil,
+                valueType: nil,
+                variant: nil,
+                reason: "DEFAULT",
+                errorCode: nil,
+                errorMessage: nil,
+                allocationKey: nil,
+                targetingRuleKey: nil,
+                serialId: nil,
+                doLog: false,
+                isPresentInAssignment: false,
+                exposureCacheHit: nil,
+                flagMetadata: metadata
+            ),
+            fallbackEvaluatedAtMs: evaluatedAtMs
+        )
+        extended.parentEvaluations.forEach {
+            processTelemetry(details: $0, context: context, admitsSuccessOnlyTelemetry: rootSucceeded)
+        }
     }
 
     @discardableResult
@@ -579,7 +848,7 @@ extension FlagsClient: FlagsClientProtocol {
         let isEffectiveSuccess = admitsSuccessOnlyTelemetry
             && errorCode == nil
             && assignment.reason != Self.errorReason
-            && assignment.hasExposureKeys
+            && hasExposureIdentity(allocationKey: assignment.allocationKey, variant: assignment.variationKey)
         if policy.evaluations != .none, isEffectiveSuccess {
             rumFlagEvaluationReporter.sendFlagEvaluation(flagKey: key, value: assignment.variationKey)
         }
@@ -603,6 +872,8 @@ extension FlagsClient: FlagsClientProtocol {
         telemetryDecision: ExposureDecision? = nil,
         rootAssignment: FlagAssignment? = nil,
         evaluatedAtMs: Int64? = nil,
+        telemetryErrorCode: String? = nil,
+        extendedEvaluationDetails: String? = nil,
         observeFullEvaluationData: Bool = false,
         evaluationTelemetryOptedOut: Bool = false
     ) -> FlagDetailsWithExposure<T> {
@@ -613,7 +884,6 @@ extension FlagsClient: FlagsClientProtocol {
             trackExposures: configuration.trackExposures
         )
         let evaluatedAtMs = evaluatedAtMs ?? Date().timeIntervalSince1970.dd.toInt64Milliseconds
-        let telemetryDecision = telemetryDecision ?? decision
         return FlagDetailsWithExposure(
             details: input,
             exposure: FlagExposureDecision(
@@ -629,11 +899,13 @@ extension FlagsClient: FlagsClientProtocol {
                 observeFullEvaluationData: observeFullEvaluationData,
                 valueType: valueType(T.self)?.rawValue,
                 doLog: rootAssignment?.doLog ?? false,
-                exposureCacheHit: telemetryDecision.isCacheHit,
+                exposureCacheHit: telemetryDecision?.isCacheHit,
                 serialID: rootAssignment?.serialID.map(Int64.init),
                 targetingRuleKey: nil,
                 exposureFeatures: features.values(for: .exposure),
-                evaluationFeatures: features.values(for: .evaluation)
+                evaluationFeatures: features.values(for: .evaluation),
+                telemetryErrorCode: telemetryErrorCode,
+                extendedEvaluationDetails: extendedEvaluationDetails
             )
         )
     }
@@ -693,8 +965,7 @@ extension FlagsClient: FlagsClientInternal {
                 serialId: evaluation.serialID,
                 doLog: evaluation.doLog,
                 isPresentInAssignment: evaluation.errorCode == nil
-                    && evaluation.allocationKey.map { !$0.allSatisfy(\.isWhitespace) } == true
-                    && evaluation.variant.map { !$0.allSatisfy(\.isWhitespace) } == true,
+                    && hasExposureIdentity(allocationKey: evaluation.allocationKey, variant: evaluation.variant),
                 exposureCacheHit: evaluation.exposureCacheHit,
                 flagMetadata: evaluation.flagMetadata
             ),
@@ -702,8 +973,7 @@ extension FlagsClient: FlagsClientInternal {
             warn: { DD.logger.warn($0) }
         )
         let rootAllowsSuccessOnlyTelemetry = details.root.errorCode == nil
-            && details.root.allocationKey.map { !$0.allSatisfy(\.isWhitespace) } == true
-            && details.root.variant.map { !$0.allSatisfy(\.isWhitespace) } == true
+            && hasExposureIdentity(allocationKey: details.root.allocationKey, variant: details.root.variant)
         details.parentEvaluations.forEach {
             processTelemetry(
                 details: $0,
@@ -853,17 +1123,25 @@ extension FlagsClient: FlagsClientInternal {
         exposure: [String: AnyValue],
         evaluation: [String: AnyValue]
     ) -> [SplitFeature] {
+        // UFC feature numbers are decoded as Double. JSON round trips can decode an integral Double
+        // as Int, so normalize replayed metadata to the producer's representation before aggregation.
+        func normalized(_ value: AnyValue) -> AnyValue {
+            if case .int(let value) = value {
+                return .double(Double(value))
+            }
+            return value
+        }
         let exposureFeatures = exposure.map {
             SplitFeature(
                 key: $0.key,
-                value: $0.value,
+                value: normalized($0.value),
                 destinations: [SplitFeature.Destination.exposure.rawValue]
             )
         }
         let evaluationFeatures = evaluation.map {
             SplitFeature(
                 key: $0.key,
-                value: $0.value,
+                value: normalized($0.value),
                 destinations: [SplitFeature.Destination.evaluation.rawValue]
             )
         }
@@ -889,6 +1167,13 @@ extension FlagsClient {
 
 private extension FlagAssignment {
     var hasExposureKeys: Bool {
-        !allocationKey.allSatisfy(\.isWhitespace) && !variationKey.allSatisfy(\.isWhitespace)
+        hasExposureIdentity(allocationKey: allocationKey, variant: variationKey)
     }
+}
+
+private func hasExposureIdentity(allocationKey: String?, variant: String?) -> Bool {
+    guard let allocationKey, let variant else {
+        return false
+    }
+    return !allocationKey.allSatisfy(\.isWhitespace) && !variant.allSatisfy(\.isWhitespace)
 }
