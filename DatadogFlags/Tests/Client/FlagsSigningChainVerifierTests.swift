@@ -157,6 +157,18 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
         XCTAssertEqual(try verify(c, trust: trust).get().anchorID, ids[1])
     }
 
+    func testSigningHeaderIsNilWithoutAnAnchor() throws {
+        let site = "datad0g.com"
+        let broken = Data([48, 0])
+        XCTAssertNil(Verifier.signingHeaderValue(for: Verifier.Trust(roots: [], site: site)))
+        XCTAssertNil(Verifier.signingHeaderValue(for: Verifier.Trust(roots: [broken], site: site)))
+        // A root that does not parse is left out. The other roots keep their pin order.
+        XCTAssertEqual(
+            Verifier.signingHeaderValue(for: Verifier.Trust(roots: [broken, Verifier.stagingRoot], site: site)),
+            #"profiles=("feature-flags-v1"), anchors=(:3ujO5rUEw4vgI4KKr00NYc9q4ZJJszrtzCNUt9HQzQc=:)"#
+        )
+    }
+
     // MARK: - Entry point
 
     func testAcceptedChainReturnsTheLeafKeyAndTheAnchor() throws {
@@ -366,6 +378,26 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
         for count in [15, 65] {
             XCTAssertThrowsError(try FlagsSigningCertificate(der: aki(count), role: .anchor), "\(count)") {
                 XCTAssertEqual($0 as? FlagsSigningRuleFailure, FlagsSigningRuleFailure(.keyIdentifier))
+            }
+        }
+    }
+
+    func testARootEKUContainsCodeSigningOrAnyExtendedKeyUsage() throws {
+        func eku(_ oids: [Data]) throws -> Data {
+            let value = tlv(48, oids.map { tlv(6, $0) }.reduce(Data(), +))
+            return try withExtension(Verifier.stagingRoot, id: 37, critical: false, value: value)
+        }
+        let serverAuth = Data([43, 6, 1, 5, 5, 7, 3, 1])
+        // The sample OID 1.3.6.1.4.1.99999.1.1.
+        let sample = Data([43, 6, 1, 4, 1, 134, 141, 31, 1, 1])
+        let codeSigning = FlagsSigningCertificate.codeSigningUsage, any = FlagsSigningCertificate.anyExtendedKeyUsage
+        // Other OIDs are allowed next to codeSigning or anyExtendedKeyUsage.
+        for oids in [[codeSigning, sample], [serverAuth, any], [any]] {
+            XCTAssertNoThrow(try FlagsSigningCertificate(der: eku(oids), role: .anchor), "\(oids)")
+        }
+        for oids in [[serverAuth], [sample], [serverAuth, sample]] {
+            XCTAssertThrowsError(try FlagsSigningCertificate(der: eku(oids), role: .anchor), "\(oids)") {
+                XCTAssertEqual($0 as? FlagsSigningRuleFailure, FlagsSigningRuleFailure(.rootEKU))
             }
         }
     }

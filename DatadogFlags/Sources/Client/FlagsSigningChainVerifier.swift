@@ -98,10 +98,17 @@ internal enum FlagsSigningChainVerifier {
     /// for every install of one build. It is a hint only, and is not a covered component of the response signature:
     /// the client verifies against its own pins, so a changed value can only cause a fail-closed result.
     static func signingHeaderValue(for endpoint: URL?) -> String? {
-        guard let trust = trust(for: endpoint) else {
+        trust(for: endpoint).flatMap { signingHeaderValue(for: $0) }
+    }
+
+    /// The `x-dd-feature-flags-signing` value for `trust`. `nil` when no root of `trust` parses, as on Android and
+    /// the browser: the client then has no anchor to offer.
+    static func signingHeaderValue(for trust: Trust) -> String? {
+        let anchorIDs = trust.anchorIDs
+        guard !anchorIDs.isEmpty else {
             return nil
         }
-        let anchors = trust.anchorIDs.map { ":\($0):" }.joined(separator: " ")
+        let anchors = anchorIDs.map { ":\($0):" }.joined(separator: " ")
         return "profiles=(\"\(profile)\"), anchors=(\(anchors))"
     }
 
