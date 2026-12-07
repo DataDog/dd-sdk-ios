@@ -70,6 +70,18 @@ final class PortableFlagsConfigurationTests: XCTestCase {
         }
     }
 
+    func testBrowserVariationAliasesKeepTheirValueType() throws {
+        let cases: [(String, Any, FlagAssignment.Variation)] = [
+            ("BOOLEAN", true, .boolean(true)), ("STRING", "text", .string("text")), ("NUMBER", 1.5, .double(1.5)),
+            ("NUMERIC", 2, .integer(2)), ("INTEGER", 3, .integer(3)),
+            ("JSON", ["a": 1], .object(.dictionary(["a": .int(1)]))), ("OBJECT", NSNull(), .object(.null)),
+        ]
+        for (type, value, expected) in cases {
+            let parsed = PortableFlagsConfiguration.fromString(try wire(flags: ["flag": flag(type: type, value: value)]))
+            XCTAssertEqual(parsed.precomputed?.assignments.flags["flag"]?.variation, expected, type)
+        }
+    }
+
     func testNativeNumericTypesMatchNetworkParser() throws {
         for (type, value) in [
             ("integer", "0"), ("integer", "2"), ("integer", "-2"),
@@ -218,6 +230,12 @@ final class PortableFlagsConfigurationTests: XCTestCase {
         }
     }
 
+    func testRejectsEnvelopeVersionsOtherThanOneAndTwo() {
+        for version in ["0", "-1", "3", "1.5", "null", "true"] {
+            XCTAssertEqual(PortableFlagsConfiguration.fromString("{\"version\":\(version)}").failure, .invalidEnvelope, version)
+        }
+    }
+
     func testAcceptsBothEnvelopeVersionsAndEmptyConfigurations() {
         for version in [1, 2] {
             let parsed = PortableFlagsConfiguration.fromString("{\"version\":\(version)}")
@@ -314,6 +332,14 @@ final class PortableFlagsConfigurationTests: XCTestCase {
         XCTAssertNil(parsed.failure)
         XCTAssertNotNil(parsed.precomputed)
         XCTAssertNil(try json(parsed.toString())["rules"])
+    }
+
+    func testRulesOnlyConfigurationFailsAsUnsupported() throws {
+        for rules in [["response": "rules"], NSNull()] as [Any] {
+            let parsed = PortableFlagsConfiguration.fromString(try string(["version": 1, "rules": rules]))
+            XCTAssertEqual(parsed.failure, .unsupportedRules, "\(rules)")
+            XCTAssertNil(parsed.precomputed)
+        }
     }
 
     func testEncodedKeysRoundTripAsVersionTwo() throws {
@@ -483,6 +509,19 @@ final class PortableFlagsConfigurationTests: XCTestCase {
             let assignments = try XCTUnwrap(parsed.precomputed).assignments
             XCTAssertEqual(assignments.flags[digest] != nil, valid, "\(obfuscation) \(dependencies)")
             XCTAssertEqual(assignments.failedFlags.isEmpty, valid, "\(obfuscation) \(dependencies)")
+        }
+    }
+
+    func testEncodedResponseRequiresEncryptedDependencyKeysInEvaluationErrors() throws {
+        let key = String(repeating: "A", count: 38), failed = String(repeating: "0", count: 64)
+        let undeclared: [String: Any] = ["scheme": "flag-key-sha256-v1", "salt": salt]
+        let declared = undeclared.merging(["dependencyKeyEncryption": ["scheme": "dependency-key-hkdf-sha256-aes-256-gcm-v1"]]) { _, replacement in replacement }
+        for (obfuscation, dependencyKey, valid) in [(declared, key, true), (undeclared, key, false), (declared, "parent", false)] as [([String: Any], String, Bool)] {
+            let error = evaluationError.merging(["dependencyEvaluations": [dependency(dependencyKey)]]) { _, replacement in replacement }
+            let attributes: [String: Any] = ["obfuscated": true, "obfuscation": obfuscation, "flagEvaluationErrors": [failed: error]]
+            let precomputed = try XCTUnwrap(PortableFlagsConfiguration.fromString(try wire(flags: [digest: flag()], attributes: attributes)).precomputed)
+            XCTAssertEqual(precomputed.evaluationErrors[failed] != nil, valid, dependencyKey)
+            XCTAssertEqual(precomputed.assignments.failedFlags[failed] == nil, valid, dependencyKey)
         }
     }
 
