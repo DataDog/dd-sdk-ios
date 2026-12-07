@@ -13,7 +13,7 @@ extension Flags {
     /// Experimental. Response signing is in preview and works only on the Datadog staging endpoint. The API can change or be removed in a minor release, based on customer feedback.
     ///
     /// Controls optional verification of assignment responses.
-    internal enum ResponseSigningMode {
+    public enum ResponseSigningMode {
         /// Preserve ordinary request and cache behavior without signing work.
         case off
         /// Accept otherwise-valid assignments when verification fails. Intended for initial rollout.
@@ -30,8 +30,8 @@ extension Flags {
     /// For any other endpoint, `observe` has no effect: the SDK logs a warning and sends the ordinary request.
     /// For any other endpoint, `required` fails closed: the SDK logs an error, sends no assignment request,
     /// and returns `FlagsError.responseSigningFailed(reason: .unsupportedSite)` on every fetch.
-    internal struct ResponseSigningConfiguration {
-        internal var mode: ResponseSigningMode
+    public struct ResponseSigningConfiguration {
+        public var mode: ResponseSigningMode
         /// Experimental. Controls what `required` mode does when the proof of the last verified response expires.
         ///
         /// - `false` (default): the client keeps serving the last verified flags, and its state changes to `stale`.
@@ -42,7 +42,7 @@ extension Flags {
         ///
         /// A new verified response returns the state to `ready` in both settings. `required` mode persists no flag data,
         /// so after a restart evaluations return defaults until the first verified response. No effect in `observe` or `off`.
-        internal var expireVerifiedFlags: Bool
+        public var expireVerifiedFlags: Bool
         /// Test-only trust anchors in DER form. Production code never sets them, and a response never supplies them.
         internal var trustedRootCertificates: [Data]
         /// Test-only site of `trustedRootCertificates`. The expected leaf SAN host is `ff-cdn.` + this site.
@@ -50,7 +50,7 @@ extension Flags {
         /// The lowest time, in Unix seconds, that the verifier uses as the device clock. See `FlagsResponseVerifier.buildFloor`.
         internal var buildFloor: UInt64
 
-        internal init(
+        public init(
             mode: ResponseSigningMode = .off,
             expireVerifiedFlags: Bool = false
         ) {
