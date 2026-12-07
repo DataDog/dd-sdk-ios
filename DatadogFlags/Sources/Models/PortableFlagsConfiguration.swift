@@ -5,6 +5,7 @@
  */
 
 import Foundation
+import DatadogInternal
 
 /// A detached precomputed snapshot. Parsing does not initialize Flags or perform any I/O.
 internal struct PortableFlagsConfiguration {
@@ -44,6 +45,9 @@ internal struct PortableFlagsConfiguration {
         let assignments: FlagAssignmentsResponse
         /// The valid records of `flagEvaluationErrors`, by flag key (a salted hash in an encoded configuration).
         let evaluationErrors: [String: EvaluationError]
+        /// The keys of the `flagEvaluationErrors` records that are not valid. These flags are also in `failedFlags`.
+        /// Check this set, not the message, to tell an invalid error record from an invalid assignment.
+        let invalidEvaluationErrorKeys: Set<String>
         /// The `dependencyEvaluations` of each flag and error record that has some, by flag key.
         let dependencyEvaluations: [String: [DependencyEvaluation]]
 
@@ -52,12 +56,22 @@ internal struct PortableFlagsConfiguration {
         }
 
         /// Builds an entry from a response body, with the same checks as when the entry is read from a string.
+        /// - Throws: `Failure.invalidPrecomputed`, and no other error, if a check fails.
         init(response: String, context: [String: AnyValue]?, fetchedAt: Double?, etag: String?) throws {
             if let targetingKey = context?["targetingKey"] {
                 guard case .string = targetingKey else { throw Failure.invalidPrecomputed }
             }
             if let fetchedAt, !fetchedAt.isFinite { throw Failure.invalidPrecomputed }
-            let parsed = try Self.decodeResponse(response)
+            // Deep nesting can overflow the stack of the recursive decoders, so reject it before decoding.
+            guard PortableFlagsConfiguration.nestingDepth(response) <= PortableFlagsConfiguration.maxNestingDepth else {
+                throw Failure.invalidPrecomputed
+            }
+            let parsed: ParsedResponse
+            do {
+                parsed = try Self.decodeResponse(response)
+            } catch {
+                throw Failure.invalidPrecomputed
+            }
             self.response = response
             // The assignment token is a credential. The browser removes it before it saves a context.
             self.context = context?.filter { $0.key != AssignmentAuthorization.contextAttribute }
@@ -65,6 +79,7 @@ internal struct PortableFlagsConfiguration {
             self.etag = etag
             self.assignments = parsed.assignments
             self.evaluationErrors = parsed.evaluationErrors
+            self.invalidEvaluationErrorKeys = parsed.invalidEvaluationErrorKeys
             self.dependencyEvaluations = parsed.dependencyEvaluations
         }
 
@@ -99,20 +114,65 @@ internal struct PortableFlagsConfiguration {
         private struct ParsedResponse {
             let assignments: FlagAssignmentsResponse
             let evaluationErrors: [String: EvaluationError]
+            let invalidEvaluationErrorKeys: Set<String>
             let dependencyEvaluations: [String: [DependencyEvaluation]]
+        }
+
+        /// The parts of a response that the codec reads. Each flag and each error record decodes on its own, so a value that
+        /// does not decode, such as a number that does not fit in a `Double`, fails only that flag or record. As in the
+        /// browser, its siblings stay usable.
+        private struct Payload: Decodable {
+            /// A flag in `flags`.
+            struct Flag: Decodable {
+                /// The flag as JSON, or `nil` if it does not decode.
+                let value: AnyValue?
+                /// The flag decoded from the original text, as the network parser decodes it.
+                let assignment: FlagAssignment?
+
+                init(from decoder: Decoder) throws {
+                    value = try? AnyValue(from: decoder)
+                    assignment = try? FlagAssignment(from: decoder)
+                }
+            }
+
+            /// A record in `flagEvaluationErrors`.
+            struct Record: Decodable {
+                /// The record as JSON, or `nil` if it does not decode.
+                let value: AnyValue?
+
+                init(from decoder: Decoder) throws {
+                    value = try? AnyValue(from: decoder)
+                }
+            }
+
+            /// The attributes other than `flags` and `flagEvaluationErrors`.
+            let attributes: [String: AnyValue]
+            let flags: [String: Flag]
+            /// A flag that failed to evaluate on the server has an error record instead of an assignment.
+            let evaluationErrors: [String: Record]
+
+            init(from decoder: Decoder) throws {
+                let flagsKey: DynamicCodingKey = "flags", errorsKey: DynamicCodingKey = "flagEvaluationErrors"
+                let container = try decoder.container(keyedBy: DynamicCodingKey.self)
+                    .nestedContainer(keyedBy: DynamicCodingKey.self, forKey: "data")
+                    .nestedContainer(keyedBy: DynamicCodingKey.self, forKey: "attributes")
+                var attributes: [String: AnyValue] = [:]
+                for key in container.allKeys where key != flagsKey && key != errorsKey {
+                    attributes[key.stringValue] = try container.decode(AnyValue.self, forKey: key)
+                }
+                self.attributes = attributes
+                flags = try container.decode([String: Flag].self, forKey: flagsKey)
+                // A present `flagEvaluationErrors` must be an object, also when it is `null`.
+                evaluationErrors = container.contains(errorsKey) ? try container.decode([String: Record].self, forKey: errorsKey) : [:]
+            }
         }
 
         private static func decodeResponse(_ response: String) throws -> ParsedResponse {
             let decoder = JSONDecoder()
-            // Unrepresentable JSON numbers reject the entry before per-flag validation.
-            let payload = try decoder.decode([String: AnyValue].self, from: Data(response.utf8))
-            guard case .dictionary(let data) = payload["data"],
-                  case .dictionary(let attributes) = data["attributes"],
-                  case .dictionary(let flags) = attributes["flags"],
-                  // A flag that failed to evaluate on the server has an error record instead of an assignment.
-                  case .dictionary(let evaluationErrors) = attributes["flagEvaluationErrors"] ?? .dictionary([:]),
-                  // Swift `String` equality treats canonically equivalent keys as equal, so compare their UTF-8 bytes.
-                  Set(flags.keys.map { Data($0.utf8) }).isDisjoint(with: evaluationErrors.keys.map { Data($0.utf8) }),
+            let payload = try decoder.decode(Payload.self, from: Data(response.utf8))
+            let attributes = payload.attributes, flags = payload.flags, evaluationErrors = payload.evaluationErrors
+            // Swift `String` equality treats canonically equivalent keys as equal, so compare their UTF-8 bytes.
+            guard Set(flags.keys.map { Data($0.utf8) }).isDisjoint(with: evaluationErrors.keys.map { Data($0.utf8) }),
                   let createdAt = attributes["createdAt"], validTimestamp(createdAt) else {
                 throw Failure.invalidPrecomputed
             }
@@ -137,13 +197,15 @@ internal struct PortableFlagsConfiguration {
             var validFlags: [String: FlagAssignment] = [:]
             var failedFlags: [String: String] = [:]
             var dependencyEvaluations: [String: [DependencyEvaluation]] = [:]
-            for (key, flag) in flags {
+            for (key, entry) in flags {
                 // An error result belongs in `flagEvaluationErrors`, not in `flags`.
-                if case .dictionary(let fields) = flag, fields["reason"] != .string("ERROR"),
+                if let flag = entry.value, case .dictionary(let fields) = flag, fields["reason"] != .string("ERROR"),
                    let dependencies = parseDependencies(fields["dependencyEvaluations"], isKey: isDependencyKey),
                    let normalized = normalize(flag),
-                   let encoded = try? encoder.encode(normalized),
-                   let assignment = try? decoder.decode(FlagAssignment.self, from: encoded) {
+                   // Native types decode from the original text, as in the network parser: re-encoding can change a number.
+                   let assignment = normalized == flag
+                       ? entry.assignment
+                       : (try? encoder.encode(normalized)).flatMap({ try? decoder.decode(FlagAssignment.self, from: $0) }) {
                     validFlags[key] = assignment
                     dependencyEvaluations[key] = dependencies.isEmpty ? nil : dependencies
                 } else {
@@ -152,12 +214,14 @@ internal struct PortableFlagsConfiguration {
             }
             // A valid error record is kept with its error code, so that reads return the server's error.
             var validErrors: [String: EvaluationError] = [:]
-            for (key, record) in evaluationErrors {
-                if case let (error, dependencies)? = parseEvaluationError(record, isDependencyKey: isDependencyKey) {
+            var invalidErrorKeys: Set<String> = []
+            for (key, entry) in evaluationErrors {
+                if let record = entry.value, case let (error, dependencies)? = parseEvaluationError(record, isDependencyKey: isDependencyKey) {
                     validErrors[key] = error
                     dependencyEvaluations[key] = dependencies.isEmpty ? nil : dependencies
                 } else {
                     failedFlags[key] = invalidEvaluationErrorMessage
+                    invalidErrorKeys.insert(key)
                 }
             }
             let assignments = FlagAssignmentsResponse(
@@ -171,7 +235,12 @@ internal struct PortableFlagsConfiguration {
                 // Keeps evaluation telemetry consent, as the network parser does.
                 observeFullEvaluationData: parsed.observeFullEvaluationData
             )
-            return ParsedResponse(assignments: assignments, evaluationErrors: validErrors, dependencyEvaluations: dependencyEvaluations)
+            return ParsedResponse(
+                assignments: assignments,
+                evaluationErrors: validErrors,
+                invalidEvaluationErrorKeys: invalidErrorKeys,
+                dependencyEvaluations: dependencyEvaluations
+            )
         }
 
         private static func validTimestamp(_ value: AnyValue) -> Bool {
@@ -274,13 +343,44 @@ internal struct PortableFlagsConfiguration {
     let precomputed: Precomputed?
     let failure: Failure?
 
-    /// Mirrors the browser's precomputed-only reader; rules entries are not decoded or retained.
-    /// A configuration with only a rules entry fails with `unsupportedRules`.
+    /// Reads only the precomputed entry; rules entries are not decoded or retained. Unlike the browser, which reports
+    /// an unusable configuration when it evaluates, a configuration with only a rules entry fails here with `unsupportedRules`.
     static func fromString(_ wire: String) -> PortableFlagsConfiguration {
-        guard let envelope = try? JSONDecoder().decode(Envelope.self, from: Data(wire.utf8)) else {
+        guard nestingDepth(wire) <= maxNestingDepth,
+              let envelope = try? JSONDecoder().decode(Envelope.self, from: Data(wire.utf8)) else {
             return .init(precomputed: nil, failure: .invalidEnvelope)
         }
         return .init(precomputed: envelope.precomputed, failure: envelope.failure)
+    }
+
+    /// The deepest nesting that the reader accepts, in the envelope and in the response. The decoders recurse once per
+    /// level, and deeper input can overflow a 512 KB thread stack.
+    static let maxNestingDepth = 100
+
+    /// The deepest nesting of arrays and objects in `json`. Brackets inside strings do not count.
+    static func nestingDepth(_ json: String) -> Int {
+        var depth = 0, deepest = 0, inString = false, escaped = false
+        for byte in json.utf8 {
+            if inString {
+                if escaped {
+                    escaped = false
+                } else if byte == UInt8(ascii: "\\") {
+                    escaped = true
+                } else if byte == UInt8(ascii: "\"") {
+                    inString = false
+                }
+                continue
+            }
+            switch byte {
+            case UInt8(ascii: "\""): inString = true
+            case UInt8(ascii: "["), UInt8(ascii: "{"):
+                depth += 1
+                deepest = max(deepest, depth)
+            case UInt8(ascii: "]"), UInt8(ascii: "}"): depth -= 1
+            default: break
+            }
+        }
+        return deepest
     }
 
     func toString() throws -> String {
@@ -308,7 +408,7 @@ internal struct PortableFlagsConfiguration {
                 failure = precomputed == nil ? .invalidPrecomputed : nil
             } else {
                 precomputed = nil
-                // Like the browser, fail when the configuration has entries but none of them can be used.
+                // The browser reports "no usable capability" at evaluation. Fail here when the only entry is one this reader cannot decode.
                 failure = container.contains(.rules) ? .unsupportedRules : nil
             }
         }
