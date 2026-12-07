@@ -626,6 +626,9 @@ internal final class StatsConcentrator: @unchecked Sendable {
         /// Incremented by `clearAllData()` and by consent revocation, so buckets exported before either
         /// can be told apart.
         var clearGeneration: UInt64 = 0
+        /// Incremented by `clearAllData()` only, so a span can tell whether data was cleared after it
+        /// finished. Revocations are not counted: they run on `queue`, ordered with the spans.
+        var clearCount: UInt64 = 0
         /// The `DatadogContext.trackingConsentRevision` of the last consent received, or `nil` before the first.
         var receivedConsentRevision: UInt64?
     }
@@ -720,8 +723,8 @@ internal final class StatsConcentrator: @unchecked Sendable {
         let matchingPeerTags = self.matchingPeerTags(for: snapshot)
         let aggregationKey = makeAggregationKey(from: snapshot, peerTags: matchingPeerTags)
         let peerTagStrings = matchingPeerTags.map { "\($0.key):\($0.value)" }
-        // A clear applied before this block runs must still drop the span, which finished before it.
-        let clearGeneration = writeState.clearGeneration
+        // A clear made before this block runs must still drop the span, which finished before it.
+        let clearCount = writeState.clearCount
 
         suddenTermination.disableSuddenTermination()
         queue.async { [self] in
@@ -729,7 +732,7 @@ internal final class StatsConcentrator: @unchecked Sendable {
             defer { suddenTermination.enableSuddenTermination() }
 
             applyPendingClear()
-            guard clearGeneration == appliedClearGeneration else {
+            guard clearCount == writeState.clearCount else {
                 return
             }
 
@@ -890,7 +893,10 @@ internal final class StatsConcentrator: @unchecked Sendable {
     /// the clear are dropped there before anything else is exported, and buckets already exported but
     /// not yet written are discarded through `performUnlessCleared(since:consentRevision:_:)`.
     func clearAllData() {
-        _writeState.mutate { $0.clearGeneration &+= 1 }
+        _writeState.mutate { state in
+            state.clearGeneration &+= 1
+            state.clearCount &+= 1
+        }
         // Free the memory now rather than at the next span or flush.
         queue.async { [self] in
             applyPendingClear()

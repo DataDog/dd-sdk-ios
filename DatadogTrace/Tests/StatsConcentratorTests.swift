@@ -430,6 +430,27 @@ class StatsConcentratorTests: XCTestCase {
         XCTAssertEqual(buckets.flatMap(\.stats).map(\.resource), ["after"])
     }
 
+    func testWhenConsentIsRevokedAndGrantedAgainBeforeQueuedSpansAreAggregated_spansAddedAfterTheGrantAreKept() throws {
+        // Given: consent changes waiting for a busy queue.
+        let queue = DispatchQueue(label: "stats-concentrator-tests")
+        let concentrator = makeConcentrator(now: 0, queue: queue)
+        concentrator.updateConsent(.granted, revision: 1)
+        let isBusy = DispatchSemaphore(value: 0)
+        queue.async { isBusy.wait() }
+        concentrator.add(.mockWith(resource: "before revocation", startTime: 0, duration: 100))
+
+        // When
+        concentrator.updateConsent(.notGranted, revision: 2)
+        concentrator.add(.mockWith(resource: "while revoked", startTime: 0, duration: 100))
+        concentrator.updateConsent(.granted, revision: 3)
+        concentrator.add(.mockWith(resource: "after grant", startTime: 0, duration: 100))
+        isBusy.signal()
+
+        // Then
+        let buckets = concentrator.flush(now: 0, force: true)
+        XCTAssertEqual(buckets.flatMap(\.stats).map(\.resource), ["after grant"])
+    }
+
     func testWhileTheQueueIsBusy_clearingDataAndCheckingAWriteDoNotWaitForIt() {
         // Given: an export, and a queue busy as if exporting another one.
         let queue = DispatchQueue(label: "stats-concentrator-tests")
