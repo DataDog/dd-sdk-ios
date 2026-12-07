@@ -149,11 +149,17 @@ final class PortableFlagsConfigurationTests: XCTestCase {
 
     func testBuildingAnEntryChecksItLikeReadingOne() throws {
         let response = try string(["data": ["attributes": ["createdAt": 0, "flags": ["flag": flag()]]]])
+        let invalidMetadata = try string(["data": ["attributes": ["createdAt": 0, "flags": ["flag": flag()], "obfuscated": "true"]]])
+        let plaintextKey = try string(["data": ["attributes": encoding.merging(["createdAt": 0, "flags": ["flag": flag()]]) { _, replacement in replacement }]])
         let invalid: [(String, [String: AnyValue]?, Double?)] = [
             (response, ["targetingKey": .int(1)], nil), (response, nil, .nan), (response, nil, .infinity), ("not JSON", nil, nil),
+            (invalidMetadata, nil, nil), (plaintextKey, nil, nil),
         ]
         for (body, context, fetchedAt) in invalid {
-            XCTAssertThrowsError(try PortableFlagsConfiguration.Precomputed(response: body, context: context, fetchedAt: fetchedAt, etag: nil))
+            // Only `Failure` is thrown, also when the response does not decode.
+            XCTAssertThrowsError(try PortableFlagsConfiguration.Precomputed(response: body, context: context, fetchedAt: fetchedAt, etag: nil)) {
+                XCTAssertEqual($0 as? PortableFlagsConfiguration.Failure, .invalidPrecomputed, body)
+            }
         }
         let built = try PortableFlagsConfiguration.Precomputed(response: response, context: nil, fetchedAt: 2, etag: "e")
         let read = try XCTUnwrap(PortableFlagsConfiguration.fromString(try wire(entry: ["response": response, "fetchedAt": 2, "etag": "e"])).precomputed)
