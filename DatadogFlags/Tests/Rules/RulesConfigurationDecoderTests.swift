@@ -316,30 +316,15 @@ final class RulesConfigurationDecoderTests: XCTestCase {
 
     // MARK: - Malformed data
 
-    func testAcceptsAndRejectsTheSameBytesAsSwiftProtobuf() {
-        // Each case gives the same result with SwiftProtobuf 1.41.0. Field 1000 is unknown to the schema.
-        let unpaddedHeader: [UInt8] = [0x01, 0x41] // field 2 (`environment_name`) is "A" after its header
-        let cases: [(name: String, bytes: [UInt8], accepted: Bool)] = [
-            ("unknown group", [0xC3, 0x3E, 0x08, 0x01, 0xC4, 0x3E], true),
-            ("unknown group with the end tag of another group", [0xC3, 0x3E, 0xCC, 0x3E], false),
-            ("unknown group without an end tag", [0xC3, 0x3E, 0x08, 0x01], false),
-            ("end tag outside a group", [0xC4, 0x3E], false),
-            ("known field sent as a group", [0x13, 0x08, 0x05, 0x14], true),
-            ("group in a map entry", field(3, field(1, Array("f".utf8)) + [0x4B, 0x4C]), true),
-            ("5-byte field header", [0x92, 0x80, 0x80, 0x80, 0x00] + unpaddedHeader, true),
-            ("6-byte field header", [0x92, 0x80, 0x80, 0x80, 0x80, 0x00] + unpaddedHeader, false),
-            ("6-byte field header in a map entry", field(3, [0x8A, 0x80, 0x80, 0x80, 0x80, 0x00, 0x01, 0x66]), true),
-            ("field number 0", [0x00, 0x01], false),
-            ("wire type 7", [0x0F], false),
-            ("11-byte varint", [0x50] + [UInt8](repeating: 0xFF, count: 10) + [0x01], false),
-            ("invalid UTF-8 in a map key", field(3, field(1, [0xFF])), false),
-            ("any bytes in a bytes field", field(9, field(10, field(2, [0xFF]))), true),
-            ("packed run that ends inside a varint", field(9, field(1, field(1, [0x80]))), false),
-            ("known field with another wire type", [0x15, 1, 2, 3, 4] + field(2, Array("A".utf8)), true),
-        ]
-        for testCase in cases {
-            let decoded = try? RulesConfigurationDecoder.decode(Data(testCase.bytes))
-            XCTAssertEqual(decoded != nil, testCase.accepted, testCase.name)
+    func testAcceptsAndRejectsTheSameBytesAsSwiftProtobuf() throws {
+        // The shared decoding vectors of ffe-system-test-data (see `Resources/ffe-system-test-data/README.md`). The
+        // expected outcome of each vector is the outcome of SwiftProtobuf 1.41.0.
+        let vectors = try JSONDecoder().decode(DecodingVectors.self, from: Data(contentsOf: fixture("ufc-protobuf-decoding/decoding-vectors.json")))
+        XCTAssertFalse(vectors.cases.isEmpty)
+        for vector in vectors.cases {
+            let bytes = try XCTUnwrap(Data(hex: vector.input), "\(vector.name): the input is not hex")
+            let decoded = try? RulesConfigurationDecoder.decode(bytes)
+            XCTAssertEqual(decoded == nil ? "rejected" : "accepted", vector.expected.outcome, vector.name)
         }
     }
 
@@ -375,5 +360,44 @@ final class RulesConfigurationDecoderTests: XCTestCase {
             rejected += (try? RulesConfigurationDecoder.decode(Data(bytes))) == nil ? 1 : 0
         }
         XCTAssertGreaterThan(rejected, 0)
+    }
+
+    // MARK: - Shared vectors
+
+    /// `ufc-protobuf-decoding/decoding-vectors.json` of ffe-system-test-data.
+    private struct DecodingVectors: Decodable {
+        struct Case: Decodable {
+            struct Expected: Decodable { let outcome: String }
+            let name: String
+            let input: String
+            let expected: Expected
+        }
+        let cases: [Case]
+    }
+
+    private func fixture(_ path: String) throws -> URL {
+        #if SWIFT_PACKAGE
+        let bundle = Bundle.module
+        #else
+        let bundle = Bundle(for: RulesConfigurationDecoderTests.self)
+        #endif
+        let root = try XCTUnwrap(bundle.url(forResource: "ffe-system-test-data", withExtension: nil), "The fixtures are missing from the test bundle")
+        return root.appendingPathComponent(path)
+    }
+}
+
+private extension Data {
+    /// The bytes of a lowercase hex string, or `nil` if the string is not hex.
+    init?(hex: String) {
+        guard hex.count.isMultiple(of: 2) else { return nil }
+        var bytes: [UInt8] = []
+        var index = hex.startIndex
+        while index < hex.endIndex {
+            let next = hex.index(index, offsetBy: 2)
+            guard let byte = UInt8(hex[index..<next], radix: 16) else { return nil }
+            bytes.append(byte)
+            index = next
+        }
+        self.init(bytes)
     }
 }
