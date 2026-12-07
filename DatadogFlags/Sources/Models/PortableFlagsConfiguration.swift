@@ -52,6 +52,7 @@ internal struct PortableFlagsConfiguration {
         }
 
         /// Builds an entry from a response body, with the same checks as when the entry is read from a string.
+        /// - Throws: `Failure.invalidPrecomputed`, and no other error, if a check fails.
         init(response: String, context: [String: AnyValue]?, fetchedAt: Double?, etag: String?) throws {
             if let targetingKey = context?["targetingKey"] {
                 guard case .string = targetingKey else { throw Failure.invalidPrecomputed }
@@ -61,7 +62,12 @@ internal struct PortableFlagsConfiguration {
             guard PortableFlagsConfiguration.nestingDepth(response) <= PortableFlagsConfiguration.maxNestingDepth else {
                 throw Failure.invalidPrecomputed
             }
-            let parsed = try Self.decodeResponse(response)
+            let parsed: ParsedResponse
+            do {
+                parsed = try Self.decodeResponse(response)
+            } catch {
+                throw Failure.invalidPrecomputed
+            }
             self.response = response
             // The assignment token is a credential. The browser removes it before it saves a context.
             self.context = context?.filter { $0.key != AssignmentAuthorization.contextAttribute }
