@@ -273,10 +273,7 @@ let package = Package(
                 .target(name: "DatadogFlags"),
                 .target(name: "TestUtilities"),
             ],
-            path: "DatadogFlags/Tests",
-            resources: [
-                .copy("Rules/Resources/ffe-system-test-data")
-            ]
+            path: "DatadogFlags/Tests"
         ),
 
         .target(
