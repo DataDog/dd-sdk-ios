@@ -96,6 +96,26 @@ final class PortableFlagsConfigurationTests: XCTestCase {
         }
     }
 
+    func testLargeNativeNumbersMatchNetworkParser() throws {
+        // Re-encoding a decoded number can change its type: 9007199254740993.0001 decodes as a whole `Double`,
+        // which `JSONEncoder` writes as an integer.
+        for (type, value) in [("number", "9007199254740993.0001"), ("float", "-9007199254740993.0001"), ("object", #"{"n":9007199254740993.0001}"#)] {
+            let response = """
+            {"data":{"attributes":{"createdAt":0,"flags":{"flag":{
+              "allocationKey":"allocation","variationKey":"variant","variationType":"\(type)",
+              "variationValue":\(value),"reason":"TARGETING_MATCH","doLog":true
+            }}}}}
+            """
+            let expected = try XCTUnwrap(JSONDecoder().decode(FlagAssignmentsResponse.self, from: Data(response.utf8)).flags["flag"])
+            let parsed = PortableFlagsConfiguration.fromString(try wire(entry: ["response": response]))
+            for configuration in [parsed, PortableFlagsConfiguration.fromString(try parsed.toString())] {
+                let assignment = try XCTUnwrap(configuration.precomputed?.assignments.flags["flag"], "\(type)=\(value)")
+                XCTAssertEqual(assignment, expected, "\(type)=\(value)")
+                XCTAssertEqual(assignment.variation(as: Int.self), expected.variation(as: Int.self), "\(type)=\(value)")
+            }
+        }
+    }
+
     func testFractionalNativeIntegerMatchesNetworkParser() throws {
         // A numeric type does not limit reads (FFL-3586), so the network parser accepts a fractional `integer`.
         let flags: [String: Any] = ["good": flag(), "fractional": flag(type: "integer", value: 2.5)]
@@ -257,19 +277,31 @@ final class PortableFlagsConfigurationTests: XCTestCase {
         }
     }
 
-    func testUnrepresentableNumberRejectsEntirePrecomputedEntry() throws {
-        // Foundation rejects numeric overflow before individual flags can be isolated.
-        let response = """
-        {"data":{"attributes":{"createdAt":0,"flags":{
-          "good":\(try string(flag())),
-          "bad":{"allocationKey":"allocation","variationKey":"variant","variationType":"number",
-                 "variationValue":1e400,"reason":"TARGETING_MATCH","doLog":true}
-        }}}}
-        """
-        let parsed = PortableFlagsConfiguration.fromString(try wire(entry: ["response": response]))
-        XCTAssertEqual(parsed.failure, .invalidPrecomputed)
-        XCTAssertNil(parsed.precomputed)
-        XCTAssertEqual(try parsed.toString(), "{\"version\":1}")
+    func testUnrepresentableNumberFailsOnlyItsFlag() throws {
+        // A number that does not fit in a `Double` fails only the flag or error record that holds it, so its siblings stay
+        // usable, as in the browser. The response keeps the number's text.
+        for (type, value) in [("number", "1e400"), ("float", "-1e400"), ("NUMERIC", "1e400"), ("object", #"{"n":1e400}"#)] {
+            let response = """
+            {"data":{"attributes":{"createdAt":0,"flags":{
+              "good":\(try string(flag())),
+              "bad":{"allocationKey":"allocation","variationKey":"variant","variationType":"\(type)",
+                     "variationValue":\(value),"reason":"TARGETING_MATCH","doLog":true}
+            },"flagEvaluationErrors":{
+              "failed":{"reason":"ERROR","errorCode":"GENERAL"},
+              "bad-record":{"reason":"ERROR","errorCode":"GENERAL","extra":1e400}
+            }}}}
+            """
+            let parsed = PortableFlagsConfiguration.fromString(try wire(entry: ["response": response]))
+            let precomputed = try XCTUnwrap(parsed.precomputed, type)
+            XCTAssertNil(parsed.failure, type)
+            XCTAssertEqual(Array(precomputed.assignments.flags.keys), ["good"], type)
+            let failed = ["bad": "Invalid precomputed flag configuration", "bad-record": "Invalid precomputed flag evaluation error"]
+            XCTAssertEqual(precomputed.assignments.failedFlags, failed, type)
+            XCTAssertEqual(Array(precomputed.evaluationErrors.keys), ["failed"], type)
+            let encoded = try parsed.toString()
+            XCTAssertEqual(try XCTUnwrap(json(encoded)["precomputed"] as? [String: Any])["response"] as? String, response, type)
+            XCTAssertEqual(PortableFlagsConfiguration.fromString(encoded).precomputed?.assignments, precomputed.assignments, type)
+        }
     }
 
     func testPrecomputedOnlyCodecIgnoresRulesSibling() throws {
