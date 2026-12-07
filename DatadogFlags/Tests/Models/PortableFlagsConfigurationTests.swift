@@ -70,6 +70,18 @@ final class PortableFlagsConfigurationTests: XCTestCase {
         }
     }
 
+    func testBrowserVariationAliasesKeepTheirValueType() throws {
+        let cases: [(String, Any, FlagAssignment.Variation)] = [
+            ("BOOLEAN", true, .boolean(true)), ("STRING", "text", .string("text")), ("NUMBER", 1.5, .double(1.5)),
+            ("NUMERIC", 2, .integer(2)), ("INTEGER", 3, .integer(3)),
+            ("JSON", ["a": 1], .object(.dictionary(["a": .int(1)]))), ("OBJECT", NSNull(), .object(.null)),
+        ]
+        for (type, value, expected) in cases {
+            let parsed = PortableFlagsConfiguration.fromString(try wire(flags: ["flag": flag(type: type, value: value)]))
+            XCTAssertEqual(parsed.precomputed?.assignments.flags["flag"]?.variation, expected, type)
+        }
+    }
+
     func testNativeNumericTypesMatchNetworkParser() throws {
         for (type, value) in [
             ("integer", "0"), ("integer", "2"), ("integer", "-2"),
@@ -92,6 +104,26 @@ final class PortableFlagsConfigurationTests: XCTestCase {
                 XCTAssertEqual(assignment, expected, "\(type)=\(value)")
                 XCTAssertEqual(assignment.variation(as: Int.self), expected.variation(as: Int.self), "\(type)=\(value)")
                 XCTAssertEqual(assignment.variation(as: Double.self), expected.variation(as: Double.self), "\(type)=\(value)")
+            }
+        }
+    }
+
+    func testLargeNativeNumbersMatchNetworkParser() throws {
+        // Re-encoding a decoded number can change its type: 9007199254740993.0001 decodes as a whole `Double`,
+        // which `JSONEncoder` writes as an integer.
+        for (type, value) in [("number", "9007199254740993.0001"), ("float", "-9007199254740993.0001"), ("object", #"{"n":9007199254740993.0001}"#)] {
+            let response = """
+            {"data":{"attributes":{"createdAt":0,"flags":{"flag":{
+              "allocationKey":"allocation","variationKey":"variant","variationType":"\(type)",
+              "variationValue":\(value),"reason":"TARGETING_MATCH","doLog":true
+            }}}}}
+            """
+            let expected = try XCTUnwrap(JSONDecoder().decode(FlagAssignmentsResponse.self, from: Data(response.utf8)).flags["flag"])
+            let parsed = PortableFlagsConfiguration.fromString(try wire(entry: ["response": response]))
+            for configuration in [parsed, PortableFlagsConfiguration.fromString(try parsed.toString())] {
+                let assignment = try XCTUnwrap(configuration.precomputed?.assignments.flags["flag"], "\(type)=\(value)")
+                XCTAssertEqual(assignment, expected, "\(type)=\(value)")
+                XCTAssertEqual(assignment.variation(as: Int.self), expected.variation(as: Int.self), "\(type)=\(value)")
             }
         }
     }
@@ -149,11 +181,17 @@ final class PortableFlagsConfigurationTests: XCTestCase {
 
     func testBuildingAnEntryChecksItLikeReadingOne() throws {
         let response = try string(["data": ["attributes": ["createdAt": 0, "flags": ["flag": flag()]]]])
+        let invalidMetadata = try string(["data": ["attributes": ["createdAt": 0, "flags": ["flag": flag()], "obfuscated": "true"]]])
+        let plaintextKey = try string(["data": ["attributes": encoding.merging(["createdAt": 0, "flags": ["flag": flag()]]) { _, replacement in replacement }]])
         let invalid: [(String, [String: AnyValue]?, Double?)] = [
             (response, ["targetingKey": .int(1)], nil), (response, nil, .nan), (response, nil, .infinity), ("not JSON", nil, nil),
+            (invalidMetadata, nil, nil), (plaintextKey, nil, nil),
         ]
         for (body, context, fetchedAt) in invalid {
-            XCTAssertThrowsError(try PortableFlagsConfiguration.Precomputed(response: body, context: context, fetchedAt: fetchedAt, etag: nil))
+            // Only `Failure` is thrown, also when the response does not decode.
+            XCTAssertThrowsError(try PortableFlagsConfiguration.Precomputed(response: body, context: context, fetchedAt: fetchedAt, etag: nil)) {
+                XCTAssertEqual($0 as? PortableFlagsConfiguration.Failure, .invalidPrecomputed, body)
+            }
         }
         let built = try PortableFlagsConfiguration.Precomputed(response: response, context: nil, fetchedAt: 2, etag: "e")
         let read = try XCTUnwrap(PortableFlagsConfiguration.fromString(try wire(entry: ["response": response, "fetchedAt": 2, "etag": "e"])).precomputed)
@@ -178,6 +216,8 @@ final class PortableFlagsConfigurationTests: XCTestCase {
             let assignments = try XCTUnwrap(parsed.precomputed).assignments
             XCTAssertEqual(Array(assignments.flags.keys), ["good"])
             XCTAssertEqual(assignments.failedFlags, ["bad": "Invalid precomputed flag configuration"])
+            // An invalid assignment is not an invalid error record.
+            XCTAssertEqual(parsed.precomputed?.invalidEvaluationErrorKeys, [])
             XCTAssertEqual(PortableFlagsConfiguration.fromString(try parsed.toString()).precomputed?.assignments, assignments)
         }
     }
@@ -187,6 +227,12 @@ final class PortableFlagsConfigurationTests: XCTestCase {
             let parsed = PortableFlagsConfiguration.fromString(input)
             XCTAssertEqual(parsed.failure, .invalidEnvelope, input)
             XCTAssertNil(parsed.precomputed)
+        }
+    }
+
+    func testRejectsEnvelopeVersionsOtherThanOneAndTwo() {
+        for version in ["0", "-1", "3", "1.5", "null", "true"] {
+            XCTAssertEqual(PortableFlagsConfiguration.fromString("{\"version\":\(version)}").failure, .invalidEnvelope, version)
         }
     }
 
@@ -222,19 +268,61 @@ final class PortableFlagsConfigurationTests: XCTestCase {
         }
     }
 
-    func testUnrepresentableNumberRejectsEntirePrecomputedEntry() throws {
-        // Foundation rejects numeric overflow before individual flags can be isolated.
-        let response = """
-        {"data":{"attributes":{"createdAt":0,"flags":{
-          "good":\(try string(flag())),
-          "bad":{"allocationKey":"allocation","variationKey":"variant","variationType":"number",
-                 "variationValue":1e400,"reason":"TARGETING_MATCH","doLog":true}
-        }}}}
-        """
-        let parsed = PortableFlagsConfiguration.fromString(try wire(entry: ["response": response]))
-        XCTAssertEqual(parsed.failure, .invalidPrecomputed)
-        XCTAssertNil(parsed.precomputed)
-        XCTAssertEqual(try parsed.toString(), "{\"version\":1}")
+    func testRejectsDeepNestingWithoutOverflowingTheStack() throws {
+        func nested(_ depth: Int) -> String { String(repeating: "[", count: depth) + String(repeating: "]", count: depth) }
+        func response(_ depth: Int) -> String {
+            #"{"data":{"attributes":{"createdAt":0,"flags":{"flag":{"allocationKey":"a","variationKey":"v","variationType":"object","variationValue":"#
+                + nested(depth) + #","reason":"STATIC","doLog":false}}}}}"#
+        }
+        let cases: [(String, Bool)] = [
+            (try wire(entry: ["response": response(90)]), true),
+            (try wire(entry: ["response": response(150)]), false),
+            (try wire(entry: ["response": response(300)]), false),
+            (try wire(entry: ["response": response(600)]), false),
+            (#"{"version":1,"precomputed":{"response":"{}","context":{"a":"# + nested(150) + "}}}", false),
+        ]
+        for (index, (input, valid)) in cases.enumerated() {
+            // A 512 KB stack, as for a secondary thread or a dispatch queue.
+            let done = expectation(description: "case \(index)")
+            var result: PortableFlagsConfiguration?
+            let thread = Thread {
+                result = PortableFlagsConfiguration.fromString(input)
+                done.fulfill()
+            }
+            thread.stackSize = 512 * 1_024
+            thread.start()
+            wait(for: [done], timeout: 30)
+            XCTAssertEqual(result?.precomputed?.assignments.flags["flag"] != nil, valid, "case \(index)")
+            XCTAssertEqual(result?.failure == nil, valid, "case \(index)")
+        }
+    }
+
+    func testUnrepresentableNumberFailsOnlyItsFlag() throws {
+        // A number that does not fit in a `Double` fails only the flag or error record that holds it, so its siblings stay
+        // usable, as in the browser. The response keeps the number's text.
+        for (type, value) in [("number", "1e400"), ("float", "-1e400"), ("NUMERIC", "1e400"), ("object", #"{"n":1e400}"#)] {
+            let response = """
+            {"data":{"attributes":{"createdAt":0,"flags":{
+              "good":\(try string(flag())),
+              "bad":{"allocationKey":"allocation","variationKey":"variant","variationType":"\(type)",
+                     "variationValue":\(value),"reason":"TARGETING_MATCH","doLog":true}
+            },"flagEvaluationErrors":{
+              "failed":{"reason":"ERROR","errorCode":"GENERAL"},
+              "bad-record":{"reason":"ERROR","errorCode":"GENERAL","extra":1e400}
+            }}}}
+            """
+            let parsed = PortableFlagsConfiguration.fromString(try wire(entry: ["response": response]))
+            let precomputed = try XCTUnwrap(parsed.precomputed, type)
+            XCTAssertNil(parsed.failure, type)
+            XCTAssertEqual(Array(precomputed.assignments.flags.keys), ["good"], type)
+            let failed = ["bad": "Invalid precomputed flag configuration", "bad-record": "Invalid precomputed flag evaluation error"]
+            XCTAssertEqual(precomputed.assignments.failedFlags, failed, type)
+            XCTAssertEqual(Array(precomputed.evaluationErrors.keys), ["failed"], type)
+            XCTAssertEqual(precomputed.invalidEvaluationErrorKeys, ["bad-record"], type)
+            let encoded = try parsed.toString()
+            XCTAssertEqual(try XCTUnwrap(json(encoded)["precomputed"] as? [String: Any])["response"] as? String, response, type)
+            XCTAssertEqual(PortableFlagsConfiguration.fromString(encoded).precomputed?.assignments, precomputed.assignments, type)
+        }
     }
 
     func testPrecomputedOnlyCodecIgnoresRulesSibling() throws {
@@ -244,6 +332,14 @@ final class PortableFlagsConfigurationTests: XCTestCase {
         XCTAssertNil(parsed.failure)
         XCTAssertNotNil(parsed.precomputed)
         XCTAssertNil(try json(parsed.toString())["rules"])
+    }
+
+    func testRulesOnlyConfigurationFailsAsUnsupported() throws {
+        for rules in [["response": "rules"], NSNull()] as [Any] {
+            let parsed = PortableFlagsConfiguration.fromString(try string(["version": 1, "rules": rules]))
+            XCTAssertEqual(parsed.failure, .unsupportedRules, "\(rules)")
+            XCTAssertNil(parsed.precomputed)
+        }
     }
 
     func testEncodedKeysRoundTripAsVersionTwo() throws {
@@ -339,9 +435,11 @@ final class PortableFlagsConfigurationTests: XCTestCase {
         ]
         for invalidError in invalidErrors {
             let parsed = PortableFlagsConfiguration.fromString(try wire(attributes: ["flagEvaluationErrors": ["bad": invalidError]]))
-            let assignments = try XCTUnwrap(parsed.precomputed).assignments
-            XCTAssertEqual(Array(assignments.flags.keys), ["flag"], "\(invalidError)")
-            XCTAssertEqual(assignments.failedFlags, ["bad": "Invalid precomputed flag evaluation error"], "\(invalidError)")
+            let precomputed = try XCTUnwrap(parsed.precomputed)
+            XCTAssertEqual(Array(precomputed.assignments.flags.keys), ["flag"], "\(invalidError)")
+            XCTAssertEqual(precomputed.assignments.failedFlags, ["bad": "Invalid precomputed flag evaluation error"], "\(invalidError)")
+            XCTAssertEqual(precomputed.invalidEvaluationErrorKeys, ["bad"], "\(invalidError)")
+            XCTAssertEqual(PortableFlagsConfiguration.fromString(try parsed.toString()).precomputed?.invalidEvaluationErrorKeys, ["bad"])
         }
     }
 
@@ -411,6 +509,19 @@ final class PortableFlagsConfigurationTests: XCTestCase {
             let assignments = try XCTUnwrap(parsed.precomputed).assignments
             XCTAssertEqual(assignments.flags[digest] != nil, valid, "\(obfuscation) \(dependencies)")
             XCTAssertEqual(assignments.failedFlags.isEmpty, valid, "\(obfuscation) \(dependencies)")
+        }
+    }
+
+    func testEncodedResponseRequiresEncryptedDependencyKeysInEvaluationErrors() throws {
+        let key = String(repeating: "A", count: 38), failed = String(repeating: "0", count: 64)
+        let undeclared: [String: Any] = ["scheme": "flag-key-sha256-v1", "salt": salt]
+        let declared = undeclared.merging(["dependencyKeyEncryption": ["scheme": "dependency-key-hkdf-sha256-aes-256-gcm-v1"]]) { _, replacement in replacement }
+        for (obfuscation, dependencyKey, valid) in [(declared, key, true), (undeclared, key, false), (declared, "parent", false)] as [([String: Any], String, Bool)] {
+            let error = evaluationError.merging(["dependencyEvaluations": [dependency(dependencyKey)]]) { _, replacement in replacement }
+            let attributes: [String: Any] = ["obfuscated": true, "obfuscation": obfuscation, "flagEvaluationErrors": [failed: error]]
+            let precomputed = try XCTUnwrap(PortableFlagsConfiguration.fromString(try wire(flags: [digest: flag()], attributes: attributes)).precomputed)
+            XCTAssertEqual(precomputed.evaluationErrors[failed] != nil, valid, dependencyKey)
+            XCTAssertEqual(precomputed.assignments.failedFlags[failed] == nil, valid, dependencyKey)
         }
     }
 
