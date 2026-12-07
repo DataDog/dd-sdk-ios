@@ -222,6 +222,35 @@ final class PortableFlagsConfigurationTests: XCTestCase {
         }
     }
 
+    func testRejectsDeepNestingWithoutOverflowingTheStack() throws {
+        func nested(_ depth: Int) -> String { String(repeating: "[", count: depth) + String(repeating: "]", count: depth) }
+        func response(_ depth: Int) -> String {
+            #"{"data":{"attributes":{"createdAt":0,"flags":{"flag":{"allocationKey":"a","variationKey":"v","variationType":"object","variationValue":"#
+                + nested(depth) + #","reason":"STATIC","doLog":false}}}}}"#
+        }
+        let cases: [(String, Bool)] = [
+            (try wire(entry: ["response": response(90)]), true),
+            (try wire(entry: ["response": response(150)]), false),
+            (try wire(entry: ["response": response(300)]), false),
+            (try wire(entry: ["response": response(600)]), false),
+            (#"{"version":1,"precomputed":{"response":"{}","context":{"a":"# + nested(150) + "}}}", false),
+        ]
+        for (index, (input, valid)) in cases.enumerated() {
+            // A 512 KB stack, as for a secondary thread or a dispatch queue.
+            let done = expectation(description: "case \(index)")
+            var result: PortableFlagsConfiguration?
+            let thread = Thread {
+                result = PortableFlagsConfiguration.fromString(input)
+                done.fulfill()
+            }
+            thread.stackSize = 512 * 1_024
+            thread.start()
+            wait(for: [done], timeout: 30)
+            XCTAssertEqual(result?.precomputed?.assignments.flags["flag"] != nil, valid, "case \(index)")
+            XCTAssertEqual(result?.failure == nil, valid, "case \(index)")
+        }
+    }
+
     func testUnrepresentableNumberRejectsEntirePrecomputedEntry() throws {
         // Foundation rejects numeric overflow before individual flags can be isolated.
         let response = """
