@@ -5,6 +5,7 @@
  */
 
 import Foundation
+import DatadogInternal
 
 /// A detached precomputed snapshot. Parsing does not initialize Flags or perform any I/O.
 internal struct PortableFlagsConfiguration {
@@ -112,17 +113,61 @@ internal struct PortableFlagsConfiguration {
             let dependencyEvaluations: [String: [DependencyEvaluation]]
         }
 
+        /// The parts of a response that the codec reads. Each flag and each error record decodes on its own, so a value that
+        /// does not decode, such as a number that does not fit in a `Double`, fails only that flag or record. As in the
+        /// browser, its siblings stay usable.
+        private struct Payload: Decodable {
+            /// A flag in `flags`.
+            struct Flag: Decodable {
+                /// The flag as JSON, or `nil` if it does not decode.
+                let value: AnyValue?
+                /// The flag decoded from the original text, as the network parser decodes it.
+                let assignment: FlagAssignment?
+
+                init(from decoder: Decoder) throws {
+                    value = try? AnyValue(from: decoder)
+                    assignment = try? FlagAssignment(from: decoder)
+                }
+            }
+
+            /// A record in `flagEvaluationErrors`.
+            struct Record: Decodable {
+                /// The record as JSON, or `nil` if it does not decode.
+                let value: AnyValue?
+
+                init(from decoder: Decoder) throws {
+                    value = try? AnyValue(from: decoder)
+                }
+            }
+
+            /// The attributes other than `flags` and `flagEvaluationErrors`.
+            let attributes: [String: AnyValue]
+            let flags: [String: Flag]
+            /// A flag that failed to evaluate on the server has an error record instead of an assignment.
+            let evaluationErrors: [String: Record]
+
+            init(from decoder: Decoder) throws {
+                let flagsKey: DynamicCodingKey = "flags", errorsKey: DynamicCodingKey = "flagEvaluationErrors"
+                let container = try decoder.container(keyedBy: DynamicCodingKey.self)
+                    .nestedContainer(keyedBy: DynamicCodingKey.self, forKey: "data")
+                    .nestedContainer(keyedBy: DynamicCodingKey.self, forKey: "attributes")
+                var attributes: [String: AnyValue] = [:]
+                for key in container.allKeys where key != flagsKey && key != errorsKey {
+                    attributes[key.stringValue] = try container.decode(AnyValue.self, forKey: key)
+                }
+                self.attributes = attributes
+                flags = try container.decode([String: Flag].self, forKey: flagsKey)
+                // A present `flagEvaluationErrors` must be an object, also when it is `null`.
+                evaluationErrors = container.contains(errorsKey) ? try container.decode([String: Record].self, forKey: errorsKey) : [:]
+            }
+        }
+
         private static func decodeResponse(_ response: String) throws -> ParsedResponse {
             let decoder = JSONDecoder()
-            // Unrepresentable JSON numbers reject the entry before per-flag validation.
-            let payload = try decoder.decode([String: AnyValue].self, from: Data(response.utf8))
-            guard case .dictionary(let data) = payload["data"],
-                  case .dictionary(let attributes) = data["attributes"],
-                  case .dictionary(let flags) = attributes["flags"],
-                  // A flag that failed to evaluate on the server has an error record instead of an assignment.
-                  case .dictionary(let evaluationErrors) = attributes["flagEvaluationErrors"] ?? .dictionary([:]),
-                  // Swift `String` equality treats canonically equivalent keys as equal, so compare their UTF-8 bytes.
-                  Set(flags.keys.map { Data($0.utf8) }).isDisjoint(with: evaluationErrors.keys.map { Data($0.utf8) }),
+            let payload = try decoder.decode(Payload.self, from: Data(response.utf8))
+            let attributes = payload.attributes, flags = payload.flags, evaluationErrors = payload.evaluationErrors
+            // Swift `String` equality treats canonically equivalent keys as equal, so compare their UTF-8 bytes.
+            guard Set(flags.keys.map { Data($0.utf8) }).isDisjoint(with: evaluationErrors.keys.map { Data($0.utf8) }),
                   let createdAt = attributes["createdAt"], validTimestamp(createdAt) else {
                 throw Failure.invalidPrecomputed
             }
@@ -147,13 +192,15 @@ internal struct PortableFlagsConfiguration {
             var validFlags: [String: FlagAssignment] = [:]
             var failedFlags: [String: String] = [:]
             var dependencyEvaluations: [String: [DependencyEvaluation]] = [:]
-            for (key, flag) in flags {
+            for (key, entry) in flags {
                 // An error result belongs in `flagEvaluationErrors`, not in `flags`.
-                if case .dictionary(let fields) = flag, fields["reason"] != .string("ERROR"),
+                if let flag = entry.value, case .dictionary(let fields) = flag, fields["reason"] != .string("ERROR"),
                    let dependencies = parseDependencies(fields["dependencyEvaluations"], isKey: isDependencyKey),
                    let normalized = normalize(flag),
-                   let encoded = try? encoder.encode(normalized),
-                   let assignment = try? decoder.decode(FlagAssignment.self, from: encoded) {
+                   // Native types decode from the original text, as in the network parser: re-encoding can change a number.
+                   let assignment = normalized == flag
+                       ? entry.assignment
+                       : (try? encoder.encode(normalized)).flatMap({ try? decoder.decode(FlagAssignment.self, from: $0) }) {
                     validFlags[key] = assignment
                     dependencyEvaluations[key] = dependencies.isEmpty ? nil : dependencies
                 } else {
@@ -162,8 +209,8 @@ internal struct PortableFlagsConfiguration {
             }
             // A valid error record is kept with its error code, so that reads return the server's error.
             var validErrors: [String: EvaluationError] = [:]
-            for (key, record) in evaluationErrors {
-                if case let (error, dependencies)? = parseEvaluationError(record, isDependencyKey: isDependencyKey) {
+            for (key, entry) in evaluationErrors {
+                if let record = entry.value, case let (error, dependencies)? = parseEvaluationError(record, isDependencyKey: isDependencyKey) {
                     validErrors[key] = error
                     dependencyEvaluations[key] = dependencies.isEmpty ? nil : dependencies
                 } else {
