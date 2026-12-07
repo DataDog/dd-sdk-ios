@@ -343,8 +343,8 @@ internal struct PortableFlagsConfiguration {
     let precomputed: Precomputed?
     let failure: Failure?
 
-    /// Mirrors the browser's precomputed-only reader; rules entries are not decoded or retained.
-    /// A configuration with only a rules entry fails with `unsupportedRules`.
+    /// Reads only the precomputed entry; rules entries are not decoded or retained. Unlike the browser, which reports
+    /// an unusable configuration when it evaluates, a configuration with only a rules entry fails here with `unsupportedRules`.
     static func fromString(_ wire: String) -> PortableFlagsConfiguration {
         guard nestingDepth(wire) <= maxNestingDepth,
               let envelope = try? JSONDecoder().decode(Envelope.self, from: Data(wire.utf8)) else {
@@ -408,7 +408,7 @@ internal struct PortableFlagsConfiguration {
                 failure = precomputed == nil ? .invalidPrecomputed : nil
             } else {
                 precomputed = nil
-                // Like the browser, fail when the configuration has entries but none of them can be used.
+                // The browser reports "no usable capability" at evaluation. Fail here when the only entry is one this reader cannot decode.
                 failure = container.contains(.rules) ? .unsupportedRules : nil
             }
         }
