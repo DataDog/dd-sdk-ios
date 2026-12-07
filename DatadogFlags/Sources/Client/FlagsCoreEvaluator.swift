@@ -130,7 +130,7 @@ internal final class FlagsCoreEvaluator {
                 guard allowingFailures else {
                     return false
                 }
-                if !isEncoded && assignments.failedFlags[flagKey] == PortableFlagsConfiguration.invalidEvaluationErrorMessage {
+                if !isEncoded && precomputed.invalidEvaluationErrorKeys.contains(flagKey) {
                     return false
                 }
             case .evaluated(let flagKey, _):
