@@ -12,9 +12,9 @@ public enum TrackingMode {
     /// Does not capture detailed timing data.
     case automatic
 
-    /// Registered delegate mode: tracks tasks with a delegate registered via `enableDurationBreakdown(with:)`.
+    /// Detailed timings mode: the SDK task delegate is attached to the task (`URLSessionInstrumentation.trackDetailedTimings`).
     /// Captures `URLSessionTaskMetrics` for detailed timing breakdown (DNS, SSL, TTFB, etc.).
-    case registeredDelegate
+    case detailedTimings
 }
 
 public class URLSessionTaskInterception {
@@ -25,21 +25,21 @@ public class URLSessionTaskInterception {
     public private(set) var request: ImmutableRequest
     /// Tells if the `request` is send to a 1st party host.
     public let isFirstPartyRequest: Bool
-    /// The tracking mode for this interception (automatic or registered delegate).
+    /// The tracking mode for this interception (automatic or detailed timings).
     internal let trackingMode: TrackingMode
     /// Task metrics collected during this interception.
     public private(set) var metrics: ResourceMetrics?
     /// Task data received during this interception.
     ///
     /// Collected via:
-    /// - Registered delegate mode: incremental `URLSessionDataDelegate` chunks
+    /// - Detailed timings mode: incremental `URLSessionDataDelegate` chunks
     /// - Completion handler swizzling (tasks with completion handlers, including async/await `data(for:)` / `data(from:)`)
     ///
     /// `nil` when:
     /// - No completion handler in automatic mode (e.g., async/await `upload`, `download` or `bytes` tasks)
     /// - Download tasks (data is written to file, not memory)
-    /// - Media responses in registered-delegate mode (`image/*`, `video/*`, `audio/*`, `application/octet-stream`)
-    /// - Response body exceeds 512 KB in registered-delegate mode
+    /// - Media responses in detailed timings mode (`image/*`, `video/*`, `audio/*`, `application/octet-stream`)
+    /// - Response body exceeds 512 KB in detailed timings mode
     /// - Task completed with an error before any data was received
     public private(set) var data: Data?
     /// Response size in bytes received during this interception.
@@ -47,7 +47,7 @@ public class URLSessionTaskInterception {
     /// This is captured via `task.countOfBytesReceived` and serves as a fallback when `metrics.responseBodySize?.decoded` is unavailable.
     ///
     /// Priority for response size:
-    /// 1. `metrics.responseBodySize?.decoded` - Most accurate, from `URLSessionTaskMetrics` (only available with registered delegate)
+    /// 1. `metrics.responseBodySize?.decoded` - Most accurate, from `URLSessionTaskMetrics` (only available in detailed timings mode)
     /// 2. `responseSize` - Fallback from `task.countOfBytesReceived` (available in both modes)
     ///
     /// Available even when data is not captured (e.g., for tasks without completion handlers in automatic mode).
@@ -68,6 +68,9 @@ public class URLSessionTaskInterception {
     public private(set) var activeSpanContext: SpanContext?
     /// Task state tracked via `setState:` swizzling.
     internal var taskState: URLSessionTask.State?
+    /// Whether the task metrics will not be collected in detailed timings mode, because the SDK task delegate
+    /// was released without receiving them.
+    internal private(set) var isMetricsUnavailable = false
 
     /// Approximate start time captured in Automatic mode when interception begins.
     public private(set) var startDate: Date?
@@ -82,19 +85,19 @@ public class URLSessionTaskInterception {
     internal var endMediaTime: CFTimeInterval?
 
     /// Returns the most accurate start time available.
-    /// Prefers `URLSessionTaskMetrics` timing (registered delegate mode) over approximate timing (automatic mode).
+    /// Prefers `URLSessionTaskMetrics` timing (detailed timings mode) over approximate timing (automatic mode).
     public var fetchStartDate: Date? {
         return metrics?.fetch.start ?? startDate
     }
 
     /// Returns the most accurate end time available.
-    /// Prefers `URLSessionTaskMetrics` timing (registered delegate mode) over approximate timing (automatic mode).
+    /// Prefers `URLSessionTaskMetrics` timing (detailed timings mode) over approximate timing (automatic mode).
     public var fetchEndDate: Date? {
         return metrics?.fetch.end ?? endDate
     }
 
     /// Returns the most accurate response size available.
-    /// Prefers `metrics.responseBodySize?.decoded` (from URLSessionTaskMetrics in registered delegate mode),
+    /// Prefers `metrics.responseBodySize?.decoded` (from URLSessionTaskMetrics in detailed timings mode),
     /// but falls back to `responseSize` (from task.countOfBytesReceived in automatic mode) when metrics are unavailable.
     public var mostAccurateResponseSize: Int64? {
         let metricsSize = metrics?.responseBodySize?.decoded ?? 0
@@ -152,6 +155,10 @@ public class URLSessionTaskInterception {
         self.activeSpanContext = activeSpanContext
     }
 
+    func registerMetricsUnavailable() {
+        self.isMetricsUnavailable = true
+    }
+
     func register(state: Int) {
         self.taskState = URLSessionTask.State(rawValue: state)
     }
@@ -188,18 +195,18 @@ public class URLSessionTaskInterception {
     ///
     /// The completion criteria depends on the tracking mode:
     /// - Automatic mode: Task is done when we have completion OR task state indicates completion.
-    /// - Registered delegate mode: Task is done when we have BOTH metrics AND completion.
-    ///   We must wait for metrics to ensure detailed timing data is captured.
+    /// - Detailed timings mode: Task is done when we have BOTH metrics AND completion.
+    ///   We must wait for metrics to ensure detailed timing data is captured, unless they will not be collected.
     public var isDone: Bool {
         switch trackingMode {
         case .automatic:
             // In automatic mode, complete as soon as we have completion or state completion
             let isStateComplete = taskState == .completed
             return completion != nil || isStateComplete
-        case .registeredDelegate:
-            // Registered delegate mode: wait for both metrics AND completion
+        case .detailedTimings:
+            // Detailed timings mode: wait for both metrics AND completion
             // to ensure we capture detailed timing data
-            return completion != nil && metrics != nil
+            return completion != nil && (metrics != nil || isMetricsUnavailable)
         }
     }
 }

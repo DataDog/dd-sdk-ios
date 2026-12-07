@@ -56,7 +56,6 @@ class URLSessionRUMResourcesHandlerTests: XCTestCase {
         let handler = createHandler(
             distributedTracing: .init(
                 samplingRate: .maxSampleRate,
-                firstPartyHosts: .init(),
                 traceIDGenerator: RelativeTracingUUIDGenerator(startingFrom: .init(idHi: 10, idLo: 100)),
                 spanIDGenerator: RelativeSpanIDGenerator(startingFrom: 100, advancingByCount: 0),
                 traceContextInjection: .all,
@@ -98,7 +97,6 @@ class URLSessionRUMResourcesHandlerTests: XCTestCase {
         let handler = createHandler(
             distributedTracing: .init(
                 samplingRate: .maxSampleRate,
-                firstPartyHosts: .init(),
                 traceIDGenerator: RelativeTracingUUIDGenerator(startingFrom: .init(idHi: 10, idLo: 100)),
                 spanIDGenerator: RelativeSpanIDGenerator(startingFrom: 100, advancingByCount: 0),
                 traceContextInjection: .all,
@@ -136,7 +134,6 @@ class URLSessionRUMResourcesHandlerTests: XCTestCase {
         let handler = createHandler(
             distributedTracing: .init(
                 samplingRate: .maxSampleRate,
-                firstPartyHosts: .init(),
                 traceIDGenerator: RelativeTracingUUIDGenerator(startingFrom: .init(idHi: 10, idLo: 100)),
                 spanIDGenerator: RelativeSpanIDGenerator(startingFrom: 100, advancingByCount: 0),
                 traceContextInjection: .all,
@@ -177,7 +174,6 @@ class URLSessionRUMResourcesHandlerTests: XCTestCase {
         let handler = createHandler(
             distributedTracing: .init(
                 samplingRate: .maxSampleRate,
-                firstPartyHosts: .init(),
                 traceIDGenerator: RelativeTracingUUIDGenerator(startingFrom: .init(idHi: 10, idLo: 100)),
                 spanIDGenerator: RelativeSpanIDGenerator(startingFrom: 100, advancingByCount: 0),
                 traceContextInjection: .all,
@@ -215,7 +211,6 @@ class URLSessionRUMResourcesHandlerTests: XCTestCase {
         let handler = createHandler(
             distributedTracing: .init(
                 samplingRate: 0,
-                firstPartyHosts: .init(),
                 traceIDGenerator: RelativeTracingUUIDGenerator(startingFrom: .init(idHi: 10, idLo: 100)),
                 spanIDGenerator: RelativeSpanIDGenerator(startingFrom: 100, advancingByCount: 0),
                 traceContextInjection: .sampled,
@@ -248,7 +243,6 @@ class URLSessionRUMResourcesHandlerTests: XCTestCase {
         let handler = createHandler(
             distributedTracing: .init(
                 samplingRate: 0,
-                firstPartyHosts: .init(),
                 traceIDGenerator: RelativeTracingUUIDGenerator(startingFrom: .init(idHi: 10, idLo: 100)),
                 spanIDGenerator: RelativeSpanIDGenerator(startingFrom: 100, advancingByCount: 0),
                 traceContextInjection: .all,
@@ -279,7 +273,6 @@ class URLSessionRUMResourcesHandlerTests: XCTestCase {
         let handler = createHandler(
             distributedTracing: .init(
                 samplingRate: 0,
-                firstPartyHosts: .init(),
                 traceIDGenerator: RelativeTracingUUIDGenerator(startingFrom: .init(idHi: 10, idLo: 100)),
                 spanIDGenerator: RelativeSpanIDGenerator(startingFrom: 100, advancingByCount: 0),
                 traceContextInjection: .all,
@@ -313,7 +306,6 @@ class URLSessionRUMResourcesHandlerTests: XCTestCase {
         let handler = createHandler(
             distributedTracing: .init(
                 samplingRate: 0,
-                firstPartyHosts: .init(),
                 traceIDGenerator: RelativeTracingUUIDGenerator(startingFrom: .init(idHi: 10, idLo: 100)),
                 spanIDGenerator: RelativeSpanIDGenerator(startingFrom: 100, advancingByCount: 0),
                 traceContextInjection: .all,
@@ -344,7 +336,6 @@ class URLSessionRUMResourcesHandlerTests: XCTestCase {
         let handler = createHandler(
             distributedTracing: .init(
                 samplingRate: .maxSampleRate,
-                firstPartyHosts: .init(),
                 traceIDGenerator: RelativeTracingUUIDGenerator(startingFrom: .init(idHi: 10, idLo: 100)),
                 spanIDGenerator: RelativeSpanIDGenerator(startingFrom: 100, advancingByCount: 0),
                 traceContextInjection: .all,
@@ -405,7 +396,6 @@ class URLSessionRUMResourcesHandlerTests: XCTestCase {
         let handler = createHandler(
             distributedTracing: .init(
                 samplingRate: .maxSampleRate,
-                firstPartyHosts: .init(),
                 traceIDGenerator: RelativeTracingUUIDGenerator(startingFrom: .init(idHi: 10, idLo: 100)),
                 spanIDGenerator: RelativeSpanIDGenerator(startingFrom: 100, advancingByCount: 0),
                 traceContextInjection: .all,
@@ -465,7 +455,6 @@ class URLSessionRUMResourcesHandlerTests: XCTestCase {
         let handler = createHandler(
             distributedTracing: .init(
                 samplingRate: .maxSampleRate,
-                firstPartyHosts: .init(),
                 traceIDGenerator: RelativeTracingUUIDGenerator(startingFrom: .init(idHi: 10, idLo: 100)),
                 spanIDGenerator: RelativeSpanIDGenerator(startingFrom: 100, advancingByCount: 0),
                 traceContextInjection: .all,
@@ -554,7 +543,6 @@ class URLSessionRUMResourcesHandlerTests: XCTestCase {
         let handler = createHandler(
             distributedTracing: .init(
                 samplingRate: traceSamplingRate,
-                firstPartyHosts: .init(),
                 traceIDGenerator: DefaultTraceIDGenerator(),
                 spanIDGenerator: DefaultSpanIDGenerator(),
                 traceContextInjection: .all,
@@ -634,7 +622,7 @@ class URLSessionRUMResourcesHandlerTests: XCTestCase {
         }
 
         // Given
-        let taskInterception = URLSessionTaskInterception(request: .mockAny(), isFirstParty: .random(), trackingMode: .registeredDelegate)
+        let taskInterception = URLSessionTaskInterception(request: .mockAny(), isFirstParty: .random(), trackingMode: .detailedTimings)
 
         // Create metrics with responseBodySize.decoded = 0
         let resourceMetrics = ResourceMetrics.mockWith(responseBodySize: (encoded: 0, decoded: 0))
@@ -783,7 +771,6 @@ class URLSessionRUMResourcesHandlerTests: XCTestCase {
         let handler = createHandler(
             distributedTracing: .init(
                 samplingRate: .maxSampleRate,
-                firstPartyHosts: .init(),
                 traceIDGenerator: RelativeTracingUUIDGenerator(startingFrom: .init(idHi: 10, idLo: 100)),
                 spanIDGenerator: RelativeSpanIDGenerator(startingFrom: 100, advancingByCount: 0),
                 traceContextInjection: .all,
@@ -828,7 +815,6 @@ class URLSessionRUMResourcesHandlerTests: XCTestCase {
         let handler = createHandler(
             distributedTracing: .init(
                 samplingRate: .maxSampleRate,
-                firstPartyHosts: .init(),
                 traceIDGenerator: RelativeTracingUUIDGenerator(startingFrom: .init(idHi: 10, idLo: 100)),
                 spanIDGenerator: RelativeSpanIDGenerator(startingFrom: 100, advancingByCount: 0),
                 traceContextInjection: .all,
@@ -866,7 +852,6 @@ class URLSessionRUMResourcesHandlerTests: XCTestCase {
         let handler = createHandler(
             distributedTracing: .init(
                 samplingRate: .maxSampleRate,
-                firstPartyHosts: .init(),
                 traceIDGenerator: RelativeTracingUUIDGenerator(startingFrom: .init(idHi: 10, idLo: 100)),
                 spanIDGenerator: RelativeSpanIDGenerator(startingFrom: 100, advancingByCount: 0),
                 traceContextInjection: .all,
@@ -905,7 +890,6 @@ class URLSessionRUMResourcesHandlerTests: XCTestCase {
         let handler = createHandler(
             distributedTracing: .init(
                 samplingRate: .maxSampleRate,
-                firstPartyHosts: .init(),
                 traceIDGenerator: RelativeTracingUUIDGenerator(startingFrom: .init(idHi: 10, idLo: 100)),
                 spanIDGenerator: RelativeSpanIDGenerator(startingFrom: 100, advancingByCount: 0),
                 traceContextInjection: .all,
@@ -959,7 +943,6 @@ class URLSessionRUMResourcesHandlerTests: XCTestCase {
         let handler = createHandler(
             distributedTracing: .init(
                 samplingRate: .maxSampleRate,
-                firstPartyHosts: .init(),
                 traceIDGenerator: RelativeTracingUUIDGenerator(startingFrom: .init(idHi: 10, idLo: 100)),
                 spanIDGenerator: RelativeSpanIDGenerator(startingFrom: 100, advancingByCount: 0),
                 traceContextInjection: .all,
@@ -992,7 +975,6 @@ class URLSessionRUMResourcesHandlerTests: XCTestCase {
         let handler = createHandler(
             distributedTracing: .init(
                 samplingRate: .maxSampleRate,
-                firstPartyHosts: .init(),
                 traceIDGenerator: RelativeTracingUUIDGenerator(startingFrom: .init(idHi: 10, idLo: 100)),
                 spanIDGenerator: RelativeSpanIDGenerator(startingFrom: 100, advancingByCount: 0),
                 traceContextInjection: .all,
@@ -1035,7 +1017,6 @@ class URLSessionRUMResourcesHandlerTests: XCTestCase {
         let handler = createHandler(
             distributedTracing: .init(
                 samplingRate: .maxSampleRate,
-                firstPartyHosts: .init(),
                 traceIDGenerator: RelativeTracingUUIDGenerator(startingFrom: .init(idHi: 10, idLo: 100)),
                 spanIDGenerator: RelativeSpanIDGenerator(startingFrom: 100, advancingByCount: 0),
                 traceContextInjection: .all,
@@ -1177,7 +1158,6 @@ class URLSessionRUMResourcesHandlerTests: XCTestCase {
         let handler = createHandler(
             distributedTracing: .init(
                 samplingRate: 50,
-                firstPartyHosts: .init(),
                 traceIDGenerator: RelativeTracingUUIDGenerator(startingFrom: .init(idHi: 10, idLo: 100)),
                 spanIDGenerator: RelativeSpanIDGenerator(startingFrom: 100, advancingByCount: 1),
                 traceContextInjection: .all,
@@ -1372,7 +1352,6 @@ class URLSessionRUMResourcesHandlerTests: XCTestCase {
     ) -> DistributedTracing {
         .init(
             samplingRate: samplingRate,
-            firstPartyHosts: .init(),
             traceIDGenerator: RelativeTracingUUIDGenerator(startingFrom: .init(idHi: 10, idLo: 100)),
             spanIDGenerator: RelativeSpanIDGenerator(startingFrom: 100, advancingByCount: 0),
             traceContextInjection: .all,

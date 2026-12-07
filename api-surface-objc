@@ -78,21 +78,17 @@ public final class objc_Configuration: NSObject
     public var additionalConfiguration: [String: Any]
     public var backgroundTasksEnabled: Bool
     public func setRemoteConfiguration(_ remoteConfiguration: objc_RemoteConfiguration?)
+    public func setURLSessionInstrumentation(_ urlSessionInstrumentation: objc_URLSessionInstrumentationConfiguration?)
     public init(clientToken: String, env: String)
 public final class objc_URLSessionInstrumentationConfiguration: NSObject
-    public init(delegateClass: URLSessionDataDelegate.Type)
+    override public init()
     public func setFirstPartyHostsTracing(_ firstPartyHostsTracing: objc_URLSessionInstrumentationFirstPartyHostsTracing)
-    public var delegateClass: URLSessionDataDelegate.Type
+    public var trackDetailedTimings: Bool
 public final class objc_URLSessionInstrumentationFirstPartyHostsTracing: NSObject
     public init(hostsWithHeaderTypes: [String: Set<objc_TracingHeaderType>])
+    public init(hostsWithHeaderTypes: [String: Set<objc_TracingHeaderType>], sampleRate: Float)
     public init(hosts: Set<String>)
-public final class objc_URLSessionInstrumentation: NSObject
-    public static func enableDurationBreakdown(with configuration: objc_URLSessionInstrumentationConfiguration)
-    public static func enableDurationBreakdown(with configuration: objc_URLSessionInstrumentationConfiguration, instanceName: String?)
-    public static func enable(configuration: objc_URLSessionInstrumentationConfiguration)
-    public static func enable(configuration: objc_URLSessionInstrumentationConfiguration, instanceName: String?)
-    public static func disable(delegateClass: URLSessionDataDelegate.Type)
-    public static func disable(delegateClass: URLSessionDataDelegate.Type, instanceName: String?)
+    public init(hosts: Set<String>, sampleRate: Float)
 
 # ----------------------------------
 # API surface for DatadogLogs:
@@ -352,14 +348,8 @@ public final class objc_TraceConfiguration: NSObject
     public var statsComputationEnabled: Bool
     public var customStatsEndpoint: URL?
     public var featureFlags: [String: Bool]
-public final class objc_TraceFirstPartyHostsTracing: NSObject
-    public init(hostsWithHeaderTypes: [String: Set<objc_TracingHeaderType>])
-    public init(hostsWithHeaderTypes: [String: Set<objc_TracingHeaderType>], sampleRate: Float)
-    public init(hosts: Set<String>)
-    public init(hosts: Set<String>, sampleRate: Float)
 public final class objc_TraceURLSessionTracking: NSObject
-    public init(firstPartyHostsTracing: objc_TraceFirstPartyHostsTracing)
-    public func setFirstPartyHostsTracing(_ firstPartyHostsTracing: objc_TraceFirstPartyHostsTracing)
+    override public init()
     public func setRedactedStatusCodes(_ codes: [NSNumber])
     public func setSpanCustomization(_ spanCustomization: @escaping @Sendable (objc_TraceInterceptedRequest, objc_OTSpan, URLResponse?, Error?) -> Void)
 public final class objc_TraceInterceptedRequest: NSObject
@@ -4153,14 +4143,8 @@ public final class objc_RUMTimeseriesConfiguration: NSObject
 public class objc_OperationOptions: NSObject
 public final class objc_ProfilingOptions: objc_OperationOptions
     public init(sampleRate: Float)
-public class objc_FirstPartyHostsTracing: NSObject
-    public init(hostsWithHeaderTypes: [String: Set<objc_TracingHeaderType>])
-    public init(hostsWithHeaderTypes: [String: Set<objc_TracingHeaderType>], sampleRate: Float)
-    public init(hosts: Set<String>)
-    public init(hosts: Set<String>, sampleRate: Float)
 public class objc_URLSessionTracking: NSObject
     override public init()
-    public func setFirstPartyHostsTracing(_ firstPartyHostsTracing: objc_FirstPartyHostsTracing)
     public func setResourceAttributesProvider(_ provider: @escaping (URLRequest, URLResponse?, Data?, Error?) -> [String: Any]?)
     public func setTrackResourceHeaders(_ trackResourceHeaders: objc_TrackResourceHeaders)
     public func setDisallowList(_ disallowList: [String])

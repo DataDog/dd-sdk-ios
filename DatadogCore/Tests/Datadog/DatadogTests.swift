@@ -421,6 +421,58 @@ class DatadogTests: XCTestCase {
         Datadog.flushAndDeinitialize()
     }
 
+    // MARK: - URLSession instrumentation warnings
+
+    private static let noURLSessionTrackingWarning = "`Datadog.Configuration.urlSessionInstrumentation` is set, but no feature tracks network requests."
+
+    /// Initializes the SDK with the given configuration, runs `enableFeatures`, and returns the console output printed
+    /// until the next main queue pass, when the SDK checks that a feature tracks network requests.
+    private func consoleOutputAfterInitializing(
+        with configuration: Datadog.Configuration,
+        enableFeatures: () -> Void = {}
+    ) -> [String] {
+        Datadog.verbosityLevel = .warn
+        defer { Datadog.verbosityLevel = nil }
+
+        Datadog.initialize(with: configuration, trackingConsent: .granted)
+        defer { Datadog.flushAndDeinitialize() }
+        enableFeatures()
+
+        let checked = expectation(description: "next main queue pass")
+        DispatchQueue.main.async { checked.fulfill() }
+        wait(for: [checked], timeout: 5)
+
+        return printFunction.printedMessages
+    }
+
+    func testGivenURLSessionInstrumentation_whenNoFeatureTracksURLSession_itWarns() {
+        var configuration = defaultConfig
+        configuration.urlSessionInstrumentation = .init(trackDetailedTimings: true)
+
+        let output = consoleOutputAfterInitializing(with: configuration) {
+            Trace.enable(with: .init()) // a feature that does not track URLSession
+        }
+
+        XCTAssertEqual(output.filter { $0.contains(Self.noURLSessionTrackingWarning) }.count, 1)
+    }
+
+    func testGivenURLSessionInstrumentation_whenAFeatureTracksURLSession_itDoesNotWarn() {
+        var configuration = defaultConfig
+        configuration.urlSessionInstrumentation = .init(firstPartyHostsTracing: .trace(hosts: ["example.com"]))
+
+        let output = consoleOutputAfterInitializing(with: configuration) {
+            Trace.enable(with: .init(urlSessionTracking: .init()))
+        }
+
+        XCTAssertFalse(output.contains { $0.contains(Self.noURLSessionTrackingWarning) })
+    }
+
+    func testGivenNoURLSessionInstrumentation_itDoesNotWarn() {
+        let output = consoleOutputAfterInitializing(with: defaultConfig)
+
+        XCTAssertFalse(output.contains { $0.contains(Self.noURLSessionTrackingWarning) })
+    }
+
     func testDefaultVerbosityLevel() {
         XCTAssertNil(Datadog.verbosityLevel)
     }

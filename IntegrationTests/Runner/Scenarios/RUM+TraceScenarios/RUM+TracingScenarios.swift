@@ -34,21 +34,14 @@ class RUMAndTracingURLSessionBaseScenario: URLSessionBaseScenario, TestScenario 
         rumConfig.customEndpoint = Environment.serverMockConfiguration()?.rumEndpoint
         rumConfig.uiKitViewsPredicate = DefaultUIKitRUMViewsPredicate()
 
-        switch setup.instrumentationMethod {
-        case .delegateUsingFeatureFirstPartyHosts:
-            rumConfig.urlSessionTracking = .init(
-                firstPartyHostsTracing: .trace(
-                    hosts: [
-                        customGETResourceURL.host!
-                    ],
-                    sampleRate: 0
-                )
-            )
-        case .delegateWithAdditionalFirstPartyHosts:
-            rumConfig.urlSessionTracking = .init(
-                firstPartyHostsTracing: .trace(hosts: [], sampleRate: 100) // hosts will be set through `DDURLSessionDelegate`
-            )
-        }
+        rumConfig.urlSessionTracking = .init()
         RUM.enable(with: rumConfig)
+    }
+
+    func override(configuration: inout Datadog.Configuration) {
+        configuration.urlSessionInstrumentation = .init(
+            firstPartyHostsTracing: .trace(hosts: [customGETResourceURL.host!], sampleRate: 0),
+            trackDetailedTimings: true
+        )
     }
 }

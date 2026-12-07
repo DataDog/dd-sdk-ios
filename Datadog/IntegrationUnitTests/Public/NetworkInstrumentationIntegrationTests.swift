@@ -18,23 +18,29 @@ class NetworkInstrumentationIntegrationTests: XCTestCase {
     private var core: DatadogCoreProxy!
     // swiftlint:enable implicitly_unwrapped_optional
 
-    override func setUp() {
-        core = DatadogCoreProxy(
-            context: .mockWith(
-                env: "test",
-                version: "1.1.1",
-                serverTimeOffset: 123
+    override func tearDownWithError() throws {
+        try core?.flushAndTearDown()
+        core = nil
+    }
+
+    /// First-party hosts traced by the Trace-enabled core.
+    private static let tracedHosts: URLSessionInstrumentation.FirstPartyHostsTracing = .traceWithHeaders(
+        hostsWithHeaders: ["www.example.com": [.datadog]],
+        sampleRate: 100
+    )
+
+    /// Creates the core with Trace tracking `www.example.com` as a first-party host.
+    ///
+    /// The `URLSessionInstrumentation` is registered before Trace, as `Datadog.initialize` does.
+    private func setUpTraceCore(trackDetailedTimings: Bool = false) throws {
+        try setUpCore(
+            urlSessionInstrumentation: URLSessionInstrumentation(
+                firstPartyHostsTracing: Self.tracedHosts,
+                trackDetailedTimings: trackDetailedTimings
             )
         )
 
-        var config = Trace.Configuration(
-            urlSessionTracking: Trace.Configuration.URLSessionTracking(
-                firstPartyHostsTracing: .traceWithHeaders(
-                    hostsWithHeaders: ["www.example.com": [.datadog]],
-                    sampleRate: 100
-                )
-            )
-        )
+        var config = Trace.Configuration(urlSessionTracking: Trace.Configuration.URLSessionTracking())
         config.traceIDGenerator = RelativeTracingUUIDGenerator(startingFrom: .init(idHi: 10, idLo: 100))
         config.spanIDGenerator = RelativeSpanIDGenerator(startingFrom: 100, advancingByCount: 1)
 
@@ -44,18 +50,26 @@ class NetworkInstrumentationIntegrationTests: XCTestCase {
         )
     }
 
-    override func tearDownWithError() throws {
-        try core.flushAndTearDown()
-        core = nil
+    /// Creates the core and registers the given `URLSessionInstrumentation` in it (or none if `nil`).
+    ///
+    /// It must be called before enabling any feature that tracks network requests.
+    private func setUpCore(urlSessionInstrumentation: URLSessionInstrumentation?) throws {
+        core = DatadogCoreProxy(
+            context: .mockWith(
+                env: "test",
+                version: "1.1.1",
+                serverTimeOffset: 123
+            )
+        )
+        if let urlSessionInstrumentation {
+            try core.register(urlSessionInstrumentation: urlSessionInstrumentation)
+        }
     }
 
     func testParentSpanPropagation() throws {
         let expectation = expectation(description: "request completes")
         // Given
-        URLSessionInstrumentation.enableDurationBreakdown(
-            with: URLSessionInstrumentation.Configuration(delegateClass: SessionDataDelegateMock.self),
-            in: core
-        )
+        try setUpTraceCore(trackDetailedTimings: true)
         let request: URLRequest = .mockWith(url: .mockAny())
         let span = Tracer.shared(in: core).startRootSpan(operationName: "root")
         let server = ServerMock(delivery: .success(response: .mockResponseWith(statusCode: 200), data: .mock(ofSize: 10)))
@@ -90,13 +104,7 @@ class NetworkInstrumentationIntegrationTests: XCTestCase {
     }
 
     func testResourceAttributesProvider_givenURLSessionDataTaskRequestWithCompletionHandler() throws {
-        core = DatadogCoreProxy(
-            context: .mockWith(
-                env: "test",
-                version: "1.1.1",
-                serverTimeOffset: 123
-            )
-        )
+        try setUpCore(urlSessionInstrumentation: URLSessionInstrumentation(trackDetailedTimings: true))
 
         let providerExpectation = expectation(description: "provider called")
         var providerInfo: (resp: URLResponse?, data: Data?, err: Error?)?
@@ -111,13 +119,6 @@ class NetworkInstrumentationIntegrationTests: XCTestCase {
                         return [:]
                     }
                 )
-            ),
-            in: core
-        )
-
-        URLSessionInstrumentation.enableDurationBreakdown(
-            with: .init(
-                delegateClass: InstrumentedSessionDelegate.self
             ),
             in: core
         )
@@ -141,16 +142,16 @@ class NetworkInstrumentationIntegrationTests: XCTestCase {
         wait(for: [providerExpectation, taskExpectation], timeout: 10)
         XCTAssertEqual(providerInfo?.resp, taskInfo?.resp)
         let providerData = try XCTUnwrap(providerInfo?.data)
-        XCTAssertTrue(providerData.count > 0, "Data should be available with registered delegate")
+        XCTAssertTrue(providerData.count > 0, "Data should be available with detailed timings")
         XCTAssertEqual(providerData, taskInfo?.data)
         XCTAssertEqual(providerInfo?.err as? NSError, taskInfo?.err as? NSError)
     }
 
     // MARK: - Automatic mode
 
-    func testAutomaticMode_resourceAttributesProvider_withCompletionHandler() {
+    func testAutomaticMode_resourceAttributesProvider_withCompletionHandler() throws {
         // Verifies that automatic mode passes response data to the provider for completion-handler tasks.
-        core = DatadogCoreProxy(context: .mockWith(env: "test", version: "1.1.1", serverTimeOffset: 123))
+        try setUpCore(urlSessionInstrumentation: nil) // automatic mode only
 
         let providerExpectation = expectation(description: "provider called")
         var providerData: Data?
@@ -168,10 +169,10 @@ class NetworkInstrumentationIntegrationTests: XCTestCase {
             ),
             in: core
         )
-        // No URLSessionInstrumentation.enableDurationBreakdown — automatic mode only
+        // No `URLSessionInstrumentation` registered: default configuration, automatic mode only
 
         let server = ServerMock(delivery: .success(response: .mockResponseWith(statusCode: 200), data: .mock(ofSize: 10)))
-        let session = server.getInterceptedURLSession() // no registered delegate
+        let session = server.getInterceptedURLSession() // no session delegate
         let taskExpectation = expectation(description: "task completed")
 
         let task = session.dataTask(with: URLRequest.mockAny()) { _, _, _ in
@@ -186,18 +187,18 @@ class NetworkInstrumentationIntegrationTests: XCTestCase {
     }
 
     @available(iOS 16, tvOS 16, watchOS 8, *)
-    func testAutomaticMode_resourceAttributesProvider_asyncAwaitDataFromURL_receivesData() async {
-        await assertProviderReceivesData { session in _ = try? await session.data(from: URL.mockAny()) }
+    func testAutomaticMode_resourceAttributesProvider_asyncAwaitDataFromURL_receivesData() async throws {
+        try await assertProviderReceivesData { session in _ = try? await session.data(from: URL.mockAny()) }
     }
 
     @available(iOS 16, tvOS 16, watchOS 8, *)
-    func testAutomaticMode_resourceAttributesProvider_asyncAwaitDataForRequest_receivesData() async {
-        await assertProviderReceivesData { session in _ = try? await session.data(for: URLRequest(url: URL.mockAny())) }
+    func testAutomaticMode_resourceAttributesProvider_asyncAwaitDataForRequest_receivesData() async throws {
+        try await assertProviderReceivesData { session in _ = try? await session.data(for: URLRequest(url: URL.mockAny())) }
     }
 
     @available(iOS 16, tvOS 16, watchOS 8, *)
-    private func assertProviderReceivesData(sending send: (URLSession) async -> Void) async {
-        core = DatadogCoreProxy(context: .mockWith(env: "test", version: "1.1.1", serverTimeOffset: 123))
+    private func assertProviderReceivesData(sending send: (URLSession) async -> Void) async throws {
+        try setUpCore(urlSessionInstrumentation: nil) // automatic mode only
 
         let providerExpectation = expectation(description: "provider called")
         var providerData: Data?
@@ -236,11 +237,11 @@ class NetworkInstrumentationIntegrationTests: XCTestCase {
 
     func testAutomaticMode_traceEmitsSpan() throws {
         // Verifies that Trace creates a span for URLSession requests in automatic mode,
-        // without requiring `URLSessionInstrumentation.enableDurationBreakdown`.
-        // setUp already called Trace.enable with urlSessionTracking for www.example.com.
+        // without detailed timings (`trackDetailedTimings: false`).
+        try setUpTraceCore(trackDetailedTimings: false)
 
         let server = ServerMock(delivery: .success(response: .mockResponseWith(statusCode: 200), data: .mock(ofSize: 10)))
-        let session = server.getInterceptedURLSession() // no registered delegate — automatic mode only
+        let session = server.getInterceptedURLSession() // no session delegate — automatic mode only
         let taskExpectation = expectation(description: "task completed")
 
         let task = session.dataTask(with: URLRequest.mockAny()) { _, _, _ in
@@ -260,6 +261,7 @@ class NetworkInstrumentationIntegrationTests: XCTestCase {
     }
 
     func testAutomaticTraceRequestTimeRUMOwnershipWithReverseCompletion() throws {
+        try setUpTraceCore(trackDetailedTimings: false)
         RUM.enable(
             with: .init(applicationID: "rum-app", urlSessionTracking: nil),
             in: core
@@ -354,6 +356,7 @@ class NetworkInstrumentationIntegrationTests: XCTestCase {
     }
 
     func testAutomaticTraceMergesBaggageWithoutRUMAndCleansUpCancelledRequest() throws {
+        try setUpTraceCore(trackDetailedTimings: false)
         core.setUserInfo(id: "sdk-user")
         core.setAccountInfo(id: "sdk-account")
         core.flush()
@@ -404,6 +407,7 @@ class NetworkInstrumentationIntegrationTests: XCTestCase {
     }
 
     func testAutomaticTraceRequestBeforeRUMDoesNotAdoptLaterOwnership() throws {
+        try setUpTraceCore(trackDetailedTimings: false)
         core.setUserInfo(id: "user-before")
         core.setAccountInfo(id: "account-before")
         core.flush()
@@ -473,7 +477,8 @@ class NetworkInstrumentationIntegrationTests: XCTestCase {
         )
     }
 
-    func testRegisteredTraceRequestTimeRUMOwnershipWithReverseCompletion() throws {
+    func testDetailedTimingsTraceRequestTimeRUMOwnershipWithReverseCompletion() throws {
+        try setUpTraceCore(trackDetailedTimings: true)
         RUM.enable(
             with: .init(applicationID: "rum-app", urlSessionTracking: nil),
             in: core
@@ -493,11 +498,7 @@ class NetworkInstrumentationIntegrationTests: XCTestCase {
         let completedB = expectation(description: "delegate B completed")
         let metricsA = expectation(description: "delegate A collected metrics")
         let metricsB = expectation(description: "delegate B collected metrics")
-        URLSessionInstrumentation.enableDurationBreakdown(
-            with: .init(delegateClass: RegisteredURLSessionDelegate.self),
-            in: core
-        )
-        let delegate = RegisteredURLSessionDelegate(
+        let delegate = SessionDelegateSpy(
             onMetrics: { marker in
                 if marker == "A" { metricsA.fulfill() }
                 if marker == "B" { metricsB.fulfill() }
@@ -507,7 +508,7 @@ class NetworkInstrumentationIntegrationTests: XCTestCase {
                 if marker == "B" { completedB.fulfill() }
             }
         )
-        let session = coordinator.makeRegisteredSession(delegate: delegate)
+        let session = coordinator.makeSession(delegate: delegate)
         XCTAssertTrue(session.delegate === delegate)
         defer {
             coordinator.deactivate()
@@ -555,8 +556,8 @@ class NetworkInstrumentationIntegrationTests: XCTestCase {
         XCTAssertEqual(coordinator.releasedMarkers, ["B", "A"])
         XCTAssertEqual(delegate.completedMarkers, ["B", "A"])
         XCTAssertEqual(delegate.metricsMarkers.sorted(), ["A", "B"])
-        try assertRegisteredCallbacks(for: delegate, marker: "A", task: taskA)
-        try assertRegisteredCallbacks(for: delegate, marker: "B", task: taskB)
+        try assertSessionDelegateCallbacks(for: delegate, marker: "A", task: taskA)
+        try assertSessionDelegateCallbacks(for: delegate, marker: "B", task: taskB)
 
         let spans = try core.waitAndReturnSpanMatchers()
         XCTAssertEqual(spans.count, 2)
@@ -581,7 +582,8 @@ class NetworkInstrumentationIntegrationTests: XCTestCase {
         )
     }
 
-    func testRegisteredTraceRequestBeforeRUMDoesNotAdoptLaterOwnership() throws {
+    func testDetailedTimingsTraceRequestBeforeRUMDoesNotAdoptLaterOwnership() throws {
+        try setUpTraceCore(trackDetailedTimings: true)
         core.setUserInfo(id: "user-before")
         core.setAccountInfo(id: "account-before")
         core.flush()
@@ -589,11 +591,7 @@ class NetworkInstrumentationIntegrationTests: XCTestCase {
         let coordinator = HeldURLProtocolCoordinator()
         let completed = expectation(description: "delegate completed")
         let metrics = expectation(description: "delegate collected metrics")
-        URLSessionInstrumentation.enableDurationBreakdown(
-            with: .init(delegateClass: RegisteredURLSessionDelegate.self),
-            in: core
-        )
-        let delegate = RegisteredURLSessionDelegate(
+        let delegate = SessionDelegateSpy(
             onMetrics: { marker in
                 if marker == "before-rum" { metrics.fulfill() }
             },
@@ -601,7 +599,7 @@ class NetworkInstrumentationIntegrationTests: XCTestCase {
                 if marker == "before-rum" { completed.fulfill() }
             }
         )
-        let session = coordinator.makeRegisteredSession(delegate: delegate)
+        let session = coordinator.makeSession(delegate: delegate)
         XCTAssertTrue(session.delegate === delegate)
         defer {
             coordinator.deactivate()
@@ -646,7 +644,7 @@ class NetworkInstrumentationIntegrationTests: XCTestCase {
         XCTAssertEqual(coordinator.releasedMarkers, ["before-rum"])
         XCTAssertEqual(delegate.completedMarkers, ["before-rum"])
         XCTAssertEqual(delegate.metricsMarkers, ["before-rum"])
-        try assertRegisteredCallbacks(for: delegate, marker: "before-rum", task: task)
+        try assertSessionDelegateCallbacks(for: delegate, marker: "before-rum", task: task)
 
         let spans = try core.waitAndReturnSpanMatchers()
         XCTAssertEqual(spans.count, 1)
@@ -665,8 +663,8 @@ class NetworkInstrumentationIntegrationTests: XCTestCase {
         )
     }
 
-    private func assertRegisteredCallbacks(
-        for delegate: RegisteredURLSessionDelegate,
+    private func assertSessionDelegateCallbacks(
+        for delegate: SessionDelegateSpy,
         marker: String,
         task: URLSessionTask
     ) throws {
@@ -684,7 +682,7 @@ class NetworkInstrumentationIntegrationTests: XCTestCase {
         XCTAssertGreaterThan(metrics.interval.duration, 0)
         XCTAssertTrue(metrics.interval.duration.isFinite)
         let attachment = XCTAttachment(string: "marker=\(marker) task=\(task.taskIdentifier) data=\(receipt.dataCallbacks) metrics=\(receipt.metrics.count) completions=\(receipt.completionCount) duration=\(metrics.interval.duration) transactions=\(metrics.transactionCount)")
-        attachment.name = "Registered URLSession callback receipts"
+        attachment.name = "Session delegate callback receipts"
         attachment.lifetime = .keepAlways
         add(attachment)
     }
@@ -787,12 +785,12 @@ class NetworkInstrumentationIntegrationTests: XCTestCase {
         XCTAssertNotNil(request.value(forHTTPHeaderField: "x-datadog-tags"))
     }
 
-    // MARK: - Dual mode
+    // MARK: - Detailed timings
 
-    func testDualMode_doesNotDoubleTrackRequest_withRegisteredDelegate() throws {
-        // Verifies that enabling both automatic mode (via RUM) and metrics mode (via enableDurationBreakdown)
-        // does not cause a single request with a registered delegate to be tracked twice.
-        core = DatadogCoreProxy(context: .mockWith(env: "test", version: "1.1.1", serverTimeOffset: 123))
+    func testDetailedTimings_doesNotDoubleTrackRequest_withSessionDelegate() throws {
+        // Verifies that collecting detailed timings (SDK task delegate) on top of the automatic tracking
+        // (`resume` / completion handler / `setState:` swizzling) does not track a single request twice.
+        try setUpCore(urlSessionInstrumentation: URLSessionInstrumentation(trackDetailedTimings: true))
 
         let providerExpectation = expectation(description: "provider called once")
         providerExpectation.assertForOverFulfill = true
@@ -809,10 +807,6 @@ class NetworkInstrumentationIntegrationTests: XCTestCase {
             ),
             in: core
         )
-        URLSessionInstrumentation.enableDurationBreakdown(
-            with: .init(delegateClass: SessionDataDelegateMock.self),
-            in: core
-        )
 
         let server = ServerMock(delivery: .success(response: .mockResponseWith(statusCode: 200), data: .mock(ofSize: 10)))
         let session = server.getInterceptedURLSession(delegate: SessionDataDelegateMock())
@@ -827,13 +821,27 @@ class NetworkInstrumentationIntegrationTests: XCTestCase {
         _ = server.waitAndReturnRequests(count: 1)
 
         let resourceMatchers = try core.waitAndReturnRUMEventMatchers().filter { (try? $0.eventType()) == "resource" }
-        XCTAssertEqual(resourceMatchers.count, 1, "Request must be tracked exactly once — both modes must not double-report the same task")
+        XCTAssertEqual(resourceMatchers.count, 1, "Request must be tracked exactly once — detailed timings must not double-report the same task")
     }
 
-    func testDualMode_resourceAttributesProvider_registeredDelegateWithoutCompletionHandler() {
-        // Verifies that metrics mode captures response data via the delegate's didReceive callback
-        // even when the task has no completion handler.
-        core = DatadogCoreProxy(context: .mockWith(env: "test", version: "1.1.1", serverTimeOffset: 123))
+    func testDetailedTimings_resourceAttributesProvider_withSessionDelegate_withoutCompletionHandler() throws {
+        // Verifies that detailed timings capture response data via the SDK task delegate's `didReceive` callback
+        // for a session with a custom delegate, even when the task has no completion handler.
+        try assertDetailedTimingsCaptureResponseData(sessionDelegate: SessionDataDelegateMock())
+    }
+
+    func testDetailedTimings_resourceAttributesProvider_withoutSessionDelegate_withoutCompletionHandler() throws {
+        // Verifies that detailed timings do not depend on a session delegate: a session without any delegate
+        // gets the SDK task delegate too, so response data is captured even without a completion handler.
+        try assertDetailedTimingsCaptureResponseData(sessionDelegate: nil)
+    }
+
+    private func assertDetailedTimingsCaptureResponseData(
+        sessionDelegate: URLSessionDelegate?,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws {
+        try setUpCore(urlSessionInstrumentation: URLSessionInstrumentation(trackDetailedTimings: true))
 
         let providerExpectation = expectation(description: "provider called")
         var providerData: Data?
@@ -851,25 +859,134 @@ class NetworkInstrumentationIntegrationTests: XCTestCase {
             ),
             in: core
         )
-        URLSessionInstrumentation.enableDurationBreakdown(
-            with: .init(delegateClass: SessionDataDelegateMock.self),
-            in: core
-        )
 
         // Use an explicit non-media type so body capture does not depend on MIME sniffing the mocked bytes.
         let responseData = Data("{\"key\":42}".utf8)
         let server = ServerMock(
             delivery: .success(response: .mockWith(statusCode: 200, mimeType: "application/json"), data: responseData)
         )
-        let session = server.getInterceptedURLSession(delegate: SessionDataDelegateMock())
+        let session = server.getInterceptedURLSession(delegate: sessionDelegate)
 
-        // No completion handler — data is captured via the delegate's didReceive callback
-        session.dataTask(with: URLRequest.mockAny()).resume()
+        // No completion handler — data is captured via the SDK task delegate's `didReceive` callback
+        let task = session.dataTask(with: URLRequest.mockAny())
+        task.resume()
+
+        // The SDK task delegate is attached in the `resume` hook, whether or not the session has a delegate.
+        let taskDelegate = try XCTUnwrap(task.delegate, "The SDK task delegate must be attached to the task", file: file, line: line)
+        XCTAssertEqual(String(describing: type(of: taskDelegate)), "DatadogURLSessionTaskDelegate", file: file, line: line)
 
         wait(for: [providerExpectation], timeout: 5)
         _ = server.waitAndReturnRequests(count: 1)
 
-        XCTAssertEqual(providerData, responseData, "Metrics mode must capture response data via delegate didReceive for tasks without completion handlers")
+        XCTAssertEqual(providerData, responseData, "Detailed timings must capture response data for tasks without completion handlers", file: file, line: line)
+    }
+
+    func testDetailedTimings_whenTaskWasResumedBeforeSDKStarted_itDoesNotCrashOnNextResume() throws {
+        // A task delegate can only be set before the task first resumes. A task resumed before the SDK
+        // started, then suspended, is `.suspended` again when resumed after the SDK started: setting the
+        // SDK task delegate raises "Cannot set task delegate after resumption", which must be caught so
+        // the task falls back to automatic tracking.
+        let coordinator = HeldURLProtocolCoordinator()
+        let session = coordinator.makeSession()
+        defer {
+            coordinator.deactivate()
+            session.invalidateAndCancel()
+        }
+        let completed = expectation(description: "task completed")
+        let task = session.dataTask(with: makeHeldRequest(path: "early", marker: "early", callerHeader: "caller-early")) { _, _, _ in
+            completed.fulfill()
+        }
+
+        // Given - the task is resumed before the SDK is initialized, then suspended
+        task.resume()
+        task.suspend()
+        // URLSession can publish the state change after `suspend()` returns.
+        let suspended = expectation(description: "task is suspended")
+        wait(until: { task.state == .suspended }, andThenFulfill: suspended)
+        wait(for: [suspended], timeout: 5)
+
+        // When - the SDK is initialized with detailed timings and RUM URLSession tracking
+        // `Datadog.initialize` registers the ObjC exception handler (`objc_rethrow`) before enabling features;
+        // this test uses a core proxy, so it registers the same handler explicitly.
+        registerObjcExceptionHandlerOnce()
+        try setUpCore(urlSessionInstrumentation: URLSessionInstrumentation(trackDetailedTimings: true))
+        RUM.enable(with: .init(applicationID: .mockAny(), urlSessionTracking: .init()), in: core)
+
+        // Then - resuming the task again does not crash
+        task.resume()
+        XCTAssertEqual(task.state, .running)
+        XCTAssertNotEqual(
+            task.delegate.map { String(describing: type(of: $0)) },
+            "DatadogURLSessionTaskDelegate",
+            "The SDK task delegate cannot be attached to a task that was already resumed"
+        )
+
+        task.cancel()
+        wait(for: [completed], timeout: 5)
+    }
+
+    func testDetailedTimings_whenTaskCompletes_itReleasesTheSDKTaskDelegate() throws {
+        try assertTaskDelegatesAreReleasedOnCompletion(sessionDelegate: nil, makeCustomerTaskDelegate: nil)
+    }
+
+    func testDetailedTimings_whenTaskWithSessionDelegateCompletes_itReleasesTheSDKTaskDelegate() throws {
+        try assertTaskDelegatesAreReleasedOnCompletion(sessionDelegate: SessionDataDelegateMock(), makeCustomerTaskDelegate: nil)
+    }
+
+    func testDetailedTimings_whenTaskWithCustomerTaskDelegateCompletes_itReleasesBothTaskDelegates() throws {
+        try assertTaskDelegatesAreReleasedOnCompletion(sessionDelegate: nil, makeCustomerTaskDelegate: { InstrumentedSessionDelegate() })
+    }
+
+    /// Verifies that the SDK task delegate (and the customer task delegate it wraps) do not outlive the task,
+    /// so detailed timings don't reintroduce the leak of the v3 dummy session delegates.
+    private func assertTaskDelegatesAreReleasedOnCompletion(
+        sessionDelegate: URLSessionDelegate?,
+        makeCustomerTaskDelegate: (() -> URLSessionTaskDelegate)?,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws {
+        try setUpCore(urlSessionInstrumentation: URLSessionInstrumentation(trackDetailedTimings: true))
+        RUM.enable(with: .init(applicationID: .mockAny(), urlSessionTracking: .init()), in: core)
+
+        let server = ServerMock(delivery: .success(response: .mockResponseWith(statusCode: 200), data: .mock(ofSize: 10)))
+        let session = server.getInterceptedURLSession(delegate: sessionDelegate)
+        defer { session.invalidateAndCancel() }
+
+        weak var weakTask: URLSessionTask?
+        weak var weakSDKDelegate: URLSessionTaskDelegate?
+        weak var weakCustomerDelegate: URLSessionTaskDelegate?
+        let completed = expectation(description: "task completed")
+
+        // Given - a task that only the system references once it is resumed, as in a typical app
+        autoreleasepool {
+            // The customer task delegate is created here, so that only the task references it.
+            let task = session.dataTask(with: URLRequest.mockAny()) { _, _, _ in completed.fulfill() }
+            task.delegate = makeCustomerTaskDelegate?()
+            weakCustomerDelegate = task.delegate
+            task.resume()
+
+            weakTask = task
+            weakSDKDelegate = task.delegate
+        }
+        XCTAssertEqual(
+            weakSDKDelegate.map { String(describing: type(of: $0)) },
+            "DatadogURLSessionTaskDelegate",
+            "The SDK task delegate must be attached to the task",
+            file: file,
+            line: line
+        )
+
+        // When - the task completes
+        wait(for: [completed], timeout: 5)
+        _ = server.waitAndReturnRequests(count: 1)
+
+        // Then - the task, the SDK task delegate and the customer task delegate are released
+        let released = expectation(description: "task and delegates released")
+        wait(
+            until: { weakTask == nil && weakSDKDelegate == nil && weakCustomerDelegate == nil },
+            andThenFulfill: released
+        )
+        wait(for: [released], timeout: 5)
     }
 
     private class InstrumentedSessionDelegate: NSObject, URLSessionDataDelegate {}
@@ -905,7 +1022,7 @@ private final class HeldURLProtocolCoordinator {
         return URLSession(configuration: configuration)
     }
 
-    func makeRegisteredSession(delegate: RegisteredURLSessionDelegate) -> URLSession {
+    func makeSession(delegate: SessionDelegateSpy) -> URLSession {
         HeldURLProtocol.setActiveCoordinator(self)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [HeldURLProtocol.self]
@@ -990,7 +1107,7 @@ private final class HeldURLProtocolCoordinator {
     }
 }
 
-private final class RegisteredURLSessionDelegate: NSObject, URLSessionDataDelegate {
+private final class SessionDelegateSpy: NSObject, URLSessionDataDelegate {
     struct MetricsReceipt {
         var interval: DateInterval
         var transactionCount: Int
@@ -1211,8 +1328,8 @@ final class URLSessionResourceCompletionTests: XCTestCase {
             XCTAssertTrue(server.listenerCancelled)
             XCTAssertNoThrow(try core.flushAndTearDown())
         }
+        try core.register(urlSessionInstrumentation: URLSessionInstrumentation(trackDetailedTimings: true))
         RUM.enable(with: .init(applicationID: "resource-transfer", urlSessionTracking: .init(), trackFrustrations: true), in: core)
-        URLSessionInstrumentation.enableDurationBreakdown(with: .init(delegateClass: ResourceTransferDelegateSpy.self), in: core)
         let monitor = RUMMonitor.shared(in: core)
         monitor.startView(key: "transfer-owner", name: "Transfer Owner")
         monitor.startAction(type: .tap, name: "Transfer Action")
@@ -1520,3 +1637,175 @@ private final class ControlledHTTPResponseServer {
     }
 }
 #endif
+
+/// Verifies that each request carries exactly one trace context, recorded by exactly one feature, whatever features
+/// track `URLSession` and whatever order they were enabled in.
+///
+/// RUM records every request not on its disallow list, so when it tracks `URLSession` it injects the headers and the
+/// backend derives the span from the RUM resource. Otherwise, Trace records and injects first-party requests.
+class URLSessionEnableOrderIntegrationTests: XCTestCase {
+    // swiftlint:disable implicitly_unwrapped_optional
+    private var core: DatadogCoreProxy!
+    // swiftlint:enable implicitly_unwrapped_optional
+
+    override func tearDownWithError() throws {
+        try core?.flushAndTearDown()
+        core = nil
+    }
+
+    /// The features tracking `URLSession`, in the order they are enabled.
+    private enum Setup {
+        case rumOnly
+        case traceOnly
+        case rumThenTrace
+        case traceThenRUM
+
+        var recordsInRUM: Bool { self != .traceOnly }
+    }
+
+    // MARK: - Automatic mode
+
+    func testRUMOnly() throws { try verifyOneTraceContext(.rumOnly, activeSpan: false, trackDetailedTimings: false) }
+    func testRUMOnly_withActiveSpan() throws { try verifyOneTraceContext(.rumOnly, activeSpan: true, trackDetailedTimings: false) }
+    func testTraceOnly() throws { try verifyOneTraceContext(.traceOnly, activeSpan: false, trackDetailedTimings: false) }
+    func testTraceOnly_withActiveSpan() throws { try verifyOneTraceContext(.traceOnly, activeSpan: true, trackDetailedTimings: false) }
+    func testRUMThenTrace() throws { try verifyOneTraceContext(.rumThenTrace, activeSpan: false, trackDetailedTimings: false) }
+    func testRUMThenTrace_withActiveSpan() throws { try verifyOneTraceContext(.rumThenTrace, activeSpan: true, trackDetailedTimings: false) }
+    func testTraceThenRUM() throws { try verifyOneTraceContext(.traceThenRUM, activeSpan: false, trackDetailedTimings: false) }
+    func testTraceThenRUM_withActiveSpan() throws { try verifyOneTraceContext(.traceThenRUM, activeSpan: true, trackDetailedTimings: false) }
+
+    // MARK: - Detailed timings
+
+    func testDetailedTimings_RUMOnly() throws { try verifyOneTraceContext(.rumOnly, activeSpan: false, trackDetailedTimings: true) }
+    func testDetailedTimings_RUMOnly_withActiveSpan() throws { try verifyOneTraceContext(.rumOnly, activeSpan: true, trackDetailedTimings: true) }
+    func testDetailedTimings_TraceOnly() throws { try verifyOneTraceContext(.traceOnly, activeSpan: false, trackDetailedTimings: true) }
+    func testDetailedTimings_TraceOnly_withActiveSpan() throws { try verifyOneTraceContext(.traceOnly, activeSpan: true, trackDetailedTimings: true) }
+    func testDetailedTimings_RUMThenTrace() throws { try verifyOneTraceContext(.rumThenTrace, activeSpan: false, trackDetailedTimings: true) }
+    func testDetailedTimings_RUMThenTrace_withActiveSpan() throws { try verifyOneTraceContext(.rumThenTrace, activeSpan: true, trackDetailedTimings: true) }
+    func testDetailedTimings_TraceThenRUM() throws { try verifyOneTraceContext(.traceThenRUM, activeSpan: false, trackDetailedTimings: true) }
+    func testDetailedTimings_TraceThenRUM_withActiveSpan() throws { try verifyOneTraceContext(.traceThenRUM, activeSpan: true, trackDetailedTimings: true) }
+
+    // MARK: - Helpers
+
+    private func verifyOneTraceContext(_ setup: Setup, activeSpan: Bool, trackDetailedTimings: Bool) throws {
+        // Given
+        core = DatadogCoreProxy()
+        try core.register(
+            urlSessionInstrumentation: .init(
+                firstPartyHostsTracing: .traceWithHeaders(
+                    hostsWithHeaders: ["www.example.com": [.datadog, .tracecontext]],
+                    sampleRate: 100
+                ),
+                trackDetailedTimings: trackDetailedTimings
+            )
+        )
+
+        let enableRUM = { RUM.enable(with: .init(applicationID: "app-id", urlSessionTracking: .init()), in: self.core) }
+        let enableTrace = { Trace.enable(with: .init(sampleRate: 100, urlSessionTracking: .init()), in: self.core) }
+
+        switch setup {
+        case .rumOnly:
+            enableRUM()
+            if activeSpan {
+                // An active span needs a tracer; Trace is enabled without tracking `URLSession`.
+                Trace.enable(with: .init(sampleRate: 100), in: core)
+            }
+        case .traceOnly:
+            enableTrace()
+        case .rumThenTrace:
+            enableRUM()
+            enableTrace()
+        case .traceThenRUM:
+            enableTrace()
+            enableRUM()
+        }
+
+        if setup.recordsInRUM {
+            RUMMonitor.shared(in: core).startView(key: "view", name: "View")
+        }
+        core.flush()
+
+        let span = activeSpan ? Tracer.shared(in: core).startRootSpan(operationName: "active-span") : nil
+        span?.setActive()
+
+        // When
+        let request = try sendURLSessionRequest(to: .mockAny()) {
+            span?.finish()
+        }
+
+        // Then
+        let headers = try TraceContextHeaders(request: request)
+
+        let spans = try core.waitAndReturnSpanMatchers()
+        let networkSpans = try spans.filter { try $0.operationName() == "urlsession.request" }
+        let resources = try core.waitAndReturnRUMEventMatchers().filter { try $0.eventType() == "resource" }
+
+        let recordedTraceID: TraceID
+        let recordedSpanID: SpanID
+        let recordedParentSpanID: SpanID?
+
+        if setup.recordsInRUM {
+            XCTAssertEqual(request.value(forHTTPHeaderField: "x-datadog-origin"), "rum", "RUM injects the headers")
+            XCTAssertTrue(networkSpans.isEmpty, "Trace must not record a request RUM records")
+            XCTAssertEqual(resources.count, 1, "RUM records the request once")
+
+            let resource = try XCTUnwrap(resources.first)
+            let traceIDString: String = try XCTUnwrap(resource.attribute(forKeyPath: "_dd.trace_id"))
+            let spanIDString: String = try XCTUnwrap(resource.attribute(forKeyPath: "_dd.span_id"))
+            recordedTraceID = try XCTUnwrap(TraceID(traceIDString, representation: .hexadecimal))
+            recordedSpanID = try XCTUnwrap(SpanID(spanIDString, representation: .decimal))
+            let parentSpanIDString: String? = try? resource.attribute(forKeyPath: "_dd.parent_span_id")
+            recordedParentSpanID = parentSpanIDString.flatMap { SpanID($0, representation: .decimal) }
+        } else {
+            XCTAssertNil(request.value(forHTTPHeaderField: "x-datadog-origin"), "Trace injects the headers")
+            XCTAssertTrue(resources.isEmpty)
+            XCTAssertEqual(networkSpans.count, 1, "Trace records the request once")
+
+            let networkSpan = try XCTUnwrap(networkSpans.first)
+            recordedTraceID = try XCTUnwrap(networkSpan.traceID())
+            recordedSpanID = try XCTUnwrap(networkSpan.spanID())
+            recordedParentSpanID = try networkSpan.parentSpanID()
+        }
+
+        // The Datadog and W3C headers carry the same trace context, the one of the recorded request.
+        XCTAssertEqual(headers.datadogTraceID, recordedTraceID, "x-datadog-* trace ID must match the recorded request")
+        XCTAssertEqual(headers.datadogSpanID, recordedSpanID, "x-datadog-parent-id must match the recorded request")
+        XCTAssertEqual(headers.w3cTraceID, recordedTraceID, "traceparent trace ID must match the recorded request")
+        XCTAssertEqual(headers.w3cSpanID, recordedSpanID, "traceparent span ID must match the recorded request")
+
+        if let activeSpanContext = span?.context.dd {
+            XCTAssertEqual(recordedTraceID, activeSpanContext.traceID, "The request joins the active span's trace")
+            XCTAssertEqual(recordedParentSpanID, activeSpanContext.spanID, "The request is parented to the active span")
+        } else if let recordedParentSpanID {
+            XCTAssertEqual(recordedParentSpanID, SpanID(rawValue: 0), "Without an active span, the request starts a trace")
+        }
+    }
+}
+
+/// The trace context the request carries in its Datadog (`x-datadog-*`) and W3C (`traceparent`) headers.
+private struct TraceContextHeaders {
+    let datadogTraceID: TraceID
+    let datadogSpanID: SpanID
+    let w3cTraceID: TraceID
+    let w3cSpanID: SpanID
+
+    init(request: URLRequest) throws {
+        let traceIDLow = try XCTUnwrap(request.value(forHTTPHeaderField: "x-datadog-trace-id").flatMap { UInt64($0) })
+        let tags = try XCTUnwrap(request.value(forHTTPHeaderField: "x-datadog-tags"))
+        let traceIDHighHex = try XCTUnwrap(
+            tags.split(separator: ",")
+                .first(where: { $0.hasPrefix("_dd.p.tid=") })?
+                .split(separator: "=", maxSplits: 1)
+                .last
+        )
+        let traceIDHigh = try XCTUnwrap(UInt64(traceIDHighHex, radix: 16))
+        datadogTraceID = TraceID(idHi: traceIDHigh, idLo: traceIDLow)
+        datadogSpanID = try XCTUnwrap(request.value(forHTTPHeaderField: "x-datadog-parent-id").flatMap { UInt64($0) }.map { SpanID(rawValue: $0) })
+
+        // traceparent: 00-<32 hex trace ID>-<16 hex span ID>-<flags>
+        let traceparent = try XCTUnwrap(request.value(forHTTPHeaderField: "traceparent")).split(separator: "-")
+        XCTAssertEqual(traceparent.count, 4)
+        w3cTraceID = try XCTUnwrap(TraceID(String(traceparent[1]), representation: .hexadecimal))
+        w3cSpanID = try XCTUnwrap(UInt64(traceparent[2], radix: 16).map { SpanID(rawValue: $0) })
+    }
+}

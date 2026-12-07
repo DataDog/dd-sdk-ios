@@ -77,7 +77,6 @@ class RUMConfigurationTests: XCTestCase {
         let tracking = RUM.Configuration.URLSessionTracking()
 
         // Then
-        XCTAssertNil(tracking.firstPartyHostsTracing)
         XCTAssertNil(tracking.resourceAttributesProvider)
         DDAssertReflectionEqual(tracking.disallowList, [])
     }

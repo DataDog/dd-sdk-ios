@@ -16,6 +16,10 @@ internal class StopCoreScenario: TestScenario {
 
     required init() { }
 
+    func override(configuration: inout Datadog.Configuration) {
+        configuration.urlSessionInstrumentation = .init(trackDetailedTimings: true)
+    }
+
     func configureFeatures() {
         // Enable RUM
         var rumConfig = RUM.Configuration(applicationID: "rum-application-id")
@@ -37,8 +41,6 @@ internal class StopCoreScenario: TestScenario {
                 customEndpoint: Environment.serverMockConfiguration()?.logsEndpoint
             )
         )
-
-        URLSessionInstrumentation.enableDurationBreakdown(with: .init(delegateClass: CustomURLSessionDelegate.self))
     }
 }
 

@@ -46,19 +46,15 @@ extension DatadogExtension where ExtendedType: URLSessionTask {
         type.setValue(request, forKey: "currentRequest")
     }
 
-    /// Returns the delegate instance the task is reporting to.
-    var delegate: URLSessionDelegate? {
-        if let delegate = type.delegate {
-            return delegate
-        }
-
+    /// Whether the task belongs to a background session, which doesn't support task delegates.
+    var isInBackgroundSession: Bool {
         // The `URLSessionTask` is Key-Value Coding compliant and retains a
         // `session` property
         guard let session = type.value(forKey: "session") as? URLSession else {
-            return nil
+            return false
         }
 
-        return session.delegate
+        return session.configuration.identifier != nil
     }
 
     #if os(watchOS)

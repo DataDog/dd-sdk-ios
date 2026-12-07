@@ -14,20 +14,24 @@ struct TraceScenario: Scenario {
     func start(info: TestInfo) -> UIViewController {
         Datadog.verbosityLevel = .debug
 
+        var configuration: Datadog.Configuration = .e2e(info: info)
+        configuration.urlSessionInstrumentation = .init(
+            firstPartyHostsTracing: .trace(
+                hosts: ["httpbin.org"],
+                sampleRate: 100,
+                traceControlInjection: .all
+            ),
+            trackDetailedTimings: true
+        )
+
         Datadog.initialize(
-            with: .e2e(info: info),
+            with: configuration,
             trackingConsent: .granted
         )
 
         Trace.enable(
             with: .init(
-                urlSessionTracking: .init(
-                    firstPartyHostsTracing: .trace(
-                        hosts: ["httpbin.org"],
-                        sampleRate: 100,
-                        traceControlInjection: .all
-                    )
-                ),
+                urlSessionTracking: .init(),
                 // Exercise the client-side stats upload pipeline (MessagePack + deflate to
                 // `/api/v0.2/stats`) end to end so Synthetics validates real intake acceptance.
                 statsComputationEnabled: true
@@ -42,12 +46,6 @@ struct TraceScenario: Scenario {
             .instance
             .tracerProvider
             .get(instrumentationName: "", instrumentationVersion: nil)
-
-        URLSessionInstrumentation.enableDurationBreakdown(
-            with: .init(
-                delegateClass: DistributedTraceDelegate.self
-            )
-        )
 
         let delegate = DistributedTraceDelegate()
         let urlSession = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)

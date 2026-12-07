@@ -1,11 +1,10 @@
 ---
-last_updated: 2026-11-24
+last_updated: 2026-12-06
 sdk_version: 3.23.0
 verified_against_commit: 1f00346a6
 tracked_files:
   - DatadogTrace/Sources/Trace.swift
   - DatadogTrace/Sources/TraceConfiguration.swift
-  - DatadogTrace/Sources/TraceConfiguration+RemoteConfiguration.swift
   - DatadogTrace/Sources/InterceptedRequest.swift
   - DatadogTrace/Sources/Tracer.swift
   - DatadogTrace/Sources/OpenTracing/OTTracer.swift
@@ -34,7 +33,7 @@ tracked_files:
 
 Trace records spans that are sent to Datadog APM. It supports manual instrumentation via the OpenTracing API or the OpenTelemetry API after `Trace.enable()`. 
 
-Trace can also connect to automatic `URLSession` network instrumentation; for that automatic URLSession path, configured first-party hosts gate distributed tracing header injection and Trace's local URLSession span creation. Avoid enabling Trace `urlSessionTracking` and RUM `urlSessionTracking` for the same requests; if RUM owns resource tracking, use RUM `firstPartyHostsTracing` for APM correlation.
+Trace can also connect to automatic `URLSession` network instrumentation; for that automatic URLSession path, first-party hosts configured in the shared `Datadog.Configuration.urlSessionInstrumentation` gate distributed tracing header injection and Trace's local URLSession span creation. When RUM also tracks URLSession, RUM takes precedence: it injects headers into every request it records, and Trace injects only into first-party requests RUM does not record.
 
 Trace requires initialization via `Datadog.initialize()` before enabling.
 
@@ -47,14 +46,37 @@ import Foundation
 import DatadogCore
 import DatadogTrace
 
-// Replace this with the URLSession delegate class used by your app.
-final class YourURLSessionDelegate: NSObject, URLSessionDataDelegate {}
-
 // 1. Initialize Core SDK first
 Datadog.initialize(
     with: Datadog.Configuration(
         clientToken: "<client_token>",
-        env: "<environment>"
+        env: "<environment>",
+        // URLSession instrumentation shared by RUM and Trace.
+        // Trace's `urlSessionTracking` requires `firstPartyHostsTracing`: without it,
+        // Trace logs a warning and registers no URLSession handler.
+        // Default: nil
+        urlSessionInstrumentation: URLSessionInstrumentation(
+            // Choose how distributed tracing headers are injected:
+            //   .trace(hosts:sampleRate:traceControlInjection:)
+            //     - Injects Datadog AND W3C `tracecontext` headers
+            //   .traceWithHeaders(hostsWithHeaders:sampleRate:traceControlInjection:)
+            //     - Injects only the header types you specify per host
+            // sampleRate is the URLSession distributed tracing propagation rate (default: 100).
+            // If a RUM session is active, propagated trace context and RUM resources
+            // use the composed rate (e.g. 50% RUM and 80% trace => 40%). The session is
+            // read synchronously, so requests made right after RUM.enable() are covered.
+            // traceControlInjection: .sampled (only sampled first-party requests carry context)
+            //                        or .all (every matching first-party request carries context).
+            //                        Default: .sampled
+            firstPartyHostsTracing: .trace(
+                hosts: ["api.example.com", "example.com"],
+                sampleRate: 100.0,
+                traceControlInjection: .sampled
+            ),
+            // Collect `URLSessionTaskMetrics` for exact span start / end times
+            // and DNS / SSL / TTFB timing. Default: false
+            trackDetailedTimings: true
+        )
     ),
     trackingConsent: .granted
 )
@@ -79,26 +101,9 @@ Trace.enable(
         ],
 
         // Automatic URLSession network instrumentation with distributed tracing
+        // (first-party hosts come from `Datadog.Configuration.urlSessionInstrumentation`)
         // Default: nil (disabled)
         urlSessionTracking: Trace.Configuration.URLSessionTracking(
-            // Choose how distributed tracing headers are injected:
-            //   .trace(hosts:sampleRate:traceControlInjection:)
-            //     - Injects Datadog AND W3C `tracecontext` headers
-            //   .traceWithHeaders(hostsWithHeaders:sampleRate:traceControlInjection:)
-            //     - Injects only the header types you specify per host
-            // sampleRate is the URLSession distributed tracing propagation rate (default: 100).
-            // If a RUM session is active, propagated trace context and RUM resources
-            // use the composed rate (e.g. 50% RUM and 80% trace => 40%). The session is
-            // read synchronously, so requests made right after RUM.enable() are covered.
-            // traceControlInjection: .sampled (only sampled first-party requests carry context)
-            //                        or .all (every matching first-party request carries context).
-            //                        Default: .sampled
-            firstPartyHostsTracing: .trace(
-                hosts: ["api.example.com", "example.com"],
-                sampleRate: 100.0,
-                traceControlInjection: .sampled
-            ),
-
             // HTTP status codes whose `resource.name` span tag is replaced
             // with the status code string (e.g. "404"). An empty set disables
             // all redaction.
@@ -157,13 +162,7 @@ Trace.enable(
     )
 )
 
-// 3. (Optional) Enable duration breakdown to capture detailed network timing
-// (DNS, SSL, TTFB, ...) on URLSession requests. Call AFTER Trace.enable().
-URLSessionInstrumentation.enableDurationBreakdown(
-    with: .init(delegateClass: YourURLSessionDelegate.self)
-)
-
-// 4a. Use the OpenTracing-compatible Tracer for manual instrumentation
+// 3a. Use the OpenTracing-compatible Tracer for manual instrumentation
 let tracer = Tracer.shared()
 
 let span = tracer.startSpan(operationName: "load-products")
@@ -184,7 +183,7 @@ let root = tracer.startRootSpan(operationName: "critical-flow")
 root.keepTrace() // or: root.dropTrace()
 root.finish()
 
-// 4b. Or use the OpenTelemetry API
+// 3b. Or use the OpenTelemetry API
 import OpenTelemetryApi
 
 OpenTelemetry.registerTracerProvider(tracerProvider: OTelTracerProvider())
@@ -195,7 +194,7 @@ let otelTracer = OpenTelemetry.instance.tracerProvider.get(
 let otelSpan = otelTracer.spanBuilder(spanName: "load-products").startSpan()
 otelSpan.end()
 
-// 5. (Optional) Manual distributed-tracing header injection
+// 4. (Optional) Manual distributed-tracing header injection
 let requestSpan = tracer.startSpan(operationName: "network-request")
 let writer = HTTPHeadersWriter(traceContextInjection: .sampled) // Datadog headers
 // Or: W3CHTTPHeadersWriter()                                   // W3C `tracecontext`
@@ -220,7 +219,7 @@ requestSpan.finish()
   - Span event mapper, custom endpoint
   - Client-side APM stats (`statsComputationEnabled`, `customStatsEndpoint`)
 - **`DatadogTrace/Sources/InterceptedRequest.swift`** — `Trace.Configuration.InterceptedRequest`, the immutable snapshot of a network request (`url`, `httpMethod`, `httpBody`) passed to `spanCustomization`.
-- **`DatadogTrace/Sources/TraceConfiguration+RemoteConfiguration.swift`** — Applies Datadog Remote Configuration on top of the in-code `Trace.Configuration`, once, at `Trace.enable(with:)` time (see [Remote Configuration](#remote-configuration))
+- **`DatadogInternal/Sources/NetworkInstrumentation/URLSession/URLSessionInstrumentation.swift`** — Shared `URLSessionInstrumentation` (`firstPartyHostsTracing`, `trackDetailedTimings`) set on `Datadog.Configuration`, and the merge of the remote `trace` namespace (`resolve(_:applying:)`), applied by network instrumentation when it is registered at `Datadog.initialize` (see [Remote Configuration](#remote-configuration))
 
 ### Public API — Manual Instrumentation
 - **`DatadogTrace/Sources/Tracer.swift`** — Access point: `Tracer.shared(in:)` returns an `OTTracer`. Also defines `SpanTags` (`resource`, `operation`, `service`, `manualKeep`, `manualDrop`).
@@ -258,20 +257,20 @@ Re-exported from `DatadogInternal` so they are available with `import DatadogTra
 ### Sampling
 - **Spans (default tracer)**: `sampleRate` (default: 100%) — applies to spans created via `Tracer.shared()` / `OTelTracerProvider`. This rate is absolute and is **not** composed with the RUM session sample rate; when a RUM session is active it only seeds the decision, so every span in one session falls on the same side of it.
 - **Per-root-span override**: `tracer.startRootSpan(operationName:..., customSampleRate:)` overrides `sampleRate` for a specific root span.
-- **URLSession distributed tracing**: `urlSessionTracking.firstPartyHostsTracing` carries its own `sampleRate`, separate from `Trace.Configuration.sampleRate`. It controls first-party URLSession distributed tracing propagation and the sampling decision recorded in injected contexts. When a RUM session is active, propagated trace context and RUM resources use the RUM-composed sampler (`rum sessionSampleRate * firstPartyHostsTracing.sampleRate / 100`). When no RUM session is active, the configured first-party sample rate is used directly. The session is resolved synchronously rather than through the RUM context broadcast, so it applies from the moment `RUM.enable()` returns. This composed rate is not a blanket local `urlsession.request` span emission rate.
+- **URLSession distributed tracing**: `Datadog.Configuration.urlSessionInstrumentation.firstPartyHostsTracing` carries its own `sampleRate`, separate from `Trace.Configuration.sampleRate`. It controls first-party URLSession distributed tracing propagation and the sampling decision recorded in injected contexts. When a RUM session is active, propagated trace context and RUM resources use the RUM-composed sampler (`rum sessionSampleRate * firstPartyHostsTracing.sampleRate / 100`). When no RUM session is active, the configured first-party sample rate is used directly. The session is resolved synchronously rather than through the RUM context broadcast, so it applies from the moment `RUM.enable()` returns. This composed rate is not a blanket local `urlsession.request` span emission rate.
 - **Force keep / drop**: `span.keepTrace()` and `span.dropTrace()` (or set `SpanTags.manualKeep` / `SpanTags.manualDrop` directly). Should be called on the root span immediately after creation.
 
 ### Automatic Network Instrumentation
-Set `urlSessionTracking` to connect Trace to the shared automatic `URLSession` network instrumentation layer. The URLSession layer observes requests broadly; Trace uses the configured first-party hosts to decide where distributed tracing applies:
+Set `urlSessionTracking` to connect Trace to the shared automatic `URLSession` network instrumentation layer. The URLSession layer observes requests broadly; Trace uses the first-party hosts configured in `Datadog.Configuration.urlSessionInstrumentation` (shared with RUM) to decide where distributed tracing applies. If no first-party hosts are configured, `Trace.enable()` logs a warning and registers no URLSession handler:
 - **First-party hosts**: `.trace(hosts:sampleRate:traceControlInjection:)` injects Datadog AND W3C `tracecontext` headers. Use `.traceWithHeaders(hostsWithHeaders:...)` to pick header types per host (Datadog, B3, B3 multi, W3C).
 - **Existing headers**: Trace does not overwrite trace propagation headers already set on the request. An existing `baggage` header is merged instead: its entries are kept, and the SDK's values (`session.id`, `user.id`, and `account.id`) win for matching keys. RUM `urlSessionTracking` merges `baggage` the same way.
-- **Trace spans**: Trace records URLSession spans only for first-party requests when Trace owns automatic URLSession tracking. Avoid enabling Trace `urlSessionTracking` and RUM `urlSessionTracking` for the same requests; the overlap is a current limitation and can produce undefined or incorrect behavior. If RUM owns resource tracking, configure RUM `urlSessionTracking.firstPartyHostsTracing` so RUM resources carry trace context for APM correlation.
+- **Trace spans**: Trace records URLSession spans only for first-party requests. Each request carries a single trace context: among the handlers that record a request, only the highest-precedence one injects headers (`URLSessionHandlerPrecedence.rum` > `.trace`). When RUM also records the request, RUM injects and the RUM backend creates the APM span; Trace injects only into first-party requests RUM does not record (e.g. on RUM's disallow list). This removes the header conflicts previously caused by enabling both.
 - **Sampling**: `firstPartyHostsTracing.sampleRate` is the URLSession distributed tracing propagation rate. If a RUM session is active, propagation and RUM resources use the composed RUM session and first-party tracing decision; for example, `sessionSampleRate: 50` and `firstPartyHostsTracing.sampleRate: 80` produce a 40% propagated trace context rate. The injected context also carries that session's ID, and both come from one snapshot unless an active parent span supplies the trace's decision.
 - **RUM ownership**: automatic URLSession spans use the request-time RUM context when it is captured by network instrumentation. A captured absence of RUM context stays absent when the request finishes; it does not attach the request to a later view. If the captured RUM context belongs to a different session than the one injected in the request, which can briefly happen right after a session starts or stops, the span gets no RUM tags rather than a session that disagrees with its request. Manual spans retain their existing start-time behavior.
 - **Injection strategy**: `traceControlInjection` — `.sampled` (default) only injects context on sampled first-party requests; `.all` injects context, including drop decisions, on every matching first-party request.
 - **Status-code redaction**: `redactedStatusCodes` (default `[404]`) replaces the `resource.name` tag with the status code string for matching responses. Pass an empty set to disable.
 - **Span customization**: `spanCustomization` (default: `nil`) is called for each URLSession span Trace creates, after the default tags are set and before the span is finished. Use the span's `setTag(key:value:)` or `setOperationName(_:)` to customize it based on the request, response, or error. The callback receives an `InterceptedRequest` (`url`, `httpMethod`, `httpBody`) captured when the request is intercepted, not the original `URLRequest`. It is not called for requests Trace does not create a span for, such as third-party requests or requests tracked by RUM (use RUM `resourceAttributesProvider` for those). `httpBody` is `nil` if the body is provided through `httpBodyStream` or if the task was created with `uploadTask(with:from:)` or `uploadTask(with:fromFile:)`. Keep the implementation fast and do not make any assumptions on the thread used to run it.
-- **Duration breakdown**: For DNS / SSL / TTFB timing, also call `URLSessionInstrumentation.enableDurationBreakdown(with: .init(delegateClass: YourURLSessionDelegate.self))` after `Trace.enable()`.
+- **Detailed timings**: set `Datadog.Configuration.urlSessionInstrumentation.trackDetailedTimings = true` to collect `URLSessionTaskMetrics` (exact span start / end times, DNS / SSL / TTFB). The SDK sets its own `task.delegate` (wrapping any existing task delegate) in the `resume` hook and forwards callbacks to the previous task delegate or session delegate; no delegate registration is needed. Code reading `task.delegate` after `resume` sees the SDK delegate. Background sessions are not tracked.
 - **Duration sanitation**: automatic URLSession spans clamp their finish time so it is never earlier than their start time before computing foreground/background tags or finishing the span.
 - **Application-state timing**: `foreground_duration` measures time in states where the process cannot be suspended. On iOS, background intervals are excluded. On macOS, sleep intervals are excluded and `is_background` is `false`. Other platforms retain start/end background-state classification.
 
@@ -318,26 +317,25 @@ For non-`URLSession` HTTP clients, build headers yourself:
 
 ## Remote Configuration
 
-When `Datadog.Configuration.remoteConfiguration` is set, Core fetches and caches a configuration document from the Datadog CDN. If one is available (from cache or from the initial fetch) when `Trace.enable(with:)` runs, it is merged onto the in-code `Trace.Configuration` **once**, before the feature starts — not applied live afterward, so a later CDN refresh during the same session has no effect until the next process launch.
+When `Datadog.Configuration.remoteConfiguration` is set, Core fetches and caches a configuration document from the Datadog CDN. `Trace.Configuration` is **not** modified by remote configuration: the remote `trace` namespace no longer sets `sampleRate` (manual spans).
 
-- Trace's remote configuration only overrides `sampleRate`, the default tracer's span sample rate. A parameter the remote configuration omits (or `nil`, when none was fetched) keeps its in-code value.
-- Distributed-tracing enablement (first-party hosts, `firstPartyHostsTracing`, header/propagator types, injection strategy) is **not** owned by Trace's remote configuration — it is owned by RUM's, to avoid registering overlapping URLSession handlers when both modules are enabled. See `DatadogRUM/RUM_FEATURE.md#remote-configuration` and `RUMConfiguration+RemoteConfiguration.swift`.
-- See `TraceConfiguration+RemoteConfiguration.swift` for the merge logic.
+- The `trace` namespace (traced hosts, propagator types, sample rate, injection strategy) is merged into the shared `Datadog.Configuration.urlSessionInstrumentation.firstPartyHostsTracing` **once**, at `Datadog.initialize`, before features register their URLSession handlers. A non-empty `tracedHosts` configures or replaces first-party hosts tracing, an explicit empty list clears it, and the sample rate / injection strategy each replace the in-code value only when present.
+- It applies to both RUM and Trace URLSession tracking, but does not turn either on. See `URLSessionInstrumentation.resolve(_:applying:)` in `DatadogInternal/Sources/NetworkInstrumentation/URLSession/URLSessionInstrumentation.swift`.
 
 ## Common Troubleshooting Patterns
 
 ### "No traces appearing"
 1. Check `Datadog.initialize()` and `Trace.enable()` were called.
-2. For manual spans, verify `Trace.Configuration.sampleRate` is > 0. For automatic URLSession network instrumentation, verify `firstPartyHostsTracing.sampleRate` is > 0; for propagated or RUM resource trace contexts, also verify any composed RUM session rate is > 0.
+2. For manual spans, verify `Trace.Configuration.sampleRate` is > 0. For automatic URLSession network instrumentation, verify `urlSessionInstrumentation.firstPartyHostsTracing` `sampleRate` is > 0; for propagated or RUM resource trace contexts, also verify any composed RUM session rate is > 0.
 3. Verify spans are actually finished (`span.finish()`) — unfinished spans are not sent.
 4. Check the `eventMapper` is not raising / corrupting the event.
 
 ### "Network requests not traced"
 1. `urlSessionTracking` must be configured on `Trace.Configuration` — Trace is not connected to automatic URLSession instrumentation by default.
-2. The request URL's host must match a host in `firstPartyHostsTracing` (no `http(s)://` prefix in the configured hosts).
+2. `Datadog.Configuration.urlSessionInstrumentation.firstPartyHostsTracing` must be set (otherwise Trace logs a warning and registers no URLSession handler), and the request URL's host must match one of its hosts (no `http(s)://` prefix in the configured hosts).
 3. Verify the URLSession distributed tracing sample rate (`firstPartyHostsTracing` `sampleRate`) is > 0. If debugging propagated headers or RUM resource trace context, also verify the composed RUM session and first-party tracing rate is > 0.
-4. Avoid overlapping Trace `urlSessionTracking` and RUM `urlSessionTracking` for the same requests. If RUM owns resource tracking, configure RUM `urlSessionTracking.firstPartyHostsTracing` for APM correlation instead of also enabling Trace URLSession tracking for those requests.
-5. `URLSessionInstrumentation.enableDurationBreakdown(...)` is only needed for DNS / SSL / TTFB timing, not for basic automatic URLSession tracing. For HTTP clients not covered by `URLSession` instrumentation, wrap the request in a manual span and, if the client exposes outbound header mutation, copy headers from `HTTPHeadersWriter` / `W3CHTTPHeadersWriter` / `B3HTTPHeadersWriter` into the client's request/header API.
+4. If RUM also tracks URLSession, requests RUM records get their trace context from RUM, and the APM span is created by the RUM backend, not by Trace.
+5. `trackDetailedTimings` is only needed for DNS / SSL / TTFB timing, not for basic automatic URLSession tracing. For HTTP clients not covered by `URLSession` instrumentation, wrap the request in a manual span and, if the client exposes outbound header mutation, copy headers from `HTTPHeadersWriter` / `W3CHTTPHeadersWriter` / `B3HTTPHeadersWriter` into the client's request/header API.
 
 ### "Resource name shows just `404`"
 This is the default `redactedStatusCodes: [404]` redaction. Pass an empty set on `URLSessionTracking(redactedStatusCodes:)` to disable, or pass a custom set to control which status codes get redacted.
@@ -361,7 +359,7 @@ Returned when `Datadog.initialize()` was not called or `Trace.enable()` was not 
 - **Crash Reporting**: Independent — crashes do not require Trace.
 - **WebView Tracking**: Independent — see `DatadogWebViewTracking/Sources/WebViewTracking.swift`.
 - **OpenTelemetry**: Use `OTelTracerProvider` to drive the standard OpenTelemetry API on top of Datadog Trace.
-- **Remote Configuration**: only overrides the default tracer's `sampleRate`; distributed-tracing enablement via remote config is owned by RUM — see [Remote Configuration](#remote-configuration)
+- **Remote Configuration**: the `trace` namespace configures the shared first-party hosts tracing at `Datadog.initialize`; it does not modify `Trace.Configuration` — see [Remote Configuration](#remote-configuration)
 
 ## Additional Context
 

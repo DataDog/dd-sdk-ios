@@ -5,6 +5,7 @@
  */
 
 import XCTest
+@_spi(Internal)
 import DatadogInternal
 import TestUtilities
 @testable import DatadogCore
@@ -26,86 +27,95 @@ class RUMResourceTraceIntegrationTests: RUMSessionTestsBase {
     }
 
     func testNoActiveSpan_traceSampled_sessionSampled_requestSampled() throws {
-        let span = prepare(activeSpan: false, spanSampled: true, sessionSampled: true, urlSessionTrackingSampled: true)
+        let span = try prepare(activeSpan: false, spanSampled: true, sessionSampled: true, urlSessionTrackingSampled: true)
         try performRequestAndVerifyIfSampled(.rum, span: span)
     }
 
     func testNoActiveSpan_traceSampled_sessionSampled_requestNotSampled() throws {
-        let span = prepare(activeSpan: false, spanSampled: true, sessionSampled: true, urlSessionTrackingSampled: false)
+        let span = try prepare(activeSpan: false, spanSampled: true, sessionSampled: true, urlSessionTrackingSampled: false)
         try performRequestAndVerifyIfSampled(.sessionSampledRequestNotSampled, span: span)
     }
 
     func testNoActiveSpan_traceSampled_sessionNotSampled_requestSampled() throws {
-        let span = prepare(activeSpan: false, spanSampled: true, sessionSampled: false, urlSessionTrackingSampled: true)
+        let span = try prepare(activeSpan: false, spanSampled: true, sessionSampled: false, urlSessionTrackingSampled: true)
         try performRequestAndVerifyIfSampled(.sessionNotSampled, span: span)
     }
 
     func testNoActiveSpan_traceSampled_sessionNotSampled_requestNotSampled() throws {
-        let span = prepare(activeSpan: false, spanSampled: true, sessionSampled: false, urlSessionTrackingSampled: false)
+        let span = try prepare(activeSpan: false, spanSampled: true, sessionSampled: false, urlSessionTrackingSampled: false)
         try performRequestAndVerifyIfSampled(.sessionNotSampled, span: span)
     }
 
     func testNoActiveSpan_traceNotSampled_sessionSampled_requestSampled() throws {
-        let span = prepare(activeSpan: false, spanSampled: false, sessionSampled: true, urlSessionTrackingSampled: true)
+        let span = try prepare(activeSpan: false, spanSampled: false, sessionSampled: true, urlSessionTrackingSampled: true)
         try performRequestAndVerifyIfSampled(.rum, span: span)
     }
 
     func testNoActiveSpan_traceNotSampled_sessionSampled_requestNotSampled() throws {
-        let span = prepare(activeSpan: false, spanSampled: false, sessionSampled: true, urlSessionTrackingSampled: false)
+        let span = try prepare(activeSpan: false, spanSampled: false, sessionSampled: true, urlSessionTrackingSampled: false)
         try performRequestAndVerifyIfSampled(.sessionSampledRequestNotSampled, span: span)
     }
 
     func testNoActiveSpan_traceNotSampled_sessionNotSampled_requestSampled() throws {
-        let span = prepare(activeSpan: false, spanSampled: false, sessionSampled: false, urlSessionTrackingSampled: true)
+        let span = try prepare(activeSpan: false, spanSampled: false, sessionSampled: false, urlSessionTrackingSampled: true)
         try performRequestAndVerifyIfSampled(.sessionNotSampled, span: span)
     }
 
     func testNoActiveSpan_traceNotSampled_sessionNotSampled_requestNotSampled() throws {
-        let span = prepare(activeSpan: false, spanSampled: false, sessionSampled: false, urlSessionTrackingSampled: false)
+        let span = try prepare(activeSpan: false, spanSampled: false, sessionSampled: false, urlSessionTrackingSampled: false)
         try performRequestAndVerifyIfSampled(.sessionNotSampled, span: span)
     }
 
     func testActiveSpan_traceSampled_sessionSampled_requestSampled() throws {
-        let span = prepare(activeSpan: true, spanSampled: true, sessionSampled: true, urlSessionTrackingSampled: true)
+        let span = try prepare(activeSpan: true, spanSampled: true, sessionSampled: true, urlSessionTrackingSampled: true)
         try performRequestAndVerifyIfSampled(.activeSpan, span: span)
     }
 
     func testActiveSpan_traceSampled_sessionSampled_requestNotSampled() throws {
-        let span = prepare(activeSpan: true, spanSampled: true, sessionSampled: true, urlSessionTrackingSampled: false)
+        let span = try prepare(activeSpan: true, spanSampled: true, sessionSampled: true, urlSessionTrackingSampled: false)
         try performRequestAndVerifyIfSampled(.activeSpan, span: span)
     }
 
     func testActiveSpan_traceSampled_sessionNotSampled_requestSampled() throws {
-        let span = prepare(activeSpan: true, spanSampled: true, sessionSampled: false, urlSessionTrackingSampled: true)
+        let span = try prepare(activeSpan: true, spanSampled: true, sessionSampled: false, urlSessionTrackingSampled: true)
         try performRequestAndVerifyIfSampled(.sessionNotSampled, span: span)
     }
 
     func testActiveSpan_traceSampled_sessionNotSampled_requestNotSampled() throws {
-        let span = prepare(activeSpan: true, spanSampled: true, sessionSampled: false, urlSessionTrackingSampled: false)
+        let span = try prepare(activeSpan: true, spanSampled: true, sessionSampled: false, urlSessionTrackingSampled: false)
         try performRequestAndVerifyIfSampled(.sessionNotSampled, span: span)
     }
 
     func testActiveSpan_traceNotSampled_sessionSampled_requestSampled() throws {
-        let span = prepare(activeSpan: true, spanSampled: false, sessionSampled: true, urlSessionTrackingSampled: true)
+        let span = try prepare(activeSpan: true, spanSampled: false, sessionSampled: true, urlSessionTrackingSampled: true)
         try performRequestAndVerifyIfSampled(.rum, span: span)
     }
 
     func testActiveSpan_traceNotSampled_sessionSampled_requestNotSampled() throws {
-        let span = prepare(activeSpan: true, spanSampled: false, sessionSampled: true, urlSessionTrackingSampled: false)
+        let span = try prepare(activeSpan: true, spanSampled: false, sessionSampled: true, urlSessionTrackingSampled: false)
         try performRequestAndVerifyIfSampled(.sessionSampledRequestNotSampled, span: span)
     }
 
     func testActiveSpan_traceNotSampled_sessionNotSampled_requestSampled() throws {
-        let span = prepare(activeSpan: true, spanSampled: false, sessionSampled: false, urlSessionTrackingSampled: true)
+        let span = try prepare(activeSpan: true, spanSampled: false, sessionSampled: false, urlSessionTrackingSampled: true)
         try performRequestAndVerifyIfSampled(.sessionNotSampled, span: span)
     }
 
     func testActiveSpan_traceNotSampled_sessionNotSampled_requestNotSampled() throws {
-        let span = prepare(activeSpan: true, spanSampled: false, sessionSampled: false, urlSessionTrackingSampled: false)
+        let span = try prepare(activeSpan: true, spanSampled: false, sessionSampled: false, urlSessionTrackingSampled: false)
         try performRequestAndVerifyIfSampled(.sessionNotSampled, span: span)
     }
 
-    private func prepare(activeSpan: Bool, spanSampled: Bool, sessionSampled: Bool, urlSessionTrackingSampled: Bool) -> OTSpan {
+    private func prepare(activeSpan: Bool, spanSampled: Bool, sessionSampled: Bool, urlSessionTrackingSampled: Bool) throws -> OTSpan {
+        try core.register(
+            urlSessionInstrumentation: .init(
+                firstPartyHostsTracing: .trace(
+                    hosts: ["www.example.com"],
+                    sampleRate: urlSessionTrackingSampled ? 70 : 10
+                )
+            )
+        )
+
         Trace.enable(
             with: Trace.Configuration(sampleRate: spanSampled ? 90 : 5),
             in: core
@@ -114,12 +124,7 @@ class RUMResourceTraceIntegrationTests: RUMSessionTestsBase {
         var config = RUM.Configuration(
             applicationID: .mockAny(),
             sessionSampleRate: sessionSampled ? 80 : 20,
-            urlSessionTracking: .init(
-                firstPartyHostsTracing: .trace(
-                    hosts: ["www.example.com"],
-                    sampleRate: urlSessionTrackingSampled ? 70 : 10
-                )
-            )
+            urlSessionTracking: .init()
         )
         // This session ID is not sampled at 50%, but it is sampled at 60%.
         config.uuidGenerator = RUMUUIDGeneratorMock(uuid: RUMUUID(rawValue: UUID(uuidString: "c5b3c4ab-fa4a-4de9-8199-a522131ec48a")!))

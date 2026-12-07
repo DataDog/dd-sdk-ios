@@ -45,13 +45,11 @@ class URLSessionBaseScenario: NSObject {
             setup = Environment.urlSessionSetup()!
         } else {
             setup = .init(
-                instrumentationMethod: .allCases.randomElement()!,
                 initializationMethod: .allCases.randomElement()!
             )
         }
         print("""
         🎲 Running `URLSessionScenario` with setup:
-        - instrumentation method: \(setup.instrumentationMethod)
         - initialization method: \(setup.initializationMethod)
         """)
 
@@ -108,30 +106,21 @@ class URLSessionBaseScenario: NSObject {
         return session
     }
 
+    /// The hosts of first-party resources.
+    var firstPartyHosts: Set<String> {
+        [
+            customGETResourceURL.host!,
+            customPOSTRequest.url!.host!,
+            badResourceURL.host!,
+        ]
+    }
+
+    /// Detailed timings are collected for every session (`Datadog.Configuration.urlSessionInstrumentation`),
+    /// including this one with a custom delegate, whether it is created before or after the SDK starts.
     private func createInstrumentedURLSession() -> URLSession {
-        let delegate: URLSessionDataDelegate
-
-        switch setup.instrumentationMethod {
-        case .delegateUsingFeatureFirstPartyHosts:
-            URLSessionInstrumentation.enableDurationBreakdown(with: .init(delegateClass: CustomURLSessionDelegate.self))
-            delegate = CustomURLSessionDelegate()
-        case .delegateWithAdditionalFirstPartyHosts:
-            URLSessionInstrumentation.enableDurationBreakdown(
-                with: .init(
-                    delegateClass: CustomURLSessionDelegate.self,
-                    firstPartyHostsTracing: .trace(hosts: [
-                        customGETResourceURL.host!,
-                        customPOSTRequest.url!.host!,
-                        badResourceURL.host!
-                    ])
-                )
-            )
-            delegate = CustomURLSessionDelegate()
-        }
-
         return URLSession(
             configuration: .ephemeral,
-            delegate: delegate,
+            delegate: CustomURLSessionDelegate(),
             delegateQueue: nil
         )
     }

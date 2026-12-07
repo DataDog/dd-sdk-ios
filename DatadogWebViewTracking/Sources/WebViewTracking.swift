@@ -284,18 +284,19 @@ public enum WebViewTracking {
     ///
     /// This is the decision if requests should be traced. The decision is positive if:
     /// * RUM is enabled, and the decision to sample the current session is positive; and
-    /// * `urlSessionTracking.firstPartyHostsTracing` is configured in `RUM.Configuration`; and
+    /// * RUM tracks network requests (`urlSessionTracking` is configured in `RUM.Configuration`), and
+    ///   `firstPartyHostsTracing` is configured in `Datadog.Configuration.urlSessionInstrumentation`; and
     /// * The sampling decision for `firstPartyHostsTracing` is positive.
     ///
-    /// Note the hosts configured in RUM's `urlSessionTracking.firstPartyHostsTracing` do not need to
-    /// match the ones being tracked by a WebView. The sampling decision is the same regardless.
+    /// Note the configured first-party hosts do not need to match the ones being tracked by a WebView.
+    /// The sampling decision is the same regardless.
     ///
     /// The returned values are the following strings:
     /// * `true` if the sampling decision is positive as explained above.
     /// * `false` if the sampling decision is negative. This happens if RUM is enabled but sampled out, _or_ if
-    /// `urlSessionTracking.firstPartyHostsTracing` is configured but sampled out.
-    /// * `null` if no sampling decision was made. This happens if RUM is not configured, _or_ if
-    /// `urlSessionTracking.firstPartyHostsTracing` is not configured.
+    /// `firstPartyHostsTracing` is configured but sampled out.
+    /// * `null` if no sampling decision was made. This happens if RUM is not configured or doesn't track network
+    /// requests, _or_ if `firstPartyHostsTracing` is not configured.
     ///
     /// Note that `false` is not returned if either of the conditions for `null` happen. The goal of `null` is allowing
     /// the Browser SDK to make its own sampling decision according to its own configuration, since the iOS side was

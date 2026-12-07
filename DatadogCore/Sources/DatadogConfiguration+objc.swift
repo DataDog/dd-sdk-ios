@@ -313,6 +313,14 @@ public final class objc_Configuration: NSObject {
         sdkConfiguration.remoteConfiguration = remoteConfiguration?.swiftType
     }
 
+    /// Sets the configuration of URLSession instrumentation, shared by RUM and Trace: first-party hosts tracing and
+    /// detailed timings.
+    ///
+    /// By default, no distributed tracing is configured and no detailed timings are collected.
+    public func setURLSessionInstrumentation(_ urlSessionInstrumentation: objc_URLSessionInstrumentationConfiguration?) {
+        sdkConfiguration.urlSessionInstrumentation = urlSessionInstrumentation?.swiftConfig
+    }
+
     /// Creates a Datadog SDK Configuration object.
     ///
     /// - Parameters:

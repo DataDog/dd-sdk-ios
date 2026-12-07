@@ -2,6 +2,99 @@
 
 This document outlines breaking changes and migration steps between major versions of the project.
 
+## Migration from 3.x to 4.0
+
+This section describes the main changes introduced in SDK `4.0` compared to `3.x`.
+
+### URLSession Instrumentation Changes
+
+Network instrumentation settings shared by RUM and Trace moved to `Datadog.Configuration.urlSessionInstrumentation`. RUM and Trace still turn tracking on with their own `urlSessionTracking`, which now only holds product-specific options.
+
+|`3.x`|`4.0`|
+|---|---|
+|`RUM.Configuration.URLSessionTracking(firstPartyHostsTracing:)`|`Datadog.Configuration(urlSessionInstrumentation: .init(firstPartyHostsTracing:))`|
+|`Trace.Configuration.URLSessionTracking(firstPartyHostsTracing:)`|`Datadog.Configuration(urlSessionInstrumentation: .init(firstPartyHostsTracing:))`|
+|`URLSessionInstrumentation.enableDurationBreakdown(with:in:)`|`Datadog.Configuration(urlSessionInstrumentation: .init(trackDetailedTimings: true))`|
+|`URLSessionInstrumentation.enable(with:in:)` (deprecated)|`Datadog.Configuration(urlSessionInstrumentation: .init(trackDetailedTimings: true))`|
+|`URLSessionInstrumentation.disable(delegateClass:in:)`|Removed|
+|`URLSessionInstrumentation.Configuration(delegateClass:)`|Removed: no delegate class needs to be registered|
+
+`URLSessionInstrumentation` is now a configuration struct (it was an enum namespace) and the `DatadogInternal` `TrackingMode.registeredDelegate` case is renamed to `.detailedTimings`.
+
+`3.x`:
+```swift
+import DatadogCore
+import DatadogRUM
+import DatadogTrace
+
+Datadog.initialize(
+    with: Datadog.Configuration(clientToken: "<client token>", env: "<env>"),
+    trackingConsent: .granted
+)
+
+RUM.enable(
+    with: RUM.Configuration(
+        applicationID: "<rum application id>",
+        urlSessionTracking: .init(
+            firstPartyHostsTracing: .trace(hosts: ["example.com"], sampleRate: 20)
+        )
+    )
+)
+
+Trace.enable(
+    with: Trace.Configuration(
+        urlSessionTracking: .init(
+            firstPartyHostsTracing: .trace(hosts: ["example.com"], sampleRate: 20)
+        )
+    )
+)
+
+URLSessionInstrumentation.enableDurationBreakdown(with: .init(delegateClass: SessionDelegate.self))
+```
+
+`4.0`:
+```swift
+import DatadogCore
+import DatadogRUM
+import DatadogTrace
+
+Datadog.initialize(
+    with: Datadog.Configuration(
+        clientToken: "<client token>",
+        env: "<env>",
+        urlSessionInstrumentation: .init(
+            firstPartyHostsTracing: .trace(hosts: ["example.com"], sampleRate: 20),
+            trackDetailedTimings: true
+        )
+    ),
+    trackingConsent: .granted
+)
+
+RUM.enable(
+    with: RUM.Configuration(
+        applicationID: "<rum application id>",
+        urlSessionTracking: .init()
+    )
+)
+
+Trace.enable(
+    with: Trace.Configuration(
+        urlSessionTracking: .init()
+    )
+)
+```
+
+Objective-C:
+- Use `DDURLSessionInstrumentationConfiguration` (`init`, `setFirstPartyHostsTracing:`, `trackDetailedTimings`) with `DDURLSessionInstrumentationFirstPartyHostsTracing` (`initWithHosts:` / `initWithHostsWithHeaderTypes:`, now also with a `sampleRate:` variant), and pass it to `-[DDConfiguration setURLSessionInstrumentation:]`. `-[DDURLSessionInstrumentationConfiguration initWithDelegateClass:]` and its `delegateClass` property are removed.
+- `DDRUMFirstPartyHostsTracing`, `-[DDRUMURLSessionTracking setFirstPartyHostsTracing:]` and `DDTraceFirstPartyHostsTracing` are removed. `DDTraceURLSessionTracking` is now created with plain `init`.
+- The `DDURLSessionInstrumentation` class (`enableDurationBreakdownWith:`, `disableWithDelegateClass:` and the deprecated `enableWithConfiguration:`, plus their `instanceName:` variants) is removed. Set `trackDetailedTimings` instead.
+
+Behavior changes:
+- **Detailed timings from task metrics**: with `trackDetailedTimings: true`, the SDK sets its own `task.delegate` (wrapping any existing task delegate) before the task starts, collects `URLSessionTaskMetrics` and response data for every session (shared, delegate-less, delegate-based and third-party), and forwards callbacks to the previous task delegate or the session delegate. Registering a delegate class is no longer needed. Code reading `task.delegate` after `resume()` sees the SDK delegate. Background sessions are not tracked. The response body cap for the RUM resource attributes provider (512 KB, media types skipped) applies in this mode.
+- **Single header injector**: each request carries one trace context. When both RUM and Trace track URLSession, RUM injects headers into every request it records and the RUM backend creates the APM span; Trace injects only into first-party requests RUM does not record. This fixes conflicting headers when both products were enabled.
+- **Trace requires shared first-party hosts**: if Trace `urlSessionTracking` is set without `urlSessionInstrumentation.firstPartyHostsTracing`, Trace logs a warning and does not track network requests. `Datadog.initialize` also logs a warning if `urlSessionInstrumentation` is set but neither RUM nor Trace tracks URLSession.
+- **Remote Configuration `trace` namespace**: it is merged into the shared `urlSessionInstrumentation.firstPartyHostsTracing` at `Datadog.initialize`, so it applies to both RUM and Trace. It no longer enables RUM resource tracking on its own, and it no longer sets `Trace.Configuration.sampleRate` (manual spans).
+
 ## Migration from 2.x to 3.0
 
 This section describes the main changes introduced in SDK `3.0` compared to `2.x`.

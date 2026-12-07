@@ -11,6 +11,9 @@ import DatadogInternal
 @_exported import class DatadogInternal.HTTPHeadersWriter
 @_exported import class DatadogInternal.B3HTTPHeadersWriter
 @_exported import class DatadogInternal.W3CHTTPHeadersWriter
+@_exported import struct DatadogInternal.URLSessionInstrumentation
+@_exported import enum DatadogInternal.TracingHeaderType
+@_exported import enum DatadogInternal.TraceContextInjection
 
 extension Datadog {
     /// Configuration of Datadog SDK.
@@ -160,6 +163,15 @@ extension Datadog {
         /// exists, `Datadog.initialize` should return without starting the SDK. Not yet implemented.
         public var remoteConfiguration: RemoteConfiguration? = nil
 
+        /// The configuration of `URLSession` instrumentation, shared by RUM and Trace.
+        ///
+        /// It defines first-party hosts tracing (distributed tracing) and whether detailed timings are collected for
+        /// network requests. RUM and Trace track network requests only when their `urlSessionTracking` configuration
+        /// is set.
+        ///
+        /// Default is `nil` — no distributed tracing and no detailed timings.
+        public var urlSessionInstrumentation: URLSessionInstrumentation?
+
         #if os(macOS)
         /// Creates a Datadog SDK Configuration object.
         ///
@@ -205,6 +217,10 @@ extension Datadog {
         ///                                 When non-nil, the SDK fetches the remote configuration document
         ///                                 asynchronously at startup and caches the raw JSON for subsequent launches.
         ///                                 Default is `nil` — no fetch is performed.
+        ///
+        ///   - urlSessionInstrumentation:  The configuration of `URLSession` instrumentation, shared by RUM and Trace:
+        ///                                 first-party hosts tracing and detailed timings.
+        ///                                 Default is `nil` — no distributed tracing and no detailed timings.
         public init(
             clientToken: String,
             env: String,
@@ -218,7 +234,8 @@ extension Datadog {
             encryption: DataEncryption? = nil,
             serverDateProvider: ServerDateProvider? = nil,
             batchProcessingLevel: BatchProcessingLevel = .medium,
-            remoteConfiguration: RemoteConfiguration? = nil
+            remoteConfiguration: RemoteConfiguration? = nil,
+            urlSessionInstrumentation: URLSessionInstrumentation? = nil
         ) {
             self.clientToken = clientToken
             self.env = env
@@ -233,6 +250,7 @@ extension Datadog {
             self.serverDateProvider = serverDateProvider ?? DatadogNTPDateProvider()
             self.batchProcessingLevel = batchProcessingLevel
             self.remoteConfiguration = remoteConfiguration
+            self.urlSessionInstrumentation = urlSessionInstrumentation
         }
         #else
         /// Creates a Datadog SDK Configuration object.
@@ -287,6 +305,10 @@ extension Datadog {
         ///                                 When non-nil, the SDK fetches the remote configuration document
         ///                                 asynchronously at startup and caches the raw JSON for subsequent launches.
         ///                                 Default is `nil` — no fetch is performed.
+        ///
+        ///   - urlSessionInstrumentation:  The configuration of `URLSession` instrumentation, shared by RUM and Trace:
+        ///                                 first-party hosts tracing and detailed timings.
+        ///                                 Default is `nil` — no distributed tracing and no detailed timings.
         public init(
             clientToken: String,
             env: String,
@@ -301,7 +323,8 @@ extension Datadog {
             serverDateProvider: ServerDateProvider? = nil,
             batchProcessingLevel: BatchProcessingLevel = .medium,
             backgroundTasksEnabled: Bool = false,
-            remoteConfiguration: RemoteConfiguration? = nil
+            remoteConfiguration: RemoteConfiguration? = nil,
+            urlSessionInstrumentation: URLSessionInstrumentation? = nil
         ) {
             self.clientToken = clientToken
             self.env = env
@@ -317,6 +340,7 @@ extension Datadog {
             self.batchProcessingLevel = batchProcessingLevel
             self.backgroundTasksEnabled = backgroundTasksEnabled
             self.remoteConfiguration = remoteConfiguration
+            self.urlSessionInstrumentation = urlSessionInstrumentation
         }
         #endif
 

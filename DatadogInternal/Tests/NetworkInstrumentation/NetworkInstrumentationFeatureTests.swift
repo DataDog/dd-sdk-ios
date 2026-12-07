@@ -84,17 +84,42 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         handler.shouldInterceptRequest = { [weak server] req in server?.isMyRequest(req) ?? false }
     }
 
-    // MARK: - Registered Delegate Mode
+    /// Replaces `core` with a core whose feature uses the changed configuration, keeping `handler` registered and the
+    /// instrumentation started if it was. The configuration of a feature is set when it is created.
+    private func reconfigure(_ change: (inout URLSessionInstrumentation) -> Void) throws {
+        let feature = core.get(feature: NetworkInstrumentationFeature.self)
+        feature?.flush()
+        var configuration = feature?.configuration ?? .init()
+        change(&configuration)
+        core = SingleFeatureCoreMock()
+        try core.register(urlSessionInstrumentation: configuration)
+        try core.register(urlSessionHandler: handler)
+        if feature?.isBound == true {
+            try URLSessionInstrumentation.enableOrThrow(in: core)
+        }
+    }
 
-    func testRegisteredDelegate_capturesMetricsForDataTaskWithURL() throws {
+    /// Configures first-party hosts tracing for the given hosts.
+    private func configureFirstPartyHosts(_ hostsWithHeaders: [String: Set<TracingHeaderType>]) throws {
+        try reconfigure { $0.firstPartyHostsTracing = .traceWithHeaders(hostsWithHeaders: hostsWithHeaders) }
+    }
+
+    /// Enables detailed timings and starts the instrumentation.
+    private func enableDetailedTimings() throws {
+        try reconfigure { $0.trackDetailedTimings = true }
+        try URLSessionInstrumentation.enableOrThrow(in: core)
+    }
+
+    // MARK: - Detailed Timings Mode
+
+    func testDetailedTimings_capturesMetricsForDataTaskWithURL() throws {
         let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest()
 
         // Given
-        // Automatic mode (required)
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
-        // Registered delegate mode
+        try URLSessionInstrumentation.enableOrThrow(in: core)
+        // Detailed timings mode
         let delegate = SessionDataDelegateMock()
-        try URLSessionInstrumentation.enableOrThrow(with: .init(delegateClass: SessionDataDelegateMock.self), in: core)
+        try enableDetailedTimings()
 
         // Session with delegate
         let session = server.getInterceptedURLSession(delegate: delegate)
@@ -115,14 +140,14 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         _ = server.waitAndReturnRequests(count: 1)
 
         let interception = try XCTUnwrap(handler.interceptions.first).value
-        XCTAssertEqual(interception.trackingMode, .registeredDelegate, "Task with registered delegate should use registered delegate mode")
-        XCTAssertNotNil(interception.metrics, "Registered delegate mode should capture URLSessionTaskMetrics")
-        XCTAssertEqual(interception.data?.count, 10, "Registered delegate mode should capture data")
+        XCTAssertEqual(interception.trackingMode, .detailedTimings, "Task should use detailed timings mode")
+        XCTAssertNotNil(interception.metrics, "Detailed timings mode should capture URLSessionTaskMetrics")
+        XCTAssertEqual(interception.data?.count, 10, "Detailed timings mode should capture data")
         XCTAssertEqual(interception.responseSize, 10, "Should capture response size")
         XCTAssertNotNil(interception.completion, "Should capture completion")
     }
 
-    func testRegisteredDelegate_capturesMetricsForDataTaskWithURLRequest() throws {
+    func testDetailedTimings_capturesMetricsForDataTaskWithURLRequest() throws {
         let notifyRequestMutation = expectation(description: "Notify request mutation")
         let notifyInterceptionDidStart = expectation(description: "Notify interception did start")
         let notifyInterceptionDidComplete = expectation(description: "Notify interception did complete")
@@ -135,13 +160,11 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
 
         // Given
         let url: URL = .mockAny()
-        handler.firstPartyHosts = .init(
-            hostsWithTracingHeaderTypes: [url.host!: [.datadog]]
-        )
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
-        // Registered delegate mode
+        try configureFirstPartyHosts([url.host!: [.datadog]])
+        try URLSessionInstrumentation.enableOrThrow(in: core)
+        // Detailed timings mode
         let delegate = SessionDataDelegateMock()
-        try URLSessionInstrumentation.enableOrThrow(with: .init(delegateClass: SessionDataDelegateMock.self), in: core)
+        try enableDetailedTimings()
         // Session with delegate
         let session = server.getInterceptedURLSession(delegate: delegate)
 
@@ -163,21 +186,21 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         _ = server.waitAndReturnRequests(count: 1)
 
         let interception = try XCTUnwrap(handler.interceptions.first).value
-        XCTAssertEqual(interception.trackingMode, .registeredDelegate, "Task with registered delegate should use registered delegate mode")
-        XCTAssertNotNil(interception.metrics, "Registered delegate mode should capture URLSessionTaskMetrics")
-        XCTAssertEqual(interception.data?.count, 10, "Registered delegate mode should capture data")
+        XCTAssertEqual(interception.trackingMode, .detailedTimings, "Task should use detailed timings mode")
+        XCTAssertNotNil(interception.metrics, "Detailed timings mode should capture URLSessionTaskMetrics")
+        XCTAssertEqual(interception.data?.count, 10, "Detailed timings mode should capture data")
         XCTAssertEqual(interception.responseSize, 10, "Should capture response size")
         XCTAssertNotNil(interception.completion, "Should capture completion")
     }
 
-    func testRegisteredDelegate_capturesMetricsForUploadTask() throws {
+    func testDetailedTimings_capturesMetricsForUploadTask() throws {
         let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest(skipIsMainThreadCheck: true)
 
         // Given
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
-        // Registered delegate mode
+        try URLSessionInstrumentation.enableOrThrow(in: core)
+        // Detailed timings mode
         let delegate = SessionDataDelegateMock()
-        try URLSessionInstrumentation.enableOrThrow(with: .init(delegateClass: SessionDataDelegateMock.self), in: core)
+        try enableDetailedTimings()
         // Session with delegate
         let session = server.getInterceptedURLSession(delegate: delegate)
 
@@ -198,21 +221,21 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         _ = server.waitAndReturnRequests(count: 1)
 
         let interception = try XCTUnwrap(handler.interceptions.first).value
-        XCTAssertEqual(interception.trackingMode, .registeredDelegate, "Task with registered delegate should use registered delegate mode")
-        XCTAssertNotNil(interception.metrics, "Registered delegate mode should capture URLSessionTaskMetrics")
-        XCTAssertEqual(interception.data?.count, 10, "Registered delegate mode should capture data")
+        XCTAssertEqual(interception.trackingMode, .detailedTimings, "Task should use detailed timings mode")
+        XCTAssertNotNil(interception.metrics, "Detailed timings mode should capture URLSessionTaskMetrics")
+        XCTAssertEqual(interception.data?.count, 10, "Detailed timings mode should capture data")
         XCTAssertEqual(interception.responseSize, 10, "Should capture response size")
         XCTAssertNotNil(interception.completion, "Should capture completion")
     }
 
-    func testRegisteredDelegate_capturesMetricsForDownloadTask() throws {
+    func testDetailedTimings_capturesMetricsForDownloadTask() throws {
         let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest(skipIsMainThreadCheck: true)
 
         // Given
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
-        // Registered delegate mode
+        try URLSessionInstrumentation.enableOrThrow(in: core)
+        // Detailed timings mode
         let delegate = SessionDataDelegateMock()
-        try URLSessionInstrumentation.enableOrThrow(with: .init(delegateClass: SessionDataDelegateMock.self), in: core)
+        try enableDetailedTimings()
 
         // Session with delegate
         let session = server.getInterceptedURLSession(delegate: delegate)
@@ -233,23 +256,23 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         _ = server.waitAndReturnRequests(count: 1)
 
         let interception = try XCTUnwrap(handler.interceptions.first).value
-        XCTAssertEqual(interception.trackingMode, .registeredDelegate, "Download task with registered delegate should use registered delegate mode")
-        XCTAssertNotNil(interception.metrics, "Registered delegate mode should capture URLSessionTaskMetrics")
+        XCTAssertEqual(interception.trackingMode, .detailedTimings, "Download task should use detailed timings mode")
+        XCTAssertNotNil(interception.metrics, "Detailed timings mode should capture URLSessionTaskMetrics")
         XCTAssertNil(interception.data, "Data not captured for download tasks (saved to file)")
         XCTAssertEqual(interception.responseSize, 10, "Should capture response size")
         XCTAssertNotNil(interception.completion, "Should capture completion")
     }
 
     @available(iOS 16, tvOS 16, watchOS 8, *)
-    func testRegisteredDelegate_capturesMetricsForAsyncDataFromURL() async throws {
+    func testDetailedTimings_capturesMetricsForAsyncDataFromURL() async throws {
         /// Testing only 16.0 or above because 15.0 has ThreadSanitizer issues with async APIs
         let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest(skipIsMainThreadCheck: true)
 
         // Given
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
-        // Registered delegate mode
+        try URLSessionInstrumentation.enableOrThrow(in: core)
+        // Detailed timings mode
         let delegate = SessionDataDelegateMock()
-        try URLSessionInstrumentation.enableOrThrow(with: .init(delegateClass: SessionDataDelegateMock.self), in: core)
+        try enableDetailedTimings()
 
         // Session with delegate
         let session = server.getInterceptedURLSession(delegate: delegate)
@@ -270,23 +293,23 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         _ = server.waitAndReturnRequests(count: 1)
 
         let interception = try XCTUnwrap(handler.interceptions.first).value
-        XCTAssertEqual(interception.trackingMode, .registeredDelegate, "Task with registered delegate should use registered delegate mode")
-        XCTAssertNotNil(interception.metrics, "Registered delegate mode should capture URLSessionTaskMetrics")
+        XCTAssertEqual(interception.trackingMode, .detailedTimings, "Task should use detailed timings mode")
+        XCTAssertNotNil(interception.metrics, "Detailed timings mode should capture URLSessionTaskMetrics")
         XCTAssertEqual(interception.data?.count, 10, "Async data APIs deliver data through the swizzled private completion handler")
         XCTAssertEqual(interception.responseSize, 10, "Should capture response size")
         XCTAssertNotNil(interception.completion, "Should capture completion")
     }
 
     @available(iOS 16, tvOS 16, watchOS 8, *)
-    func testRegisteredDelegate_capturesMetricsForAsyncDataWithSessionDelegate() async throws {
+    func testDetailedTimings_capturesMetricsForAsyncDataWithSessionDelegate() async throws {
         /// Testing only 16.0 or above because 15.0 has ThreadSanitizer issues with async APIs
         let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest(skipIsMainThreadCheck: true)
 
         // Given
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
-        // Registered delegate mode
+        try URLSessionInstrumentation.enableOrThrow(in: core)
+        // Detailed timings mode
         let delegate = SessionDataDelegateMock()
-        try URLSessionInstrumentation.enableOrThrow(with: .init(delegateClass: SessionDataDelegateMock.self), in: core)
+        try enableDetailedTimings()
 
         // Session with delegate
         let session = server.getInterceptedURLSession(delegate: delegate)
@@ -307,23 +330,23 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         _ = server.waitAndReturnRequests(count: 1)
 
         let interception = try XCTUnwrap(handler.interceptions.first).value
-        XCTAssertEqual(interception.trackingMode, .registeredDelegate, "Task with registered delegate should use registered delegate mode")
-        XCTAssertNotNil(interception.metrics, "Registered delegate mode should capture URLSessionTaskMetrics")
+        XCTAssertEqual(interception.trackingMode, .detailedTimings, "Task should use detailed timings mode")
+        XCTAssertNotNil(interception.metrics, "Detailed timings mode should capture URLSessionTaskMetrics")
         XCTAssertEqual(interception.data?.count, 10, "Async data APIs deliver data through the swizzled private completion handler")
         XCTAssertEqual(interception.responseSize, 10, "Should capture response size")
         XCTAssertNotNil(interception.completion, "Should capture completion")
     }
 
     @available(iOS 16, tvOS 16, watchOS 8, *)
-    func testRegisteredDelegate_capturesMetricsForAsyncDataWithPerTaskDelegate() async throws {
+    func testDetailedTimings_capturesMetricsForAsyncDataWithPerTaskDelegate() async throws {
         /// Testing only 16.0 or above because 15.0 has ThreadSanitizer issues with async APIs
         let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest(skipIsMainThreadCheck: true)
 
         // Given
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
-        // Registered delegate mode
+        try URLSessionInstrumentation.enableOrThrow(in: core)
+        // Detailed timings mode
         let delegate = SessionDataDelegateMock()
-        try URLSessionInstrumentation.enableOrThrow(with: .init(delegateClass: SessionDataDelegateMock.self), in: core)
+        try enableDetailedTimings()
 
         // Session without delegate
         let session = server.getInterceptedURLSession(delegate: nil)
@@ -344,23 +367,23 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         _ = server.waitAndReturnRequests(count: 1)
 
         let interception = try XCTUnwrap(handler.interceptions.first).value
-        XCTAssertEqual(interception.trackingMode, .registeredDelegate, "Task with registered delegate should use registered delegate mode")
-        XCTAssertNotNil(interception.metrics, "Registered delegate mode should capture URLSessionTaskMetrics")
+        XCTAssertEqual(interception.trackingMode, .detailedTimings, "Task should use detailed timings mode")
+        XCTAssertNotNil(interception.metrics, "Detailed timings mode should capture URLSessionTaskMetrics")
         XCTAssertEqual(interception.data?.count, 10, "Async data APIs deliver data through the swizzled private completion handler")
         XCTAssertEqual(interception.responseSize, 10, "Should capture response size")
         XCTAssertNotNil(interception.completion, "Should capture completion")
     }
 
     @available(iOS 16, tvOS 16, watchOS 8, *)
-    func testRegisteredDelegate_capturesMetricsForAsyncUploadWithPerTaskDelegate() async throws {
+    func testDetailedTimings_capturesMetricsForAsyncUploadWithPerTaskDelegate() async throws {
         /// Testing only 16.0 or above because 15.0 has ThreadSanitizer issues with async APIs
         let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest(skipIsMainThreadCheck: true)
 
         // Given
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
-        // Registered delegate mode
+        try URLSessionInstrumentation.enableOrThrow(in: core)
+        // Detailed timings mode
         let delegate = SessionDataDelegateMock()
-        try URLSessionInstrumentation.enableOrThrow(with: .init(delegateClass: SessionDataDelegateMock.self), in: core)
+        try enableDetailedTimings()
 
         // Session without delegate
         let session = server.getInterceptedURLSession(delegate: nil)
@@ -381,23 +404,23 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         _ = server.waitAndReturnRequests(count: 1)
 
         let interception = try XCTUnwrap(handler.interceptions.first).value
-        XCTAssertEqual(interception.trackingMode, .registeredDelegate, "Task with registered delegate should use registered delegate mode")
-        XCTAssertNotNil(interception.metrics, "Registered delegate mode should capture URLSessionTaskMetrics")
+        XCTAssertEqual(interception.trackingMode, .detailedTimings, "Task should use detailed timings mode")
+        XCTAssertNotNil(interception.metrics, "Detailed timings mode should capture URLSessionTaskMetrics")
         XCTAssertNil(interception.data, "Data is not captured when using Async API")
         XCTAssertEqual(interception.responseSize, 10, "Should capture response size")
         XCTAssertNotNil(interception.completion, "Should capture completion")
     }
 
     @available(iOS 16, tvOS 16, watchOS 8, *)
-    func testRegisteredDelegate_capturesMetricsForAsyncUploadWithSessionDelegate() async throws {
+    func testDetailedTimings_capturesMetricsForAsyncUploadWithSessionDelegate() async throws {
         /// Testing only 16.0 or above because 15.0 has ThreadSanitizer issues with async APIs
         let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest(skipIsMainThreadCheck: true)
 
         // Given
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
-        // Registered delegate mode
+        try URLSessionInstrumentation.enableOrThrow(in: core)
+        // Detailed timings mode
         let delegate = SessionDataDelegateMock()
-        try URLSessionInstrumentation.enableOrThrow(with: .init(delegateClass: SessionDataDelegateMock.self), in: core)
+        try enableDetailedTimings()
 
         // Session with delegate
         let session = server.getInterceptedURLSession(delegate: delegate)
@@ -418,15 +441,15 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         _ = server.waitAndReturnRequests(count: 1)
 
         let interception = try XCTUnwrap(handler.interceptions.first).value
-        XCTAssertEqual(interception.trackingMode, .registeredDelegate, "Task with registered delegate should use registered delegate mode")
-        XCTAssertNotNil(interception.metrics, "Registered delegate mode should capture URLSessionTaskMetrics")
+        XCTAssertEqual(interception.trackingMode, .detailedTimings, "Task should use detailed timings mode")
+        XCTAssertNotNil(interception.metrics, "Detailed timings mode should capture URLSessionTaskMetrics")
         XCTAssertNil(interception.data, "Async APIs return data directly to caller, bypassing delegate's didReceive")
         XCTAssertEqual(interception.responseSize, 10, "Should capture response size")
         XCTAssertNotNil(interception.completion, "Should capture completion")
     }
 
     @available(iOS 16, tvOS 16, watchOS 8, *)
-    func testRegisteredDelegate_capturesMetricsForAsyncDataTaskWithURLRequest() async throws {
+    func testDetailedTimings_capturesMetricsForAsyncDataTaskWithURLRequest() async throws {
         /// Testing only 16.0 or above because 15.0 has ThreadSanitizer issues with async APIs
         let notifyInterceptionDidStart = expectation(description: "Notify interception did start")
         let notifyInterceptionDidComplete = expectation(description: "Notify interception did complete")
@@ -443,16 +466,14 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         scopeHandler(to: server)
 
         // Given
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
 
         let url: URL = .mockAny()
-        handler.firstPartyHosts = .init(
-            hostsWithTracingHeaderTypes: [url.host!: [.datadog]]
-        )
+        try configureFirstPartyHosts([url.host!: [.datadog]])
 
-        // Registered delegate mode
+        // Detailed timings mode
         let delegate = SessionDataDelegateMock()
-        try URLSessionInstrumentation.enableOrThrow(with: .init(delegateClass: SessionDataDelegateMock.self), in: core)
+        try enableDetailedTimings()
 
         // Session with delegate
         let session = server.getInterceptedURLSession(delegate: delegate)
@@ -473,14 +494,14 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         _ = server.waitAndReturnRequests(count: 1)
 
         let interception = try XCTUnwrap(handler.interceptions.first).value
-        XCTAssertEqual(interception.trackingMode, .registeredDelegate, "Task with registered delegate should use registered delegate mode")
-        XCTAssertNotNil(interception.metrics, "Registered delegate mode should capture URLSessionTaskMetrics")
+        XCTAssertEqual(interception.trackingMode, .detailedTimings, "Task should use detailed timings mode")
+        XCTAssertNotNil(interception.metrics, "Detailed timings mode should capture URLSessionTaskMetrics")
         XCTAssertEqual(interception.data?.count, 10, "Async data APIs deliver data through the swizzled private completion handler")
         XCTAssertEqual(interception.responseSize, 10, "Should capture response size")
         XCTAssertNotNil(interception.completion, "Should capture completion")
     }
 
-    func testRegisteredDelegate_capturesMetricsForCombineDataTask() throws {
+    func testDetailedTimings_capturesMetricsForCombineDataTask() throws {
         /// Testing only 16.0 or above because 15.0 has ThreadSanitizer issues with async APIs
         guard #available(iOS 16, tvOS 16, *) else {
             return
@@ -489,10 +510,10 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest(skipIsMainThreadCheck: true)
 
         // Given
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
-        // Registered delegate mode
+        try URLSessionInstrumentation.enableOrThrow(in: core)
+        // Detailed timings mode
         let delegate = SessionDataDelegateMock()
-        try URLSessionInstrumentation.enableOrThrow(with: .init(delegateClass: SessionDataDelegateMock.self), in: core)
+        try enableDetailedTimings()
 
         // Session with delegate
         let session = server.getInterceptedURLSession(delegate: delegate)
@@ -518,21 +539,21 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         _ = cancellable // extend lifetime of Combine subscription
 
         let interception = try XCTUnwrap(handler.interceptions.first).value
-        XCTAssertEqual(interception.trackingMode, .registeredDelegate, "Task with registered delegate should use registered delegate mode")
-        XCTAssertNotNil(interception.metrics, "Registered delegate mode should capture URLSessionTaskMetrics")
-        XCTAssertEqual(interception.data?.count, 10, "Registered delegate mode should capture data")
+        XCTAssertEqual(interception.trackingMode, .detailedTimings, "Task should use detailed timings mode")
+        XCTAssertNotNil(interception.metrics, "Detailed timings mode should capture URLSessionTaskMetrics")
+        XCTAssertEqual(interception.data?.count, 10, "Detailed timings mode should capture data")
         XCTAssertEqual(interception.responseSize, 10, "Should capture response size")
         XCTAssertNotNil(interception.completion, "Should capture completion")
     }
 
-    func testRegisteredDelegate_capturesMetricsForCompletionHandlerDataTask() throws {
+    func testDetailedTimings_capturesMetricsForCompletionHandlerDataTask() throws {
         let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest(skipIsMainThreadCheck: true)
 
         // Given
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
-        // Registered delegate mode
+        try URLSessionInstrumentation.enableOrThrow(in: core)
+        // Detailed timings mode
         let delegate = SessionDataDelegateMock()
-        try URLSessionInstrumentation.enableOrThrow(with: .init(delegateClass: SessionDataDelegateMock.self), in: core)
+        try enableDetailedTimings()
 
         // Session with delegate
         let session = server.getInterceptedURLSession(delegate: delegate)
@@ -553,21 +574,21 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         _ = server.waitAndReturnRequests(count: 1)
 
         let interception = try XCTUnwrap(handler.interceptions.first).value
-        XCTAssertEqual(interception.trackingMode, .registeredDelegate, "Task with registered delegate should use registered delegate mode")
-        XCTAssertNotNil(interception.metrics, "Registered delegate mode should capture URLSessionTaskMetrics")
-        XCTAssertEqual(interception.data?.count, 10, "Registered delegate mode should capture data")
+        XCTAssertEqual(interception.trackingMode, .detailedTimings, "Task should use detailed timings mode")
+        XCTAssertNotNil(interception.metrics, "Detailed timings mode should capture URLSessionTaskMetrics")
+        XCTAssertEqual(interception.data?.count, 10, "Detailed timings mode should capture data")
         XCTAssertEqual(interception.responseSize, 10, "Should capture response size")
         XCTAssertNotNil(interception.completion, "Should capture completion")
     }
 
-    func testRegisteredDelegate_capturesMetricsForCompletionHandlerUploadTask() throws {
+    func testDetailedTimings_capturesMetricsForCompletionHandlerUploadTask() throws {
         let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest(skipIsMainThreadCheck: true)
 
         // Given
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
-        // Registered delegate mode
+        try URLSessionInstrumentation.enableOrThrow(in: core)
+        // Detailed timings mode
         let delegate = SessionDataDelegateMock()
-        try URLSessionInstrumentation.enableOrThrow(with: .init(delegateClass: SessionDataDelegateMock.self), in: core)
+        try enableDetailedTimings()
 
         // Session with delegate
         let session = server.getInterceptedURLSession(delegate: delegate)
@@ -592,14 +613,14 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         _ = server.waitAndReturnRequests(count: 1)
 
         let interception = try XCTUnwrap(handler.interceptions.first).value
-        XCTAssertEqual(interception.trackingMode, .registeredDelegate, "Task with session using registered delegate should use registered delegate mode")
-        XCTAssertNotNil(interception.metrics, "Registered delegate mode should capture URLSessionTaskMetrics")
+        XCTAssertEqual(interception.trackingMode, .detailedTimings, "Task should use detailed timings mode")
+        XCTAssertNotNil(interception.metrics, "Detailed timings mode should capture URLSessionTaskMetrics")
         XCTAssertNil(interception.data, "Upload tasks with completion handler don't capture data via delegate")
         XCTAssertEqual(interception.responseSize, 10, "Should capture response size")
         XCTAssertNotNil(interception.completion, "Should capture completion")
     }
 
-    func testRegisteredDelegate_doesNotBufferMediaResponseBody() throws {
+    func testDetailedTimings_doesNotBufferMediaResponseBody() throws {
         // Regression test for RUM-16927.
         let notifyInterceptionDidComplete = expectation(description: "Notify interception did complete")
         let server = ServerMock(
@@ -612,9 +633,9 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         handler.onInterceptionDidComplete = { _ in notifyInterceptionDidComplete.fulfill() }
         scopeHandler(to: server)
 
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
         let delegate = SessionDataDelegateMock()
-        try URLSessionInstrumentation.enableOrThrow(with: .init(delegateClass: SessionDataDelegateMock.self), in: core)
+        try enableDetailedTimings()
         let session = server.getInterceptedURLSession(delegate: delegate)
 
         session.dataTask(with: URL.mockAny()).resume()
@@ -626,7 +647,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         XCTAssertNil(interception.data, "Media response body must not be buffered")
     }
 
-    func testRegisteredDelegate_truncatesBodyAtSizeCap() throws {
+    func testDetailedTimings_truncatesBodyAtSizeCap() throws {
         // Regression test for RUM-16927.
         let notifyInterceptionDidComplete = expectation(description: "Notify interception did complete")
         let overCapSize = NetworkInstrumentationFeature.maxBufferedBodySize + 1_024
@@ -640,9 +661,9 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         handler.onInterceptionDidComplete = { _ in notifyInterceptionDidComplete.fulfill() }
         scopeHandler(to: server)
 
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
         let delegate = SessionDataDelegateMock()
-        try URLSessionInstrumentation.enableOrThrow(with: .init(delegateClass: SessionDataDelegateMock.self), in: core)
+        try enableDetailedTimings()
         let session = server.getInterceptedURLSession(delegate: delegate)
 
         session.dataTask(with: URL.mockAny()).resume()
@@ -660,7 +681,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest()
 
         // Given - Automatic mode (no delegate class)
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
         // Session without delegate
         let session = server.getInterceptedURLSession(delegate: nil)
 
@@ -692,8 +713,8 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
     func testAutomaticMode_whenTaskIsResumedTwice_itMutatesAndStartsItOnlyOnce() throws {
         let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest()
 
-        handler.firstPartyHosts = .init(hostsWithTracingHeaderTypes: ["example.com": [.datadog]])
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
+        try configureFirstPartyHosts(["example.com": [.datadog]])
+        try URLSessionInstrumentation.enableOrThrow(in: core)
         let session = server.getInterceptedURLSession(delegate: nil)
         let mutations = ReadWriteLock(wrappedValue: 0)
         let url = try XCTUnwrap(URL(string: "https://example.com/repeated-resume-\(UUID().uuidString)"))
@@ -723,7 +744,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         throw XCTSkip("watchOS ignores URLProtocol stubs; this test must keep native transport pending.")
         #else
         let url = URL(string: "https://example.com/suspend-resume")!
-        handler.firstPartyHosts = .init(hostsWithTracingHeaderTypes: ["example.com": [.datadog]])
+        try configureFirstPartyHosts(["example.com": [.datadog]])
         handler.shouldInterceptRequest = { $0.url == url }
         let mutations = ReadWriteLock(wrappedValue: 0)
         handler.onRequestMutation = { [weak handler = handler] request, _, _ in
@@ -740,7 +761,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         let appCompleted = expectation(description: "Native cancellation completes")
         handler.onInterceptionDidStart = { _ in started.fulfill() }
         handler.onInterceptionDidComplete = { _ in completed.fulfill() }
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [PendingRequestURLProtocol.self]
         let session = URLSession(configuration: configuration)
@@ -785,6 +806,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         #if os(watchOS)
         throw XCTSkip("watchOS ignores URLProtocol stubs; this test must keep native transport pending.")
         #else
+        try configureFirstPartyHosts(["example.com": [.datadog]])
         let feature = try XCTUnwrap(core.get(feature: NetworkInstrumentationFeature.self))
         let url = URL(string: "https://example.com/cancel-during-preparation")!
         let configuration = URLSessionConfiguration.ephemeral
@@ -798,7 +820,6 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         }
         let completed = expectation(description: "Interception completes once")
         let order = ReadWriteLock(wrappedValue: [String]())
-        handler.firstPartyHosts = .init(hostsWithTracingHeaderTypes: ["example.com": [.datadog]])
         handler.shouldInterceptRequest = { $0.url == url }
         handler.onInterceptionDidStart = { _ in order.mutate { $0.append("start") } }
         handler.onInterceptionDidComplete = { interception in
@@ -822,7 +843,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
             mutationEntered.fulfill()
             XCTAssertEqual(releaseMutation.wait(timeout: .now() + 5), .success)
         }
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
 
         DispatchQueue.global().async {
             task.resume()
@@ -848,14 +869,14 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
 
     func testAutomaticMode_whenCompletedTaskResumes_itDoesNotInstrumentAgain() throws {
         let (server, started, completed) = setupInterceptionTest()
+        try configureFirstPartyHosts(["example.com": [.datadog]])
         let feature = try XCTUnwrap(core.get(feature: NetworkInstrumentationFeature.self))
         let url = try XCTUnwrap(URL(string: "https://example.com/completed-resume"))
         let mutations = ReadWriteLock(wrappedValue: 0)
-        handler.firstPartyHosts = .init(hostsWithTracingHeaderTypes: ["example.com": [.datadog]])
         handler.onRequestMutation = { request, _, _ in
             if request.url == url { mutations.mutate { $0 += 1 } }
         }
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
         let session = server.getInterceptedURLSession()
         defer { session.finishTasksAndInvalidate() }
         let task = session.dataTask(with: url)
@@ -871,16 +892,16 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         XCTAssertNotNil(handler.interceptions.first?.value.completion)
     }
 
-    func testRegisteredDelegate_whenResumedTwice_itMutatesOnceAndPreservesMetrics() throws {
+    func testDetailedTimings_whenResumedTwice_itMutatesOnceAndPreservesMetrics() throws {
         let (server, started, completed) = setupInterceptionTest()
         let url = try XCTUnwrap(URL(string: "https://example.com/registered-repeated-resume"))
         let mutations = ReadWriteLock(wrappedValue: 0)
-        handler.firstPartyHosts = .init(hostsWithTracingHeaderTypes: ["example.com": [.datadog]])
+        try configureFirstPartyHosts(["example.com": [.datadog]])
         handler.onRequestMutation = { request, _, _ in
             if request.url == url { mutations.mutate { $0 += 1 } }
         }
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
-        try URLSessionInstrumentation.enableOrThrow(with: .init(delegateClass: SessionDataDelegateMock.self), in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
+        try enableDetailedTimings()
         let session = server.getInterceptedURLSession(delegate: SessionDataDelegateMock())
         defer { session.finishTasksAndInvalidate() }
         let task = session.dataTask(with: url)
@@ -894,12 +915,13 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         let interception = try XCTUnwrap(handler.interceptions.first?.value)
         XCTAssertEqual(mutations.wrappedValue, 1)
         XCTAssertEqual(handler.interceptions.count, 1)
-        XCTAssertEqual(interception.trackingMode, .registeredDelegate)
+        XCTAssertEqual(interception.trackingMode, .detailedTimings)
         XCTAssertNotNil(interception.metrics)
         XCTAssertNotNil(interception.completion)
     }
 
     func testAutomaticMode_whenCancelledBeforeFirstResume_itDoesNotInstrument() throws {
+        try configureFirstPartyHosts(["example.com": [.datadog]])
         let feature = try XCTUnwrap(core.get(feature: NetworkInstrumentationFeature.self))
         let url = URL(string: "https://example.com/cancel-before-resume")!
         let session = URLSession(configuration: .ephemeral)
@@ -910,10 +932,9 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
             nativeCompleted.fulfill()
         }
         let mutations = ReadWriteLock(wrappedValue: 0)
-        handler.firstPartyHosts = .init(hostsWithTracingHeaderTypes: ["example.com": [.datadog]])
         handler.shouldInterceptRequest = { $0.url == url }
         handler.onRequestMutation = { _, _, _ in mutations.mutate { $0 += 1 } }
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
 
         task.cancel()
         wait(for: [nativeCompleted], timeout: 5)
@@ -929,14 +950,19 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         try assertTwoSDKInstancesPrepareOnce(mode: .automatic)
     }
 
-    func testRegisteredDelegate_whenTwoSDKInstancesObserveTask_eachPreparesOnceWithoutBeingRetained() throws {
-        try assertTwoSDKInstancesPrepareOnce(mode: .registeredDelegate)
+    func testDetailedTimings_whenTwoSDKInstancesObserveTask_eachPreparesOnceWithoutBeingRetained() throws {
+        try assertTwoSDKInstancesPrepareOnce(mode: .detailedTimings)
     }
 
     private func assertTwoSDKInstancesPrepareOnce(mode: TrackingMode) throws {
         let (server, firstStarted, firstCompleted) = setupInterceptionTest()
         let url = URL(string: "https://example.com/multiple-sdk-instances")!
-        let session = server.getInterceptedURLSession(delegate: mode == .registeredDelegate ? SessionDataDelegateMock() : nil)
+        let configuration = URLSessionInstrumentation(
+            firstPartyHostsTracing: .traceWithHeaders(hostsWithHeaders: ["example.com": [.datadog]]),
+            trackDetailedTimings: mode == .detailedTimings
+        )
+        try reconfigure { $0 = configuration }
+        let session = server.getInterceptedURLSession(delegate: mode == .detailedTimings ? SessionDataDelegateMock() : nil)
         defer { session.invalidateAndCancel() }
         var retainedTask: URLSessionTask?
         weak var firstFeature: NetworkInstrumentationFeature?
@@ -951,9 +977,9 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
             secondHandler.shouldInterceptRequest = { $0.url == url }
             secondHandler.onInterceptionDidStart = { _ in secondStarted.fulfill() }
             secondHandler.onInterceptionDidComplete = { _ in secondCompleted.fulfill() }
+            try secondCore.register(urlSessionInstrumentation: configuration)
             try secondCore.register(urlSessionHandler: secondHandler)
             for (index, instanceHandler) in [handler!, secondHandler].enumerated() {
-                instanceHandler.firstPartyHosts = .init(hostsWithTracingHeaderTypes: ["example.com": [.datadog]])
                 instanceHandler.onRequestMutation = { [weak instanceHandler] request, _, _ in
                     guard request.url == url else {
                         return
@@ -964,12 +990,8 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
                     instanceHandler?.modifiedRequest = modified
                 }
             }
-            try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
-            try URLSessionInstrumentation.enableOrThrow(with: nil, in: secondCore)
-            if mode == .registeredDelegate {
-                try URLSessionInstrumentation.enableOrThrow(with: .init(delegateClass: SessionDataDelegateMock.self), in: core)
-                try URLSessionInstrumentation.enableOrThrow(with: .init(delegateClass: SessionDataDelegateMock.self), in: secondCore)
-            }
+            try URLSessionInstrumentation.enableOrThrow(in: core)
+            try URLSessionInstrumentation.enableOrThrow(in: secondCore)
             firstFeature = core.get(feature: NetworkInstrumentationFeature.self)
             secondFeature = secondCore.get(feature: NetworkInstrumentationFeature.self)
             let task = session.dataTask(with: url)
@@ -993,7 +1015,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
             for instanceHandler in [handler!, secondHandler] {
                 let interception = try XCTUnwrap(instanceHandler.interceptions.first?.value)
                 XCTAssertEqual(interception.trackingMode, mode)
-                XCTAssertEqual(interception.metrics != nil, mode == .registeredDelegate)
+                XCTAssertEqual(interception.metrics != nil, mode == .detailedTimings)
                 XCTAssertNotNil(interception.completion)
             }
             core = nil
@@ -1002,88 +1024,6 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         XCTAssertEqual(retainedTask?.state, .completed)
         XCTAssertNil(firstFeature, "A live task must not retain the first SDK instance")
         XCTAssertNil(secondFeature, "A live task must not retain the second SDK instance")
-    }
-
-    func testPreparation_whenDelegateIsReboundForSuspendedTask_itDoesNotPrepareAgain() throws {
-        #if os(watchOS)
-        throw XCTSkip("watchOS ignores URLProtocol stubs; this test must keep native transport pending.")
-        #else
-        let feature = try XCTUnwrap(core.get(feature: NetworkInstrumentationFeature.self))
-        let url = URL(string: "https://example.com/rebind-suspended-task")!
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [PendingRequestURLProtocol.self]
-        let session = URLSession(configuration: configuration, delegate: SessionDataDelegateMock(), delegateQueue: nil)
-        defer { session.invalidateAndCancel() }
-        let started = expectation(description: "One start across delegate rebinding")
-        let completed = expectation(description: "One completion across delegate rebinding")
-        let nativeCompleted = expectation(description: "Native cancellation completes")
-        let mutations = ReadWriteLock(wrappedValue: 0)
-        handler.firstPartyHosts = .init(hostsWithTracingHeaderTypes: ["example.com": [.datadog]])
-        handler.shouldInterceptRequest = { $0.url == url }
-        handler.onRequestMutation = { _, _, _ in mutations.mutate { $0 += 1 } }
-        handler.onInterceptionDidStart = { _ in started.fulfill() }
-        handler.onInterceptionDidComplete = { _ in completed.fulfill() }
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
-        try URLSessionInstrumentation.enableOrThrow(with: .init(delegateClass: SessionDataDelegateMock.self), in: core)
-        let task = session.dataTask(with: url) { _, _, error in
-            XCTAssertEqual((error as NSError?)?.code, NSURLErrorCancelled)
-            nativeCompleted.fulfill()
-        }
-
-        task.resume()
-        wait(for: [started], timeout: 5)
-        task.suspend()
-        waitForState(.suspended, of: task)
-        try URLSessionInstrumentation.enableOrThrow(with: .init(delegateClass: SessionDataDelegateMock.self), in: core)
-        task.resume()
-        waitForState(.running, of: task)
-        task.cancel()
-        wait(for: [completed, nativeCompleted], timeout: 5)
-        feature.flush()
-
-        XCTAssertEqual(mutations.wrappedValue, 1, "The same SDK instance keeps its preparation identity when rebinding")
-        XCTAssertEqual(handler.interceptions.count, 1)
-        XCTAssertEqual(handler.interceptions.first?.value.trackingMode, .registeredDelegate)
-        XCTAssertNotNil(handler.interceptions.first?.value.completion)
-        #endif
-    }
-
-    func testPreparation_rebindingDelegatePreservesCompletedTaskAndStartsNewTaskOnce() throws {
-        let (server, started, completed) = setupInterceptionTest(expectedFulfillmentCount: 2)
-        let feature = try XCTUnwrap(core.get(feature: NetworkInstrumentationFeature.self))
-        let mutations = ReadWriteLock(wrappedValue: 0)
-        let completions = ReadWriteLock(wrappedValue: 0)
-        let firstCompleted = expectation(description: "First task finishes before rebind")
-        let existingCompletion = handler.onInterceptionDidComplete
-        handler.onInterceptionDidComplete = { interception in
-            existingCompletion?(interception)
-            var isFirst = false
-            completions.mutate { $0 += 1; isFirst = $0 == 1 }
-            if isFirst { firstCompleted.fulfill() }
-        }
-        handler.firstPartyHosts = .init(hostsWithTracingHeaderTypes: ["example.com": [.datadog]])
-        handler.onRequestMutation = { _, _, _ in mutations.mutate { $0 += 1 } }
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
-        try URLSessionInstrumentation.enableOrThrow(with: .init(delegateClass: SessionDataDelegateMock.self), in: core)
-        let session = server.getInterceptedURLSession(delegate: SessionDataDelegateMock())
-        defer { session.finishTasksAndInvalidate() }
-        let first = session.dataTask(with: URL(string: "https://example.com/rebind-first")!)
-        first.resume()
-        wait(for: [firstCompleted], timeout: 5)
-        feature.flush()
-
-        try URLSessionInstrumentation.enableOrThrow(with: .init(delegateClass: SessionDataDelegateMock.self), in: core)
-        first.resume()
-        let second = session.dataTask(with: URL(string: "https://example.com/rebind-second")!)
-        second.resume()
-        second.resume()
-        wait(for: [started, completed], timeout: 5)
-        feature.flush()
-        _ = server.waitAndReturnRequests(count: 2)
-
-        XCTAssertEqual(mutations.wrappedValue, 2)
-        XCTAssertEqual(handler.interceptions.count, 2)
-        XCTAssertTrue(handler.interceptions.values.allSatisfy { $0.trackingMode == .registeredDelegate && $0.metrics != nil && $0.completion != nil })
     }
 
     func testAutomaticMode_tracksAsyncAwaitTasks() async throws {
@@ -1095,7 +1035,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest(skipIsMainThreadCheck: true)
 
         // Given - Automatic mode
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
         // Session without delegate
         let session = server.getInterceptedURLSession()
 
@@ -1129,7 +1069,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest()
 
         // Given - Automatic mode
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
         // Session without delegate
         let session = server.getInterceptedURLSession(delegate: nil)
 
@@ -1162,7 +1102,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest()
 
         // Given - Enable automatic mode
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
         let session = server.getInterceptedURLSession(delegate: nil)
 
         // When
@@ -1198,7 +1138,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest()
 
         // Given - Enable automatic mode
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
         let session = server.getInterceptedURLSession(delegate: nil)
 
         // When
@@ -1239,7 +1179,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest()
 
         // Given - Enable automatic mode
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
         let session = server.getInterceptedURLSession(delegate: nil)
 
         // When
@@ -1279,7 +1219,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest()
 
         // Given - Enable automatic mode
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
         let session = server.getInterceptedURLSession(delegate: nil)
 
         // When
@@ -1313,7 +1253,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest()
 
         // Given - Enable automatic mode
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
         let session = server.getInterceptedURLSession(delegate: nil)
 
         // When - Use async/await upload API
@@ -1345,7 +1285,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest()
 
         // Given - Enable automatic mode
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
         let session = server.getInterceptedURLSession(delegate: nil)
 
         // When - using download task
@@ -1376,10 +1316,10 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
     func testAutomaticMode_doesNotCaptureMetricsEvenWithDelegate() throws {
         let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest()
 
-        // Given - Enable ONLY automatic mode (don't register delegate for metrics)
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
+        // Given - Enable ONLY automatic mode (detailed timings disabled)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
 
-        // Session has a delegate, but it's not a registered delegate class
+        // Session has a delegate, but detailed timings are not enabled
         let delegate = SessionDataDelegateMock()
         let session = server.getInterceptedURLSession(delegate: delegate)
 
@@ -1408,452 +1348,426 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         XCTAssertNotNil(interception.endDate, "Should capture approximate end date")
     }
 
-    // MARK: - Both Modes Enabled
+    // MARK: - Detailed Timings
 
-    func testGivenBothModesEnabled_whenSessionDoesNotRegisterDelegate_itInterceptsAutomatically() throws {
+    func testDetailedTimings_whenSessionHasNoDelegate_itCapturesMetricsAndData() throws {
         let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest()
 
-        // Given - Both modes enabled, but session doesn't use registered delegate
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
-        try URLSessionInstrumentation.enableOrThrow(with: .init(delegateClass: MockDelegate.self), in: core)
-        let session = server.getInterceptedURLSession() // no delegate
+        // Given
+        try enableDetailedTimings()
+        let session = server.getInterceptedURLSession(delegate: nil)
+
+        // When - no delegate and no completion handler
+        let url: URL = .mockRandom()
+        session.dataTask(with: url).resume()
+
+        // Then
+        wait(for: [notifyInterceptionDidStart, notifyInterceptionDidComplete], timeout: 5, enforceOrder: true)
+        _ = server.waitAndReturnRequests(count: 1)
+
+        let interception = try XCTUnwrap(handler.interception(for: url))
+        XCTAssertEqual(interception.trackingMode, .detailedTimings, "Every task should use detailed timings mode")
+        XCTAssertNotNil(interception.metrics, "Should capture URLSessionTaskMetrics without any delegate registration")
+        XCTAssertEqual(interception.data?.count, 10, "Should capture data through the SDK task delegate")
+        XCTAssertEqual(interception.responseSize, 10, "Should capture response size")
+        XCTAssertNotNil(interception.completion, "Should capture completion")
+    }
+
+    func testDetailedTimings_whenTaskHasCompletionHandler_itCapturesDataOnce() throws {
+        let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest()
+
+        // Given
+        try enableDetailedTimings()
+        let session = server.getInterceptedURLSession(delegate: nil)
+
+        // When
+        let url: URL = .mockRandom()
+        session.dataTask(with: url) { _, _, _ in }.resume()
+
+        // Then
+        wait(for: [notifyInterceptionDidStart, notifyInterceptionDidComplete], timeout: 5, enforceOrder: true)
+        _ = server.waitAndReturnRequests(count: 1)
+
+        let interception = try XCTUnwrap(handler.interception(for: url))
+        XCTAssertEqual(interception.trackingMode, .detailedTimings)
+        XCTAssertNotNil(interception.metrics, "Should capture URLSessionTaskMetrics")
+        XCTAssertEqual(interception.data?.count, 10, "Should capture data via completion handler without double-counting")
+        XCTAssertNotNil(interception.completion, "Should capture completion")
+    }
+
+    func testDetailedTimings_whenUsingDownloadTask_itCapturesMetrics() throws {
+        let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest()
+
+        // Given
+        try enableDetailedTimings()
+        let session = server.getInterceptedURLSession(delegate: nil)
+
+        // When
+        let url: URL = .mockRandom()
+        session.downloadTask(with: url).resume()
+
+        // Then
+        wait(for: [notifyInterceptionDidStart, notifyInterceptionDidComplete], timeout: 5, enforceOrder: true)
+        _ = server.waitAndReturnRequests(count: 1)
+
+        let interception = try XCTUnwrap(handler.interception(for: url))
+        XCTAssertEqual(interception.trackingMode, .detailedTimings)
+        XCTAssertNotNil(interception.metrics, "Should capture URLSessionTaskMetrics")
+        XCTAssertNil(interception.data, "Data not captured for download tasks (saved to file)")
+        XCTAssertEqual(interception.responseSize, 10, "Should capture response size")
+        XCTAssertNotNil(interception.completion, "Should capture completion")
+    }
+
+    @available(iOS 16, tvOS 16, watchOS 8, *)
+    func testDetailedTimings_whenUsingAsyncAPIWithoutDelegate_itCapturesAllValues() async throws {
+        /// Testing only 16.0 or above because 15.0 has ThreadSanitizer issues with async APIs
+        let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest(skipIsMainThreadCheck: true)
+
+        // Given
+        try enableDetailedTimings()
+        let session = server.getInterceptedURLSession(delegate: nil)
+
+        // When
+        let url: URL = .mockRandom()
+        _ = try await session.data(from: url)
+
+        // Then
+        await dd_fulfillment(for: [notifyInterceptionDidStart, notifyInterceptionDidComplete], timeout: 5, enforceOrder: true)
+        _ = server.waitAndReturnRequests(count: 1)
+
+        let interception = try XCTUnwrap(handler.interception(for: url))
+        XCTAssertEqual(interception.trackingMode, .detailedTimings)
+        XCTAssertNotNil(interception.metrics, "Should capture URLSessionTaskMetrics")
+        XCTAssertEqual(interception.data?.count, 10, "Async data APIs deliver data through the swizzled private completion handler")
+        XCTAssertNotNil(interception.completion, "Should capture completion")
+    }
+
+    func testDetailedTimings_forwardsMetricsAndDataToTheSessionDelegateExactlyOnce() throws {
+        let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest()
+        let sessionDelegateDidComplete = expectation(description: "Session delegate receives completion")
+
+        // Given
+        try enableDetailedTimings()
+        let sessionDelegate = CountingDelegate()
+        sessionDelegate.onComplete = { sessionDelegateDidComplete.fulfill() }
+        let session = server.getInterceptedURLSession(delegate: sessionDelegate)
 
         // When
         let url: URL = .mockRandom()
         session.dataTask(with: url).resume()
 
         // Then
-        wait(
-            for: [
-                notifyInterceptionDidStart,
-                notifyInterceptionDidComplete
-            ],
-            timeout: 5,
-            enforceOrder: true
-        )
+        wait(for: [notifyInterceptionDidStart, notifyInterceptionDidComplete, sessionDelegateDidComplete], timeout: 5)
         _ = server.waitAndReturnRequests(count: 1)
 
-        XCTAssertEqual(handler.interceptions.count, 1, "Task should be intercepted")
-
-        // Verify automatic mode is used for tasks without registered delegate
+        XCTAssertEqual(sessionDelegate.metricsCount, 1, "The session delegate must receive the metrics exactly once")
+        XCTAssertEqual(sessionDelegate.receivedBytes, 10, "The session delegate must receive the data exactly once")
         let interception = try XCTUnwrap(handler.interception(for: url))
-
-        XCTAssertEqual(interception.trackingMode, .automatic, "Task without registered delegate should use automatic mode")
-
-        // Automatic mode should NOT capture metrics or data without completion handler
-        XCTAssertNil(interception.metrics, "Automatic mode should not capture URLSessionTaskMetrics")
-        XCTAssertNil(interception.data, "Data not captured in automatic mode")
-
-        // But should capture response size and completion
-        XCTAssertEqual(interception.responseSize, 10, "Should capture response size")
-        XCTAssertNotNil(interception.completion, "Should capture completion")
-
-        XCTAssertNotNil(interception.startDate, "Should capture approximate start date")
-        XCTAssertNotNil(interception.endDate, "Should capture approximate end date")
+        XCTAssertNotNil(interception.metrics)
+        XCTAssertEqual(interception.data?.count, 10)
     }
 
-    func testGivenBothModesEnabled_whenPerTaskDelegate_itUsesCorrectTrackingMode() throws {
-        let notifyInterceptionDidComplete = expectation(description: "Notify interception did complete")
-        notifyInterceptionDidComplete.expectedFulfillmentCount = 2
-        handler.onInterceptionDidComplete = { _ in notifyInterceptionDidComplete.fulfill() }
+    func testDetailedTimings_wrapsAnExistingTaskDelegate() throws {
+        let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest()
+        let taskDelegateDidComplete = expectation(description: "Task delegate receives completion")
 
-        let server = ServerMock(
-            delivery: .success(response: .mockWith(statusCode: 200, mimeType: "application/json"), data: .mock(ofSize: 10)),
-            skipIsMainThreadCheck: true
-        )
-        scopeHandler(to: server)
-
-        // Given - Enable both automatic and registered delegate modes (reflects real-world usage)
-        let delegate1 = MockDelegate()
-        let delegate2 = MockDelegate2()
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core) // Automatic mode
-        try URLSessionInstrumentation.enableOrThrow(with: .init(delegateClass: MockDelegate.self), in: core) // Registered delegate
-
-        let session = server.getInterceptedURLSession()
+        // Given
+        try enableDetailedTimings()
+        let session = server.getInterceptedURLSession(delegate: nil)
+        let taskDelegate = CountingDelegate()
+        taskDelegate.onComplete = { taskDelegateDidComplete.fulfill() }
 
         // When
-        let url1 = URL.mockWith(url: "https://www.foo.com/1")
-        let task1 = session.dataTask(with: url1) // intercepted by registered delegate mode
-        task1.delegate = delegate1
-        task1.resume()
-
-        let url2 = URL.mockWith(url: "https://www.foo.com/2")
-        let task2 = session.dataTask(with: url2) // intercepted by automatic mode
-        task2.delegate = delegate2
-        task2.resume()
+        let url: URL = .mockRandom()
+        let task = session.dataTask(with: url)
+        task.delegate = taskDelegate
+        task.resume()
 
         // Then
-        wait(
-            for: [
-                notifyInterceptionDidComplete
-            ],
-            timeout: 5,
-            enforceOrder: true
-        )
-        _ = server.waitAndReturnRequests(count: 2)
-        XCTAssertEqual(handler.interceptions.count, 2, "All tasks should be intercepted")
+        let sdkDelegate = try XCTUnwrap(task.delegate as? DatadogURLSessionTaskDelegate, "The SDK task delegate replaces the task delegate once the task resumes")
+        XCTAssertTrue(sdkDelegate.previousDelegate === taskDelegate, "The SDK task delegate must wrap the previous task delegate")
 
-        // Verify tracking modes are correct based on delegate type
+        wait(for: [notifyInterceptionDidStart, notifyInterceptionDidComplete, taskDelegateDidComplete], timeout: 5)
+        _ = server.waitAndReturnRequests(count: 1)
 
-        let interception1 = try XCTUnwrap(handler.interception(for: url1))
-        XCTAssertEqual(interception1.trackingMode, .registeredDelegate, "Task with registered delegate should use registered delegate mode")
-        XCTAssertNotNil(interception1.metrics, "Should capture metrics with registered delegate")
-        XCTAssertEqual(interception1.data?.count, 10, "Should capture data with registered delegate")
-
-        let interception2 = try XCTUnwrap(handler.interception(for: url2))
-        XCTAssertEqual(interception2.trackingMode, .automatic, "Task without registered delegate should be in automatic mode")
-        XCTAssertNil(interception2.metrics, "Should not capture metrics in automatic mode")
-        XCTAssertNil(interception2.data, "Should not capture data in automatic mode")
-        XCTAssertEqual(interception2.responseSize, 10, "Should capture response size in automatic mode")
-        XCTAssertNotNil(interception2.completion, "Should capture completion")
-        XCTAssertNotNil(interception2.startDate, "Should capture approximate start date")
-        XCTAssertNotNil(interception2.endDate, "Should capture approximate end date")
+        XCTAssertEqual(taskDelegate.metricsCount, 1, "The previous task delegate must receive the metrics exactly once")
+        XCTAssertEqual(taskDelegate.receivedBytes, 10, "The previous task delegate must receive the data exactly once")
+        XCTAssertNotNil(try XCTUnwrap(handler.interception(for: url)).metrics)
     }
 
-    func testGivenBothModesEnabled_whenSessionWithDelegateAndCompletionHandler_itCapturesMetrics() throws {
+    func testDetailedTimings_whenTaskDelegateDoesNotImplementCallbacks_itForwardsThemToTheSessionDelegate() throws {
         let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest()
+        let sessionDelegateDidComplete = expectation(description: "Session delegate receives completion")
 
-        // Given - Enable both automatic and registered delegate modes
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core) // Automatic
-        try URLSessionInstrumentation.enableOrThrow(with: .init(delegateClass: SessionDataDelegateMock.self), in: core) // Registered delegate
+        // Given
+        try enableDetailedTimings()
+        let sessionDelegate = CountingDelegate()
+        sessionDelegate.onComplete = { sessionDelegateDidComplete.fulfill() }
+        let session = server.getInterceptedURLSession(delegate: sessionDelegate)
 
-        let delegate = SessionDataDelegateMock()
-        let session = server.getInterceptedURLSession(delegate: delegate)
+        // When - the task delegate implements none of the callbacks
+        let url: URL = .mockRandom()
+        let task = session.dataTask(with: url)
+        task.delegate = EmptyTaskDelegate()
+        task.resume()
+
+        // Then
+        wait(for: [notifyInterceptionDidStart, notifyInterceptionDidComplete, sessionDelegateDidComplete], timeout: 5)
+        _ = server.waitAndReturnRequests(count: 1)
+
+        XCTAssertEqual(sessionDelegate.metricsCount, 1, "The session delegate must receive the metrics exactly once")
+        XCTAssertEqual(sessionDelegate.receivedBytes, 10, "The session delegate must receive the data exactly once")
+    }
+
+    func testDetailedTimings_forwardsCallbacksToAProxySessionDelegate() throws {
+        let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest()
+        let targetDidComplete = expectation(description: "Proxied delegate receives completion")
+
+        // Given - a session delegate implementing callbacks through message forwarding (e.g. RxCocoa)
+        try enableDetailedTimings()
+        let target = CountingDelegate()
+        target.onComplete = { targetDidComplete.fulfill() }
+        let proxy = ForwardingDelegateProxy(target: target)
+        let session = server.getInterceptedURLSession(delegate: proxy)
 
         // When
-        let task = session.dataTask(with: URL.mockAny()) { _, _, _ in }
-        task.resume()
+        session.dataTask(with: URL.mockRandom()).resume()
 
         // Then
-        wait(
-            for: [
-                notifyInterceptionDidStart,
-                notifyInterceptionDidComplete
-            ],
-            timeout: 5,
-            enforceOrder: true
-        )
+        wait(for: [notifyInterceptionDidStart, notifyInterceptionDidComplete, targetDidComplete], timeout: 5)
         _ = server.waitAndReturnRequests(count: 1)
 
-        let interception = try XCTUnwrap(handler.interceptions.first).value
-        XCTAssertEqual(interception.trackingMode, .registeredDelegate, "Task with registered delegate should use registered delegate mode")
-        XCTAssertNotNil(interception.metrics, "Registered delegate mode should capture URLSessionTaskMetrics")
-        XCTAssertEqual(interception.data?.count, 10, "Data size should match expected size")
-        XCTAssertEqual(interception.responseSize, 10, "Should capture response size")
-        XCTAssertNotNil(interception.completion, "Should capture completion")
+        XCTAssertEqual(target.metricsCount, 1, "The proxied delegate must receive the metrics exactly once")
+        XCTAssertEqual(target.receivedBytes, 10, "The proxied delegate must receive the data exactly once")
     }
 
-    func testGivenBothModesEnabled_whenRegisteredDelegateWithCompletionHandler_itCapturesMetricsAndData() throws {
-        let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest()
+    func testDetailedTimings_whenPreviousDelegateFormsACircularChain_respondsToDoesNotRecurse() throws {
+        // Given - a previous task delegate asking the SDK task delegate whether it responds to a selector
+        let feature = try XCTUnwrap(core.get(feature: NetworkInstrumentationFeature.self))
+        let circularDelegate = CircularDelegateProxy()
+        let sdkDelegate = DatadogURLSessionTaskDelegate(previousDelegate: circularDelegate, task: .mockAny(), feature: feature)
+        circularDelegate.forwardee = sdkDelegate
 
-        // Given - Enable both modes
-        let registeredDelegate = MockDelegate()
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
-        try URLSessionInstrumentation.enableOrThrow(with: .init(delegateClass: MockDelegate.self), in: core)
-
-        let session = server.getInterceptedURLSession()
-
-        // When - Task with registered delegate AND completion handler
-        let url = URL.mockAny()
-        let task = session.dataTask(with: url) { _, _, _ in }
-        task.delegate = registeredDelegate
-        task.resume()
+        // When
+        let selector = #selector(URLSessionTaskDelegate.urlSession(_:task:didCompleteWithError:))
+        let responds = sdkDelegate.responds(to: selector)
 
         // Then
-        wait(
-            for: [
-                notifyInterceptionDidStart,
-                notifyInterceptionDidComplete
-            ],
-            timeout: 5,
-            enforceOrder: true
-        )
-        _ = server.waitAndReturnRequests(count: 1)
-
-        let interception = try XCTUnwrap(handler.interception(for: url))
-        XCTAssertEqual(interception.trackingMode, .registeredDelegate, "Should use registered delegate mode")
-        XCTAssertNotNil(interception.metrics, "Should capture URLSessionTaskMetrics")
-        XCTAssertEqual(interception.data?.count, 10, "Should capture data via completion handler")
-        XCTAssertEqual(interception.responseSize, 10, "Should capture response size")
-        XCTAssertNotNil(interception.completion, "Should capture completion")
+        XCTAssertFalse(responds, "A circular responds(to:) chain must be broken instead of overflowing the stack")
+        XCTAssertTrue(sdkDelegate.responds(to: #selector(URLSessionTaskDelegate.urlSession(_:task:didFinishCollecting:))))
     }
 
-    func testGivenBothModesEnabled_whenRegisteredDelegateWithoutCompletionHandler_itCapturesMetricsAndData() throws {
-        let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest()
+    func testDetailedTimings_whenTaskDelegateIsReleasedWithoutMetrics_itCompletesWithoutMetrics() throws {
+        let feature = try XCTUnwrap(core.get(feature: NetworkInstrumentationFeature.self))
+        var completed: [URLSessionTaskInterception] = []
+        handler.onInterceptionDidComplete = { completed.append($0) }
 
-        // Given - Enable both modes
-        let registeredDelegate = SessionDataDelegateMock()
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
-        try URLSessionInstrumentation.enableOrThrow(with: .init(delegateClass: SessionDataDelegateMock.self), in: core)
+        // Given
+        let task = URLSessionTask.mockWith(request: .mockAny(), response: .mockAny())
+        feature.intercept(task: task, with: nil, trackingMode: .detailedTimings)
+        feature.task(task, didChangeToState: URLSessionTask.State.completed.rawValue)
+        feature.flush()
+        XCTAssertTrue(completed.isEmpty, "Must wait for metrics in detailed timings mode")
 
-        let session = server.getInterceptedURLSession()
-
-        // When - Task with registered delegate WITHOUT completion handler
-        let url = URL.mockAny()
-        let task = session.dataTask(with: url)
-        task.delegate = registeredDelegate
-        task.resume()
+        // When - the SDK task delegate is released without receiving metrics (e.g. replaced by a delegate not forwarding them)
+        autoreleasepool {
+            _ = DatadogURLSessionTaskDelegate(previousDelegate: nil, task: task, feature: feature)
+        }
+        feature.flush()
 
         // Then
-        wait(
-            for: [
-                notifyInterceptionDidStart,
-                notifyInterceptionDidComplete
-            ],
-            timeout: 5,
-            enforceOrder: true
-        )
-        _ = server.waitAndReturnRequests(count: 1)
-
-        let interception = try XCTUnwrap(handler.interception(for: url))
-        XCTAssertEqual(interception.trackingMode, .registeredDelegate, "Should use registered delegate mode")
-        XCTAssertNotNil(interception.metrics, "Should capture URLSessionTaskMetrics")
-        XCTAssertEqual(interception.data?.count, 10, "Should capture data via delegate didReceive")
-        XCTAssertEqual(interception.responseSize, 10, "Should capture response size")
-        XCTAssertNotNil(interception.completion, "Should capture completion")
+        XCTAssertEqual(completed.count, 1, "The interception must complete once, without metrics")
+        XCTAssertNil(completed.first?.metrics)
+        XCTAssertNotNil(completed.first?.fetchEndDate, "The approximate end date is used instead of metrics")
     }
 
-    func testGivenBothModesEnabled_whenUnregisteredDelegateWithCompletionHandler_itUsesAutomaticMode() throws {
-        let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest()
+    func testDetailedTimings_whenTaskDelegateIsReleasedAfterMetrics_itDoesNotCompleteTwice() throws {
+        let feature = try XCTUnwrap(core.get(feature: NetworkInstrumentationFeature.self))
+        var completed: [URLSessionTaskInterception] = []
+        handler.onInterceptionDidComplete = { completed.append($0) }
 
-        // Given - Enable both modes, but task uses unregistered delegate
-        let unregisteredDelegate = SessionDataDelegateMock()
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
-        try URLSessionInstrumentation.enableOrThrow(with: .init(delegateClass: MockDelegate.self), in: core)
+        // Given
+        let task = URLSessionTask.mockWith(request: .mockAny(), response: .mockAny())
+        feature.intercept(task: task, with: nil, trackingMode: .detailedTimings)
 
-        let session = server.getInterceptedURLSession()
-
-        // When - Task with unregistered delegate AND completion handler
-        let url = URL.mockAny()
-        let task = session.dataTask(with: url) { _, _, _ in }
-        task.delegate = unregisteredDelegate
-        task.resume()
+        // When
+        autoreleasepool {
+            let sdkDelegate = DatadogURLSessionTaskDelegate(previousDelegate: nil, task: task, feature: feature)
+            sdkDelegate.urlSession(.shared, task: task, didFinishCollecting: .mockAny())
+        }
+        feature.task(task, didChangeToState: URLSessionTask.State.completed.rawValue)
+        feature.flush()
 
         // Then
-        wait(
-            for: [
-                notifyInterceptionDidStart,
-                notifyInterceptionDidComplete
-            ],
-            timeout: 5,
-            enforceOrder: true
-        )
-        _ = server.waitAndReturnRequests(count: 1)
-
-        let interception = try XCTUnwrap(handler.interception(for: url))
-        XCTAssertEqual(interception.trackingMode, .automatic, "Should use automatic mode for unregistered delegate")
-        XCTAssertNil(interception.metrics, "Should not capture metrics in automatic mode")
-        XCTAssertEqual(interception.data?.count, 10, "Should capture data via completion handler without double-counting")
-        XCTAssertEqual(interception.responseSize, 10, "Should capture response size")
-        XCTAssertNotNil(interception.completion, "Should capture completion")
-        XCTAssertNotNil(interception.startDate, "Should capture approximate start date")
-        XCTAssertNotNil(interception.endDate, "Should capture approximate end date")
+        XCTAssertEqual(completed.count, 1)
+        XCTAssertNotNil(completed.first?.metrics)
     }
 
-    func testGivenBothModesEnabled_whenUnregisteredDelegateWithoutCompletionHandler_itUsesAutomaticMode() throws {
-        let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest()
+    // MARK: - Configuration Resolution (Remote Configuration)
 
-        // Given - Enable both modes, but task uses unregistered delegate
-        let unregisteredDelegate = MockDelegate2()
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
-        try URLSessionInstrumentation.enableOrThrow(with: .init(delegateClass: MockDelegate.self), in: core)
-
-        let session = server.getInterceptedURLSession()
-
-        // When - Task with unregistered delegate WITHOUT completion handler
-        let url = URL.mockAny()
-        let task = session.dataTask(with: url)
-        task.delegate = unregisteredDelegate
-        task.resume()
-
-        // Then
-        wait(
-            for: [
-                notifyInterceptionDidStart,
-                notifyInterceptionDidComplete
-            ],
-            timeout: 5,
-            enforceOrder: true
-        )
-        _ = server.waitAndReturnRequests(count: 1)
-
-        let interception = try XCTUnwrap(handler.interception(for: url))
-        XCTAssertEqual(interception.trackingMode, .automatic, "Should use automatic mode for unregistered delegate")
-        XCTAssertNil(interception.metrics, "Should not capture metrics in automatic mode")
-        XCTAssertNil(interception.data, "Should not capture data without completion handler in automatic mode")
-        XCTAssertNotNil(interception.responseSize, "Should capture response size via setState")
-        XCTAssertNotNil(interception.completion, "Should capture completion")
-        XCTAssertNotNil(interception.startDate, "Should capture approximate start date")
-        XCTAssertNotNil(interception.endDate, "Should capture approximate end date")
+    func testResolve_whenNoRemoteTrace_itReturnsInCodeConfiguration() {
+        XCTAssertNil(URLSessionInstrumentation.resolve(nil, applying: nil))
+        let inCode = URLSessionInstrumentation(firstPartyHostsTracing: .trace(hosts: ["a.com"]), trackDetailedTimings: true)
+        let resolved = URLSessionInstrumentation.resolve(inCode, applying: nil)
+        XCTAssertEqual(resolved?.firstPartyHostsTracing?.firstPartyHosts.hosts, ["a.com"])
+        XCTAssertEqual(resolved?.trackDetailedTimings, true)
     }
 
-    func testGivenBothModesEnabled_whenNoDelegateWithCompletionHandler_itUsesAutomaticMode() throws {
-        let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest()
-
-        // Given - Enable both modes
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
-        try URLSessionInstrumentation.enableOrThrow(with: .init(delegateClass: MockDelegate.self), in: core)
-
-        let session = server.getInterceptedURLSession()
-
-        // When - Task without delegate AND with completion handler
-        let url = URL.mockAny()
-        session.dataTask(with: url) { _, _, _ in }.resume()
-
-        // Then
-        wait(
-            for: [
-                notifyInterceptionDidStart,
-                notifyInterceptionDidComplete
-            ],
-            timeout: 5,
-            enforceOrder: true
+    func testResolve_whenRemoteTraceProvidesHosts_itConfiguresTracingWithoutInCodeConfiguration() throws {
+        let trace = RemoteConfiguration.Trace(
+            sampleRate: 55,
+            traceContextInjection: .all,
+            tracedHosts: [.init(host: "api.example.com", propagatorTypes: [.datadog, .b3])]
         )
-        _ = server.waitAndReturnRequests(count: 1)
 
-        let interception = try XCTUnwrap(handler.interception(for: url))
-        XCTAssertEqual(interception.trackingMode, .automatic, "Should use automatic mode when no delegate")
-        XCTAssertNil(interception.metrics, "Should not capture metrics in automatic mode")
-        XCTAssertEqual(interception.data?.count, 10, "Should capture data via completion handler without double-counting")
-        XCTAssertEqual(interception.responseSize, 10, "Should capture response size")
-        XCTAssertNotNil(interception.completion, "Should capture completion")
-        XCTAssertNotNil(interception.startDate, "Should capture approximate start date")
-        XCTAssertNotNil(interception.endDate, "Should capture approximate end date")
+        let resolved = try XCTUnwrap(URLSessionInstrumentation.resolve(nil, applying: trace))
+
+        let tracing = try XCTUnwrap(resolved.firstPartyHostsTracing)
+        XCTAssertEqual(tracing.firstPartyHosts, FirstPartyHosts(["api.example.com": [.datadog, .b3]]))
+        XCTAssertEqual(tracing.sampleRate, 55)
+        XCTAssertEqual(tracing.traceControlInjection, .all)
+        XCTAssertFalse(resolved.trackDetailedTimings, "Remote configuration does not enable detailed timings")
     }
 
-    func testGivenBothModesEnabled_whenNoDelegateWithoutCompletionHandler_itUsesAutomaticMode() throws {
-        let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest()
+    func testResolve_whenRemoteTraceOmitsSampleRateAndInjection_itKeepsInCodeValues() throws {
+        let inCode = URLSessionInstrumentation(firstPartyHostsTracing: .trace(hosts: ["in-code.com"], sampleRate: 30, traceControlInjection: .all))
+        let trace = RemoteConfiguration.Trace(tracedHosts: [.init(host: "remote.com", propagatorTypes: [.b3])])
 
-        // Given - Enable both modes
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
-        try URLSessionInstrumentation.enableOrThrow(with: .init(delegateClass: MockDelegate.self), in: core)
+        let tracing = try XCTUnwrap(URLSessionInstrumentation.resolve(inCode, applying: trace)?.firstPartyHostsTracing)
 
-        let session = server.getInterceptedURLSession()
-
-        // When - Task without delegate and WITHOUT completion handler
-        let url = URL.mockAny()
-        session.dataTask(with: url).resume()
-
-        // Then
-        wait(
-            for: [
-                notifyInterceptionDidStart,
-                notifyInterceptionDidComplete
-            ],
-            timeout: 5,
-            enforceOrder: true
-        )
-        _ = server.waitAndReturnRequests(count: 1)
-
-        let interception = try XCTUnwrap(handler.interception(for: url))
-        XCTAssertEqual(interception.trackingMode, .automatic, "Should use automatic mode when no delegate")
-        XCTAssertNil(interception.metrics, "Should not capture metrics in automatic mode")
-        XCTAssertNil(interception.data, "Should not capture data without completion handler in automatic mode")
-        XCTAssertEqual(interception.responseSize, 10, "Should capture response size")
-        XCTAssertNotNil(interception.completion, "Should capture completion")
-        XCTAssertNotNil(interception.startDate, "Should capture approximate start date")
-        XCTAssertNotNil(interception.endDate, "Should capture approximate end date")
+        XCTAssertEqual(tracing.firstPartyHosts, FirstPartyHosts(["remote.com": [.b3]]))
+        XCTAssertEqual(tracing.sampleRate, 30)
+        XCTAssertEqual(tracing.traceControlInjection, .all)
     }
 
-    @available(iOS 16, tvOS 16, watchOS 8, *)
-    func testGivenBothModesEnabled_whenUsingAsyncAPI_itCapturesAllValues() async throws {
-        /// Testing only 16.0 or above because 15.0 has ThreadSanitizer issues with async APIs
-        let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest(skipIsMainThreadCheck: true, expectedFulfillmentCount: 2)
+    func testResolve_whenRemoteTraceOmitsHosts_itUpdatesInCodeSampleRateOnly() throws {
+        let inCode = URLSessionInstrumentation(firstPartyHostsTracing: .trace(hosts: ["in-code.com"], sampleRate: 20, traceControlInjection: .all))
+        let trace = RemoteConfiguration.Trace(sampleRate: 0, tracedHosts: nil)
 
-        // Given - Enable both modes
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
-        let delegate = SessionDataDelegateMock()
-        try URLSessionInstrumentation.enableOrThrow(with: .init(delegateClass: SessionDataDelegateMock.self), in: core)
+        let tracing = try XCTUnwrap(URLSessionInstrumentation.resolve(inCode, applying: trace)?.firstPartyHostsTracing)
 
-        let session = server.getInterceptedURLSession() // No session-level delegate
-
-        // When - Using Async/await API
-        let url1: URL = .mockRandom()
-        _ = try? await session.data(from: url1, delegate: delegate) // Registered Delegate mode
-        let url2: URL = .mockRandom()
-        _ = try? await session.data(from: url2) // Automatic mode (no delegate)
-
-        // Then
-        await dd_fulfillment(
-            for: [
-                notifyInterceptionDidStart,
-                notifyInterceptionDidComplete
-            ],
-            timeout: 5,
-            enforceOrder: true
-        )
-
-        _ = server.waitAndReturnRequests(count: 2)
-
-        XCTAssertEqual(handler.interceptions.count, 2, "Interceptor should record 2 tasks")
-
-        let interception1 = try XCTUnwrap(handler.interception(for: url1))
-        XCTAssertEqual(interception1.trackingMode, .registeredDelegate, "Task with registered delegate should use registered delegate mode")
-        XCTAssertNotNil(interception1.metrics, "Task with registered delegate should collect metrics")
-        XCTAssertEqual(interception1.data?.count, 10, "Async data APIs deliver data through the swizzled private completion handler")
-        XCTAssertEqual(interception1.responseSize, 10, "Should capture response size")
-        XCTAssertNotNil(interception1.completion, "Should capture completion")
-
-        let interception2 = try XCTUnwrap(handler.interception(for: url2))
-        XCTAssertEqual(interception2.trackingMode, .automatic, "Task with no registered delegate should be in automatic mode")
-        XCTAssertNil(interception2.metrics, "Task in automatic mode should not collect metrics")
-        XCTAssertEqual(interception2.data?.count, 10, "Async data APIs deliver data through the swizzled private completion handler")
-        XCTAssertEqual(interception2.responseSize, 10, "Should capture response size")
-        XCTAssertNotNil(interception2.completion, "Should capture completion")
-        XCTAssertNotNil(interception2.startDate, "Should capture approximate start date")
-        XCTAssertNotNil(interception2.endDate, "Should capture approximate end date")
+        XCTAssertEqual(tracing.firstPartyHosts.hosts, ["in-code.com"])
+        XCTAssertEqual(tracing.sampleRate, 0)
+        XCTAssertEqual(tracing.traceControlInjection, .all)
     }
 
-    func testGivenBothModesEnabled_whenUsingDownloadTask_itUsesCorrectTrackingMode() throws {
-        let notifyInterceptionDidComplete = expectation(description: "Notify interception did complete")
-        notifyInterceptionDidComplete.expectedFulfillmentCount = 2
-        handler.onInterceptionDidComplete = { _ in notifyInterceptionDidComplete.fulfill() }
+    func testResolve_whenRemoteTraceHasEmptyHosts_itClearsTracingButKeepsDetailedTimings() throws {
+        let inCode = URLSessionInstrumentation(firstPartyHostsTracing: .trace(hosts: ["in-code.com"]), trackDetailedTimings: true)
 
-        let server = ServerMock(
-            delivery: .success(response: .mockResponseWith(statusCode: 200), data: .mock(ofSize: 10)),
-            skipIsMainThreadCheck: true
+        let resolved = try XCTUnwrap(URLSessionInstrumentation.resolve(inCode, applying: .init(tracedHosts: [])))
+
+        XCTAssertNil(resolved.firstPartyHostsTracing)
+        XCTAssertTrue(resolved.trackDetailedTimings)
+    }
+
+    func testResolve_whenRemoteTraceConfiguresNothingAndNoInCodeConfiguration_itReturnsNil() {
+        XCTAssertNil(URLSessionInstrumentation.resolve(nil, applying: .init(tracedHosts: [])))
+        XCTAssertNil(URLSessionInstrumentation.resolve(nil, applying: .init(sampleRate: 42, tracedHosts: nil)))
+    }
+
+    func testRegister_itAppliesTheCoreRemoteTraceOnTopOfInCodeConfiguration() throws {
+        let core = SingleFeatureCoreMock<NetworkInstrumentationFeature>()
+        core.remoteConfiguration = RemoteConfiguration(
+            trace: .init(sampleRate: 55, tracedHosts: [.init(host: "remote.com", propagatorTypes: [.tracecontext])])
         )
-        scopeHandler(to: server)
 
-        // Given - Both modes enabled
-        let delegate = SessionDataDelegateMock()
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core) // Automatic mode
-        try URLSessionInstrumentation.enableOrThrow(with: .init(delegateClass: SessionDataDelegateMock.self), in: core) // Registered Delegate mode
+        try core.register(urlSessionInstrumentation: .init(firstPartyHostsTracing: .trace(hosts: ["in-code.com"]), trackDetailedTimings: true))
 
-        let session = server.getInterceptedURLSession()
+        let tracing = try XCTUnwrap(core.urlSessionInstrumentation.firstPartyHostsTracing)
+        XCTAssertEqual(tracing.firstPartyHosts, FirstPartyHosts(["remote.com": [.tracecontext]]))
+        XCTAssertEqual(tracing.sampleRate, 55)
+        XCTAssertTrue(core.urlSessionInstrumentation.trackDetailedTimings)
+    }
 
-        // When - Download task with per-task delegate (Registered Delegate mode)
-        let url1 = URL.mockWith(url: "https://www.foo.com/download1")
-        let task1 = session.downloadTask(with: url1)
-        task1.delegate = delegate
-        task1.resume()
+    func testRegister_whenNeitherInCodeNorRemoteConfigurationSetsIt_itRegistersNothing() throws {
+        let core = SingleFeatureCoreMock<NetworkInstrumentationFeature>()
 
-        // Download task without delegate (Automatic mode)
-        let url2 = URL.mockWith(url: "https://www.foo.com/download2")
-        let task2 = session.downloadTask(with: url2)
-        task2.resume()
+        try core.register(urlSessionInstrumentation: nil)
+
+        XCTAssertNil(core.get(feature: NetworkInstrumentationFeature.self))
+    }
+
+    // MARK: - One Injector Per Request
+
+    func testWhenAddingHandlers_itKeepsThemOrderedByPrecedence() throws {
+        let feature = try XCTUnwrap(core.get(feature: NetworkInstrumentationFeature.self))
+        feature.handlers = []
+        let trace1 = URLSessionHandlerMock(precedence: .trace)
+        let rum = URLSessionHandlerMock(precedence: .rum)
+        let trace2 = URLSessionHandlerMock(precedence: .trace)
+
+        // When
+        feature.add(handler: trace1)
+        feature.add(handler: rum)
+        feature.add(handler: trace2)
 
         // Then
-        wait(for: [notifyInterceptionDidComplete], timeout: 5)
-        _ = server.waitAndReturnRequests(count: 2)
+        let handlers = feature.handlers.compactMap { $0 as? URLSessionHandlerMock }
+        XCTAssertTrue(handlers[0] === rum)
+        XCTAssertTrue(handlers[1] === trace1)
+        XCTAssertTrue(handlers[2] === trace2)
+    }
 
-        // Verify task with delegate uses registered delegate mode
-        let interception1 = try XCTUnwrap(handler.interception(for: url1))
-        XCTAssertEqual(interception1.trackingMode, .registeredDelegate, "Download task with registered per-task delegate should use registered delegate mode")
-        XCTAssertNotNil(interception1.metrics, "Should capture metrics")
-        XCTAssertNil(interception1.data, "Data not captured for download tasks")
-        XCTAssertEqual(interception1.responseSize, 10, "Should capture response size")
-        XCTAssertNotNil(interception1.completion, "Should capture completion")
+    func testGivenSeveralHandlersRecordingRequest_itOnlyAsksTheHighestPrecedenceOneToModifyIt() throws {
+        // Given
+        try configureFirstPartyHosts(["example.com": [.datadog]])
+        let feature = try XCTUnwrap(core.get(feature: NetworkInstrumentationFeature.self))
+        feature.handlers = []
+        let trace = URLSessionHandlerMock(precedence: .trace)
+        let rum = URLSessionHandlerMock(precedence: .rum)
+        feature.add(handler: trace) // registered first, as when Trace is enabled before RUM
+        feature.add(handler: rum)
 
-        // Verify task without delegate uses automatic mode
-        let interception2 = try XCTUnwrap(handler.interception(for: url2))
-        XCTAssertEqual(interception2.trackingMode, .automatic, "Download task without delegate should use automatic mode")
-        XCTAssertNil(interception2.metrics, "Should not capture metrics in automatic mode")
-        XCTAssertNil(interception2.data, "Data not captured for download tasks")
-        XCTAssertEqual(interception2.responseSize, 10, "Should capture response size")
-        XCTAssertNotNil(interception2.completion, "Should capture completion")
-        XCTAssertNotNil(interception2.startDate, "Should capture approximate start date")
-        XCTAssertNotNil(interception2.endDate, "Should capture approximate end date")
+        var traceMutations = 0
+        var rumMutations = 0
+        trace.onRequestMutation = { _, _, _ in traceMutations += 1 }
+        rum.onRequestMutation = { _, _, _ in rumMutations += 1 }
+
+        // When
+        _ = feature.intercept(request: URLRequest(url: URL(string: "https://example.com/resource")!))
+
+        // Then
+        XCTAssertEqual(rumMutations, 1, "The handler with the highest precedence injects the trace context")
+        XCTAssertEqual(traceMutations, 0, "Other handlers must not inject a second trace context")
+    }
+
+    func testGivenHighestPrecedenceHandlerDoesNotRecordRequest_itAsksTheNextOneToModifyIt() throws {
+        // Given
+        try configureFirstPartyHosts(["example.com": [.datadog]])
+        let feature = try XCTUnwrap(core.get(feature: NetworkInstrumentationFeature.self))
+        feature.handlers = []
+        let trace = URLSessionHandlerMock(precedence: .trace)
+        let rum = URLSessionHandlerMock(precedence: .rum)
+        rum.recordsRequest = { _ in false } // e.g. a URL on RUM's disallow list
+        feature.add(handler: rum)
+        feature.add(handler: trace)
+
+        var traceMutations = 0
+        var rumMutations = 0
+        trace.onRequestMutation = { _, _, _ in traceMutations += 1 }
+        rum.onRequestMutation = { _, _, _ in rumMutations += 1 }
+
+        // When
+        _ = feature.intercept(request: URLRequest(url: URL(string: "https://example.com/resource")!))
+
+        // Then
+        XCTAssertEqual(rumMutations, 0)
+        XCTAssertEqual(traceMutations, 1)
+    }
+
+    func testGivenThirdPartyRequest_itDoesNotAskAnyHandlerToModifyIt() throws {
+        // Given
+        try configureFirstPartyHosts(["example.com": [.datadog]])
+        let feature = try XCTUnwrap(core.get(feature: NetworkInstrumentationFeature.self))
+        var mutations = 0
+        handler.onRequestMutation = { _, _, _ in mutations += 1 }
+
+        // When
+        let (_, context) = feature.intercept(request: URLRequest(url: URL(string: "https://third-party.com/resource")!))
+
+        // Then
+        XCTAssertEqual(mutations, 0)
+        XCTAssertNil(context)
     }
 
     // MARK: - Content Validation
@@ -1866,7 +1780,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         handler.onInterceptionDidComplete = { _ in notifyInterceptionDidComplete.fulfill() }
 
         // Given - Enable automatic mode
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
 
         // Use real URLSession (not mock) to test actual cancellation behavior
         let session = URLSession(configuration: .ephemeral)
@@ -1898,7 +1812,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         XCTAssertEqual(error.code, NSURLErrorCancelled, "Error should be NSURLErrorCancelled")
     }
 
-    func testGivenRegisteredDelegate_whenTaskCompletesWithFailure_itCapturesError() throws {
+    func testGivenDetailedTimings_whenTaskCompletesWithFailure_itCapturesError() throws {
         let expectedError = NSError(domain: "network", code: 999, userInfo: [NSLocalizedDescriptionKey: "some error"])
         let (server, _, _) = setupInterceptionTest(error: expectedError)
 
@@ -1906,8 +1820,8 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
 
         // Given
         let delegate = SessionDataDelegateMock()
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
-        try URLSessionInstrumentation.enableOrThrow(with: .init(delegateClass: SessionDataDelegateMock.self), in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
+        try enableDetailedTimings()
         let session = server.getInterceptedURLSession(delegate: delegate)
 
         // When
@@ -1922,8 +1836,8 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
 
         let interception = try XCTUnwrap(handler.interception(for: url))
 
-        // Registered delegate mode captures metrics and completion (even on failure)
-        XCTAssertEqual(interception.trackingMode, .registeredDelegate, "Task with registered delegate should use registered delegate mode")
+        // Detailed timings mode captures metrics and completion (even on failure)
+        XCTAssertEqual(interception.trackingMode, .detailedTimings, "Task should use detailed timings mode")
 
         let metrics = try XCTUnwrap(interception.metrics, "Should capture metrics even on failure")
         XCTAssertGreaterThan(metrics.fetch.start, dateBeforeRequest)
@@ -1937,15 +1851,15 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         XCTAssertEqual((completion.error as? NSError)?.localizedDescription, "some error")
     }
 
-    func testGivenRegisteredDelegate_whenTaskCompletesWithSuccess_itCapturesAllValues() throws {
+    func testGivenDetailedTimings_whenTaskCompletesWithSuccess_itCapturesAllValues() throws {
         let (server, _, _) = setupInterceptionTest()
 
         let dateBeforeRequest = Date()
 
         // Given
         let delegate = SessionDataDelegateMock()
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
-        try URLSessionInstrumentation.enableOrThrow(with: .init(delegateClass: SessionDataDelegateMock.self), in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
+        try enableDetailedTimings()
         let session = server.getInterceptedURLSession(delegate: delegate)
 
         // When
@@ -1960,15 +1874,15 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
 
         let interception = try XCTUnwrap(handler.interception(for: url))
 
-        // Registered delegate mode captures metrics and completion
-        XCTAssertEqual(interception.trackingMode, .registeredDelegate, "Task with registered delegate should use registered delegate mode")
+        // Detailed timings mode captures metrics and completion
+        XCTAssertEqual(interception.trackingMode, .detailedTimings, "Task should use detailed timings mode")
 
         let metrics = try XCTUnwrap(interception.metrics, "Should capture metrics")
         XCTAssertGreaterThan(metrics.fetch.start, dateBeforeRequest)
         XCTAssertLessThan(metrics.fetch.end, dateAfterRequest)
 
-        // Data is captured with registered delegate via didReceive delegate swizzling
-        XCTAssertNotNil(interception.data, "Data should be captured with registered delegate via didReceive swizzling")
+        // Data is captured through the SDK task delegate `didReceive` callback
+        XCTAssertNotNil(interception.data, "Data should be captured through the SDK task delegate")
         XCTAssertNotNil(interception.responseSize, "Should capture response size")
         XCTAssertGreaterThan(interception.responseSize ?? 0, 0, "Response size should be greater than 0")
 
@@ -1981,7 +1895,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest()
 
         // Given - Enable only automatic mode
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
         let session = server.getInterceptedURLSession(delegate: nil)
 
         // When - Task WITHOUT completion handler
@@ -2038,7 +1952,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         scopeHandler(to: server)
 
         // Given - Enable only automatic mode
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
         let session = server.getInterceptedURLSession(delegate: nil)
 
         // When - Task WITH completion handler
@@ -2086,7 +2000,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest(error: testError)
 
         // Given - Enable only automatic mode
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
         let session = server.getInterceptedURLSession(delegate: nil)
 
         // When - Task that fails with error
@@ -2119,7 +2033,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
     }
 
     @available(iOS 16, tvOS 16, watchOS 8, *)
-    func testGivenRegisteredDelegate_whenUsingAsyncAPI_itCapturesAllValues() async throws {
+    func testGivenDetailedTimings_whenUsingAsyncAPI_itCapturesAllValues() async throws {
         /// Testing only 16.0 or above because 15.0 has ThreadSanitizer issues with async APIs
         let expectedError = NSError(domain: "network", code: 999, userInfo: [NSLocalizedDescriptionKey: "some error"])
         let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest(error: expectedError, skipIsMainThreadCheck: true, expectedFulfillmentCount: 2)
@@ -2128,8 +2042,8 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
 
         // Given
         let delegate = SessionDataDelegateMock()
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
-        try URLSessionInstrumentation.enableOrThrow(with: .init(delegateClass: SessionDataDelegateMock.self), in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
+        try enableDetailedTimings()
         let session = server.getInterceptedURLSession()
 
         // When
@@ -2153,7 +2067,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         XCTAssertEqual(handler.interceptions.count, 2, "Interceptor should record metrics for 2 tasks")
 
         handler.interceptions.forEach { id, interception in
-            XCTAssertEqual(interception.trackingMode, .registeredDelegate, "Task with registered delegate should use registered delegate mode")
+            XCTAssertEqual(interception.trackingMode, .detailedTimings, "Task should use detailed timings mode")
             XCTAssertNotNil(interception.metrics, "Should capture metrics for \(id)")
             XCTAssertGreaterThan(interception.metrics?.fetch.start ?? .distantPast, dateBeforeAnyRequests)
             XCTAssertLessThan(interception.metrics?.fetch.end ?? .distantFuture, dateAfterAllRequests)
@@ -2168,10 +2082,10 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
 
     func testAutomaticMode_enabledOnlyOnce() throws {
         // Given - Enable automatic mode
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
 
         // When - Try to enable again
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
 
         // Then - Should not crash or cause issues (idempotent)
         let feature = try XCTUnwrap(core.get(feature: NetworkInstrumentationFeature.self))
@@ -2182,8 +2096,8 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         let dd = DD.mockWith(logger: CoreLoggerMock())
         defer { dd.reset() }
 
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
 
         // Then
         XCTAssertEqual(
@@ -2192,46 +2106,11 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         )
     }
 
-    func testWhenEnablingDurationBreakdownOnTheSameDelegate_thenItPrintsAWarning() throws {
-        let dd = DD.mockWith(logger: CoreLoggerMock())
-        defer { dd.reset() }
-
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
-        URLSessionInstrumentation.enableDurationBreakdown(with: .init(delegateClass: SessionDataDelegateMock.self), in: core)
-        URLSessionInstrumentation.enableDurationBreakdown(with: .init(delegateClass: SessionDataDelegateMock.self), in: core)
-
-        // Then
-        XCTAssertEqual(
-            dd.logger.warnLog?.message,
-            """
-            The delegate class SessionDataDelegateMock is already instrumented.
-            The previous instrumentation will be disabled in favor of the new one.
-            """
-        )
-    }
-
-    func testWhenEnablingDurationBreakdownBeforeAutomaticMode_thenItPrintsAnError() {
-        let dd = DD.mockWith(logger: CoreLoggerMock())
-        defer { dd.reset() }
-
-        // When - Try to enable duration breakdown without enabling automatic mode first
-        URLSessionInstrumentation.enableDurationBreakdown(with: .init(delegateClass: SessionDataDelegateMock.self), in: core)
-
-        // Then
-        XCTAssertEqual(
-            dd.logger.errorLog?.message,
-            """
-            Duration breakdown requires automatic network instrumentation to be enabled first.
-            Please enable RUM or Trace with `urlSessionTracking` parameter before enabling duration breakdown.
-            """
-        )
-    }
-
     // MARK: - Filtering Out Intake Requests
 
     func testAutomaticMode_doesNotTrackSDKRequests() throws {
         // Given - Enable automatic mode
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
 
         // Create a real URLSession
         let session = URLSession(configuration: .ephemeral)
@@ -2263,7 +2142,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
 
     func testAutomaticMode_doesNotTrackSDKRequestsAuthenticatedWithClientToken() throws {
         // Given - Enable automatic mode
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
 
         let session = URLSession(configuration: .ephemeral)
 
@@ -2293,7 +2172,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
 
     func testAutomaticMode_doesNotTrackSDKRequestsMarkedInternal() throws {
         // Given - Enable automatic mode
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
 
         let session = URLSession(configuration: .ephemeral)
 
@@ -2324,7 +2203,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
 
     func testAutomaticMode_doesNotTrackDatadogSDKTestingRequests() throws {
         // Given - Enable automatic mode
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
 
         let session = URLSession(configuration: .ephemeral)
 
@@ -2356,7 +2235,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
     func testAutomaticMode_handlerIgnoresForeignURLSessionTraffic() throws {
         let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest()
 
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
 
         // Foreign URLSession not produced by `ServerMock` — simulates any other framework using
         // URLSession in the same process.
@@ -2390,20 +2269,15 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
 
     // MARK: - URLSessionTask Interception
 
-    func testWhenInterceptingTaskWithMultipleTraceContexts_itTakesTheFirstContext() throws {
-        let traceContexts = [
-            TraceContext(traceID: .mock(1, 1), spanID: .mock(2), parentSpanID: nil, sampleRate: .mockRandom(), samplingPriority: .mockRandom(), samplingDecisionMaker: .mockRandom(), rumSessionId: .mockAny()),
-            TraceContext(traceID: .mock(2, 2), spanID: .mock(3), parentSpanID: nil, sampleRate: .mockRandom(), samplingPriority: .mockRandom(), samplingDecisionMaker: .mockRandom(), rumSessionId: .mockAny()),
-            TraceContext(traceID: .mock(3, 3), spanID: .mock(4), parentSpanID: nil, sampleRate: .mockRandom(), samplingPriority: .mockRandom(), samplingDecisionMaker: .mockRandom(), rumSessionId: .mockAny()),
-        ]
+    func testWhenInterceptingTaskWithTraceContext_itRegistersIt() throws {
+        let traceContext = TraceContext(traceID: .mock(1, 1), spanID: .mock(2), parentSpanID: nil, sampleRate: .mockRandom(), samplingPriority: .mockRandom(), samplingDecisionMaker: .mockRandom(), rumSessionId: .mockAny())
 
         // When
         let feature = try XCTUnwrap(core.get(feature: NetworkInstrumentationFeature.self))
 
         feature.intercept(
             task: .mockAny(),
-            with: traceContexts.map { NetworkInstrumentationFeature.RequestInstrumentationContext(traceContext: $0, capturedState: nil) },
-            additionalFirstPartyHosts: nil,
+            with: NetworkInstrumentationFeature.RequestInstrumentationContext(traceContext: traceContext, capturedState: nil),
             trackingMode: .mockRandom()
         )
 
@@ -2411,7 +2285,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
 
         // Then
         let interception = try XCTUnwrap(handler.interceptions.first?.value)
-        XCTAssertEqual(interception.trace, traceContexts.first, "It should register first injected Trace Context")
+        XCTAssertEqual(interception.trace, traceContext, "It should register the injected Trace Context")
     }
 
     // MARK: - isSupportedForInstrumentation
@@ -2472,7 +2346,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
     func testWebSocketTask_resumeDoesNotCrash() throws {
         // Regression: verify that resuming a WebSocketTask with the swizzle installed doesn't crash.
         // The crash in interceptResume is synchronous, so no real connection is needed — we cancel immediately.
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
         let session = URLSession(configuration: .ephemeral)
         let task = session.webSocketTask(with: URL(string: "wss://example.com")!)
         task.resume()
@@ -2486,7 +2360,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
 
     func testStreamTask_resumeDoesNotCrash() throws {
         // Regression: verify that resuming a StreamTask with the swizzle installed doesn't crash.
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
         let session = URLSession(configuration: .ephemeral)
         let task = session.streamTask(withHostName: "example.com", port: 80)
         task.resume()
@@ -2507,9 +2381,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
 
         // Given - Configure first-party hosts
         let url = URL(string: "https://api.example.com")!
-        handler.firstPartyHosts = .init(
-            hostsWithTracingHeaderTypes: [url.host!: [.datadog]]
-        )
+        try configureFirstPartyHosts([url.host!: [.datadog]])
 
         handler.onInterceptionDidStart = { interception in
             // Then - First-party host is detected in automatic mode
@@ -2518,7 +2390,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         }
 
         // Enable automatic mode only
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
         let session = server.getInterceptedURLSession(delegate: nil)
 
         // When
@@ -2538,9 +2410,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
 
         // Given - Configure first-party hosts
         let url = URL(string: "https://api.example.com")!
-        handler.firstPartyHosts = .init(
-            hostsWithTracingHeaderTypes: [url.host!: [.datadog, .tracecontext]]
-        )
+        try configureFirstPartyHosts([url.host!: [.datadog, .tracecontext]])
 
         var capturedHeaderTypes: Set<TracingHeaderType>?
         handler.onRequestMutation = { _, headerTypes, _ in
@@ -2553,7 +2423,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         }
 
         // Enable automatic mode only
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
         let session = server.getInterceptedURLSession(delegate: nil)
 
         // When
@@ -2572,9 +2442,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         scopeHandler(to: server)
 
         // Given - Configure first-party hosts that don't match the request URL
-        handler.firstPartyHosts = .init(
-            hostsWithTracingHeaderTypes: ["api.first-party.com": [.datadog]]
-        )
+        try configureFirstPartyHosts(["api.first-party.com": [.datadog]])
 
         var requestMutationCalled = false
         handler.onRequestMutation = { _, _, _ in
@@ -2586,7 +2454,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         }
 
         // Enable automatic mode
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
         let session = server.getInterceptedURLSession(delegate: nil)
 
         // When - Request to third-party URL
@@ -2599,14 +2467,13 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         _ = server.waitAndReturnRequests(count: 1)
     }
 
-    func testRegisteredDelegate_detectsFirstPartyHosts() throws {
+    func testDetailedTimings_detectsFirstPartyHosts() throws {
         let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest()
 
         // Given
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
+        try configureFirstPartyHosts(["test.com": [.datadog]])
+        try enableDetailedTimings()
         let delegate = SessionDataDelegateMock()
-        let firstPartyHosts: URLSessionInstrumentation.FirstPartyHostsTracing = .traceWithHeaders(hostsWithHeaders: ["test.com": [.datadog]])
-        try URLSessionInstrumentation.enableOrThrow(with: .init(delegateClass: SessionDataDelegateMock.self, firstPartyHostsTracing: firstPartyHosts), in: core)
 
         let session = server.getInterceptedURLSession(delegate: delegate)
         let request: URLRequest = .mockWith(url: "https://test.com")
@@ -2631,10 +2498,10 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
 
     func testGivenRequestWithGraphQLHeaders_whenInterceptingRequest_itRemovesGraphQLHeaders() throws {
         // Given
+        try configureFirstPartyHosts(["api.example.com": [.datadog]])
         let feature = try XCTUnwrap(core.get(feature: NetworkInstrumentationFeature.self))
 
         let url = URL(string: "https://api.example.com/graphql")!
-        handler.firstPartyHosts = .init(hostsWithTracingHeaderTypes: [url.host!: [.datadog]])
 
         var request = URLRequest(url: url)
         request.setValue("GetUser", forHTTPHeaderField: GraphQLHeaders.operationName)
@@ -2643,7 +2510,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         request.setValue("query GetUser { user { name } }", forHTTPHeaderField: GraphQLHeaders.payload)
 
         // When
-        let (modifiedRequest, _) = feature.intercept(request: request, additionalFirstPartyHosts: nil)
+        let (modifiedRequest, _) = feature.intercept(request: request)
 
         // Then
         XCTAssertNil(modifiedRequest.value(forHTTPHeaderField: GraphQLHeaders.operationName), "GraphQL operation name header should be removed")
@@ -2662,7 +2529,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         let task = URLSessionTask.mockWith(request: .mockAny(), response: .mockAny())
         var tracking = task.dd
         tracking.hasCompletion = true
-        feature.intercept(task: task, with: [], additionalFirstPartyHosts: nil, trackingMode: .registeredDelegate)
+        feature.intercept(task: task, with: nil, trackingMode: .detailedTimings)
         return task
     }
 
@@ -2672,7 +2539,7 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
 
         feature.task(task, didCompleteWithError: nil, fromCompletionHandler: true)
         feature.flush()
-        XCTAssertEqual(completedInterceptions.count, 0, "Must wait for metrics in registered delegate mode")
+        XCTAssertEqual(completedInterceptions.count, 0, "Must wait for metrics in detailed timings mode")
 
         feature.task(task, didFinishCollecting: .mockAny())
         feature.flush()
@@ -2710,13 +2577,13 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         callConcurrently(
             closures: [
                 { feature.handlers = [self.handler] },
-                { _ = feature.intercept(request: requests.randomElement()!, additionalFirstPartyHosts: nil) },
-                { feature.intercept(task: tasks.randomElement()!, with: [], additionalFirstPartyHosts: nil, trackingMode: .automatic) },
+                { _ = feature.intercept(request: requests.randomElement()!) },
+                { feature.intercept(task: tasks.randomElement()!, with: nil, trackingMode: .automatic) },
                 { feature.task(tasks.randomElement()!, didReceive: .mockRandom()) },
                 { feature.task(tasks.randomElement()!, didFinishCollecting: .mockAny()) },
                 { feature.task(tasks.randomElement()!, didCompleteWithError: nil) },
-                { try? feature.bind(configuration: .init(delegateClass: SessionDataDelegateMock.self)) },
-                { feature.unbind(delegateClass: SessionDataDelegateMock.self) }
+                { feature.taskWillNotCollectMetrics(tasks.randomElement()!) },
+                { try? feature.bind() }
             ],
             iterations: 50
         )
@@ -2798,54 +2665,57 @@ class NetworkInstrumentationFeatureTests: XCTestCase {
         XCTAssertNil(provider.currentNetworkContext)
     }
 
-    // MARK: - Subclass Delegate Handling
+    /// Counts the callbacks it receives.
+    final class CountingDelegate: NSObject, URLSessionDataDelegate {
+        @ReadWriteLock
+        var metricsCount = 0
+        @ReadWriteLock
+        var receivedBytes = 0
+        var onComplete: (() -> Void)?
 
-    func testGivenBothModesEnabled_whenUsingDelegateSubclass_itOnlyProcessesWithRegisteredDelegate() throws {
-        let (server, notifyInterceptionDidStart, notifyInterceptionDidComplete) = setupInterceptionTest()
+        func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+            _metricsCount.mutate { $0 += 1 }
+        }
 
-        // Given - Register BASE delegate class
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core) // Automatic mode
-        try URLSessionInstrumentation.enableOrThrow(with: .init(delegateClass: DelegateBaseClass.self), in: core) // Registered Delegate mode
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            _receivedBytes.mutate { $0 += data.count }
+        }
 
-        let session = server.getInterceptedURLSession()
-
-        // When - Use subclass delegate at runtime with a completion handler
-        let subclassDelegate = DelegateSubClass()
-        let url = URL.mockAny()
-        let task = session.dataTask(with: url) { _, _, _ in }
-        task.delegate = subclassDelegate
-        task.resume()
-
-        // Then
-        wait(
-            for: [
-                notifyInterceptionDidStart,
-                notifyInterceptionDidComplete
-            ],
-            timeout: 5,
-            enforceOrder: true
-        )
-        _ = server.waitAndReturnRequests(count: 1)
-
-        let interception = try XCTUnwrap(handler.interception(for: url))
-
-        // Should use registered delegate mode (because subclass delegate matches registered base class via isKind(of:))
-        XCTAssertEqual(interception.trackingMode, .registeredDelegate, "Subclass delegate should be handled by registered delegate mode")
-        XCTAssertNotNil(interception.metrics, "Should capture metrics")
-        XCTAssertEqual(interception.data?.count, 10, "Should capture data once (not duplicated, automatic capture is skipped)")
-        XCTAssertEqual(interception.responseSize, 10, "Should capture response size")
-        XCTAssertNotNil(interception.completion, "Should capture completion")
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            onComplete?()
+        }
     }
 
-    class MockDelegate: NSObject, URLSessionDataDelegate {
+    /// A task delegate implementing none of the callbacks.
+    final class EmptyTaskDelegate: NSObject, URLSessionTaskDelegate {
     }
 
-    class MockDelegate2: NSObject, URLSessionDataDelegate {
+    /// A delegate implementing callbacks only through Objective-C message forwarding, like RxCocoa's delegate proxies.
+    final class ForwardingDelegateProxy: NSObject, URLSessionDataDelegate {
+        let target: NSObject
+
+        init(target: NSObject) {
+            self.target = target
+        }
+
+        // swiftlint:disable:next implicitly_unwrapped_optional
+        override func responds(to aSelector: Selector!) -> Bool {
+            super.responds(to: aSelector) || target.responds(to: aSelector)
+        }
+
+        // swiftlint:disable:next implicitly_unwrapped_optional
+        override func forwardingTarget(for aSelector: Selector!) -> Any? {
+            target.responds(to: aSelector) ? target : super.forwardingTarget(for: aSelector)
+        }
     }
 
-    class DelegateBaseClass: NSObject, URLSessionDataDelegate {
-    }
+    /// A delegate asking another delegate whether it responds to a selector, forming a circular chain.
+    final class CircularDelegateProxy: NSObject, URLSessionTaskDelegate {
+        weak var forwardee: NSObject?
 
-    class DelegateSubClass: DelegateBaseClass {
+        // swiftlint:disable:next implicitly_unwrapped_optional
+        override func responds(to aSelector: Selector!) -> Bool {
+            super.responds(to: aSelector) || (forwardee?.responds(to: aSelector) ?? false)
+        }
     }
 }

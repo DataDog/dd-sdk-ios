@@ -35,23 +35,13 @@ class DDTraceConfigurationTests: XCTestCase {
     }
 
     func testSetDDTraceURLSessionTracking() {
-        var tracking: objc_TraceURLSessionTracking
-
-        tracking = objc_TraceURLSessionTracking(firstPartyHostsTracing: .init(hosts: ["foo.com"]))
+        let tracking = objc_TraceURLSessionTracking()
         objc.setURLSessionTracking(tracking)
-        DDAssertReflectionEqual(swift.urlSessionTracking, .init(firstPartyHostsTracing: .trace(hosts: ["foo.com"])))
+        DDAssertReflectionEqual(swift.urlSessionTracking, Trace.Configuration.URLSessionTracking())
 
-        tracking = objc_TraceURLSessionTracking(firstPartyHostsTracing: .init(hosts: ["foo.com"], sampleRate: 99))
+        tracking.setRedactedStatusCodes([500, 503])
         objc.setURLSessionTracking(tracking)
-        DDAssertReflectionEqual(swift.urlSessionTracking, .init(firstPartyHostsTracing: .trace(hosts: ["foo.com"], sampleRate: 99)))
-
-        tracking = objc_TraceURLSessionTracking(firstPartyHostsTracing: .init(hostsWithHeaderTypes: ["foo.com": [.b3, .datadog]]))
-        objc.setURLSessionTracking(tracking)
-        DDAssertReflectionEqual(swift.urlSessionTracking, .init(firstPartyHostsTracing: .traceWithHeaders(hostsWithHeaders: ["foo.com": [.b3, .datadog]])))
-
-        tracking = objc_TraceURLSessionTracking(firstPartyHostsTracing: .init(hostsWithHeaderTypes: ["foo.com": [.b3, .datadog]], sampleRate: 99))
-        objc.setURLSessionTracking(tracking)
-        DDAssertReflectionEqual(swift.urlSessionTracking, .init(firstPartyHostsTracing: .traceWithHeaders(hostsWithHeaders: ["foo.com": [.b3, .datadog]], sampleRate: 99)))
+        XCTAssertEqual(swift.urlSessionTracking?.redactedStatusCodes, [500, 503])
     }
 
     func testSetSpanCustomization() {
@@ -61,7 +51,7 @@ class DDTraceConfigurationTests: XCTestCase {
         let response: HTTPURLResponse = .mockResponseWith(statusCode: 200)
         let error = ErrorMock("error")
 
-        let tracking = objc_TraceURLSessionTracking(firstPartyHostsTracing: .init(hosts: ["foo.com"]))
+        let tracking = objc_TraceURLSessionTracking()
         tracking.setSpanCustomization { objcRequest, objcSpan, objcResponse, objcError in
             XCTAssertEqual(objcRequest.url, url)
             XCTAssertEqual(objcRequest.httpMethod, "POST")

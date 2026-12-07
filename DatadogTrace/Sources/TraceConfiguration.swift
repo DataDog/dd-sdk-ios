@@ -9,7 +9,7 @@ import DatadogInternal
 
 // Export `URLSessionInstrumentation` elements to be available with `import DatadogTrace`:
 // swiftlint:disable duplicate_imports
-@_exported import enum DatadogInternal.URLSessionInstrumentation
+@_exported import struct DatadogInternal.URLSessionInstrumentation
 
 @_exported import class DatadogInternal.HTTPHeadersWriter
 @_exported import class DatadogInternal.B3HTTPHeadersWriter
@@ -62,8 +62,9 @@ extension Trace {
 
         /// The configuration for automatic network requests tracing.
         ///
-        /// For capturing additional detailed timing breakdowns (DNS, SSL, TTFB, etc.), see
-        /// `URLSessionInstrumentation.enableDurationBreakdown(with:in:)`.
+        /// Spans are created for requests to first-party hosts. First-party hosts tracing and detailed timing
+        /// breakdowns (DNS, SSL, TTFB, etc.) are configured in `Datadog.Configuration.urlSessionInstrumentation`,
+        /// shared with RUM. When RUM tracks a request, the RUM backend creates its span instead.
         ///
         /// Note: Automatic tracking involves swizzling `URLSession` and `URLSessionTask` methods.
         ///
@@ -130,54 +131,10 @@ extension Trace {
 
         /// Configuration of automatic network requests tracing.
         public struct URLSessionTracking: Sendable {
-            /// Determines distributed tracing configuration for particular first-party hosts.
-            ///
-            /// Each request is classified as first-party or third-party based on the first-party hosts configured, i.e.:
-            /// * If "example.com" is defined as a first-party host:
-            ///     - First-party URL examples: https://example.com/ and https://api.example.com/v2/users
-            ///     - Third-party URL example: https://foo.com/
-            /// * If "api.example.com" is defined as a first-party host:
-            ///     - First-party URL examples: https://api.example.com/ and https://api.example.com/v2/users
-            ///     - Third-party URL examples: https://example.com/ and https://foo.com/
-            ///
-            /// A trace will be created for each first-party request by injecting HTTP trace headers and creating an APM span.
-            /// If your backend is also instrumented with Datadog, you will see the full trace (app → backend).
-            public var firstPartyHostsTracing: FirstPartyHostsTracing
-
             /// Optional callback to customize spans for intercepted network requests.
             ///
             /// - SeeAlso: ``SpanCustomization``
             public var spanCustomization: SpanCustomization?
-
-            /// Defines configuration for first-party hosts in distributed tracing.
-            public enum FirstPartyHostsTracing: Sendable {
-                /// Trace the specified hosts using Datadog and W3C `tracecontext` tracing headers.
-                ///
-                /// Wildcard patterns using `*` are supported (e.g. `"*.example.com"`).
-                ///
-                /// - Parameters:
-                ///   - hosts: The set of hosts to inject tracing headers. Note: Hosts must not include the "http(s)://" prefix.
-                ///   - sampleRate: The sampling rate for tracing. Must be a value between `0.0` and `100.0`. Default: `100`.
-                ///   - traceControlInjection: The strategy for injecting trace context into requests. Default: `.sampled`.
-                case trace(
-                    hosts: Set<String>,
-                    sampleRate: Float = .maxSampleRate,
-                    traceControlInjection: TraceContextInjection = .sampled
-                )
-
-                /// Trace given hosts with using custom tracing headers.
-                ///
-                /// Wildcard patterns using `*` are supported (e.g. `"*.example.com"`).
-                ///
-                /// - `hostsWithHeaders` - Dictionary of hosts and tracing header types to use. Note: Hosts must not include "http(s)://" prefix.
-                /// - `sampleRate` - The sampling rate for tracing. Must be a value between `0.0` and `100.0`. Default: `100`.
-                ///   - traceControlInjection: The strategy for injecting trace context into requests. Default: `.sampled`.
-                case traceWithHeaders(
-                    hostsWithHeaders: [String: Set<TracingHeaderType>],
-                    sampleRate: Float = .maxSampleRate,
-                    traceControlInjection: TraceContextInjection = .sampled
-                )
-            }
 
             /// The default set of HTTP status codes whose `resource.name` span tag is redacted.
             public static let defaultRedactedStatusCodes: Set<Int> = [404]
@@ -188,17 +145,18 @@ extension Trace {
             public var redactedStatusCodes: Set<Int>
 
             /// Configuration for automatic network requests tracing.
+            ///
+            /// Spans are created for first-party requests only. First-party hosts are configured in
+            /// `Datadog.Configuration.urlSessionInstrumentation`, shared with RUM.
+            ///
             /// - Parameters:
-            ///   - firstPartyHostsTracing: Distributed tracing configuration for particular first-party hosts.
             ///   - redactedStatusCodes: HTTP status codes whose `resource.name` span tag is replaced with the
             ///     status code string. Defaults to `defaultRedactedStatusCodes` for backward compatibility.
             ///   - spanCustomization: Optional callback to customize spans for intercepted requests.
             public init(
-                firstPartyHostsTracing: FirstPartyHostsTracing,
                 redactedStatusCodes: Set<Int> = defaultRedactedStatusCodes,
                 spanCustomization: SpanCustomization? = nil
             ) {
-                self.firstPartyHostsTracing = firstPartyHostsTracing
                 self.redactedStatusCodes = redactedStatusCodes
                 self.spanCustomization = spanCustomization
             }

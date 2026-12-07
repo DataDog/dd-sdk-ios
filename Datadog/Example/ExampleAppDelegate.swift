@@ -44,7 +44,11 @@ class ExampleAppDelegate: UIResponder, UIApplicationDelegate {
                 env: "tests",
                 service: serviceName,
                 batchSize: .small,
-                uploadFrequency: .frequent
+                uploadFrequency: .frequent,
+                urlSessionInstrumentation: .init(
+                    firstPartyHostsTracing: .traceWithHeaders(hostsWithHeaders: ["api.shopist.io": [.datadog]], sampleRate: 100),
+                    trackDetailedTimings: true
+                )
             ),
             trackingConsent: .granted
         )
@@ -86,7 +90,6 @@ class ExampleAppDelegate: UIResponder, UIApplicationDelegate {
             with: RUM.Configuration(
                 applicationID: Environment.readRUMApplicationID(),
                 urlSessionTracking: .init(
-                    firstPartyHostsTracing: .traceWithHeaders(hostsWithHeaders: ["api.shopist.io": [.datadog]],sampleRate: 100),
                     resourceAttributesProvider: { req, resp, data, err in
                         print("⭐️ [Attributes Provider] data: \(String(describing: data))")
                         return [:]
@@ -100,8 +103,6 @@ class ExampleAppDelegate: UIResponder, UIApplicationDelegate {
             )
         )
         RUMMonitor.shared().debug = true
-
-        URLSessionInstrumentation.enableDurationBreakdown(with: .init(delegateClass: DummySessionDataDelegate.self))
 
         // Register Trace Provider
         OpenTelemetry.registerTracerProvider(

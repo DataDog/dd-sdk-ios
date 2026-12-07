@@ -6,6 +6,7 @@
 
 import XCTest
 @testable import TestUtilities
+@_spi(Internal)
 import DatadogInternal
 @testable import DatadogRUM
 @testable import DatadogCore
@@ -718,13 +719,14 @@ class WebViewEventReceiverTests: XCTestCase {
         defer { try? core.flushAndTearDown() }
 
         let nativeSamplingRate: SampleRate = 75.0
+        try core.register(
+            urlSessionInstrumentation: .init(firstPartyHostsTracing: .trace(hosts: ["localhost"], sampleRate: nativeSamplingRate))
+        )
 
         RUM.enable(
             with: .mockWith(applicationID: "test-app-id") {
                 $0.uuidGenerator = uuidGenerator
-                $0.urlSessionTracking = .init(
-                    firstPartyHostsTracing: .trace(hosts: ["localhost"], sampleRate: nativeSamplingRate)
-                )
+                $0.urlSessionTracking = .init()
             },
             in: core
         )
@@ -786,13 +788,14 @@ class WebViewEventReceiverTests: XCTestCase {
         defer { try? core.flushAndTearDown() }
 
         let nativeSamplingRate: SampleRate = 75.0
+        try core.register(
+            urlSessionInstrumentation: .init(firstPartyHostsTracing: .trace(hosts: ["localhost"], sampleRate: nativeSamplingRate))
+        )
 
         RUM.enable(
             with: .mockWith(applicationID: "test-app-id") {
                 $0.uuidGenerator = uuidGenerator
-                $0.urlSessionTracking = .init(
-                    firstPartyHostsTracing: .trace(hosts: ["localhost"], sampleRate: nativeSamplingRate)
-                )
+                $0.urlSessionTracking = .init()
             },
             in: core
         )

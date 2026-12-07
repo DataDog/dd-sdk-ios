@@ -226,38 +226,26 @@ class RUMResourcesBaseScenario: URLSessionBaseScenario {
     /// used only to exercise OS-level HTTP cache revalidation. Kept independent from `URLSessionBaseScenario.session`
     /// so the other resource requests sharing that session are unaffected.
     lazy var cacheEnabledSession: URLSession = {
-        URLSessionInstrumentation.enableDurationBreakdown(with: .init(delegateClass: CustomURLSessionDelegate.self))
-
         let configuration = URLSessionConfiguration.default
         configuration.urlCache = URLCache(memoryCapacity: 4 * 1_024 * 1_024, diskCapacity: 20 * 1_024 * 1_024, diskPath: nil)
         configuration.requestCachePolicy = .useProtocolCachePolicy
         return URLSession(configuration: configuration, delegate: cacheEnabledSessionDelegate, delegateQueue: nil)
     }()
 
+    func override(configuration: inout Datadog.Configuration) {
+        configuration.urlSessionInstrumentation = .init(
+            firstPartyHostsTracing: .trace(hosts: firstPartyHosts, sampleRate: 100),
+            trackDetailedTimings: true
+        )
+    }
+
     func configureFeatures() {
         var config = RUM.Configuration(applicationID: "rum-application-id")
         config.customEndpoint = Environment.serverMockConfiguration()?.rumEndpoint
         config.uiKitViewsPredicate = DefaultUIKitRUMViewsPredicate()
-
-        switch setup.instrumentationMethod {
-        case .delegateUsingFeatureFirstPartyHosts:
-            config.urlSessionTracking = .init(
-                firstPartyHostsTracing: .trace(
-                    hosts: [
-                        customGETResourceURL.host!,
-                        customPOSTRequest.url!.host!,
-                        badResourceURL.host!,
-                    ],
-                    sampleRate: 100
-                ),
-                resourceAttributesProvider: rumResourceAttributesProvider(request:response:data:error:)
-            )
-        case .delegateWithAdditionalFirstPartyHosts:
-            config.urlSessionTracking = .init(
-                firstPartyHostsTracing: .trace(hosts: [], sampleRate: 100), // hosts will be set through `DDURLSessionDelegate`
-                resourceAttributesProvider: rumResourceAttributesProvider(request:response:data:error:)
-            )
-        }
+        config.urlSessionTracking = .init(
+            resourceAttributesProvider: rumResourceAttributesProvider(request:response:data:error:)
+        )
         RUM.enable(with: config)
     }
 }

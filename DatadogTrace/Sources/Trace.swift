@@ -40,11 +40,9 @@ public enum Trace {
             )
         }
 
-        // Merge remote configuration on top of the in-code configuration. Remote values take
-        // precedence for supported behavioral parameters; if no remote configuration is available,
-        // the in-code configuration is used unchanged.
+        // The remote `trace` namespace configures distributed tracing in the `URLSession` instrumentation shared
+        // with RUM, when the SDK is initialized. It doesn't apply to the spans created with the tracer.
         var configuration = configuration
-        configuration.apply(remoteConfiguration: core.remoteConfiguration)
         configuration.applyDeprecatedFeatureFlags()
 
         // Register Client-Side Stats feature first if enabled, so the Trace feature (which stamps
@@ -76,40 +74,33 @@ public enum Trace {
         try core.register(feature: trace)
 
         // If `URLSession` tracking is configured, register `URLSessionHandler` to enable distributed tracing:
+        // Distributed tracing is configured in the `URLSession` instrumentation shared with RUM:
         if let urlSessionTracking = configuration.urlSessionTracking {
-            let firstPartyHosts: FirstPartyHosts
-            let traceContextInjection: TraceContextInjection
-            let tracingSampleRate: SampleRate
+            if let firstPartyHostsTracing = core.urlSessionInstrumentation.firstPartyHostsTracing {
+                let urlSessionHandler = TracingURLSessionHandler(
+                    tracer: trace.tracer,
+                    contextReceiver: trace.contextReceiver,
+                    samplingRate: configuration.debugSDK ? 100 : firstPartyHostsTracing.sampleRate,
+                    traceContextInjection: firstPartyHostsTracing.traceControlInjection,
+                    telemetry: core.telemetry,
+                    redactedStatusCodes: urlSessionTracking.redactedStatusCodes,
+                    sessionSampler: core.sessionSampler,
+                    spanCustomization: urlSessionTracking.spanCustomization
+                )
 
-            switch urlSessionTracking.firstPartyHostsTracing {
-            case let .trace(hosts, sampleRate, injection):
-                tracingSampleRate = sampleRate
-                firstPartyHosts = FirstPartyHosts(hosts)
-                traceContextInjection = injection
-            case let .traceWithHeaders(hostsWithHeaders, sampleRate, injection):
-                tracingSampleRate = sampleRate
-                firstPartyHosts = FirstPartyHosts(hostsWithHeaders)
-                traceContextInjection = injection
+                try core.register(urlSessionHandler: urlSessionHandler)
+
+                // Enable automatic network tracking. Accurate timing from `URLSessionTaskMetrics` is collected when
+                // `URLSessionInstrumentation.trackDetailedTimings` is enabled.
+                try URLSessionInstrumentation.enableOrThrow(in: core)
+            } else {
+                DD.logger.warn(
+                    """
+                    Trace `urlSessionTracking` is set, but no first-party hosts are configured: Trace only creates spans for
+                    first-party requests. Set `firstPartyHostsTracing` in `Datadog.Configuration.urlSessionInstrumentation`.
+                    """
+                )
             }
-
-            let urlSessionHandler = TracingURLSessionHandler(
-                tracer: trace.tracer,
-                contextReceiver: trace.contextReceiver,
-                samplingRate: configuration.debugSDK ? 100 : tracingSampleRate,
-                firstPartyHosts: firstPartyHosts,
-                traceContextInjection: traceContextInjection,
-                telemetry: core.telemetry,
-                redactedStatusCodes: urlSessionTracking.redactedStatusCodes,
-                sessionSampler: core.sessionSampler,
-                spanCustomization: urlSessionTracking.spanCustomization
-            )
-
-            try core.register(urlSessionHandler: urlSessionHandler)
-
-            // Enable automatic network tracking as the foundation for duration breakdown.
-            // Distributed tracing benefits from duration breakdown (enabled separately via URLSessionInstrumentation.enableDurationBreakdown)
-            // to capture accurate timing from URLSessionTaskMetrics.
-            try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
         }
 
         core.set(context: TraceCoreContext.ActiveSpanProvider { [weak tracer = trace.tracer] in

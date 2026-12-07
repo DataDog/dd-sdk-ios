@@ -11,6 +11,11 @@ import DatadogLogs
 import DatadogCore
 
 internal class TrackingConsentBaseScenario {
+    func override(configuration: inout Datadog.Configuration) {
+        // Collect detailed timing data
+        configuration.urlSessionInstrumentation = .init(trackDetailedTimings: true)
+    }
+
     func configureFeatures() {
         // Enable RUM
         var rumConfig = RUM.Configuration(applicationID: "rum-application-id")
@@ -19,9 +24,6 @@ internal class TrackingConsentBaseScenario {
         rumConfig.uiKitActionsPredicate = DefaultUIKitRUMActionsPredicate()
         rumConfig.urlSessionTracking = .init()
         RUM.enable(with: rumConfig)
-
-        // Enable duration breakdown for detailed timing data
-        URLSessionInstrumentation.enableDurationBreakdown(with: .init(delegateClass: CustomURLSessionDelegate.self))
 
         // Enable Trace
         var traceConfig = Trace.Configuration()

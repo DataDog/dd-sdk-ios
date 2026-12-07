@@ -6,10 +6,35 @@
 
 import Foundation
 
+/// Defines which `DatadogURLSessionHandler` owns a request that several handlers record.
+///
+/// A request carries a single trace context. Among the handlers that record a request, only the one with the
+/// highest precedence injects tracing headers into it.
+public enum URLSessionHandlerPrecedence: Int, Comparable {
+    /// The handler records requests as APM spans.
+    case trace = 0
+    /// The handler records requests as RUM Resources. The RUM backend creates the APM span from the RUM Resource,
+    /// so this handler takes precedence.
+    case rum = 1
+
+    public static func < (lhs: Self, rhs: Self) -> Bool {
+        lhs.rawValue < rhs.rawValue
+    }
+}
+
 /// An interface for processing `URLSession` task interceptions.
 public protocol DatadogURLSessionHandler {
-    /// The first party hosts configured for this handler.
-    var firstPartyHosts: FirstPartyHosts { get }
+    /// The precedence of this handler when several handlers record the same request.
+    var precedence: URLSessionHandlerPrecedence { get }
+
+    /// Tells if this handler records the given request.
+    ///
+    /// Of all handlers recording a first-party request, only the one with the highest `precedence` is asked to
+    /// modify it, so the request carries a single trace context.
+    ///
+    /// - Parameter request: The request to check.
+    /// - Returns: `true` if this handler records the request.
+    func records(request: URLRequest) -> Bool
 
     /// Modifies the provided request by injecting trace headers.
     ///
@@ -46,10 +71,45 @@ extension DatadogCoreProtocol {
     ///
     /// - Parameter urlSessionHandler: The `URLSession` handler to register.
     public func register(urlSessionHandler: DatadogURLSessionHandler) throws {
-        let contextProvider = NetworkContextCoreProvider()
-        let feature = get(feature: NetworkInstrumentationFeature.self) ?? .init(networkContextProvider: contextProvider, messageReceiver: contextProvider)
-        feature.handlers.append(urlSessionHandler)
-        try register(feature: feature)
+        if let feature = get(feature: NetworkInstrumentationFeature.self) {
+            feature.add(handler: urlSessionHandler)
+        } else {
+            let feature = NetworkInstrumentationFeature(configuration: .init())
+            feature.add(handler: urlSessionHandler)
+            try register(feature: feature)
+        }
+    }
+}
+
+@_spi(Internal)
+extension DatadogCoreProtocol {
+    /// Registers the `URLSession` instrumentation configuration shared by all handlers.
+    ///
+    /// It must be registered before any `URLSession` handler, when the SDK is initialized. The remote `trace`
+    /// namespace, if any, is applied on top of the in-code configuration (see `URLSessionInstrumentation.resolve(_:applying:)`).
+    /// Nothing is registered when neither the in-code nor the remote configuration sets it.
+    ///
+    /// - Parameter urlSessionInstrumentation: The in-code configuration, or `nil` if none was set.
+    public func register(urlSessionInstrumentation configuration: URLSessionInstrumentation?) throws {
+        guard get(feature: NetworkInstrumentationFeature.self) == nil else {
+            throw InternalError(description: "URLSession instrumentation is already configured.")
+        }
+        guard let resolved = URLSessionInstrumentation.resolve(configuration, applying: remoteConfiguration?.trace) else {
+            return
+        }
+        try register(feature: NetworkInstrumentationFeature(configuration: resolved))
+    }
+
+    /// The `URLSession` instrumentation configuration shared by all handlers.
+    ///
+    /// Returns the default configuration (no first-party hosts, no detailed timings) if none was registered.
+    public var urlSessionInstrumentation: URLSessionInstrumentation {
+        self.get(feature: NetworkInstrumentationFeature.self)?.configuration ?? .init()
+    }
+
+    /// Whether a feature tracks `URLSession` requests, i.e. registered a `URLSession` handler.
+    public var isTrackingURLSession: Bool {
+        self.get(feature: NetworkInstrumentationFeature.self)?.handlers.isEmpty == false
     }
 }
 

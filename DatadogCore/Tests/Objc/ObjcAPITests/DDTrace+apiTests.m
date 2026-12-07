@@ -47,12 +47,7 @@
     config.tags = @{};
     XCTAssertNotNil(config.tags);
 
-    DDTraceFirstPartyHostsTracing *tracing;
-    tracing = [[DDTraceFirstPartyHostsTracing alloc] initWithHosts:[NSSet new] sampleRate:20];
-    tracing = [[DDTraceFirstPartyHostsTracing alloc] initWithHosts:[NSSet new]];
-    tracing = [[DDTraceFirstPartyHostsTracing alloc] initWithHostsWithHeaderTypes:@{}];
-    tracing = [[DDTraceFirstPartyHostsTracing alloc] initWithHostsWithHeaderTypes:@{} sampleRate:20];
-    DDTraceURLSessionTracking *urlSessionTracking = [[DDTraceURLSessionTracking alloc] initWithFirstPartyHostsTracing:tracing];
+    DDTraceURLSessionTracking *urlSessionTracking = [[DDTraceURLSessionTracking alloc] init];
 
     config.bundleWithRumEnabled = NO;
     XCTAssertFalse(config.bundleWithRumEnabled);

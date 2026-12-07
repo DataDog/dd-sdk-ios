@@ -294,6 +294,25 @@ public enum Datadog {
 
         CITestIntegration.active?.startIntegration()
 
+        // Register the `URLSession` instrumentation configuration shared by RUM and Trace before any feature
+        // registers its `URLSession` handler:
+        try core.register(urlSessionInstrumentation: configuration.urlSessionInstrumentation)
+
+        if configuration.urlSessionInstrumentation != nil {
+            // Features are enabled after the SDK is initialized, usually in the same main thread run loop pass.
+            // Check on the next pass that one of them tracks network requests.
+            DispatchQueue.main.async { [weak core] in
+                if let core, !core.isTrackingURLSession {
+                    DD.logger.warn(
+                        """
+                        `Datadog.Configuration.urlSessionInstrumentation` is set, but no feature tracks network requests.
+                        Enable RUM or Trace with the `urlSessionTracking` configuration to track them.
+                        """
+                    )
+                }
+            }
+        }
+
         CoreRegistry.register(core, named: instanceName)
 
         deleteV1Folders(in: core)

@@ -73,7 +73,7 @@ class RUMConfiguration_RemoteConfigurationTests: XCTestCase {
     /// in-code value must be preserved rather than replaced with a default.
     func testWhenRemoteEnablesAlreadyConfiguredTracking_itPreservesInCodeValues() {
         // Given
-        let customHost = "custom.example.com"
+        let customHeader = "x-custom-header"
         let customPattern = "https://custom.example.com/health"
         #if os(macOS)
         let predicate = MacOSRUMActionsPredicateMock()
@@ -82,7 +82,7 @@ class RUMConfiguration_RemoteConfigurationTests: XCTestCase {
         #endif
 
         var configuration: RUM.Configuration = .mockWith { configuration in
-            configuration.urlSessionTracking = .init(firstPartyHostsTracing: .trace(hosts: [customHost]), disallowList: [customPattern])
+            configuration.urlSessionTracking = .init(trackResourceHeaders: .custom([.matchHeaders([customHeader])]), disallowList: [customPattern])
             #if os(macOS)
             configuration.macOSActionsPredicate = predicate
             #elseif !os(watchOS)
@@ -94,10 +94,11 @@ class RUMConfiguration_RemoteConfigurationTests: XCTestCase {
         configuration.apply(remoteConfiguration: .mockWith(rum: .mockWith(trackResources: true, trackUserInteractions: true)))
 
         // Then
-        guard case let .trace(hosts, _, _) = configuration.urlSessionTracking?.firstPartyHostsTracing else {
-            return XCTFail("Expected in-code first-party hosts tracing to be preserved")
+        guard case let .custom(rules) = configuration.urlSessionTracking?.trackResourceHeaders,
+              case let .matchHeaders(headers) = rules.first else {
+            return XCTFail("Expected in-code header capture to be preserved")
         }
-        XCTAssertEqual(hosts, [customHost])
+        XCTAssertEqual(headers, [customHeader])
         XCTAssertEqual(configuration.urlSessionTracking?.disallowList, [customPattern])
         #if os(macOS)
         XCTAssertIdentical(configuration.macOSActionsPredicate as AnyObject, predicate)
@@ -106,141 +107,16 @@ class RUMConfiguration_RemoteConfigurationTests: XCTestCase {
         #endif
     }
 
-    // MARK: - Trace namespace (distributed tracing / network instrumentation)
+    // MARK: - Trace namespace
 
-    /// The `trace` namespace must enable network instrumentation (even when none was configured
-    /// in-code) and set up distributed tracing for the given hosts. When header formats are provided,
-    /// they apply to their host.
-    func testWhenRemoteTraceProvidesHostsAndHeaderTypes_itConfiguresDistributedTracing() throws {
-        // Given no in-code network instrumentation
-        var configuration: RUM.Configuration = .mockWith { $0.urlSessionTracking = nil }
-        let remote: RemoteConfiguration = .mockWith(
-            trace: .init(
-                sampleRate: 55,
-                traceContextInjection: .all,
-                tracedHosts: [
-                    .init(host: "api.example.com", propagatorTypes: [.datadog, .b3]),
-                    .init(host: "example.com", propagatorTypes: [.datadog, .b3])
-                ]
-            )
-        )
-
-        // When
-        configuration.apply(remoteConfiguration: remote)
-
-        // Then
-        guard case let .traceWithHeaders(hostsWithHeaders, sampleRate, injection) =
-            configuration.urlSessionTracking?.firstPartyHostsTracing else {
-            return XCTFail("Expected `.traceWithHeaders` first-party hosts tracing to be configured")
-        }
-        XCTAssertEqual(hostsWithHeaders, [
-            "api.example.com": [.datadog, .b3],
-            "example.com": [.datadog, .b3]
-        ])
-        XCTAssertEqual(sampleRate, 55)
-        XCTAssertEqual(injection, .all)
-    }
-
-    /// When the `trace` namespace provides hosts with a single header format, that host is traced with
-    /// exactly that header format; the sample rate / injection strategy fall back to the module defaults.
-    func testWhenRemoteTraceProvidesHostsWithSingleHeaderType_itUsesThatHeaderFormat() throws {
-        // Given no in-code network instrumentation
-        var configuration: RUM.Configuration = .mockWith { $0.urlSessionTracking = nil }
-        let remote: RemoteConfiguration = .mockWith(trace: .init(tracedHosts: [.init(host: "example.com", propagatorTypes: [.b3])]))
-
-        // When
-        configuration.apply(remoteConfiguration: remote)
-
-        // Then
-        guard case let .traceWithHeaders(hostsWithHeaders, sampleRate, injection) =
-            configuration.urlSessionTracking?.firstPartyHostsTracing else {
-            return XCTFail("Expected `.traceWithHeaders` first-party hosts tracing to be configured")
-        }
-        XCTAssertEqual(hostsWithHeaders, ["example.com": [.b3]])
-        XCTAssertEqual(sampleRate, .maxSampleRate) // default when the remote omits `sampleRate`
-        XCTAssertEqual(injection, .sampled) // default when the remote omits `traceContextInjection`
-    }
-
-    /// A `trace` namespace without hosts has nothing to instrument and must leave the configuration's
-    /// network instrumentation untouched.
-    func testWhenRemoteTraceHasNoHosts_itLeavesNetworkInstrumentationUnchanged() {
-        var configuration: RUM.Configuration = .mockWith { $0.urlSessionTracking = nil }
-
-        configuration.apply(remoteConfiguration: .mockWith(trace: .init(sampleRate: 42, tracedHosts: nil)))
-
-        XCTAssertNil(configuration.urlSessionTracking)
-    }
-
-    /// An explicit empty host list means "stop propagating traces": it must clear the in-code
-    /// first-party hosts tracing while keeping the rest of the network instrumentation.
-    func testWhenRemoteTraceHasEmptyHosts_itClearsInCodeTracing() {
-        var configuration: RUM.Configuration = .mockWith {
-            $0.urlSessionTracking = .init(firstPartyHostsTracing: .trace(hosts: ["custom.example.com"]))
-        }
-
-        configuration.apply(remoteConfiguration: .mockWith(trace: .init(tracedHosts: [])))
-
-        XCTAssertNotNil(configuration.urlSessionTracking)
-        XCTAssertNil(configuration.urlSessionTracking?.firstPartyHostsTracing)
-    }
-
-    /// An explicit empty host list has nothing to clear when no network instrumentation was configured
-    /// in-code, so the configuration must stay untouched (no default instrumentation is installed).
-    func testWhenRemoteTraceHasEmptyHostsAndNoInCodeInstrumentation_itLeavesConfigurationUnchanged() {
-        var configuration: RUM.Configuration = .mockWith { $0.urlSessionTracking = nil }
-
-        configuration.apply(remoteConfiguration: .mockWith(trace: .init(tracedHosts: [])))
-
-        XCTAssertNil(configuration.urlSessionTracking)
-    }
-
-    /// When remote hosts are provided but the sample rate / injection strategy are omitted, the merge
-    /// must keep the in-code values for those fields rather than falling back to the module defaults.
-    func testWhenRemoteTraceProvidesHostsWithoutSampleRateOrInjection_itPreservesInCodeValues() {
-        var configuration: RUM.Configuration = .mockWith {
-            $0.urlSessionTracking = .init(
-                firstPartyHostsTracing: .trace(hosts: ["in-code.example.com"], sampleRate: 30, traceControlInjection: .all)
-            )
-        }
-
-        configuration.apply(remoteConfiguration: .mockWith(trace: .init(tracedHosts: [.init(host: "remote.example.com", propagatorTypes: [.b3])])))
-
-        guard case let .traceWithHeaders(hostsWithHeaders, sampleRate, injection) = configuration.urlSessionTracking?.firstPartyHostsTracing else {
-            return XCTFail("Expected `.traceWithHeaders` first-party hosts tracing to be configured")
-        }
-        XCTAssertEqual(hostsWithHeaders, ["remote.example.com": [.b3]])
-        XCTAssertEqual(sampleRate, 30)
-        XCTAssertEqual(injection, .all)
-    }
-
-    /// When the remote omits hosts but provides a sample rate, the existing first-party hosts tracing
-    /// must have its propagation sample rate updated (its hosts and injection strategy are preserved).
-    func testWhenRemoteTraceProvidesOnlySampleRate_itUpdatesExistingTracingSampleRate() {
-        var configuration: RUM.Configuration = .mockWith {
-            $0.urlSessionTracking = .init(
-                firstPartyHostsTracing: .trace(hosts: ["in-code.example.com"], sampleRate: 20, traceControlInjection: .all)
-            )
-        }
-
-        configuration.apply(remoteConfiguration: .mockWith(trace: .mockWith(sampleRate: 0, tracedHosts: nil)))
-
-        guard case let .trace(hosts, sampleRate, injection) = configuration.urlSessionTracking?.firstPartyHostsTracing else {
-            return XCTFail("Expected `.trace` first-party hosts tracing to be configured")
-        }
-        XCTAssertEqual(hosts, ["in-code.example.com"])
-        XCTAssertEqual(sampleRate, 0)
-        XCTAssertEqual(injection, .all)
-    }
-
-    /// An explicit `rum.trackResources == false` disables resource tracking regardless, so it must
-    /// suppress trace instrumentation even when the `trace` namespace provides hosts.
-    func testWhenRemoteTrackResourcesIsFalse_itSuppressesTraceInstrumentation() {
+    /// The `trace` namespace configures distributed tracing in the `URLSession` instrumentation shared by RUM and
+    /// Trace, when the SDK is initialized. It must not enable RUM resource tracking, nor change it.
+    func testWhenRemoteTraceProvidesHosts_itDoesNotEnableResourceTracking() {
         var configuration: RUM.Configuration = .mockWith { $0.urlSessionTracking = nil }
 
         configuration.apply(
             remoteConfiguration: .mockWith(
-                rum: .mockWith(trackResources: false),
-                trace: .init(tracedHosts: [.init(host: "example.com", propagatorTypes: [.b3])])
+                trace: .init(sampleRate: 55, tracedHosts: [.init(host: "example.com", propagatorTypes: [.datadog])])
             )
         )
 
@@ -273,15 +149,13 @@ class RUMConfiguration_RemoteConfigurationTests: XCTestCase {
         XCTAssertNil(configuration.urlSessionTracking)
     }
 
-    /// When network instrumentation is enabled by the `trace` namespace (applied after `rum`), the
-    /// remote `disallowList` must still apply to it.
-    func testWhenRemoteTraceEnablesNetworkInstrumentation_itAppliesRemoteDisallowList() {
+    /// When resource tracking is enabled by the remote `trackResources`, the remote `disallowList` must apply to it.
+    func testWhenRemoteTrackResourcesEnablesNetworkInstrumentation_itAppliesRemoteDisallowList() {
         var configuration: RUM.Configuration = .mockWith { $0.urlSessionTracking = nil }
 
         configuration.apply(
             remoteConfiguration: .mockWith(
-                rum: .mockWith(disallowList: ["https://remote.example.com/*"]),
-                trace: .init(tracedHosts: [.init(host: "example.com", propagatorTypes: [.datadog])])
+                rum: .mockWith(disallowList: ["https://remote.example.com/*"], trackResources: true)
             )
         )
 

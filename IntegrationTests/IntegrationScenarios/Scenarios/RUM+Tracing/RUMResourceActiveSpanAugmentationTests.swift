@@ -91,7 +91,7 @@ class RUMResourceActiveSpanAugmentationTests: IntegrationTests, RUMCommonAsserts
                     thirdPartyPOSTResourceURL
                 ]
             ),
-            urlSessionSetup: .init(instrumentationMethod: .delegateUsingFeatureFirstPartyHosts, initializationMethod: .beforeSDK)
+            urlSessionSetup: .init(initializationMethod: .beforeSDK)
         )
 
         action(app)

@@ -36,9 +36,6 @@ class TracingURLSessionHandlerTests: XCTestCase {
             tracer: tracer,
             contextReceiver: receiver,
             samplingRate: .maxSampleRate,
-            firstPartyHosts: .init([
-                "www.example.com": [.datadog]
-            ]),
             traceContextInjection: .all,
             telemetry: NOPTelemetry()
         )
@@ -57,7 +54,6 @@ class TracingURLSessionHandlerTests: XCTestCase {
             tracer: tracer,
             contextReceiver: ContextMessageReceiver(),
             samplingRate: .maxSampleRate,
-            firstPartyHosts: .init(),
             traceContextInjection: .all,
             telemetry: NOPTelemetry()
         )
@@ -108,7 +104,6 @@ class TracingURLSessionHandlerTests: XCTestCase {
             tracer: tracer,
             contextReceiver: ContextMessageReceiver(),
             samplingRate: .maxSampleRate,
-            firstPartyHosts: .init(),
             traceContextInjection: .all,
             telemetry: NOPTelemetry()
         )
@@ -269,7 +264,6 @@ class TracingURLSessionHandlerTests: XCTestCase {
                 tracer: tracer,
                 contextReceiver: receiver,
                 samplingRate: 0,
-                firstPartyHosts: .init(),
                 traceContextInjection: injection,
                 telemetry: NOPTelemetry()
             )
@@ -294,7 +288,6 @@ class TracingURLSessionHandlerTests: XCTestCase {
             tracer: tracer,
             contextReceiver: ContextMessageReceiver(),
             samplingRate: 0,
-            firstPartyHosts: .init(),
             traceContextInjection: .sampled,
             telemetry: NOPTelemetry()
         )
@@ -338,7 +331,6 @@ class TracingURLSessionHandlerTests: XCTestCase {
             tracer: tracer,
             contextReceiver: ContextMessageReceiver(),
             samplingRate: .maxSampleRate,
-            firstPartyHosts: .init(),
             traceContextInjection: .all,
             telemetry: NOPTelemetry()
         )
@@ -392,7 +384,6 @@ class TracingURLSessionHandlerTests: XCTestCase {
             tracer: tracer,
             contextReceiver: ContextMessageReceiver(),
             samplingRate: .maxSampleRate,
-            firstPartyHosts: .init(),
             traceContextInjection: .all,
             telemetry: NOPTelemetry()
         )
@@ -447,7 +438,6 @@ class TracingURLSessionHandlerTests: XCTestCase {
             tracer: tracer,
             contextReceiver: ContextMessageReceiver(),
             samplingRate: .maxSampleRate,
-            firstPartyHosts: .init(),
             traceContextInjection: .all,
             telemetry: NOPTelemetry()
         )
@@ -502,7 +492,6 @@ class TracingURLSessionHandlerTests: XCTestCase {
             tracer: tracer,
             contextReceiver: ContextMessageReceiver(),
             samplingRate: 0,
-            firstPartyHosts: .init(),
             traceContextInjection: .sampled,
             telemetry: NOPTelemetry()
         )
@@ -553,7 +542,7 @@ class TracingURLSessionHandlerTests: XCTestCase {
         let interception = URLSessionTaskInterception(
             request: .mockAny(),
             isFirstParty: true,
-            trackingMode: .registeredDelegate
+            trackingMode: .detailedTimings
         )
         interception.register(response: .mockAny(), error: nil)
         interception.register(
@@ -599,7 +588,7 @@ class TracingURLSessionHandlerTests: XCTestCase {
 
         // Given
         let request: ImmutableRequest = .mockWith(httpMethod: "POST")
-        let interception = URLSessionTaskInterception(request: request, isFirstParty: true, trackingMode: .registeredDelegate)
+        let interception = URLSessionTaskInterception(request: request, isFirstParty: true, trackingMode: .detailedTimings)
         interception.register(response: .mockResponseWith(statusCode: 200), error: nil)
         interception.register(
             metrics: .mockWith(
@@ -635,7 +624,7 @@ class TracingURLSessionHandlerTests: XCTestCase {
         core.onEventWriteContext = { _ in expectation.fulfill() }
 
         // Given
-        let incompleteInterception = URLSessionTaskInterception(request: .mockAny(), isFirstParty: true, trackingMode: .registeredDelegate)
+        let incompleteInterception = URLSessionTaskInterception(request: .mockAny(), isFirstParty: true, trackingMode: .detailedTimings)
         // With duration breakdown, interception is incomplete without both metrics and completion
 
         // When
@@ -646,13 +635,13 @@ class TracingURLSessionHandlerTests: XCTestCase {
         XCTAssertTrue(core.events.isEmpty)
     }
 
-    func testGivenThirdPartyInterception_withRegisteredDelegate_itDoesNotSendTheSpan() throws {
+    func testGivenThirdPartyInterception_withDetailedTimings_itDoesNotSendTheSpan() throws {
         let expectation = expectation(description: "Do not send span")
         expectation.isInverted = true
         core.onEventWriteContext = { _ in expectation.fulfill() }
 
         // Given - with duration breakdown
-        let interception = URLSessionTaskInterception(request: .mockAny(), isFirstParty: false, trackingMode: .registeredDelegate)
+        let interception = URLSessionTaskInterception(request: .mockAny(), isFirstParty: false, trackingMode: .detailedTimings)
         interception.register(response: .mockAny(), error: nil)
         interception.register(
             metrics: .mockWith(
@@ -690,7 +679,7 @@ class TracingURLSessionHandlerTests: XCTestCase {
         XCTAssertTrue(core.events.isEmpty)
     }
 
-    func testRUM2APMInterception_withRegisteredDelegate_itDoesNotSendTheSpan() throws {
+    func testRUM2APMInterception_withDetailedTimings_itDoesNotSendTheSpan() throws {
         let expectation = expectation(description: "Do not send span")
         expectation.isInverted = true
         core.onEventWriteContext = { _ in expectation.fulfill() }
@@ -699,7 +688,7 @@ class TracingURLSessionHandlerTests: XCTestCase {
         let request: ImmutableRequest = .mockWith(
             allHTTPHeaderFields: [TracingHTTPHeaders.originField: "rum"]
         )
-        let interception = URLSessionTaskInterception(request: request, isFirstParty: false, trackingMode: .registeredDelegate)
+        let interception = URLSessionTaskInterception(request: request, isFirstParty: false, trackingMode: .detailedTimings)
         interception.register(response: .mockAny(), error: nil)
         interception.register(
             metrics: .mockWith(
@@ -745,7 +734,7 @@ class TracingURLSessionHandlerTests: XCTestCase {
         core.onEventWriteContext = { _ in expectation.fulfill() }
 
         // Given
-        let interception = URLSessionTaskInterception(request: .mockAny(), isFirstParty: true, trackingMode: .registeredDelegate)
+        let interception = URLSessionTaskInterception(request: .mockAny(), isFirstParty: true, trackingMode: .detailedTimings)
         interception.register(response: .mockAny(), error: nil)
         interception.register(
             metrics: .mockWith(
@@ -779,14 +768,13 @@ class TracingURLSessionHandlerTests: XCTestCase {
             tracer: .mockWith(core: core),
             contextReceiver: receiver,
             samplingRate: .maxSampleRate,
-            firstPartyHosts: .init(),
             traceContextInjection: .all,
             telemetry: NOPTelemetry()
         )
 
         core.context.applicationStateHistory = .mockAppInForeground()
 
-        let interception = URLSessionTaskInterception(request: .mockAny(), isFirstParty: true, trackingMode: .registeredDelegate)
+        let interception = URLSessionTaskInterception(request: .mockAny(), isFirstParty: true, trackingMode: .detailedTimings)
         interception.register(response: .mockAny(), error: nil)
         interception.register(
             metrics: .mockWith(
@@ -896,7 +884,7 @@ class TracingURLSessionHandlerTests: XCTestCase {
         XCTAssertTrue(core.events.isEmpty)
     }
 
-    func testGivenRegisteredDelegate_whenBothTimingsAvailable_itPrefersMetricsTiming() throws {
+    func testGivenDetailedTimings_whenBothTimingsAvailable_itPrefersMetricsTiming() throws {
         let expectation = expectation(description: "Send span")
         core.onEventWriteContext = { _ in expectation.fulfill() }
 
@@ -909,7 +897,7 @@ class TracingURLSessionHandlerTests: XCTestCase {
         let interception = URLSessionTaskInterception(
             request: .mockAny(),
             isFirstParty: true,
-            trackingMode: .registeredDelegate
+            trackingMode: .detailedTimings
         )
         interception.register(response: .mockAny(), error: nil)
         interception.register(
@@ -998,7 +986,6 @@ class TracingURLSessionHandlerTests: XCTestCase {
             tracer: tracer,
             contextReceiver: ContextMessageReceiver(),
             samplingRate: .maxSampleRate,
-            firstPartyHosts: .init(["www.example.com": [.datadog]]),
             traceContextInjection: .all,
             telemetry: NOPTelemetry()
         )
@@ -1030,7 +1017,6 @@ class TracingURLSessionHandlerTests: XCTestCase {
             tracer: tracer,
             contextReceiver: ContextMessageReceiver(),
             samplingRate: .maxSampleRate,
-            firstPartyHosts: .init(["www.example.com": [.datadog]]),
             traceContextInjection: .all,
             telemetry: NOPTelemetry(),
             redactedStatusCodes: []
@@ -1063,7 +1049,6 @@ class TracingURLSessionHandlerTests: XCTestCase {
             tracer: tracer,
             contextReceiver: ContextMessageReceiver(),
             samplingRate: .maxSampleRate,
-            firstPartyHosts: .init(["www.example.com": [.datadog]]),
             traceContextInjection: .all,
             telemetry: NOPTelemetry(),
             redactedStatusCodes: [404, 500]
@@ -1097,7 +1082,7 @@ class TracingURLSessionHandlerTests: XCTestCase {
         core.onEventWriteContext = { _ in expectation.fulfill() }
 
         // Given — `URLSessionTaskMetrics` with start > end
-        let interception = URLSessionTaskInterception(request: .mockAny(), isFirstParty: true, trackingMode: .registeredDelegate)
+        let interception = URLSessionTaskInterception(request: .mockAny(), isFirstParty: true, trackingMode: .detailedTimings)
         interception.register(response: .mockAny(), error: nil)
         interception.register(
             metrics: .mockWith(
@@ -1539,7 +1524,7 @@ class TracingURLSessionHandlerTests: XCTestCase {
             let interception = URLSessionTaskInterception(
                 request: .mockWith(url: URL(string: "https://www.example.com/\(guardCase)")!),
                 isFirstParty: true,
-                trackingMode: .registeredDelegate
+                trackingMode: .detailedTimings
             )
             if guardCase != "completion" {
                 interception.register(response: .mockResponseWith(statusCode: 200), error: nil)
@@ -1618,7 +1603,6 @@ class TracingURLSessionHandlerTests: XCTestCase {
             tracer: tracer,
             contextReceiver: receiver,
             samplingRate: .maxSampleRate,
-            firstPartyHosts: .init(["www.example.com": [.datadog]]),
             traceContextInjection: .all,
             telemetry: NOPTelemetry(),
             sessionSampler: samplingCore.sessionSampler
@@ -1676,7 +1660,7 @@ class TracingURLSessionHandlerTests: XCTestCase {
         let interception = URLSessionTaskInterception(
             request: .mockWith(url: URL(string: "https://www.example.com/\(path)")!),
             isFirstParty: isFirstParty,
-            trackingMode: .registeredDelegate
+            trackingMode: .detailedTimings
         )
         interception.register(response: .mockResponseWith(statusCode: 200), error: error)
         interception.register(metrics: makeMetrics())
@@ -1739,9 +1723,6 @@ class TracingURLSessionHandlerTests: XCTestCase {
             tracer: tracer,
             contextReceiver: ContextMessageReceiver(),
             samplingRate: .maxSampleRate,
-            firstPartyHosts: .init([
-                "www.example.com": [.datadog]
-            ]),
             traceContextInjection: .all,
             telemetry: NOPTelemetry(),
             spanCustomization: { request, span, response, error in
@@ -1760,7 +1741,7 @@ class TracingURLSessionHandlerTests: XCTestCase {
             httpMethod: "POST",
             httpBody: requestBody
         )
-        let interception = URLSessionTaskInterception(request: request, isFirstParty: true, trackingMode: .registeredDelegate)
+        let interception = URLSessionTaskInterception(request: request, isFirstParty: true, trackingMode: .detailedTimings)
         interception.register(response: .mockResponseWith(statusCode: 200), error: nil)
         interception.register(
             metrics: .mockWith(
@@ -1804,16 +1785,13 @@ class TracingURLSessionHandlerTests: XCTestCase {
             tracer: tracer,
             contextReceiver: ContextMessageReceiver(),
             samplingRate: .maxSampleRate,
-            firstPartyHosts: .init([
-                "www.example.com": [.datadog]
-            ]),
             traceContextInjection: .all,
             telemetry: NOPTelemetry(),
             spanCustomization: nil
         )
 
         // Given
-        let interception = URLSessionTaskInterception(request: .mockAny(), isFirstParty: true, trackingMode: .registeredDelegate)
+        let interception = URLSessionTaskInterception(request: .mockAny(), isFirstParty: true, trackingMode: .detailedTimings)
         interception.register(response: .mockResponseWith(statusCode: 200), error: nil)
         interception.register(
             metrics: .mockWith(
@@ -1847,9 +1825,6 @@ class TracingURLSessionHandlerTests: XCTestCase {
             tracer: tracer,
             contextReceiver: ContextMessageReceiver(),
             samplingRate: .maxSampleRate,
-            firstPartyHosts: .init([
-                "www.example.com": [.datadog]
-            ]),
             traceContextInjection: .all,
             telemetry: NOPTelemetry(),
             spanCustomization: { _, span, response, error in
@@ -1865,7 +1840,7 @@ class TracingURLSessionHandlerTests: XCTestCase {
             httpMethod: "GET"
         )
         let networkError = NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut, userInfo: nil)
-        let interception = URLSessionTaskInterception(request: request, isFirstParty: true, trackingMode: .registeredDelegate)
+        let interception = URLSessionTaskInterception(request: request, isFirstParty: true, trackingMode: .detailedTimings)
         interception.register(response: nil, error: networkError)
         interception.register(
             metrics: .mockWith(
@@ -1902,9 +1877,6 @@ class TracingURLSessionHandlerTests: XCTestCase {
             tracer: tracer,
             contextReceiver: ContextMessageReceiver(),
             samplingRate: .maxSampleRate,
-            firstPartyHosts: .init([
-                "www.example.com": [.datadog]
-            ]),
             traceContextInjection: .all,
             telemetry: NOPTelemetry(),
             spanCustomization: { request, _, _, _ in
@@ -1917,7 +1889,7 @@ class TracingURLSessionHandlerTests: XCTestCase {
             url: URL(string: "https://www.example.com/api")!,
             httpMethod: "GET"
         )
-        let interception = URLSessionTaskInterception(request: request, isFirstParty: true, trackingMode: .registeredDelegate)
+        let interception = URLSessionTaskInterception(request: request, isFirstParty: true, trackingMode: .detailedTimings)
         interception.register(response: .mockResponseWith(statusCode: 200), error: nil)
         interception.register(
             metrics: .mockWith(
@@ -1954,9 +1926,6 @@ class TracingURLSessionHandlerTests: XCTestCase {
             tracer: tracer,
             contextReceiver: ContextMessageReceiver(),
             samplingRate: .maxSampleRate,
-            firstPartyHosts: .init([
-                "www.example.com": [.datadog]
-            ]),
             traceContextInjection: .all,
             telemetry: NOPTelemetry(),
             spanCustomization: { request, _, _, _ in
@@ -1978,7 +1947,7 @@ class TracingURLSessionHandlerTests: XCTestCase {
                 httpMethod: "POST",
                 httpBody: "body-\(i)".data(using: .utf8)
             )
-            let interception = URLSessionTaskInterception(request: request, isFirstParty: true, trackingMode: .registeredDelegate)
+            let interception = URLSessionTaskInterception(request: request, isFirstParty: true, trackingMode: .detailedTimings)
             interception.register(response: .mockResponseWith(statusCode: 200), error: nil)
             interception.register(
                 metrics: .mockWith(
@@ -2013,9 +1982,6 @@ class TracingURLSessionHandlerTests: XCTestCase {
             tracer: tracer,
             contextReceiver: ContextMessageReceiver(),
             samplingRate: .maxSampleRate,
-            firstPartyHosts: .init([
-                "api.example.com": [.datadog]
-            ]),
             traceContextInjection: .all,
             telemetry: NOPTelemetry(),
             spanCustomization: { request, span, _, _ in
@@ -2036,7 +2002,7 @@ class TracingURLSessionHandlerTests: XCTestCase {
             httpMethod: "POST",
             httpBody: graphQLBody
         )
-        let interception = URLSessionTaskInterception(request: request, isFirstParty: true, trackingMode: .registeredDelegate)
+        let interception = URLSessionTaskInterception(request: request, isFirstParty: true, trackingMode: .detailedTimings)
         interception.register(response: .mockResponseWith(statusCode: 200), error: nil)
         interception.register(
             metrics: .mockWith(
@@ -2092,7 +2058,6 @@ class TracingURLSessionHandlerTests: XCTestCase {
             tracer: tracer,
             contextReceiver: receiver,
             samplingRate: 80.0,
-            firstPartyHosts: .init(["example.com": [.datadog]]),
             traceContextInjection: .all,
             telemetry: NOPTelemetry(),
             sessionSampler: samplingCore.sessionSampler
@@ -2137,7 +2102,6 @@ class TracingURLSessionHandlerTests: XCTestCase {
             tracer: tracer,
             contextReceiver: receiver,
             samplingRate: traceRate,
-            firstPartyHosts: .init(["example.com": [.datadog]]),
             traceContextInjection: .all,
             telemetry: NOPTelemetry(),
             sessionSampler: samplingCore.sessionSampler
@@ -2162,7 +2126,6 @@ class TracingURLSessionHandlerTests: XCTestCase {
             tracer: tracer,
             contextReceiver: receiver,
             samplingRate: 80.0,
-            firstPartyHosts: .init(["example.com": [.datadog]]),
             traceContextInjection: .all,
             telemetry: NOPTelemetry()
         )
@@ -2199,7 +2162,6 @@ class TracingURLSessionHandlerTests: XCTestCase {
             tracer: tracer,
             contextReceiver: receiver,
             samplingRate: traceRate,
-            firstPartyHosts: .init(["example.com": [.datadog]]),
             traceContextInjection: .all,
             telemetry: NOPTelemetry(),
             sessionSampler: samplingCore.sessionSampler
@@ -2227,7 +2189,6 @@ class TracingURLSessionHandlerTests: XCTestCase {
             tracer: statsTracer,
             contextReceiver: ContextMessageReceiver(),
             samplingRate: 0,
-            firstPartyHosts: .init(["www.example.com": [.datadog]]),
             traceContextInjection: .all,
             telemetry: NOPTelemetry()
         )
@@ -2235,7 +2196,7 @@ class TracingURLSessionHandlerTests: XCTestCase {
         // No `modify(…)` call, so the interception carries no trace context and the handler has to
         // build the span context itself. This is the path that used to return early.
         let request: ImmutableRequest = .mockWith(httpMethod: "GET")
-        let interception = URLSessionTaskInterception(request: request, isFirstParty: true, trackingMode: .registeredDelegate)
+        let interception = URLSessionTaskInterception(request: request, isFirstParty: true, trackingMode: .detailedTimings)
         interception.register(response: .mockResponseWith(statusCode: 200), error: nil)
         interception.register(
             metrics: .mockWith(
@@ -2270,13 +2231,12 @@ class TracingURLSessionHandlerTests: XCTestCase {
             tracer: tracer,
             contextReceiver: ContextMessageReceiver(),
             samplingRate: 0,
-            firstPartyHosts: .init(["www.example.com": [.datadog]]),
             traceContextInjection: .all,
             telemetry: NOPTelemetry()
         )
         XCTAssertNil(tracer.onSpanFinished)
 
-        let interception = URLSessionTaskInterception(request: .mockWith(httpMethod: "GET"), isFirstParty: true, trackingMode: .registeredDelegate)
+        let interception = URLSessionTaskInterception(request: .mockWith(httpMethod: "GET"), isFirstParty: true, trackingMode: .detailedTimings)
         interception.register(response: .mockResponseWith(statusCode: 200), error: nil)
         interception.register(
             metrics: .mockWith(
@@ -2315,7 +2275,6 @@ class TracingURLSessionHandlerTests: XCTestCase {
                 tracer: tracer,
                 contextReceiver: ContextMessageReceiver(),
                 samplingRate: 50,
-                firstPartyHosts: .init(["www.example.com": [.datadog]]),
                 traceContextInjection: .sampled,
                 telemetry: NOPTelemetry()
             )
@@ -2346,7 +2305,6 @@ class TracingURLSessionHandlerTests: XCTestCase {
             tracer: statsTracer,
             contextReceiver: ContextMessageReceiver(),
             samplingRate: 0,
-            firstPartyHosts: .init(["www.example.com": [.datadog]]),
             traceContextInjection: .sampled,
             telemetry: NOPTelemetry()
         )
@@ -2378,7 +2336,6 @@ class TracingURLSessionHandlerTests: XCTestCase {
                 tracer: tracer,
                 contextReceiver: ContextMessageReceiver(),
                 samplingRate: 100,
-                firstPartyHosts: .init(["www.example.com": [.datadog]]),
                 traceContextInjection: .sampled,
                 telemetry: NOPTelemetry()
             )
@@ -2477,7 +2434,6 @@ class TracingURLSessionHandlerTests: XCTestCase {
                 tracer: tracer,
                 contextReceiver: ContextMessageReceiver(),
                 samplingRate: samplingRate,
-                firstPartyHosts: .init(["www.example.com": [.datadog]]),
                 traceContextInjection: .sampled,
                 telemetry: NOPTelemetry(),
                 spanCustomization: { _, span, _, _ in
@@ -2522,7 +2478,6 @@ class TracingURLSessionHandlerTests: XCTestCase {
                 tracer: statsTracer,
                 contextReceiver: ContextMessageReceiver(),
                 samplingRate: samplingRate,
-                firstPartyHosts: .init(["www.example.com": [.datadog]]),
                 traceContextInjection: .sampled,
                 telemetry: NOPTelemetry()
             )
@@ -2546,7 +2501,6 @@ class TracingURLSessionHandlerTests: XCTestCase {
             tracer: statsTracer,
             contextReceiver: ContextMessageReceiver(),
             samplingRate: 100,
-            firstPartyHosts: .init(["www.example.com": [.datadog]]),
             traceContextInjection: .all,
             telemetry: NOPTelemetry()
         )
@@ -2582,7 +2536,6 @@ class TracingURLSessionHandlerTests: XCTestCase {
             tracer: statsTracer,
             contextReceiver: ContextMessageReceiver(),
             samplingRate: 100,
-            firstPartyHosts: .init(["www.example.com": [.datadog]]),
             traceContextInjection: .all,
             telemetry: NOPTelemetry()
         )
@@ -2627,14 +2580,13 @@ class TracingURLSessionHandlerTests: XCTestCase {
             tracer: tracer,
             contextReceiver: ContextMessageReceiver(),
             samplingRate: samplingRate,
-            firstPartyHosts: .init(["www.example.com": [.datadog]]),
             traceContextInjection: .sampled,
             telemetry: NOPTelemetry()
         )
         let interception = URLSessionTaskInterception(
             request: .mockWith(url: URL(string: "https://www.example.com/request")!),
             isFirstParty: true,
-            trackingMode: .registeredDelegate
+            trackingMode: .detailedTimings
         )
         interception.register(response: .mockResponseWith(statusCode: statusCode), error: error)
         interception.register(metrics: makeMetrics())
@@ -2665,7 +2617,6 @@ class TracingURLSessionHandlerTests: XCTestCase {
             tracer: tracer,
             contextReceiver: ContextMessageReceiver(),
             samplingRate: samplingRate,
-            firstPartyHosts: .init(["www.example.com": [.datadog]]),
             traceContextInjection: .sampled,
             telemetry: NOPTelemetry()
         )
@@ -2705,7 +2656,6 @@ class TracingURLSessionHandlerTests: XCTestCase {
             tracer: tracer,
             contextReceiver: ContextMessageReceiver(),
             samplingRate: samplingRate,
-            firstPartyHosts: .init(["www.example.com": [.datadog]]),
             traceContextInjection: .sampled,
             telemetry: NOPTelemetry()
         )

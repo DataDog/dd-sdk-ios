@@ -29,21 +29,6 @@ class RUMResourcesScenarioTests: IntegrationTests, RUMCommonAsserts, URLSessionT
                 expectedThirdPartyRequestsViewControllerName: "Runner.SendThirdPartyRequestsViewController"
             ),
             urlSessionSetup: .init(
-                instrumentationMethod: .delegateUsingFeatureFirstPartyHosts,
-                initializationMethod: .afterSDK
-            )
-        )
-    }
-
-    func testRUMURLSessionResourcesScenario_delegateWithAdditionalFirstyPartyHosts() throws {
-        try runTest(
-            for: "RUMURLSessionResourcesScenario",
-            expectations: Expectations(
-                expectedFirstPartyRequestsViewControllerName: "Runner.SendFirstPartyRequestsViewController",
-                expectedThirdPartyRequestsViewControllerName: "Runner.SendThirdPartyRequestsViewController"
-            ),
-            urlSessionSetup: .init(
-                instrumentationMethod: .delegateWithAdditionalFirstPartyHosts,
                 initializationMethod: .afterSDK
             )
         )
@@ -57,21 +42,6 @@ class RUMResourcesScenarioTests: IntegrationTests, RUMCommonAsserts, URLSessionT
                 expectedThirdPartyRequestsViewControllerName: "ObjcSendThirdPartyRequestsViewController"
             ),
             urlSessionSetup: .init(
-                instrumentationMethod: .delegateUsingFeatureFirstPartyHosts,
-                initializationMethod: .afterSDK
-            )
-        )
-    }
-
-    func testRUMNSURLSessionResourcesScenario_delegateWithAdditionalFirstyPartyHosts() throws {
-        try runTest(
-            for: "RUMNSURLSessionResourcesScenario",
-            expectations: Expectations(
-                expectedFirstPartyRequestsViewControllerName: "ObjcSendFirstPartyRequestsViewController",
-                expectedThirdPartyRequestsViewControllerName: "ObjcSendThirdPartyRequestsViewController"
-            ),
-            urlSessionSetup: .init(
-                instrumentationMethod: .delegateWithAdditionalFirstPartyHosts,
                 initializationMethod: .afterSDK
             )
         )

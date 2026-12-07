@@ -59,9 +59,7 @@ class TraceConfigurationTests: XCTestCase {
 
     func testDefaultURLSessionTrackingConfiguration() {
         // When
-        let tracking = Trace.Configuration.URLSessionTracking(
-            firstPartyHostsTracing: .trace(hosts: [])
-        )
+        let tracking = Trace.Configuration.URLSessionTracking()
 
         // Then
         XCTAssertEqual(tracking.redactedStatusCodes, [404])

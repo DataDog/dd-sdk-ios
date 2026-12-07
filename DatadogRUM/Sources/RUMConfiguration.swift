@@ -11,7 +11,7 @@ import QuartzCore
 #endif
 
 // swiftlint:disable duplicate_imports
-@_exported import enum DatadogInternal.URLSessionInstrumentation
+@_exported import struct DatadogInternal.URLSessionInstrumentation
 @_exported import enum DatadogInternal.TracingHeaderType
 @_exported import enum DatadogInternal.TraceContextInjection
 @_exported import struct DatadogInternal.RUMViewEvent
@@ -182,8 +182,8 @@ extension RUM {
 
         /// The configuration for automatic RUM resources tracking.
         ///
-        /// For capturing additional detailed timing breakdowns (DNS, SSL, TTFB, etc.), see
-        /// `URLSessionInstrumentation.enableDurationBreakdown(with:in:)`.
+        /// Distributed tracing for first-party hosts and detailed timing breakdowns (DNS, SSL, TTFB, etc.) are
+        /// configured in `Datadog.Configuration.urlSessionInstrumentation`, shared with Trace.
         ///
         /// - Note: Automatic RUM resources tracking involves swizzling `URLSession` and `URLSessionTask` methods.
         ///
@@ -402,22 +402,6 @@ extension RUM {
 
         /// Configuration of automatic RUM resources tracking.
         public struct URLSessionTracking {
-            /// Determines distributed tracing configuration for particular first-party hosts.
-            ///
-            /// Each request is classified as first-party or third-party based on the first-party hosts configured, i.e.:
-            /// * If "example.com" is defined as a first-party host:
-            ///     - First-party URL examples: https://example.com/ and https://api.example.com/v2/users
-            ///     - Third-party URL example: https://foo.com/
-            /// * If "api.example.com" is defined as a first-party host:
-            ///     - First-party URL examples: https://api.example.com/ and https://api.example.com/v2/users
-            ///     - Third-party URL examples: https://example.com/ and https://foo.com/
-            ///
-            /// RUM will create a trace for each first-party resource by injecting HTTP trace headers and creating an APM span.
-            /// If your backend is also instrumented with Datadog, you will see the full trace (app → backend).
-            ///
-            /// Default: `nil` - which means distributed tracing is not enabled by default.
-            public var firstPartyHostsTracing: FirstPartyHostsTracing?
-
             /// Custom attributes provider for intercepted RUM resources.
             ///
             /// This closure gets called for each network request intercepted by RUM. Use it to return additional
@@ -427,8 +411,8 @@ extension RUM {
             /// For async/await APIs, `data` is provided for `URLSession.data(for:delegate:)` and `data(from:delegate:)`.
             /// It is `nil` for async `upload`, `download` and `bytes` APIs.
             ///
-            /// **Constraints on the `data` parameter in registered-delegate mode**
-            /// (`URLSessionInstrumentation.enableDurationBreakdown(with:)`):
+            /// **Constraints on the `data` parameter when collecting detailed timings**
+            /// (`Datadog.Configuration.urlSessionInstrumentation.trackDetailedTimings`):
             /// - Media responses (`image/*`, `video/*`, `audio/*`, `application/octet-stream`) always pass `nil`.
             /// - All other responses are capped at 512 KB; `data` is `nil` for larger responses.
             ///
@@ -557,36 +541,6 @@ extension RUM {
 }
 
 extension RUM.Configuration.URLSessionTracking {
-    /// Defines configuration for first-party hosts in distributed tracing.
-    public enum FirstPartyHostsTracing {
-        /// Trace the specified hosts using Datadog and W3C `tracecontext` tracing headers.
-        ///
-        /// Wildcard patterns using `*` are supported (e.g. `"*.example.com"`).
-        ///
-        /// - Parameters:
-        ///   - hosts: The set of hosts to inject tracing headers. Note: Hosts must not include the "http(s)://" prefix.
-        ///   - sampleRate: The sampling rate for tracing. This is ignored if Trace is enabled and there is an active span. Must be a value between `0.0` and `100.0`. Default: `100`.
-        ///   - traceControlInjection: The strategy for injecting trace context into requests. Default: `.sampled`.
-        case trace(
-            hosts: Set<String>,
-            sampleRate: Float = .maxSampleRate,
-            traceControlInjection: TraceContextInjection = .sampled
-        )
-
-        /// Trace given hosts with using custom tracing headers.
-        ///
-        /// Wildcard patterns using `*` are supported (e.g. `"*.example.com"`).
-        ///
-        /// - `hostsWithHeaders` - Dictionary of hosts and tracing header types to use. Note: Hosts must not include "http(s)://" prefix.
-        /// - `sampleRate` - The sampling rate for tracing. This is ignored if Trace is enabled and there is an active span. Must be a value between `0.0` and `100.0`. Default: `100`.
-        /// - `traceControlInjection` - The strategy for injecting trace context into requests. Default: `.sampled`.
-        case traceWithHeaders(
-            hostsWithHeaders: [String: Set<TracingHeaderType>],
-            sampleRate: Float = .maxSampleRate,
-            traceControlInjection: TraceContextInjection = .sampled
-        )
-    }
-
     /// Configuration for capturing HTTP headers from network requests and responses.
     public enum TrackResourceHeaders {
         /// No header capture. This is the default.
@@ -619,18 +573,18 @@ extension RUM.Configuration.URLSessionTracking {
     }
 
     /// Configuration for automatic RUM resources tracking.
+    ///
+    /// Distributed tracing for first-party hosts is configured in `Datadog.Configuration.urlSessionInstrumentation`.
+    ///
     /// - Parameters:
-    ///   - firstPartyHostsTracing: Distributed tracing configuration for particular first-party hosts.
     ///   - resourceAttributesProvider: Custom attributes provider for intercepted RUM resources.
     ///   - trackResourceHeaders: Configuration for capturing HTTP headers. Default: `.disabled`.
     ///   - disallowList: URL patterns disallowed from automatic RUM resource tracking. Default: `[]`.
     public init(
-        firstPartyHostsTracing: RUM.Configuration.URLSessionTracking.FirstPartyHostsTracing? = nil,
         resourceAttributesProvider: RUM.ResourceAttributesProvider? = nil,
         trackResourceHeaders: TrackResourceHeaders = .disabled,
         disallowList: [String] = []
     ) {
-        self.firstPartyHostsTracing = firstPartyHostsTracing
         self.resourceAttributesProvider = resourceAttributesProvider
         self.trackResourceHeaders = trackResourceHeaders
         self.disallowList = disallowList

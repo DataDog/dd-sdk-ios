@@ -597,31 +597,6 @@ public final class objc_ProfilingOptions: objc_OperationOptions {
     }
 }
 
-@objc(DDRUMFirstPartyHostsTracing)
-@objcMembers
-@_spi(objc)
-public class objc_FirstPartyHostsTracing: NSObject {
-    internal var swiftType: RUM.Configuration.URLSessionTracking.FirstPartyHostsTracing
-
-    public init(hostsWithHeaderTypes: [String: Set<objc_TracingHeaderType>]) {
-        let swiftHostsWithHeaders = hostsWithHeaderTypes.mapValues { headerTypes in Set(headerTypes.map { $0.swiftType }) }
-        swiftType = .traceWithHeaders(hostsWithHeaders: swiftHostsWithHeaders)
-    }
-
-    public init(hostsWithHeaderTypes: [String: Set<objc_TracingHeaderType>], sampleRate: Float) {
-        let swiftHostsWithHeaders = hostsWithHeaderTypes.mapValues { headerTypes in Set(headerTypes.map { $0.swiftType }) }
-        swiftType = .traceWithHeaders(hostsWithHeaders: swiftHostsWithHeaders, sampleRate: sampleRate)
-    }
-
-    public init(hosts: Set<String>) {
-        swiftType = .trace(hosts: hosts)
-    }
-
-    public init(hosts: Set<String>, sampleRate: Float) {
-        swiftType = .trace(hosts: hosts, sampleRate: sampleRate)
-    }
-}
-
 @objc(DDRUMURLSessionTracking)
 @objcMembers
 @_spi(objc)
@@ -630,10 +605,6 @@ public class objc_URLSessionTracking: NSObject {
 
     override public init() {
         swiftConfig = .init()
-    }
-
-    public func setFirstPartyHostsTracing(_ firstPartyHostsTracing: objc_FirstPartyHostsTracing) {
-        swiftConfig.firstPartyHostsTracing = firstPartyHostsTracing.swiftType
     }
 
     public func setResourceAttributesProvider(_ provider: @escaping (URLRequest, URLResponse?, Data?, Error?) -> [String: Any]?) {

@@ -143,12 +143,6 @@
 #endif
 
     DDRUMURLSessionTracking *urlSessionTracking = [DDRUMURLSessionTracking new];
-    DDRUMFirstPartyHostsTracing *tracing;
-    tracing = [[DDRUMFirstPartyHostsTracing alloc] initWithHosts:[NSSet new] sampleRate:20];
-    tracing = [[DDRUMFirstPartyHostsTracing alloc] initWithHosts:[NSSet new]];
-    tracing = [[DDRUMFirstPartyHostsTracing alloc] initWithHostsWithHeaderTypes:@{}];
-    tracing = [[DDRUMFirstPartyHostsTracing alloc] initWithHostsWithHeaderTypes:@{} sampleRate:20];
-    [urlSessionTracking setFirstPartyHostsTracing:tracing];
     [urlSessionTracking setResourceAttributesProvider:^NSDictionary<NSString *,id> * _Nullable(NSURLRequest * _Nonnull request,
                                                                                                 NSURLResponse * _Nullable response,
                                                                                                 NSData * _Nullable data,

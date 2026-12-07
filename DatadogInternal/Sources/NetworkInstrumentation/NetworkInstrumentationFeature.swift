@@ -21,10 +21,10 @@ internal final class NetworkInstrumentationFeature: DatadogFeature {
     /// The Feature name: "network-instrumentation".
     static var name: String { Feature.networkInstrumentation }
 
-    /// Maximum response body bytes buffered per task in registered-delegate mode.
+    /// Maximum response body bytes buffered per task when collecting detailed timings.
     static let maxBufferedBodySize = 512 * 1_024 // 512 KB
 
-    /// Identifies this instance for task preparation, including across delegate rebinding.
+    /// Identifies this instance for task preparation.
     private let preparationID = UUID()
 
     /// Network Instrumentation serial queue for safe and serialized access to the
@@ -44,23 +44,24 @@ internal final class NetworkInstrumentationFeature: DatadogFeature {
     /// that `endDate >= startDate` always holds.
     let mediaTimeProvider: CACurrentMediaTimeProvider
 
-    /// The list of registered handlers.
+    /// The configuration shared by all handlers.
+    let configuration: URLSessionInstrumentation
+
+    /// The first-party hosts from `configuration`.
+    let firstPartyHosts: FirstPartyHosts
+
+    /// The list of registered handlers, ordered by decreasing precedence.
     ///
     /// Accessing this list will acquire a read-write lock for fast read operation when mutating
     /// a `URLRequest`
     @ReadWriteLock
     internal var handlers: [DatadogURLSessionHandler] = []
 
+    /// The swizzler installed by `bind()`, or `nil` if the instrumentation is not started.
     @ReadWriteLock
-    private var swizzlers: [ObjectIdentifier: NetworkInstrumentationSwizzler] = [:]
+    private var swizzler: NetworkInstrumentationSwizzler?
 
-    /// Tracks delegate classes registered via `enableDurationBreakdown(with:)`.
-    /// Used to prevent automatic mode from processing tasks that are handled by registered delegate mode.
-    /// Maps ObjectIdentifier to the actual class type for isKind(of:) checks.
-    @ReadWriteLock
-    private var registeredDelegateClasses: [ObjectIdentifier: AnyClass] = [:]
-
-    /// Tasks whose response body was discarded after exceeding `maxBufferedBodySize` in registered-delegate mode.
+    /// Tasks whose response body was discarded after exceeding `maxBufferedBodySize` when collecting detailed timings.
     private var truncatedInterceptions: Set<URLSessionTask> = []
 
     /// Maps `URLSessionTask` to its `TaskInterception` object.
@@ -68,37 +69,58 @@ internal final class NetworkInstrumentationFeature: DatadogFeature {
     /// The interceptions **must** be accessed using the `queue`.
     private var interceptions: [URLSessionTask: URLSessionTaskInterception] = [:]
 
+    convenience init(configuration: URLSessionInstrumentation) {
+        let contextProvider = NetworkContextCoreProvider()
+        self.init(
+            networkContextProvider: contextProvider,
+            messageReceiver: contextProvider,
+            configuration: configuration
+        )
+    }
+
     init(
         networkContextProvider: NetworkContextProvider,
         messageReceiver: FeatureMessageReceiver,
-        mediaTimeProvider: CACurrentMediaTimeProvider = MediaTimeProvider()
+        mediaTimeProvider: CACurrentMediaTimeProvider = MediaTimeProvider(),
+        configuration: URLSessionInstrumentation = .init()
     ) {
+        self.configuration = configuration
+        self.firstPartyHosts = configuration.firstPartyHostsTracing?.firstPartyHosts ?? .init()
         self.networkContextProvider = networkContextProvider
         self.messageReceiver = messageReceiver
         self.mediaTimeProvider = mediaTimeProvider
     }
 
-    /// Configures network instrumentation for the specified tracking mode.
+    /// Adds a handler, keeping `handlers` ordered by decreasing precedence.
     ///
-    /// This method supports two modes:
-    /// - Automatic Mode (`configuration == nil`): Tracks all tasks without requiring delegate registration.
-    ///   Uses setState and completion handler swizzling. Does not capture `URLSessionTaskMetrics`.
-    /// - Registered Delegate Mode (`configuration != nil`): Tracks tasks with registered delegate class.
-    ///   Additionally swizzles delegate methods to capture detailed timing breakdown.
-    ///
-    /// - Parameter configuration: The configuration to use. If `nil`, enables Automatic Mode.
-    ///   If provided, enables Registered Delegate Mode for the specified delegate class.
-    internal func bind(configuration: URLSessionInstrumentation.Configuration?) throws {
-        // Prepare mode (validates prerequisites and returns identifier)
-        guard let identifier = prepareMode(for: configuration) else {
-            return // Validation failed or already enabled
+    /// - Parameter handler: The handler to add.
+    func add(handler: DatadogURLSessionHandler) {
+        _handlers.mutate { handlers in
+            let index = handlers.firstIndex { $0.precedence < handler.precedence } ?? handlers.endIndex
+            handlers.insert(handler, at: index)
         }
+    }
 
-        let swizzler = NetworkInstrumentationSwizzler()
-        swizzlers[identifier] = swizzler
-
-        // Determine tracking mode based on configuration
-        let trackingMode: TrackingMode = configuration?.delegateClass != nil ? .registeredDelegate : .automatic
+    /// Starts intercepting `URLSession` tasks.
+    ///
+    /// Every task is tracked without requiring delegate registration, using `resume`, `setState:` and
+    /// completion handler swizzling. When `configuration.trackDetailedTimings` is enabled, an SDK task delegate
+    /// is also attached to each task before it resumes, to capture `URLSessionTaskMetrics` and response data.
+    ///
+    /// Calling this method more than once has no effect.
+    internal func bind() throws {
+        // Install the swizzler atomically, so concurrent calls don't swizzle twice.
+        var newSwizzler: NetworkInstrumentationSwizzler?
+        _swizzler.mutate { swizzler in
+            if swizzler == nil {
+                swizzler = NetworkInstrumentationSwizzler()
+                newSwizzler = swizzler
+            }
+        }
+        guard let swizzler = newSwizzler else {
+            DD.logger.debug("Automatic network instrumentation is already enabled.")
+            return
+        }
 
         // Intercept when the task is started
         try swizzler.swizzle(
@@ -132,98 +154,23 @@ internal final class NetworkInstrumentationFeature: DatadogFeature {
                 }
                 #endif
 
-                // Determine if this swizzler should intercept this task based on the configuration
-                guard shouldInterceptTask(task, for: configuration) else {
-                    return
-                }
-
-                // Only perform interception if this swizzler should handle this task
-                // This allows the swizzler chain to continue for tasks we don't handle
-                let configuredFirstPartyHosts = FirstPartyHosts(firstPartyHosts: configuration?.firstPartyHostsTracing) ?? .init()
                 task.dd.prepareOnce(for: self.preparationID) {
-                    let (request, traceContexts) = self.intercept(request: currentRequest, additionalFirstPartyHosts: configuredFirstPartyHosts)
+                    let (request, instrumentationContext) = self.intercept(request: currentRequest)
                     task.dd.override(currentRequest: request)
-                    self.intercept(task: task, with: traceContexts, additionalFirstPartyHosts: configuredFirstPartyHosts, trackingMode: trackingMode)
+                    let trackingMode: TrackingMode = self.configuration.trackDetailedTimings && self.attachTaskDelegate(to: task) ? .detailedTimings : .automatic
+                    self.intercept(task: task, with: instrumentationContext, trackingMode: trackingMode)
                 }
             }
         )
 
-        // With registered delegate (delegate class provided), swizzle delegate methods to capture data and metrics
-        if let delegateClass = configuration?.delegateClass {
-            // Swizzle delegate methods for metrics collection and completion detection:
-            // - didFinishCollecting: Captures `URLSessionTaskMetrics` for detailed timing information
-            // - didCompleteWithError: Detects completion for tasks with completion handlers
-            //
-            // Completion detection strategy:
-            // - Tasks WITHOUT completion handlers: setState swizzling detects completion
-            //   (didCompleteWithError is not called by URLSession in this case)
-            // - Tasks WITH completion handlers: Completion handler swizzling detects completion
-            try swizzler.swizzle(
-                delegateClass: delegateClass,
-                interceptDidFinishCollecting: { [weak self] session, task, metrics in
-                    self?.task(task, didFinishCollecting: metrics)
-                },
-                interceptDidCompleteWithError: { [weak self] session, task, error in
-                    self?.task(task, didCompleteWithError: error)
-                }
-            )
-
-            // Swizzle didReceive to capture response data with registered delegate
-            // This ensures data is available for:
-            // - ResourceAttributesProvider to access response body and add custom attributes
-            // - GraphQL error detection (GraphQL errors are in response body, not HTTP status)
-            try swizzler.swizzle(
-                delegateClass: delegateClass,
-                interceptDidReceive: { [weak self] session, task, data in
-                    self?.task(task, didReceive: data)
-                }
-            )
-        }
-
         // Swizzle completion handlers for `URLSession.dataTask(with:completionHandler:)` methods and for the private
         // selectors behind async `URLSession.data(for:delegate:)` / `data(from:delegate:)`
-        //
-        // In dual-mode (automatic + registered delegate), both modes swizzle completion handlers.
-        // To prevent double-counting, automatic mode skips tasks with registered delegates.
         try swizzler.swizzle(
             interceptCompletionHandler: { [weak self] task, _, error in
-                guard let self = self else {
-                    return
-                }
-
-                // Determine if this swizzler should process this task
-                if let delegateClass = configuration?.delegateClass {
-                    // Registered delegate mode: only process if task has our registered delegate
-                    guard let delegate = task.dd.delegate, delegate.isKind(of: delegateClass) else {
-                        return
-                    }
-                    self.task(task, didCompleteWithError: error, fromCompletionHandler: true)
-                } else {
-                    // Automatic mode: skip if task has a registered delegate
-                    if let delegate = task.dd.delegate, self.isRegisteredDelegate(delegate) {
-                        return
-                    }
-                    self.task(task, didCompleteWithError: error, fromCompletionHandler: true)
-                }
-            }, didReceive: { [weak self] task, data in
-                guard let self = self else {
-                    return
-                }
-
-                // Determine if this swizzler should process this task
-                if let delegateClass = configuration?.delegateClass {
-                    // Registered delegate mode: only process if task has our registered delegate
-                    guard let delegate = task.dd.delegate, delegate.isKind(of: delegateClass) else {
-                        return
-                    }
-                    self.task(task, didReceive: data)
-                } else {
-                    // Automatic mode: skip if task has a registered delegate
-                    if let delegate = task.dd.delegate, self.isRegisteredDelegate(delegate) {
-                        return
-                    }
-                    self.task(task, didReceive: data)
-                }
+                self?.task(task, didCompleteWithError: error, fromCompletionHandler: true)
+            },
+            didReceive: { [weak self] task, data in
+                self?.task(task, didReceive: data)
             }
         )
 
@@ -238,12 +185,32 @@ internal final class NetworkInstrumentationFeature: DatadogFeature {
         )
     }
 
-    /// Unswizzles `URLSessionTaskDelegate` methods for the given delegate class.
-    /// - Parameter delegateClass: The delegate class to unswizzle.
-    internal func unbind(delegateClass: URLSessionDataDelegate.Type) {
-        let identifier = ObjectIdentifier(delegateClass)
-        swizzlers.removeValue(forKey: identifier)
-        registeredDelegateClasses.removeValue(forKey: identifier)
+    /// Whether `bind()` started intercepting `URLSession` tasks.
+    var isBound: Bool {
+        swizzler != nil
+    }
+
+    /// Attaches the SDK task delegate to the given task, to capture its `URLSessionTaskMetrics` and response data.
+    ///
+    /// A task delegate can only be set before the task first resumes, and it is not supported on background sessions:
+    /// `URLSessionTask` raises an exception otherwise. Both cases are checked upfront, and the exception is caught as a
+    /// last resort (e.g. for a task resumed before the SDK started, then suspended and resumed again).
+    ///
+    /// - Parameter task: The task about to resume.
+    /// - Returns: `true` if the delegate was attached, `false` if the task can only be tracked in automatic mode.
+    private func attachTaskDelegate(to task: URLSessionTask) -> Bool {
+        guard task.state == .suspended, !task.dd.isInBackgroundSession else {
+            return false
+        }
+
+        let delegate = DatadogURLSessionTaskDelegate(previousDelegate: task.delegate, task: task, feature: self)
+        do {
+            try objc_rethrow { task.delegate = delegate }
+            return true
+        } catch {
+            DD.logger.debug("Detailed timings are not collected for a task that cannot accept a task delegate.")
+            return false
+        }
     }
 
     private func removeGraphQLHeadersFromRequest(_ request: URLRequest) -> URLRequest {
@@ -257,111 +224,9 @@ internal final class NetworkInstrumentationFeature: DatadogFeature {
 
         return modifiedRequest
     }
-
-    // MARK: - Mode Preparation
-
-    /// Prepares the tracking mode by validating prerequisites and determining the swizzler identifier.
-    ///
-    /// - Parameter configuration: The configuration to prepare. If `nil`, prepares Automatic Mode. If provided, prepares Registered Delegate Mode.
-    /// - Returns: The identifier for the swizzler, or `nil` if validation failed.
-    private func prepareMode(for configuration: URLSessionInstrumentation.Configuration?) -> ObjectIdentifier? {
-        if let delegateClass = configuration?.delegateClass {
-            return prepareRegisteredDelegateMode(for: delegateClass)
-        } else {
-            return prepareAutomaticMode()
-        }
-    }
-
-    /// Prepares registered delegate mode for the specified delegate class.
-    ///
-    /// - Parameter delegateClass: The delegate class to register.
-    /// - Returns: The identifier for the swizzler, or `nil` if validation failed.
-    private func prepareRegisteredDelegateMode(for delegateClass: URLSessionDataDelegate.Type) -> ObjectIdentifier? {
-        // Require automatic mode to be enabled first
-        let automaticModeIdentifier = ObjectIdentifier(NetworkInstrumentationFeature.self)
-        guard swizzlers[automaticModeIdentifier] != nil else {
-            DD.logger.error(
-                """
-                Duration breakdown requires automatic network instrumentation to be enabled first.
-                Please enable RUM or Trace with `urlSessionTracking` parameter before enabling duration breakdown.
-                """
-            )
-            return nil
-        }
-
-        // Use delegate class as identifier
-        let identifier = ObjectIdentifier(delegateClass)
-
-        // Register this delegate class so automatic mode can skip processing its tasks
-        registeredDelegateClasses[identifier] = delegateClass
-
-        // If already instrumented, unswizzle the previous instance
-        if let existingSwizzler = swizzlers[identifier] {
-            DD.logger.warn(
-                """
-                The delegate class \(delegateClass) is already instrumented.
-                The previous instrumentation will be disabled in favor of the new one.
-                """
-            )
-            existingSwizzler.unswizzle()
-        }
-
-        return identifier
-    }
-
-    /// Prepares Automatic Mode.
-    ///
-    /// - Returns: The identifier for the swizzler, or `nil` if already enabled.
-    private func prepareAutomaticMode() -> ObjectIdentifier? {
-        // Use sentinel identifier for Automatic mode
-        let identifier = ObjectIdentifier(NetworkInstrumentationFeature.self)
-
-        if swizzlers[identifier] != nil {
-            DD.logger.debug("Automatic network instrumentation is already enabled.")
-            return nil
-        }
-
-        return identifier
-    }
-
-    /// Checks if a delegate is a kind of any registered delegate class.
-    /// Uses `isKind(of:)` to properly handle subclasses, preventing automatic mode
-    /// from processing tasks that should be handled by registered delegate mode.
-    ///
-    /// - Parameter delegate: The delegate to check
-    /// - Returns: `true` if the delegate is a kind of any registered class, `false` otherwise
-    private func isRegisteredDelegate(_ delegate: AnyObject) -> Bool {
-        return registeredDelegateClasses.values.contains { delegateClass in
-            delegate.isKind(of: delegateClass)
-        }
-    }
 }
 
 extension NetworkInstrumentationFeature {
-    /// Determines whether a task should be intercepted based on the tracking mode.
-    ///
-    /// - Registered delegate mode (delegate class configured): Only intercepts tasks with the registered delegate
-    /// - Automatic mode (no delegate class): Intercepts all tasks except those with registered delegates
-    ///
-    /// This coordination prevents double-processing when both automatic and registered delegate modes are enabled.
-    ///
-    /// - Parameters:
-    ///   - task: The URLSessionTask to check
-    ///   - configuration: The instrumentation configuration
-    /// - Returns: `true` if this swizzler should intercept the task, `false` otherwise
-    private func shouldInterceptTask( _ task: URLSessionTask, for configuration: URLSessionInstrumentation.Configuration?) -> Bool {
-        if let delegateClass = configuration?.delegateClass {
-            // Registered delegate mode: only intercept tasks with our registered delegate
-            return task.dd.delegate?.isKind(of: delegateClass) == true
-        } else {
-            // Automatic mode: skip tasks with registered delegates
-            if let delegate = task.dd.delegate, isRegisteredDelegate(delegate) {
-                return false
-            }
-            return true
-        }
-    }
-
     /// Checks if a URLRequest is an SDK internal request that should not be tracked
     ///
     /// - Parameter request: The URLRequest to check.
@@ -393,46 +258,43 @@ extension NetworkInstrumentationFeature {
 
     /// Intercepts the provided request by injecting trace headers based on first-party hosts configuration.
     ///
-    /// Only requests with URLs that match the list of first-party hosts have tracing headers injected.
+    /// Only requests with URLs that match the first-party hosts have tracing headers injected. A request carries a
+    /// single trace context: of the handlers recording the request, only the one with the highest precedence is
+    /// asked to modify it.
     ///
-    /// - Parameters:
-    ///   - request: The request to intercept.
-    ///   - additionalFirstPartyHosts: Extra hosts to consider in the interception, used in conjunction with hosts defined in each handler.
-    /// - Returns: A tuple containing the modified request and the list of injected TraceContexts, one or none for each handler. If no trace is injected (e.g., due to sampling),
-    ///            the list will be empty.
-    func intercept(request: URLRequest, additionalFirstPartyHosts: FirstPartyHosts?) -> (URLRequest, [RequestInstrumentationContext]) {
-        let headerTypes = firstPartyHosts(with: additionalFirstPartyHosts)
-            .tracingHeaderTypes(for: request.url)
+    /// - Parameter request: The request to intercept.
+    /// - Returns: A tuple containing the modified request and the instrumentation context of the handler that modified
+    ///            it, or `nil` if no handler modified it.
+    func intercept(request: URLRequest) -> (URLRequest, RequestInstrumentationContext?) {
+        let headerTypes = firstPartyHosts.tracingHeaderTypes(for: request.url)
 
         guard !headerTypes.isEmpty else {
-            return (request, [])
+            return (request, nil)
         }
 
-        let networkContext = self.networkContextProvider.currentNetworkContext
         var request = request
+        var instrumentationContext: RequestInstrumentationContext?
 
-        // TODO: RUM-13769 This code can be simplified since we never use more than one handler simultaneously.
-        var instrumentationContexts: [RequestInstrumentationContext] = [] // each handler can inject distinct instrumentation context
-        for handler in handlers {
-            let (nextRequest, nextTraceContext, capturedState) = handler.modify(request: request, headerTypes: headerTypes, networkContext: networkContext)
-            request = nextRequest
-            instrumentationContexts.append(.init(traceContext: nextTraceContext, capturedState: capturedState))
+        if let handler = handlers.first(where: { $0.records(request: request) }) {
+            let networkContext = self.networkContextProvider.currentNetworkContext
+            let (modifiedRequest, traceContext, capturedState) = handler.modify(request: request, headerTypes: headerTypes, networkContext: networkContext)
+            request = modifiedRequest
+            instrumentationContext = .init(traceContext: traceContext, capturedState: capturedState)
         }
 
         // Remove GraphQL headers before returning the modified request
         request = removeGraphQLHeadersFromRequest(request)
 
-        return (request, instrumentationContexts)
+        return (request, instrumentationContext)
     }
 
     /// Intercepts the provided URLSession task by creating an interception object and notifying all handlers that the interception has started.
     ///
     /// - Parameters:
     ///   - task: The URLSession task to intercept.
-    ///   - injectedTraceContexts: The list of trace contexts injected into the task's request, one or none for each handler.
-    ///   - additionalFirstPartyHosts: Extra hosts to consider in the interception, used in conjunction with hosts defined in each handler.
-    ///   - trackingMode: The tracking mode to use for this interception (automatic or registered delegate).
-    func intercept(task: URLSessionTask, with instrumentationContexts: [RequestInstrumentationContext], additionalFirstPartyHosts: FirstPartyHosts?, trackingMode: TrackingMode) {
+    ///   - instrumentationContext: The instrumentation context of the handler that modified the task's request, if any.
+    ///   - trackingMode: The tracking mode to use for this interception.
+    func intercept(task: URLSessionTask, with instrumentationContext: RequestInstrumentationContext?, trackingMode: TrackingMode) {
         // In response to https://github.com/DataDog/dd-sdk-ios/issues/1638 capture the current request object on the
         // caller thread and freeze its attributes through `ImmutableRequest`. This is to avoid changing the request
         // object from multiple threads:
@@ -453,36 +315,22 @@ extension NetworkInstrumentationFeature {
                 return
             }
 
-            let firstPartyHosts = self.firstPartyHosts(with: additionalFirstPartyHosts)
-
-            // Check if interception already exists for this task
-            let isNewInterception = self.interceptions[task] == nil
-
-            // In dual-mode (automatic + registered delegate), prevent automatic mode from overriding registered delegate mode
-            // Registered delegate mode provides more detailed tracking, so it takes priority
-            if let existingInterception = self.interceptions[task],
-               existingInterception.trackingMode == .registeredDelegate && trackingMode == .automatic {
+            // A task is prepared once per instance, so it is intercepted once.
+            guard self.interceptions[task] == nil else {
                 return
             }
 
-            let interception = self.interceptions[task] ??
-                URLSessionTaskInterception(
-                    request: request,
-                    isFirstParty: firstPartyHosts.isFirstParty(url: request.url),
-                    trackingMode: trackingMode
-                )
-
-            interception.register(request: request)
+            let interception = URLSessionTaskInterception(
+                request: request,
+                isFirstParty: self.firstPartyHosts.isFirstParty(url: request.url),
+                trackingMode: trackingMode
+            )
 
             // Capture approximate start time for all modes
             // This enables Trace to work in automatic mode (where `URLSessionTaskMetrics` are unavailable)
-            if interception.startDate == nil {
-                interception.register(startDate: startTime, mediaTime: startMediaTime)
-            }
+            interception.register(startDate: startTime, mediaTime: startMediaTime)
 
-            if let traceContext = instrumentationContexts.compactMap({ $0.traceContext }).first {
-                // ^ If multiple trace contexts were injected (one per each handler) take the first one. This mimics the implicit
-                // behaviour from before RUM-3470.
+            if let traceContext = instrumentationContext?.traceContext {
                 interception.register(trace: traceContext)
             }
 
@@ -492,17 +340,10 @@ extension NetworkInstrumentationFeature {
 
             self.interceptions[task] = interception
 
-            // Only notify handlers when the interception is first created, not when it's reused
-            // This prevents double notifications when both automatic and registered delegate modes are enabled
-                if isNewInterception {
-                    self.handlers
-                        .forEach {
-                            $0.interceptionDidStart(
-                                interception: interception,
-                                capturedStates: instrumentationContexts.compactMap({ $0.capturedState })
-                            )
-                        }
-                }
+            let capturedStates = instrumentationContext?.capturedState.map { [$0] } ?? []
+            self.handlers.forEach {
+                $0.interceptionDidStart(interception: interception, capturedStates: capturedStates)
+            }
         }
     }
 
@@ -520,14 +361,37 @@ extension NetworkInstrumentationFeature {
             let resourceMetrics = ResourceMetrics(taskMetrics: metrics)
             interception.register(metrics: resourceMetrics)
 
-            // Populate interception.responseSize for registered delegate mode
+            // Populate interception.responseSize from the collected metrics
             self.captureResponseSize(for: interception, from: task, metrics: resourceMetrics)
 
             // Don't finish yet if task has a completion handler that hasn't run - it finishes after capturing data.
             // If the completion already ran (e.g. metrics forwarding was delayed), finish here.
             if interception.isDone && self.isCompletionHandlerSettled(for: task, interception: interception) {
-                // Registered delegate mode: `endDate` is `nil` because `URLSessionTaskMetrics` provides accurate timing
+                // `endDate` is `nil` because `URLSessionTaskMetrics` provides accurate timing
                 self.finish(task: task, interception: interception, endDate: nil)
+            }
+        }
+    }
+
+    /// Tells the interceptors that the SDK task delegate of the given task was released without receiving metrics.
+    ///
+    /// This happens when the delegate was replaced by a delegate that does not forward the metrics to it. The
+    /// interception then completes without detailed timings, instead of waiting for metrics that will never arrive.
+    ///
+    /// - Parameter task: The task whose metrics will not be collected.
+    func taskWillNotCollectMetrics(_ task: URLSessionTask) {
+        let endTime = Date()
+        let endMediaTime = mediaTimeProvider.current
+
+        queue.async { [weak self] in
+            guard let self = self, let interception = self.interceptions[task] else {
+                return
+            }
+
+            interception.registerMetricsUnavailable()
+
+            if interception.isDone && self.isCompletionHandlerSettled(for: task, interception: interception) {
+                self.finish(task: task, interception: interception, endDate: endTime, endMediaTime: endMediaTime)
             }
         }
     }
@@ -542,10 +406,10 @@ extension NetworkInstrumentationFeature {
             guard let self = self, let interception = self.interceptions[task] else {
                 return
             }
-            // In registered-delegate mode, data arrives as incremental chunks — buffering a full
+            // When collecting detailed timings, data arrives as incremental chunks — buffering a full
             // response duplicates it in memory (RUM-16927). In automatic mode, URLSession already
             // holds the complete Data object, so no duplication occurs.
-            if interception.trackingMode == .registeredDelegate {
+            if interception.trackingMode == .detailedTimings {
                 guard !truncatedInterceptions.contains(task) else {
                     return
                 }
@@ -613,10 +477,6 @@ extension NetworkInstrumentationFeature {
         return !task.dd.hasCompletion || interception.hasExecutedCompletionHandler
     }
 
-    private func firstPartyHosts(with additionalFirstPartyHosts: FirstPartyHosts?) -> FirstPartyHosts {
-        handlers.reduce(.init()) { $0 + $1.firstPartyHosts } + additionalFirstPartyHosts
-    }
-
     /// Returns `true` for MIME types whose body carries no useful data for the SDK.
     private func isMediaMimeType(_ mimeType: String) -> Bool {
         mimeType.hasPrefix("image/") ||
@@ -627,7 +487,7 @@ extension NetworkInstrumentationFeature {
 
     private func finish(task: URLSessionTask, interception: URLSessionTaskInterception, endDate: Date?, endMediaTime: CFTimeInterval? = nil) {
         // Register `endDate` if provided.
-        // Note: in registered delegate mode, `endDate` is `nil` because `URLSessionTaskMetrics` provides accurate timing.
+        // Note: `endDate` is `nil` when `URLSessionTaskMetrics` provide accurate timing.
         if let endDate {
             interception.register(endDate: endDate, mediaTime: endMediaTime)
         }
@@ -693,7 +553,7 @@ extension NetworkInstrumentationFeature {
 
     /// Captures response size for an interception.
     ///
-    /// In registered delegate mode, prefers the response size from URLSessionTaskMetrics.
+    /// Prefers the response size from URLSessionTaskMetrics.
     /// Falls back to task.countOfBytesReceived when metrics don't have the size
     /// (e.g., upload tasks where URLSessionTaskMetrics reports 0).
     ///

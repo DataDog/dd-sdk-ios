@@ -14,8 +14,6 @@ internal struct DistributedTracing {
     /// The distributed tracing ID generator.
     let traceIDGenerator: TraceIDGenerator
     let spanIDGenerator: SpanIDGenerator
-    /// First party hosts defined by the user.
-    let firstPartyHosts: FirstPartyHosts
     /// Trace context injection configuration to determine whether the trace context should be injected or not.
     let traceContextInjection: TraceContextInjection
     /// Synchronous access to the RUM session, used to sample the request and to attach the session ID.
@@ -26,7 +24,6 @@ internal struct DistributedTracing {
 
     init(
         samplingRate: SampleRate,
-        firstPartyHosts: FirstPartyHosts,
         traceIDGenerator: TraceIDGenerator,
         spanIDGenerator: SpanIDGenerator,
         traceContextInjection: TraceContextInjection,
@@ -35,7 +32,6 @@ internal struct DistributedTracing {
         self.samplingRate = samplingRate
         self.traceIDGenerator = traceIDGenerator
         self.spanIDGenerator = spanIDGenerator
-        self.firstPartyHosts = firstPartyHosts
         self.traceContextInjection = traceContextInjection
         self.sessionSampling = sessionSampling
     }
@@ -62,10 +58,8 @@ internal final class URLSessionRUMResourcesHandler: DatadogURLSessionHandlerSupp
     /// The disallow-list of URLs excluded from RUM resource tracking.
     let disallowList: DisallowList?
 
-    /// First party hosts defined by the user.
-    var firstPartyHosts: FirstPartyHosts {
-        distributedTracing?.firstPartyHosts ?? .init()
-    }
+    /// RUM Resources take precedence over APM spans: the RUM backend creates the span from the resource.
+    let precedence: URLSessionHandlerPrecedence = .rum
 
     // MARK: - Initialization
 
@@ -94,6 +88,10 @@ internal final class URLSessionRUMResourcesHandler: DatadogURLSessionHandlerSupp
     }
 
     // MARK: - DatadogURLSessionHandler
+
+    func records(request: URLRequest) -> Bool {
+        !isDisallowed(url: request.url)
+    }
 
     func modify(request: URLRequest, headerTypes: Set<DatadogInternal.TracingHeaderType>, networkContext: NetworkContext?) -> (URLRequest, TraceContext?, URLSessionHandlerCapturedState?) {
         guard !isDisallowed(url: request.url) else {

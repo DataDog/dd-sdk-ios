@@ -37,17 +37,6 @@ public struct FirstPartyHosts: Equatable {
         self.init(hostsWithTracingHeaderTypes: [:])
     }
 
-    internal init?(firstPartyHosts: URLSessionInstrumentation.FirstPartyHostsTracing?) {
-        switch firstPartyHosts {
-        case .trace(let hosts):
-            self.init(hosts)
-        case .traceWithHeaders(let hostsWithHeaders):
-            self.init(hostsWithTracingHeaderTypes: hostsWithHeaders)
-        case .none:
-            return nil
-        }
-    }
-
     internal init(
         hostsWithTracingHeaderTypes: [String: Set<TracingHeaderType>],
         hostsSanitizer: HostsSanitizing = HostsSanitizer()

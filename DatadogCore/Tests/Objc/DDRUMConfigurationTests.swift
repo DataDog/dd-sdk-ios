@@ -94,27 +94,11 @@ class DDRUMConfigurationTests: XCTestCase {
     }
 #endif
 
-    func testSetDDRUMURLSessionTrackingWithFirstPartyHosts() {
+    func testSetDDRUMURLSessionTracking() {
         let tracking = objc_URLSessionTracking()
 
         objc.setURLSessionTracking(tracking)
         DDAssertReflectionEqual(swift.urlSessionTracking, RUM.Configuration.URLSessionTracking())
-
-        tracking.setFirstPartyHostsTracing(.init(hosts: ["foo.com"]))
-        objc.setURLSessionTracking(tracking)
-        DDAssertReflectionEqual(swift.urlSessionTracking, .init(firstPartyHostsTracing: .trace(hosts: ["foo.com"])))
-
-        tracking.setFirstPartyHostsTracing(.init(hosts: ["foo.com"], sampleRate: 99))
-        objc.setURLSessionTracking(tracking)
-        DDAssertReflectionEqual(swift.urlSessionTracking, .init(firstPartyHostsTracing: .trace(hosts: ["foo.com"], sampleRate: 99)))
-
-        tracking.setFirstPartyHostsTracing(.init(hostsWithHeaderTypes: ["foo.com": [.b3, .datadog]]))
-        objc.setURLSessionTracking(tracking)
-        DDAssertReflectionEqual(swift.urlSessionTracking, .init(firstPartyHostsTracing: .traceWithHeaders(hostsWithHeaders: ["foo.com": [.b3, .datadog]])))
-
-        tracking.setFirstPartyHostsTracing(.init(hostsWithHeaderTypes: ["foo.com": [.b3, .datadog]], sampleRate: 99))
-        objc.setURLSessionTracking(tracking)
-        DDAssertReflectionEqual(swift.urlSessionTracking, .init(firstPartyHostsTracing: .traceWithHeaders(hostsWithHeaders: ["foo.com": [.b3, .datadog]], sampleRate: 99)))
     }
 
     func testSetDDRUMURLSessionTrackingWithTrackResourceHeaders() {

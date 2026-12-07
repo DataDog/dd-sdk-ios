@@ -137,8 +137,8 @@ class DebugRUMViewController: UIViewController {
     }
 
     private lazy var instrumentedSession: URLSession = {
+        // Detailed timings are collected for every session (`Datadog.Configuration.urlSessionInstrumentation`).
         class InstrumentedDelegate: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate {}
-        URLSessionInstrumentation.enableDurationBreakdown(with: .init(delegateClass: InstrumentedDelegate.self))
         return URLSession(configuration: .ephemeral, delegate: InstrumentedDelegate(), delegateQueue: .main)
     }()
 

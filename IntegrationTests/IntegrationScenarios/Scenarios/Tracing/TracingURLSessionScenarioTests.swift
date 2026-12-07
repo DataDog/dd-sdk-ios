@@ -20,17 +20,6 @@ class TracingURLSessionScenarioTests: IntegrationTests, TracingCommonAsserts {
         try runTest(
             for: "TracingURLSessionScenario",
             urlSessionSetup: .init(
-                instrumentationMethod: .delegateUsingFeatureFirstPartyHosts,
-                initializationMethod: .afterSDK
-            )
-        )
-    }
-
-    func testTracingURLSessionScenario_delegateWithAdditionalFirstyPartyHosts() throws {
-        try runTest(
-            for: "TracingURLSessionScenario",
-            urlSessionSetup: .init(
-                instrumentationMethod: .delegateWithAdditionalFirstPartyHosts,
                 initializationMethod: .afterSDK
             )
         )
@@ -40,17 +29,6 @@ class TracingURLSessionScenarioTests: IntegrationTests, TracingCommonAsserts {
         try runTest(
             for: "TracingNSURLSessionScenario",
             urlSessionSetup: .init(
-                instrumentationMethod: .delegateUsingFeatureFirstPartyHosts,
-                initializationMethod: .afterSDK
-            )
-        )
-    }
-
-    func testTracingNSURLSessionScenario_delegateWithAdditionalFirstyPartyHosts() throws {
-        try runTest(
-            for: "TracingNSURLSessionScenario",
-            urlSessionSetup: .init(
-                instrumentationMethod: .delegateWithAdditionalFirstPartyHosts,
                 initializationMethod: .afterSDK
             )
         )

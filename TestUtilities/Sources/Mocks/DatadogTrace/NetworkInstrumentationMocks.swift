@@ -129,7 +129,10 @@ extension URLSession {
 }
 
 public final class URLSessionHandlerMock: DatadogURLSessionHandler {
-    public var firstPartyHosts: FirstPartyHosts
+    public var precedence: URLSessionHandlerPrecedence
+
+    /// Tells if the handler records a request. Records every request by default.
+    public var recordsRequest: (URLRequest) -> Bool = { _ in true }
 
     public var modifiedRequest: URLRequest?
     public var injectedTraceContext: TraceContext?
@@ -146,8 +149,12 @@ public final class URLSessionHandlerMock: DatadogURLSessionHandler {
     @ReadWriteLock
     public private(set) var interceptions: [UUID: URLSessionTaskInterception] = [:]
 
-    public init(firstPartyHosts: FirstPartyHosts = .init()) {
-        self.firstPartyHosts = firstPartyHosts
+    public init(precedence: URLSessionHandlerPrecedence = .rum) {
+        self.precedence = precedence
+    }
+
+    public func records(request: URLRequest) -> Bool {
+        recordsRequest(request)
     }
 
     public func interception(for request: URLRequest) -> URLSessionTaskInterception? {
@@ -251,6 +258,6 @@ extension TrackingMode: AnyMockable, RandomMockable {
     }
 
     public static func mockRandom() -> DatadogInternal.TrackingMode {
-        return [.automatic, .registeredDelegate].randomElement()!
+        return [.automatic, .detailedTimings].randomElement()!
     }
 }

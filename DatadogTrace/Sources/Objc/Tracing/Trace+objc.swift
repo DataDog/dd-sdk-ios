@@ -73,45 +73,14 @@ public final class objc_TraceConfiguration: NSObject {
     }
 }
 
-@objc(DDTraceFirstPartyHostsTracing)
-@objcMembers
-@_spi(objc)
-public final class objc_TraceFirstPartyHostsTracing: NSObject {
-    internal var swiftType: Trace.Configuration.URLSessionTracking.FirstPartyHostsTracing
-
-    @_spi(objc)
-    public init(hostsWithHeaderTypes: [String: Set<objc_TracingHeaderType>]) {
-        let swiftHostsWithHeaders = hostsWithHeaderTypes.mapValues { headerTypes in Set(headerTypes.map { $0.swiftType }) }
-        swiftType = .traceWithHeaders(hostsWithHeaders: swiftHostsWithHeaders)
-    }
-
-    @_spi(objc)
-    public init(hostsWithHeaderTypes: [String: Set<objc_TracingHeaderType>], sampleRate: Float) {
-        let swiftHostsWithHeaders = hostsWithHeaderTypes.mapValues { headerTypes in Set(headerTypes.map { $0.swiftType }) }
-        swiftType = .traceWithHeaders(hostsWithHeaders: swiftHostsWithHeaders, sampleRate: sampleRate)
-    }
-
-    public init(hosts: Set<String>) {
-        swiftType = .trace(hosts: hosts)
-    }
-
-    public init(hosts: Set<String>, sampleRate: Float) {
-        swiftType = .trace(hosts: hosts, sampleRate: sampleRate)
-    }
-}
-
 @objc(DDTraceURLSessionTracking)
 @objcMembers
 @_spi(objc)
 public final class objc_TraceURLSessionTracking: NSObject {
     internal var swiftConfig: Trace.Configuration.URLSessionTracking
 
-    public init(firstPartyHostsTracing: objc_TraceFirstPartyHostsTracing) {
-        swiftConfig = .init(firstPartyHostsTracing: firstPartyHostsTracing.swiftType)
-    }
-
-    public func setFirstPartyHostsTracing(_ firstPartyHostsTracing: objc_TraceFirstPartyHostsTracing) {
-        swiftConfig.firstPartyHostsTracing = firstPartyHostsTracing.swiftType
+    override public init() {
+        swiftConfig = .init()
     }
 
     public func setRedactedStatusCodes(_ codes: [NSNumber]) {

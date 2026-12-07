@@ -28,12 +28,17 @@
 - (void)setUp {
     [super setUp];
 
+    DDURLSessionInstrumentationFirstPartyHostsTracing *tracing = [[DDURLSessionInstrumentationFirstPartyHostsTracing alloc] initWithHosts:[NSSet new] sampleRate:20];
+    DDURLSessionInstrumentationConfiguration *urlSessionInstrumentation = [[DDURLSessionInstrumentationConfiguration alloc] init];
+    [urlSessionInstrumentation setFirstPartyHostsTracing:tracing];
+    urlSessionInstrumentation.trackDetailedTimings = YES;
+
     DDConfiguration *configuration = [[DDConfiguration alloc] initWithClientToken:@"abc" env:@"def"];
+    [configuration setURLSessionInstrumentation:urlSessionInstrumentation];
     [DDDatadog initializeWithConfiguration:configuration trackingConsent:[DDTrackingConsent notGranted]];
 
     DDTraceConfiguration *config = [[DDTraceConfiguration alloc] init];
-    DDTraceFirstPartyHostsTracing *tracing = [[DDTraceFirstPartyHostsTracing alloc] initWithHosts:[NSSet new] sampleRate:20];
-    DDTraceURLSessionTracking *urlSessionTracking = [[DDTraceURLSessionTracking alloc] initWithFirstPartyHostsTracing:tracing];
+    DDTraceURLSessionTracking *urlSessionTracking = [[DDTraceURLSessionTracking alloc] init];
     [config setURLSessionTracking:urlSessionTracking];
     [DDTrace enableWith:config];
 }
@@ -47,8 +52,6 @@
 
 - (void)testWorkflow {
     XCTestExpectation *expectation = [self expectationWithDescription:@"task completed"];
-    DDURLSessionInstrumentationConfiguration *config = [[DDURLSessionInstrumentationConfiguration alloc] initWithDelegateClass:[MockDelegate class]];
-    [DDURLSessionInstrumentation enableDurationBreakdownWith:config];
 
     NSURLSession *session = [NSURLSession sessionWithConfiguration:[NSURLSessionConfiguration defaultSessionConfiguration]
                                                           delegate:[MockDelegate new] delegateQueue:nil];
@@ -59,15 +62,25 @@
     [task resume];
 
     [self waitForExpectationsWithTimeout:10 handler:nil];
-
-    [DDURLSessionInstrumentation disableWithDelegateClass:[MockDelegate class]];
 }
 
-- (void)testURLSessionInstrumentationInstanceNameAPI {
-    DDURLSessionInstrumentationConfiguration *config = [[DDURLSessionInstrumentationConfiguration alloc] initWithDelegateClass:[MockDelegate class]];
-    NSString *instanceName = @"urlsession-test-instance";
-    [DDURLSessionInstrumentation enableDurationBreakdownWith:config instanceName:instanceName];
-    [DDURLSessionInstrumentation disableWithDelegateClass:[MockDelegate class] instanceName:instanceName];
+- (void)testURLSessionInstrumentationConfigurationAPI {
+    DDURLSessionInstrumentationConfiguration *config = [[DDURLSessionInstrumentationConfiguration alloc] init];
+
+    DDURLSessionInstrumentationFirstPartyHostsTracing *tracing;
+    tracing = [[DDURLSessionInstrumentationFirstPartyHostsTracing alloc] initWithHosts:[NSSet new] sampleRate:20];
+    tracing = [[DDURLSessionInstrumentationFirstPartyHostsTracing alloc] initWithHosts:[NSSet new]];
+    tracing = [[DDURLSessionInstrumentationFirstPartyHostsTracing alloc] initWithHostsWithHeaderTypes:@{}];
+    tracing = [[DDURLSessionInstrumentationFirstPartyHostsTracing alloc] initWithHostsWithHeaderTypes:@{} sampleRate:20];
+    [config setFirstPartyHostsTracing:tracing];
+
+    XCTAssertFalse(config.trackDetailedTimings);
+    config.trackDetailedTimings = YES;
+    XCTAssertTrue(config.trackDetailedTimings);
+
+    DDConfiguration *configuration = [[DDConfiguration alloc] initWithClientToken:@"abc" env:@"def"];
+    [configuration setURLSessionInstrumentation:config];
+    [configuration setURLSessionInstrumentation:nil];
 }
 
 #pragma clang diagnostic pop

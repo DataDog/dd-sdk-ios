@@ -54,24 +54,15 @@ class TracingURLSessionBaseScenario: URLSessionBaseScenario {
             return span
         }
 
-        switch setup.instrumentationMethod {
-        case .delegateUsingFeatureFirstPartyHosts:
-            config.urlSessionTracking = .init(
-                firstPartyHostsTracing: .trace(
-                    hosts: [
-                        customGETResourceURL.host!,
-                        customPOSTRequest.url!.host!,
-                        badResourceURL.host!,
-                    ],
-                    sampleRate: 100
-                )
-            )
-        case .delegateWithAdditionalFirstPartyHosts:
-            config.urlSessionTracking = .init(
-                firstPartyHostsTracing: .trace(hosts: [], sampleRate: 100) // hosts will be set through `DDURLSessionDelegate`
-            )
-        }
+        config.urlSessionTracking = .init()
         Trace.enable(with: config)
+    }
+
+    func override(configuration: inout Datadog.Configuration) {
+        configuration.urlSessionInstrumentation = .init(
+            firstPartyHostsTracing: .trace(hosts: firstPartyHosts, sampleRate: 100),
+            trackDetailedTimings: true
+        )
     }
 }
 

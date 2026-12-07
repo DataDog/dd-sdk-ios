@@ -10,16 +10,12 @@ import Foundation
 internal final class NetworkInstrumentationSwizzler {
     let urlSessionSwizzler: URLSessionSwizzler
     let urlSessionTaskSwizzler: URLSessionTaskSwizzler
-    let urlSessionTaskDelegateSwizzler: URLSessionTaskDelegateSwizzler
-    let urlSessionDataDelegateSwizzler: URLSessionDataDelegateSwizzler
     let urlSessionTaskStateSwizzler: URLSessionTaskStateSwizzler
 
     init() {
         let lock = NSRecursiveLock()
         urlSessionSwizzler = URLSessionSwizzler(lock: lock)
         urlSessionTaskSwizzler = URLSessionTaskSwizzler(lock: lock)
-        urlSessionTaskDelegateSwizzler = URLSessionTaskDelegateSwizzler(lock: lock)
-        urlSessionDataDelegateSwizzler = URLSessionDataDelegateSwizzler(lock: lock)
         urlSessionTaskStateSwizzler = URLSessionTaskStateSwizzler(lock: lock)
     }
 
@@ -41,32 +37,6 @@ internal final class NetworkInstrumentationSwizzler {
         try urlSessionTaskSwizzler.swizzle(interceptResume: interceptResume)
     }
 
-    /// Swizzles methods:
-    /// - `URLSessionTaskDelegate.urlSession(_:task:didFinishCollecting:)`
-    /// - `URLSessionTaskDelegate.urlSession(_:task:didCompleteWithError:)`
-    func swizzle(
-        delegateClass: URLSessionTaskDelegate.Type,
-        interceptDidFinishCollecting: @escaping (URLSession, URLSessionTask, URLSessionTaskMetrics) -> Void,
-        interceptDidCompleteWithError: @escaping (URLSession, URLSessionTask, Error?) -> Void
-    ) throws {
-        try urlSessionTaskDelegateSwizzler.swizzle(
-            delegateClass: delegateClass,
-            interceptDidFinishCollecting: interceptDidFinishCollecting,
-            interceptDidCompleteWithError: interceptDidCompleteWithError
-        )
-    }
-
-    /// Swizzles `URLSessionDataDelegate.urlSession(_:dataTask:didReceive:)` method.
-    func swizzle(
-        delegateClass: URLSessionDataDelegate.Type,
-        interceptDidReceive: @escaping (URLSession, URLSessionDataTask, Data) -> Void
-    ) throws {
-        try urlSessionDataDelegateSwizzler.swizzle(
-            delegateClass: delegateClass,
-            interceptDidReceive: interceptDidReceive
-        )
-    }
-
     /// Swizzles `URLSessionTask.setState:` method.
     func swizzle(
         interceptSetState: @escaping (URLSessionTask, Int) -> Void
@@ -78,8 +48,6 @@ internal final class NetworkInstrumentationSwizzler {
     func unswizzle() {
         urlSessionSwizzler.unswizzle()
         urlSessionTaskSwizzler.unswizzle()
-        urlSessionTaskDelegateSwizzler.unswizzle()
-        urlSessionDataDelegateSwizzler.unswizzle()
         urlSessionTaskStateSwizzler.unswizzle()
     }
 }

@@ -1,5 +1,7 @@
 # Unreleased
 
+- [BREAKING] Move the network instrumentation settings shared by RUM and Trace to `Datadog.Configuration.urlSessionInstrumentation` (`firstPartyHostsTracing`, `trackDetailedTimings`). Remove `firstPartyHostsTracing` from `RUM.Configuration.URLSessionTracking` and `Trace.Configuration.URLSessionTracking`, and remove `URLSessionInstrumentation.enableDurationBreakdown`, `enable` and `disable` with their Objective-C `DDURLSessionInstrumentation` counterparts. Detailed timings no longer need a registered delegate class. See `MIGRATION.md`.
+
 # 3.23.0 / 24-11-2026
 
 - [FEATURE] Add the anonymous user ID to Trace spans as `meta.usr.anonymous_id`. See [#3480][]

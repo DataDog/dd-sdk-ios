@@ -5,6 +5,7 @@
  */
 
 import Foundation
+@_spi(Internal)
 import DatadogInternal
 #if canImport(UIKit)
 import UIKit
@@ -149,16 +150,10 @@ internal final class RUMFeature: DatadogRemoteFeature, SessionSampler {
         let tracksSlowFrames = configuration.trackSlowFrames && renderLoopObserver != nil
         #endif
 
-        let distributedTracing: (FirstPartyHosts, SampleRate)? = {
-            switch configuration.urlSessionTracking?.firstPartyHostsTracing {
-            case let .trace(hosts, sampleRate, _):
-                return (FirstPartyHosts(hosts), sampleRate)
-            case let .traceWithHeaders(hostsWithHeaders, sampleRate, _):
-                return (FirstPartyHosts(hostsWithHeaders), sampleRate)
-            case .none:
-                return nil
-            }
-        }()
+        // Distributed tracing is configured in the `URLSession` instrumentation shared with Trace, and RUM uses it
+        // only when it tracks network requests:
+        let firstPartyHostsTracing = configuration.urlSessionTracking != nil ? core.urlSessionInstrumentation.firstPartyHostsTracing : nil
+        let distributedTracing: (FirstPartyHosts, SampleRate)? = firstPartyHostsTracing.map { ($0.firstPartyHosts, $0.sampleRate) }
 
         let onSessionUpdate: RUM.SessionUpdater = { [onSessionStart = configuration.onSessionStart, sessionSamplingStore] sessionScope in
             if let sessionScope {
@@ -513,7 +508,7 @@ internal final class RUMFeature: DatadogRemoteFeature, SessionSampler {
             sessionSampleRate: Int64.ddWithNoOverflow(configuration.debugSDK ? 100 : configuration.sessionSampleRate),
             telemetrySampleRate: Int64.ddWithNoOverflow(configuration.debugSDK ? 100 : configuration.telemetrySampleRate),
             tnsTimeThresholdMs: configuration.networkSettledResourcePredicate.tnsTimeThresholdMs,
-            traceSampleRate: configuration.urlSessionTracking?.firstPartyHostsTracing.map { Int64.ddWithNoOverflow($0.sampleRate) },
+            traceSampleRate: firstPartyHostsTracing.map { Int64.ddWithNoOverflow($0.sampleRate) },
             swiftUIViewTrackingEnabled: swiftUIViewTrackingEnabled,
             swiftUIActionTrackingEnabled: swiftUIActionTrackingEnabled,
             trackBackgroundEvents: trackBackgroundEvents,
@@ -524,7 +519,7 @@ internal final class RUMFeature: DatadogRemoteFeature, SessionSampler {
             trackNetworkRequests: configuration.urlSessionTracking != nil,
             trackResourceHeaders: trackResourceHeaders,
             trackUserInteractions: trackUserInteractions,
-            useFirstPartyHosts: configuration.urlSessionTracking?.firstPartyHostsTracing != nil
+            useFirstPartyHosts: firstPartyHostsTracing != nil
         )
 
         // Manage anonymous identifier depending on the configuration.
@@ -581,15 +576,6 @@ extension RUMFeature: Flushable {
     func flush() {
         instrumentation.appHangs?.flush()
         timeseriesCollector?.flush()
-    }
-}
-
-private extension RUM.Configuration.URLSessionTracking.FirstPartyHostsTracing {
-    var sampleRate: SampleRate {
-        switch self {
-        case .trace(_, let sampleRate, _): return sampleRate
-        case .traceWithHeaders(_, let sampleRate, _): return sampleRate
-        }
     }
 }
 

@@ -6,6 +6,7 @@
 
 import XCTest
 import TestUtilities
+@_spi(Internal)
 @testable import DatadogInternal
 @testable import DatadogTrace
 
@@ -58,7 +59,7 @@ class TraceTests: XCTestCase {
 
     // MARK: - Remote Configuration
 
-    func testWhenEnabledWithRemoteTrace_itOverridesSampleRateButLeavesNetworkInstrumentationUnchanged() {
+    func testWhenEnabledWithRemoteTrace_itDoesNotChangeSampleRateNorNetworkInstrumentation() {
         // Given no in-code URLSession tracking, but a remote `trace` namespace with a full configuration
         config = Trace.Configuration(urlSessionTracking: nil)
         core.remoteConfiguration = .mockWith(
@@ -77,10 +78,10 @@ class TraceTests: XCTestCase {
 
         // Then
         let tracer = Tracer.shared(in: core).dd
-        XCTAssertEqual(tracer.samplerProvider.sampler.samplingRate, 55)
+        XCTAssertEqual(tracer.samplerProvider.sampler.samplingRate, config.sampleRate, "Remote `trace` sample rate applies to network requests, not to manual spans")
         XCTAssertNil(
             core.get(feature: NetworkInstrumentationFeature.self),
-            "Remote `trace` hosts must not enable `NetworkInstrumentationFeature`: distributed tracing is enabled through RUM's remote configuration"
+            "Remote `trace` is merged into `Datadog.Configuration.urlSessionInstrumentation` at SDK initialization, not when Trace is enabled"
         )
     }
 
@@ -174,13 +175,11 @@ class TraceTests: XCTestCase {
         // Given
         // swiftlint:disable opening_brace
         oneOf([
-            { self.config.urlSessionTracking = .init(
-                firstPartyHostsTracing: .trace(hosts: ["example.com"])
-            )
+            { try? self.core.register(urlSessionInstrumentation: .init(firstPartyHostsTracing: .trace(hosts: ["example.com"])))
+            self.config.urlSessionTracking = .init()
             },
-            { self.config.urlSessionTracking = .init(
-                firstPartyHostsTracing: .traceWithHeaders(hostsWithHeaders: ["example.com": [.datadog, .b3]])
-            )
+            { try? self.core.register(urlSessionInstrumentation: .init(firstPartyHostsTracing: .traceWithHeaders(hostsWithHeaders: ["example.com": [.datadog, .b3]])))
+            self.config.urlSessionTracking = .init()
             },
         ])
         // swiftlint:enable opening_brace
@@ -200,12 +199,47 @@ class TraceTests: XCTestCase {
         XCTAssertEqual(tracingHandler.samplingRate, 100)
     }
 
+    func testWhenEnabledWithURLSessionTrackingWithoutFirstPartyHosts_itWarnsAndDoesNotTrackRequests() throws {
+        let dd = DD.mockWith(logger: CoreLoggerMock())
+        defer { dd.reset() }
+
+        // Given
+        config.urlSessionTracking = .init()
+
+        // When
+        Trace.enable(with: config, in: core)
+
+        // Then
+        XCTAssertNil(core.get(feature: NetworkInstrumentationFeature.self)?.handlers.firstElement(of: TracingURLSessionHandler.self))
+        XCTAssertEqual(
+            dd.logger.warnLog?.message,
+            """
+            Trace `urlSessionTracking` is set, but no first-party hosts are configured: Trace only creates spans for
+            first-party requests. Set `firstPartyHostsTracing` in `Datadog.Configuration.urlSessionInstrumentation`.
+            """
+        )
+    }
+
+    func testWhenEnabledWithURLSessionTracking_itUsesSharedTraceContextInjection() throws {
+        // Given
+        let injection = TraceContextInjection.allCases.randomElement()!
+        try core.register(urlSessionInstrumentation: .init(firstPartyHostsTracing: .trace(hosts: ["example.com"], traceControlInjection: injection)))
+        config.urlSessionTracking = .init()
+
+        // When
+        Trace.enable(with: config, in: core)
+
+        // Then
+        let tracingHandler = try XCTUnwrap(core.get(feature: NetworkInstrumentationFeature.self)?.handlers.firstElement(of: TracingURLSessionHandler.self))
+        XCTAssertEqual(tracingHandler.traceContextInjection, injection)
+        XCTAssertEqual(tracingHandler.precedence, .trace)
+        XCTAssertTrue(tracingHandler.records(request: .mockAny()))
+    }
+
     func testWhenEnabledWithURLSessionTrackingAndCustomRedactedStatusCodes() throws {
         // Given
-        config.urlSessionTracking = .init(
-            firstPartyHostsTracing: .trace(hosts: ["example.com"]),
-            redactedStatusCodes: [401]
-        )
+        try? core.register(urlSessionInstrumentation: .init(firstPartyHostsTracing: .trace(hosts: ["example.com"])))
+            config.urlSessionTracking = .init(redactedStatusCodes: [401])
 
         // When
         Trace.enable(with: config, in: core)
@@ -225,13 +259,11 @@ class TraceTests: XCTestCase {
         let random: Float = .mockRandom(min: 0, max: 100)
         // swiftlint:disable opening_brace
         oneOf([
-            { self.config.urlSessionTracking = .init(
-                firstPartyHostsTracing: .trace(hosts: ["example.com"], sampleRate: random)
-            )
+            { try? self.core.register(urlSessionInstrumentation: .init(firstPartyHostsTracing: .trace(hosts: ["example.com"], sampleRate: random)))
+            self.config.urlSessionTracking = .init()
             },
-            { self.config.urlSessionTracking = .init(
-                firstPartyHostsTracing: .traceWithHeaders(hostsWithHeaders: ["example.com": [.datadog, .b3]], sampleRate: random)
-            )
+            { try? self.core.register(urlSessionInstrumentation: .init(firstPartyHostsTracing: .traceWithHeaders(hostsWithHeaders: ["example.com": [.datadog, .b3]], sampleRate: random)))
+            self.config.urlSessionTracking = .init()
             },
         ])
         // swiftlint:enable opening_brace
@@ -367,8 +399,12 @@ class TraceTests: XCTestCase {
         config.sampleRate = random
         // swiftlint:disable opening_brace
         oneOf([
-            { self.config.urlSessionTracking = .init(firstPartyHostsTracing: .trace(hosts: [], sampleRate: random)) },
-            { self.config.urlSessionTracking = .init(firstPartyHostsTracing: .traceWithHeaders(hostsWithHeaders: [:], sampleRate: random)) },
+            { try? self.core.register(urlSessionInstrumentation: .init(firstPartyHostsTracing: .trace(hosts: [], sampleRate: random)))
+            self.config.urlSessionTracking = .init()
+            },
+            { try? self.core.register(urlSessionInstrumentation: .init(firstPartyHostsTracing: .traceWithHeaders(hostsWithHeaders: [:], sampleRate: random)))
+            self.config.urlSessionTracking = .init()
+            },
         ])
         // swiftlint:enable opening_brace
         config.debugSDK = true
@@ -390,8 +426,12 @@ class TraceTests: XCTestCase {
         config.sampleRate = random
         // swiftlint:disable opening_brace
         oneOf([
-            { self.config.urlSessionTracking = .init(firstPartyHostsTracing: .trace(hosts: [], sampleRate: random)) },
-            { self.config.urlSessionTracking = .init(firstPartyHostsTracing: .traceWithHeaders(hostsWithHeaders: [:], sampleRate: random)) },
+            { try? self.core.register(urlSessionInstrumentation: .init(firstPartyHostsTracing: .trace(hosts: [], sampleRate: random)))
+            self.config.urlSessionTracking = .init()
+            },
+            { try? self.core.register(urlSessionInstrumentation: .init(firstPartyHostsTracing: .traceWithHeaders(hostsWithHeaders: [:], sampleRate: random)))
+            self.config.urlSessionTracking = .init()
+            },
         ])
         // swiftlint:enable opening_brace
         config.debugSDK = false

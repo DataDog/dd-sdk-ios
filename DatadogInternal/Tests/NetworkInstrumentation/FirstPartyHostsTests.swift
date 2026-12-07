@@ -5,6 +5,7 @@
  */
 
 import XCTest
+@_spi(Internal)
 @testable import DatadogInternal
 
 class FirstPartyHostsTests: XCTestCase {
@@ -210,9 +211,16 @@ class FirstPartyHostsTests: XCTestCase {
     }
 
     func testInitFromFirstPartyHostsTracing_traceWithHeaders_matchesWildcardSubdomains() {
-        let hosts = FirstPartyHosts(firstPartyHosts: .traceWithHeaders(hostsWithHeaders: ["*.example.com": [.datadog, .tracecontext]]))
+        let tracing: URLSessionInstrumentation.FirstPartyHostsTracing = .traceWithHeaders(hostsWithHeaders: ["*.example.com": [.datadog, .tracecontext]])
+        let hosts = tracing.firstPartyHosts
 
-        XCTAssertEqual(hosts?.tracingHeaderTypes(for: URL(string: "https://api.example.com")), [.datadog, .tracecontext])
-        XCTAssertEqual(hosts?.tracingHeaderTypes(for: URL(string: "https://example.com")), [])
+        XCTAssertEqual(hosts.tracingHeaderTypes(for: URL(string: "https://api.example.com")), [.datadog, .tracecontext])
+        XCTAssertEqual(hosts.tracingHeaderTypes(for: URL(string: "https://example.com")), [])
+    }
+
+    func testInitFromFirstPartyHostsTracing_trace_usesDatadogAndTraceContextHeaders() {
+        let tracing: URLSessionInstrumentation.FirstPartyHostsTracing = .trace(hosts: ["example.com"])
+
+        XCTAssertEqual(tracing.firstPartyHosts.tracingHeaderTypes(for: URL(string: "https://api.example.com")), [.datadog, .tracecontext])
     }
 }

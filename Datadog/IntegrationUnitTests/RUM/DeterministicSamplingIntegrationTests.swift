@@ -5,6 +5,7 @@
  */
 
 import XCTest
+@_spi(Internal)
 import DatadogInternal
 import TestUtilities
 @testable import DatadogCore
@@ -25,10 +26,9 @@ import TestUtilities
 /// are suppressed end-to-end when `isSampled == false`.
 /// A `URLSession` delegate used only by this file.
 ///
-/// `URLSessionInstrumentation.enable(with:)` swizzles the delegate CLASS, and that swizzling is
-/// process-global and outlives the core that installed it. Using a private class rather than the
-/// shared `SessionDataDelegateMock` keeps this file's instrumentation from being observable in other
-/// test files. This is hygiene, not a fix for any known failure.
+/// URLSession instrumentation is enabled by RUM or Trace when they register their handler. Using a
+/// private delegate class rather than the shared `SessionDataDelegateMock` keeps this file's
+/// requests from being observable in other test files. This is hygiene, not a fix for any known failure.
 private final class SamplingSessionDelegate: NSObject, URLSessionDataDelegate {}
 
 class DeterministicSamplingIntegrationTests: XCTestCase {
@@ -131,7 +131,7 @@ class DeterministicSamplingIntegrationTests: XCTestCase {
 
        - `Trace.Configuration.sampleRate` is an absolute trace sampling rate. The session supplies
          only the seed, so 20% stays 20%.
-       - `urlSessionTracking.firstPartyHostsTracing`'s rate is a share of the sessions RUM keeps, so
+       - `URLSessionInstrumentation.firstPartyHostsTracing`'s rate is a share of the sessions RUM keeps, so
          20% inside a 10% session is an effective 2%.
 
      Both features now read the same synchronous store, which makes it easy to apply one policy to
@@ -203,26 +203,26 @@ class DeterministicSamplingIntegrationTests: XCTestCase {
         )
 
         // Given
+        try core.register(
+            urlSessionInstrumentation: .init(
+                // `.all` so the dropped request still carries its headers, with priority 0. The default
+                // `.sampled` would inject nothing, which is indistinguishable from the request never
+                // having been instrumented.
+                firstPartyHostsTracing: .trace(
+                    hosts: ["www.example.com"],
+                    sampleRate: tracingRate,
+                    traceControlInjection: .all
+                )
+            )
+        )
+
         var rumConfig = RUM.Configuration(applicationID: "test-app-id")
         rumConfig.sessionSampleRate = sessionRate
         rumConfig.uuidGenerator = RUMUUIDGeneratorMock(uuid: RUMUUID(rawValue: sessionUUID))
-        rumConfig.urlSessionTracking = .init(
-            // `.all` so the dropped request still carries its headers, with priority 0. The default
-            // `.sampled` would inject nothing, which is indistinguishable from the request never
-            // having been instrumented.
-            firstPartyHostsTracing: .trace(
-                hosts: ["www.example.com"],
-                sampleRate: tracingRate,
-                traceControlInjection: .all
-            )
-        )
+        rumConfig.urlSessionTracking = .init()
         RUM.enable(with: rumConfig, in: core)
 
         // When
-        URLSessionInstrumentation.enable(
-            with: .init(delegateClass: SamplingSessionDelegate.self),
-            in: core
-        )
         let server = ServerMock(delivery: .success(response: .mockResponseWith(statusCode: 200), data: .mock(ofSize: 10)))
         let session = server.getInterceptedURLSession(delegate: SamplingSessionDelegate())
         let completed = expectation(description: "request completes")
@@ -293,16 +293,10 @@ class DeterministicSamplingIntegrationTests: XCTestCase {
         )
 
         // Given — RUM owns the session but NOT resource tracking, so only Trace's handler is registered.
-        // Enabling both `urlSessionTracking` configurations for the same requests is documented as
-        // unsupported, and this test covers the Trace-owned wiring at `Trace.swift`.
-        var rumConfig = RUM.Configuration(applicationID: "test-app-id")
-        rumConfig.sessionSampleRate = sessionRate
-        rumConfig.uuidGenerator = RUMUUIDGeneratorMock(uuid: RUMUUID(rawValue: sessionUUID))
-        rumConfig.urlSessionTracking = nil
-        RUM.enable(with: rumConfig, in: core)
-
-        var traceConfig = Trace.Configuration(
-            urlSessionTracking: .init(
+        // With both registered, RUM's handler would take precedence and inject for every request it
+        // records, so this test covers the Trace-owned wiring at `Trace.swift`.
+        try core.register(
+            urlSessionInstrumentation: .init(
                 firstPartyHostsTracing: .trace(
                     hosts: ["www.example.com"],
                     sampleRate: tracingRate,
@@ -310,14 +304,18 @@ class DeterministicSamplingIntegrationTests: XCTestCase {
                 )
             )
         )
+
+        var rumConfig = RUM.Configuration(applicationID: "test-app-id")
+        rumConfig.sessionSampleRate = sessionRate
+        rumConfig.uuidGenerator = RUMUUIDGeneratorMock(uuid: RUMUUID(rawValue: sessionUUID))
+        rumConfig.urlSessionTracking = nil
+        RUM.enable(with: rumConfig, in: core)
+
+        var traceConfig = Trace.Configuration(urlSessionTracking: .init())
         traceConfig.traceIDGenerator = RelativeTracingUUIDGenerator(startingFrom: .init(idHi: 10, idLo: 100))
         Trace.enable(with: traceConfig, in: core)
 
         // When
-        URLSessionInstrumentation.enable(
-            with: .init(delegateClass: SamplingSessionDelegate.self),
-            in: core
-        )
         let server = ServerMock(delivery: .success(response: .mockResponseWith(statusCode: 200), data: .mock(ofSize: 10)))
         let session = server.getInterceptedURLSession(delegate: SamplingSessionDelegate())
         let completed = expectation(description: "request completes")
@@ -367,8 +365,8 @@ class DeterministicSamplingIntegrationTests: XCTestCase {
         )
 
         // Given — Trace FIRST, with no RUM on the core yet.
-        var traceConfig = Trace.Configuration(
-            urlSessionTracking: .init(
+        try core.register(
+            urlSessionInstrumentation: .init(
                 firstPartyHostsTracing: .trace(
                     hosts: ["www.example.com"],
                     sampleRate: rate,
@@ -376,6 +374,8 @@ class DeterministicSamplingIntegrationTests: XCTestCase {
                 )
             )
         )
+
+        var traceConfig = Trace.Configuration(urlSessionTracking: .init())
         traceConfig.sampleRate = rate
         traceConfig.traceIDGenerator = RelativeTracingUUIDGenerator(startingFrom: .init(idHi: 10, idLo: 100))
         Trace.enable(with: traceConfig, in: core)
@@ -399,10 +399,6 @@ class DeterministicSamplingIntegrationTests: XCTestCase {
 
         // Then (2) - the URLSession handler, resolved through `Trace.enableOrThrow`'s sampler, composes the two
         // rates, so the same vector is dropped and still carries the session ID.
-        URLSessionInstrumentation.enable(
-            with: .init(delegateClass: SamplingSessionDelegate.self),
-            in: core
-        )
         let server = ServerMock(delivery: .success(response: .mockResponseWith(statusCode: 200), data: .mock(ofSize: 10)))
         let session = server.getInterceptedURLSession(delegate: SamplingSessionDelegate())
         let completed = expectation(description: "request completes")

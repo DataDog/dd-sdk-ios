@@ -29,8 +29,8 @@ internal struct TracingURLSessionHandler: DatadogURLSessionHandler {
 
     /// Integration with Core Context.
     let contextReceiver: ContextMessageReceiver
-    /// First party hosts defined by the user.
-    let firstPartyHosts: FirstPartyHosts
+    /// APM spans give way to RUM Resources, from which the RUM backend creates the span.
+    let precedence: URLSessionHandlerPrecedence = .trace
     /// Value between `0.0` and `100.0`, where `0.0` means NO trace will be sent and `100.0` means ALL trace and spans will be sent.
     let samplingRate: SampleRate
     /// Trace context injection configuration to determine whether the trace context should be injected or not.
@@ -88,7 +88,6 @@ internal struct TracingURLSessionHandler: DatadogURLSessionHandler {
         tracer: DatadogTracer,
         contextReceiver: ContextMessageReceiver,
         samplingRate: SampleRate,
-        firstPartyHosts: FirstPartyHosts,
         traceContextInjection: TraceContextInjection,
         telemetry: Telemetry,
         redactedStatusCodes: Set<Int> = Trace.Configuration.URLSessionTracking.defaultRedactedStatusCodes,
@@ -98,12 +97,16 @@ internal struct TracingURLSessionHandler: DatadogURLSessionHandler {
         self.tracer = tracer
         self.contextReceiver = contextReceiver
         self.samplingRate = samplingRate
-        self.firstPartyHosts = firstPartyHosts
         self.traceContextInjection = traceContextInjection
         self.telemetry = telemetry
         self.redactedStatusCodes = redactedStatusCodes
         self.sessionSampler = sessionSampler
         self.spanCustomization = spanCustomization
+    }
+
+    /// Trace records every first-party request, i.e. every request it is asked to modify.
+    func records(request: URLRequest) -> Bool {
+        true
     }
 
     func modify(request: URLRequest, headerTypes: Set<TracingHeaderType>, networkContext: NetworkContext?) -> (URLRequest, TraceContext?, URLSessionHandlerCapturedState?) {

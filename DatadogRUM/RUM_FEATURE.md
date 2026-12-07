@@ -1,5 +1,5 @@
 ---
-last_updated: 2026-11-25
+last_updated: 2026-12-06
 sdk_version: 3.23.0
 verified_against_commit: 2a7395791
 tracked_files:
@@ -32,7 +32,20 @@ import DatadogRUM
 Datadog.initialize(
     with: Datadog.Configuration(
         clientToken: "<client_token>",
-        env: "<environment>"
+        env: "<environment>",
+        // Optional: URLSession instrumentation shared by RUM and Trace
+        // Default: nil (no distributed tracing, no detailed timings)
+        urlSessionInstrumentation: URLSessionInstrumentation(
+            // Optional: Enable distributed tracing for first-party hosts
+            // Default: nil
+            firstPartyHostsTracing: .trace(
+                hosts: ["api.example.com", "example.com"],
+                sampleRate: 100.0
+            ),
+            // Optional: Collect `URLSessionTaskMetrics` for duration breakdown (DNS, SSL, TTFB, download)
+            // Default: false
+            trackDetailedTimings: true
+        )
     ),
     trackingConsent: .granted
 )
@@ -72,14 +85,10 @@ RUM.enable(
         
         // Automatic network resource tracking - provide config to enable
         // Default: nil (disabled)
+        // First-party hosts tracing is configured in `Datadog.Configuration.urlSessionInstrumentation`
         urlSessionTracking: RUM.Configuration.URLSessionTracking(
-            // Optional: Enable distributed tracing for first-party hosts
-            firstPartyHostsTracing: .trace(
-                hosts: ["api.example.com", "example.com"],
-                sampleRate: 100.0
-            ),
             // Optional: Add custom attributes to resources.
-            // Note: in registered-delegate mode (enableDurationBreakdown), `data` is:
+            // Note: when `trackDetailedTimings` is enabled, `data` is:
             //   - nil for media types (image/*, video/*, audio/*, application/octet-stream)
             //   - nil for responses over 512 KB (all other types)
             // For async/await, `data` is provided for `data(for:)` / `data(from:)` but nil for async upload/download/bytes.
@@ -198,13 +207,7 @@ RUM.enable(
     )
 )
 
-// 3. (Optional) Enable duration breakdown for detailed timing data
-// This must be called AFTER RUM.enable()
-URLSessionInstrumentation.enableDurationBreakdown(
-    with: .init(delegateClass: CustomURLSessionDelegate.self)
-)
-
-// 4. Use RUM Monitor for manual tracking
+// 3. Use RUM Monitor for manual tracking
 let monitor = RUMMonitor.shared()
 
 // Start a view
@@ -261,8 +264,8 @@ monitor.stopView(key: "ProductList")
 Requires configuration to be set, otherwise disabled by default:
 - **View tracking**: `uiKitViewsPredicate`, `swiftUIViewsPredicate` *(SwiftUI: experimental)*
 - **Action tracking**: `uiKitActionsPredicate`, `swiftUIActionsPredicate` *(SwiftUI: experimental, behavior differs on iOS 17 vs iOS 18+)*
-- **Resource tracking**: `urlSessionTracking` (automatic), optionally call `URLSessionInstrumentation.enableDurationBreakdown(with: .init(delegateClass: YourSessionDelegate.self))` for detailed timing
-- **Distributed tracing**: `urlSessionTracking.firstPartyHostsTracing` accepts `.trace(hosts:sampleRate:traceControlInjection:)` for Datadog and W3C headers, or `.traceWithHeaders(hostsWithHeaders:sampleRate:traceControlInjection:)` to select header types per host. Both default to a 100% trace sample rate and `.sampled` injection.
+- **Resource tracking**: `urlSessionTracking` (automatic). For detailed timing (DNS, SSL, TTFB, download), set `Datadog.Configuration.urlSessionInstrumentation.trackDetailedTimings = true`: the SDK sets its own `task.delegate` (wrapping any existing task delegate) in the `resume` hook, collects `URLSessionTaskMetrics` and response data for every session (shared, delegate-less, delegate-based, third-party), and forwards callbacks to the previous task delegate or session delegate. No delegate registration is needed. Code reading `task.delegate` after `resume` sees the SDK delegate.
+- **Distributed tracing**: `Datadog.Configuration.urlSessionInstrumentation.firstPartyHostsTracing` (shared with Trace) accepts `.trace(hosts:sampleRate:traceControlInjection:)` for Datadog and W3C headers, or `.traceWithHeaders(hostsWithHeaders:sampleRate:traceControlInjection:)` to select header types per host. Both default to a 100% trace sample rate and `.sampled` injection. RUM (`URLSessionHandlerPrecedence.rum`) records any request not on its disallow list and takes precedence over Trace: one handler injects headers per request.
 - **Header capture**: `urlSessionTracking.trackResourceHeaders` — `.disabled` (default), `.defaults` (common headers), or `.custom([rules])`. Each `HeaderCaptureRule` is `.defaults` or `.matchHeaders([String])` (exact, case-insensitive header names).
 - **Resource disallow list**: `urlSessionTracking.disallowList` — URL patterns excluded from RUM resource tracking (`*` wildcards)
 
@@ -319,10 +322,10 @@ Keep mappers fast and make no assumptions about the thread they run on. Do not d
 When `Datadog.Configuration.remoteConfiguration` is set, Core fetches and caches a configuration document from the Datadog CDN. If one is available (from cache or from the initial fetch) when `RUM.enable(with:)` runs, it is merged onto the in-code `RUM.Configuration` **once**, before the feature starts — not applied live afterward, so a later CDN refresh during the same session has no effect until the next process launch.
 
 - **`rum` namespace** overrides: `telemetrySampleRate`, `trackAnonymousUser`, `trackFrustrations`, `longTaskThreshold`/`appHangThreshold` (an explicit `enabled: false` disables the feature regardless of threshold), `vitalsUpdateFrequency`, `trackBackgroundEvents`/`trackSlowFrames`/`trackWatchdogTerminations` (except on macOS), `trackUserInteractions` (except on watchOS), and `trackMemoryWarnings` (except on watchOS and macOS). `trackResources` and `trackUserInteractions` have no direct stored property — they toggle whether `urlSessionTracking` / the action predicates are present, installing a default implementation only if the developer left them unset.
-- **`rum.disallowList`** replaces the in-code `urlSessionTracking.disallowList` (an empty list clears it). It is applied after the `trace` namespace, so it also covers instrumentation enabled by `trace`, but it never enables URLSession instrumentation on its own. The remote document is served from a public CDN, so patterns should not contain sensitive paths.
-- **`trace` namespace** configures distributed tracing on RUM's own URLSession instrumentation (traced hosts, sample rate, header/propagator types, injection strategy), merged field by field onto any in-code `urlSessionTracking.firstPartyHostsTracing`. An explicit `rum.trackResources == false` disables that instrumentation and suppresses `trace` entirely, regardless of the hosts it declares.
+- **`rum.disallowList`** replaces the in-code `urlSessionTracking.disallowList` (an empty list clears it). It never enables URLSession instrumentation on its own. The remote document is served from a public CDN, so patterns should not contain sensitive paths.
+- **`trace` namespace** is not consumed by RUM. It is applied to the shared `firstPartyHostsTracing` by network instrumentation when it is registered at `Datadog.initialize` (`URLSessionInstrumentation.resolve(_:applying:)` in `DatadogInternal/Sources/NetworkInstrumentation/URLSession/URLSessionInstrumentation.swift`), and no longer enables RUM resource tracking.
 - A parameter the remote configuration omits keeps its in-code value. Passing `nil` (no remote configuration fetched) leaves the configuration unchanged.
-- See `RUMConfiguration+RemoteConfiguration.swift` for the full merge rules, and `DatadogTrace/TRACE_FEATURE.md#remote-configuration` for how Trace's own remote `trace.sampleRate` differs from this one (RUM owns propagation enablement; Trace only owns its default tracer's span sample rate).
+- See `RUMConfiguration+RemoteConfiguration.swift` for the full merge rules, and `DatadogTrace/TRACE_FEATURE.md#remote-configuration` for how the shared `trace` namespace relates to Trace.
 
 ## Common Troubleshooting Patterns
 
@@ -338,9 +341,9 @@ When `Datadog.Configuration.remoteConfiguration` is set, Core fetches and caches
 4. If scroll/swipe actions are missing while taps still appear, check `featureFlags[.trackScrollAndSwipeActions]`; setting it to `false` disables those automatic actions and their INV attribution
 
 ### "Network requests not tracked"
-1. Verify `urlSessionTracking` is configured in RUMConfiguration (RUM.enable() handles URLSessionInstrumentation internally)
-2. Network requests are automatically tracked without additional configuration
-3. For detailed timing breakdown (DNS, SSL, TTFB), call `URLSessionInstrumentation.enableDurationBreakdown(with: .init(delegateClass: YourSessionDelegate.self))` after RUM has been enabled
+1. Verify `urlSessionTracking` is configured in RUMConfiguration (RUM.enable() handles URLSession instrumentation internally)
+2. Network requests are automatically tracked without additional configuration. Background sessions are not tracked
+3. For detailed timing breakdown (DNS, SSL, TTFB), set `Datadog.Configuration.urlSessionInstrumentation` with `trackDetailedTimings: true`. If the SDK task delegate is released before metrics arrive, the resource completes without timings
 
 ### "Some events missing"
 1. Check if event mappers are configured - `resourceEventMapper`, `errorEventMapper`, `actionEventMapper`, `longTaskEventMapper` can drop events by returning `nil`
@@ -350,8 +353,8 @@ When `Datadog.Configuration.remoteConfiguration` is set, Core fetches and caches
 ## Feature Interactions
 
 - **Crash Reporting**: Enhances App Hang monitoring with stack traces. Set `CrashReporting.Configuration.appHangBacktraceEnabled` to `false` to keep crash reports but drop App Hang stack traces
-- **Tracing**: Network resources can create distributed traces via `firstPartyHostsTracing`. When Trace owns automatic URLSession spans, captured RUM ownership remains tied to the request start. Avoid overlapping RUM and Trace URLSession tracking for the same requests.
-- **Remote Configuration**: when configured, drives RUM's distributed-tracing enablement (`trace` namespace) instead of Trace's own remote configuration — see [Remote Configuration](#remote-configuration)
+- **Tracing**: Network resources can create distributed traces via the shared `Datadog.Configuration.urlSessionInstrumentation.firstPartyHostsTracing`. Each request carries a single trace context: among the handlers that record a request, only the highest-precedence one injects headers (`URLSessionHandlerPrecedence.rum` > `.trace`). When RUM records a request, RUM injects and the RUM backend creates the APM span; Trace injects only into first-party requests RUM does not record (e.g. disallow-listed ones). See `DatadogInternal/Sources/NetworkInstrumentation/NetworkInstrumentationFeature.swift` (`intercept(request:)`).
+- **Remote Configuration**: the `trace` namespace drives shared distributed-tracing configuration at `Datadog.initialize`, not RUM — see [Remote Configuration](#remote-configuration)
 - **Session Replay**: RUM must be enabled for Session Replay to work
 - **WebView Tracking**: Enables RUM tracking in web views. Requires:
   - `WebViewTracking.enable(webView:hosts:)` called on the native side

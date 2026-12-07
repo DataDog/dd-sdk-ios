@@ -9,6 +9,7 @@
 import XCTest
 import WebKit
 import TestUtilities
+@_spi(Internal)
 import DatadogInternal
 @testable import DatadogRUM
 @testable import DatadogWebViewTracking
@@ -204,14 +205,16 @@ class WebViewTrackingTests: XCTestCase {
 
             defer { try? core.flushAndTearDown() }
 
+            if tracingDecision.value != nil {
+                try core.register(urlSessionInstrumentation: .init(firstPartyHostsTracing: .trace(hosts: ["localhost"], sampleRate: 60)))
+            }
+
             RUM.enable(
                 with: .mockWith(applicationID: "test-app-id") {
                     $0.sessionSampleRate = tracingDecision.value.map { $0 ? 100 : 0 } ?? 100
                     // This session ID is not sampled at 50%, but it is sampled at 60%:
                     $0.uuidGenerator = RUMUUIDGeneratorMock(uuid: RUMUUID(rawValue: UUID(uuidString: "c5b3c4ab-fa4a-4de9-8199-a522131ec48a")!))
-                    $0.urlSessionTracking = tracingDecision.value.map { _ in
-                        .init(firstPartyHostsTracing: .trace(hosts: ["localhost"], sampleRate: 60))
-                    }
+                    $0.urlSessionTracking = tracingDecision.value.map { _ in .init() }
                 },
                 in: core
             )
@@ -346,13 +349,13 @@ class WebViewTrackingTests: XCTestCase {
         let core = FeatureRegistrationCoreMock()
 
         // When
+        try core.register(urlSessionInstrumentation: .init(firstPartyHostsTracing: .trace(hosts: ["localhost"], sampleRate: 60)))
+
         RUM.enable(
             with: .mockWith(applicationID: "test-app-id") {
                 $0.sessionSampleRate = 100
                 $0.uuidGenerator = RUMUUIDGeneratorMock(uuid: sessionUUID)
-                $0.urlSessionTracking = .init(
-                    firstPartyHostsTracing: .trace(hosts: ["localhost"], sampleRate: 60)
-                )
+                $0.urlSessionTracking = .init()
             },
             in: core
         )
@@ -391,13 +394,13 @@ class WebViewTrackingTests: XCTestCase {
         let core = FeatureRegistrationCoreMock()
 
         // When
+        try core.register(urlSessionInstrumentation: .init(firstPartyHostsTracing: .trace(hosts: ["localhost"], sampleRate: firstPartyHostRate)))
+
         RUM.enable(
             with: .mockWith(applicationID: "test-app-id") {
                 $0.sessionSampleRate = sessionRate
                 $0.uuidGenerator = RUMUUIDGeneratorMock(uuid: sessionUUID)
-                $0.urlSessionTracking = .init(
-                    firstPartyHostsTracing: .trace(hosts: ["localhost"], sampleRate: firstPartyHostRate)
-                )
+                $0.urlSessionTracking = .init()
             },
             in: core
         )
@@ -430,12 +433,12 @@ class WebViewTrackingTests: XCTestCase {
         )
         defer { try? core.flushAndTearDown() }
 
+        try core.register(urlSessionInstrumentation: .init(firstPartyHostsTracing: .trace(hosts: ["localhost"], sampleRate: 40)))
+
         RUM.enable(
             with: .mockWith(applicationID: "test-app-id") {
                 $0.uuidGenerator = uuidGenerator
-                $0.urlSessionTracking = .init(
-                    firstPartyHostsTracing: .trace(hosts: ["localhost"], sampleRate: 40)
-                )
+                $0.urlSessionTracking = .init()
             },
             in: core
         )
@@ -497,12 +500,12 @@ class WebViewTrackingTests: XCTestCase {
         )
         defer { try? core.flushAndTearDown() }
 
+        try core.register(urlSessionInstrumentation: .init(firstPartyHostsTracing: .trace(hosts: ["localhost"], sampleRate: 40)))
+
         RUM.enable(
             with: .mockWith(applicationID: "test-app-id") {
                 $0.uuidGenerator = uuidGenerator
-                $0.urlSessionTracking = .init(
-                    firstPartyHostsTracing: .trace(hosts: ["localhost"], sampleRate: 40)
-                )
+                $0.urlSessionTracking = .init()
             },
             in: core
         )
@@ -574,12 +577,12 @@ class WebViewTrackingTests: XCTestCase {
         )
         defer { try? core.flushAndTearDown() }
 
+        try core.register(urlSessionInstrumentation: .init(firstPartyHostsTracing: .trace(hosts: ["localhost"], sampleRate: 60)))
+
         RUM.enable(
             with: .mockWith(applicationID: "test-app-id") {
                 $0.uuidGenerator = uuidGenerator
-                $0.urlSessionTracking = .init(
-                    firstPartyHostsTracing: .trace(hosts: ["localhost"], sampleRate: 60)
-                )
+                $0.urlSessionTracking = .init()
             },
             in: core
         )

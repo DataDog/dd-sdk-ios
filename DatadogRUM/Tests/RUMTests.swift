@@ -9,6 +9,7 @@ import XCTest
 import AppKit
 #endif
 import TestUtilities
+@_spi(Internal)
 @testable import DatadogInternal
 @_spi(Experimental)
 @testable import DatadogRUM
@@ -674,26 +675,61 @@ class RUMTests: XCTestCase {
         )
     }
 
-    func testWhenEnabledWithRemoteTrace_itEnablesNetworkInstrumentation() throws {
+    func testWhenEnabledWithRemoteTraceOnly_itDoesNotEnableResourceTracking() throws {
         // Given
         config = RUM.Configuration(applicationID: .mockRandom())
         config.urlSessionTracking = nil
         core.remoteConfiguration = RemoteConfiguration(
-            trace: .init(tracedHosts: [.init(host: "example.com", propagatorTypes: [])])
+            trace: .init(tracedHosts: [.init(host: "example.com", propagatorTypes: [.datadog])])
         )
 
         // When
         RUM.enable(with: config, in: core)
 
         // Then
-        let networkInstrumentation = try XCTUnwrap(
-            core.get(feature: NetworkInstrumentationFeature.self),
-            "Remote `trace` must enable `NetworkInstrumentationFeature` at enable time"
+        XCTAssertNil(
+            core.get(feature: NetworkInstrumentationFeature.self)?.handlers.firstElement(of: URLSessionRUMResourcesHandler.self),
+            "Remote `trace` configures distributed tracing only, it must not enable RUM resource tracking"
         )
+    }
+
+    func testWhenEnabledWithURLSessionTracking_itUsesSharedFirstPartyHostsTracing() throws {
+        // Given
+        let sampleRate: Float = .mockRandom(min: 0.0, max: 100.0)
+        let injection = TraceContextInjection.allCases.randomElement()!
+        try core.register(
+            urlSessionInstrumentation: .init(
+                firstPartyHostsTracing: .trace(hosts: ["example.com"], sampleRate: sampleRate, traceControlInjection: injection)
+            )
+        )
+        config.urlSessionTracking = .init()
+
+        // When
+        RUM.enable(with: config, in: core)
+
+        // Then
+        let networkInstrumentation = try XCTUnwrap(core.get(feature: NetworkInstrumentationFeature.self))
         let urlSessionHandler = try XCTUnwrap(
             networkInstrumentation.handlers.firstElement(of: URLSessionRUMResourcesHandler.self)
         )
-        XCTAssertEqual(urlSessionHandler.distributedTracing?.firstPartyHosts.hosts, ["example.com"])
+        XCTAssertEqual(urlSessionHandler.distributedTracing?.samplingRate, config.debugSDK ? 100 : sampleRate)
+        XCTAssertEqual(urlSessionHandler.distributedTracing?.traceContextInjection, injection)
+        XCTAssertEqual(urlSessionHandler.precedence, .rum)
+    }
+
+    func testWhenEnabledWithURLSessionTrackingWithoutSharedFirstPartyHosts_itDoesNotConfigureDistributedTracing() throws {
+        // Given
+        config.urlSessionTracking = .init()
+
+        // When
+        RUM.enable(with: config, in: core)
+
+        // Then
+        let networkInstrumentation = try XCTUnwrap(core.get(feature: NetworkInstrumentationFeature.self))
+        let urlSessionHandler = try XCTUnwrap(
+            networkInstrumentation.handlers.firstElement(of: URLSessionRUMResourcesHandler.self)
+        )
+        XCTAssertNil(urlSessionHandler.distributedTracing)
     }
 
     // MARK: - Behaviour Tests
@@ -790,11 +826,9 @@ class RUMTests: XCTestCase {
         RUM.enable(with: rumConfig, in: core)
         let hosts: Set<String> = ["datadoghq.com", "example.com", "localhost"]
         let sampleRate: Float = .mockRandom(min: 0.0, max: 1.0)
-        let hostsTracing: RUM.Configuration.URLSessionTracking.FirstPartyHostsTracing = .trace(hosts: hosts, sampleRate: sampleRate)
+        try core.register(urlSessionInstrumentation: .init(firstPartyHostsTracing: .trace(hosts: hosts, sampleRate: sampleRate)))
 
-        let config = RUM.Configuration.URLSessionTracking(
-            firstPartyHostsTracing: hostsTracing
-        )
+        let config = RUM.Configuration.URLSessionTracking()
 
         // When
         try RUM._internal.enableURLSessionTracking(with: config, in: core)
@@ -802,7 +836,7 @@ class RUMTests: XCTestCase {
         // Then
         let feature = try XCTUnwrap(core.get(feature: NetworkInstrumentationFeature.self))
         let urlSessionHandler = try XCTUnwrap(feature.handlers.first as? URLSessionRUMResourcesHandler)
-        XCTAssertEqual(urlSessionHandler.distributedTracing?.firstPartyHosts.hosts, hosts)
+        XCTAssertEqual(feature.firstPartyHosts.hosts, hosts)
         XCTAssertEqual(urlSessionHandler.distributedTracing?.samplingRate, debugSDK ? 100.0 : sampleRate)
     }
 }

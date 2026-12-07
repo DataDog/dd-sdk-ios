@@ -45,31 +45,17 @@ extension InternalExtension where ExtendedType == RUM {
             )
         }
 
-        let distributedTracing: DistributedTracing?
         let rumConfiguration = rum.configuration
 
         // If first party hosts are configured, enable distributed tracing:
-        switch configuration.firstPartyHostsTracing {
-        case let .trace(hosts, sampleRate, traceContextInjection):
-            distributedTracing = DistributedTracing(
-                samplingRate: rumConfiguration.debugSDK ? 100 : sampleRate,
-                firstPartyHosts: FirstPartyHosts(hosts),
+        let distributedTracing = core.urlSessionInstrumentation.firstPartyHostsTracing.map {
+            DistributedTracing(
+                samplingRate: rumConfiguration.debugSDK ? 100 : $0.sampleRate,
                 traceIDGenerator: rumConfiguration.traceIDGenerator,
                 spanIDGenerator: rumConfiguration.spanIDGenerator,
-                traceContextInjection: traceContextInjection,
+                traceContextInjection: $0.traceControlInjection,
                 sessionSampling: rum.sessionSamplingStore
             )
-        case let .traceWithHeaders(hostsWithHeaders, sampleRate, traceContextInjection):
-            distributedTracing = DistributedTracing(
-                samplingRate: rumConfiguration.debugSDK ? 100 : sampleRate,
-                firstPartyHosts: FirstPartyHosts(hostsWithHeaders),
-                traceIDGenerator: rumConfiguration.traceIDGenerator,
-                spanIDGenerator: rumConfiguration.spanIDGenerator,
-                traceContextInjection: traceContextInjection,
-                sessionSampling: rum.sessionSamplingStore
-            )
-        case .none:
-            distributedTracing = nil
         }
 
         let headerProcessor: HeaderProcessor? = {
@@ -99,6 +85,6 @@ extension InternalExtension where ExtendedType == RUM {
         try core.register(urlSessionHandler: urlSessionHandler)
 
         // Enable automatic network tracking (no delegate registration required)
-        try URLSessionInstrumentation.enableOrThrow(with: nil, in: core)
+        try URLSessionInstrumentation.enableOrThrow(in: core)
     }
 }

@@ -1,5 +1,5 @@
 ---
-last_updated: 2026-11-23
+last_updated: 2026-12-06
 sdk_version: 3.22.0
 verified_against_commit: dd806d0fe
 tracked_files:
@@ -11,6 +11,7 @@ tracked_files:
   - DatadogCore/Sources/Core/Storage/DataEncryption.swift
   - DatadogCore/Sources/Core/Context/ServerOffsetPublisher.swift
   - DatadogCore/Sources/NetworkInstrumentation/URLSessionInstrumentation+objc.swift
+  - DatadogInternal/Sources/NetworkInstrumentation/URLSession/URLSessionInstrumentation.swift
   - DatadogCore/Sources/Extensions/CrossPlatformExtension.swift
   - DatadogCore/Sources/Extensions/ContextSharing/SharedContext.swift
   - DatadogInternal/Sources/Context/TrackingConsent.swift
@@ -69,7 +70,13 @@ Datadog.initialize(
         // ProcessInfo activities in app extensions and on watchOS. Default: false. Not available on macOS.
         backgroundTasksEnabled: false,
         // Fetch SDK settings from the Datadog CDN. Default: nil (no fetch).
-        remoteConfiguration: Datadog.Configuration.RemoteConfiguration(id: "<remote_config_id>", customURL: nil)
+        remoteConfiguration: Datadog.Configuration.RemoteConfiguration(id: "<remote_config_id>", customURL: nil),
+        // URLSession instrumentation shared by RUM and Trace: first-party hosts tracing and detailed timings.
+        // RUM / Trace still turn tracking on with their own `urlSessionTracking`. Default: nil.
+        urlSessionInstrumentation: URLSessionInstrumentation(
+            firstPartyHostsTracing: .trace(hosts: ["api.example.com"], sampleRate: 100, traceControlInjection: .sampled),
+            trackDetailedTimings: false
+        )
     ),
     // Initial consent: .granted, .notGranted or .pending.
     trackingConsent: .pending,
@@ -139,10 +146,11 @@ flowchart LR
 
 ### Public API
 - `DatadogCore/Sources/Datadog+objc.swift` — Objective-C `DDDatadog`, `DDTrackingConsent`.
-- `DatadogCore/Sources/DatadogConfiguration+objc.swift` — Objective-C `DDConfiguration`, `DDSite`, `DDBatchSize`, `DDUploadFrequency`, `DDBatchProcessingLevel`, `DDDataEncryption`, `DDServerDateProvider`, `DDRemoteConfiguration`.
+- `DatadogCore/Sources/DatadogConfiguration+objc.swift` — Objective-C `DDConfiguration`, `DDSite`, `DDBatchSize`, `DDUploadFrequency`, `DDBatchProcessingLevel`, `DDDataEncryption`, `DDServerDateProvider`, `DDRemoteConfiguration`, `setURLSessionInstrumentation:`.
 - `DatadogCore/Sources/Core/Storage/DataEncryption.swift` — `DataEncryption` protocol.
 - `DatadogCore/Sources/Core/Context/ServerOffsetPublisher.swift` — `ServerDateProvider` protocol and the default NTP provider.
-- `DatadogCore/Sources/NetworkInstrumentation/URLSessionInstrumentation+objc.swift` — Objective-C `URLSessionInstrumentation` (duration breakdown).
+- `DatadogInternal/Sources/NetworkInstrumentation/URLSession/URLSessionInstrumentation.swift` — `URLSessionInstrumentation` (`firstPartyHostsTracing`, `trackDetailedTimings`), re-exported by `DatadogCore`, and `resolve(_:applying:)` (merge of the remote `trace` namespace, internal to network instrumentation).
+- `DatadogCore/Sources/NetworkInstrumentation/URLSessionInstrumentation+objc.swift` — Objective-C `DDURLSessionInstrumentationConfiguration` and `DDURLSessionInstrumentationFirstPartyHostsTracing`.
 - `DatadogCore/Sources/Extensions/CrossPlatformExtension.swift`, `DatadogCore/Sources/Extensions/ContextSharing/SharedContext.swift` — `@_spi(Internal)` shared context for cross-platform SDKs.
 - `DatadogInternal/Sources/Context/TrackingConsent.swift` — `TrackingConsent`.
 - `DatadogInternal/Sources/Context/DatadogSite.swift` — `DatadogSite`, intake hosts and the remote configuration CDN host.
@@ -200,8 +208,9 @@ By default the SDK computes a server time offset with Datadog NTP pools (`0-3.da
 
 ### Remote Configuration
 - With `remoteConfiguration`, Core loads the cached document from `Library/Application Support` at init, then fetches it from `https://sdk-configuration.<site host>/v1/<id>.json` (or `customURL`) in the background. On UIKit platforms it fetches again when the app returns to the foreground, at most once every 5 minutes (an earlier foreground is ignored). Unchanged documents return 304 via ETag.
-- RUM, Trace, Session Replay and Profiling apply the document once, at their `enable` call, on top of the in-code configuration. Values fetched after `enable` apply on the next launch.
-- RUM reads the `rum` and `trace` namespaces (tracking flags, thresholds, traced hosts and the trace sample rate), Trace reads the trace sample rate, Session Replay reads its sample rate and privacy levels, and Profiling reads the `profiling` namespace (app launch and continuous sample rates).
+- RUM, Session Replay and Profiling apply the document once, at their `enable` call, on top of the in-code configuration. Values fetched after `enable` apply on the next launch.
+- Core passes `Datadog.Configuration.urlSessionInstrumentation` unchanged to `register(urlSessionInstrumentation:)`. Network instrumentation applies the `trace` namespace (traced hosts, propagator types, sample rate, injection strategy) to its copy of `firstPartyHostsTracing` once, when it is registered at `Datadog.initialize`, with `URLSessionInstrumentation.resolve(_:applying:)`. It applies to RUM and Trace URLSession tracking but turns neither on, and it does not change `Trace.Configuration.sampleRate`.
+- RUM reads the `rum` namespace (tracking flags, thresholds, disallow list), Session Replay reads its sample rate and privacy levels, and Profiling reads the `profiling` namespace (app launch and continuous sample rates).
 
 ### Debugging
 - `Datadog.verbosityLevel` (`.debug`, `.warn`, `.error`, `.critical`) prints SDK messages to the console. Errors such as a failed `initialize` always print.
@@ -274,7 +283,7 @@ By default the SDK computes a server time offset with Datadog NTP pools (`0-3.da
 **Solutions:** Keep the default provider, and allow NTP traffic on restricted networks.
 
 ### "Remote configuration changes don't apply"
-**Causes:** Products read remote configuration only at `enable`. A document fetched after that applies on the next launch. Only RUM, Trace, Session Replay and Profiling read it.
+**Causes:** Products read remote configuration only at `enable`. A document fetched after that applies on the next launch. Only RUM, Session Replay and Profiling read it at `enable`; Core reads the `trace` namespace at `Datadog.initialize` (into `urlSessionInstrumentation`).
 
 **Solutions:** Relaunch the app after the change, and check the configuration ID and `customURL`.
 
@@ -285,12 +294,11 @@ By default the SDK computes a server time offset with Datadog NTP pools (`0-3.da
 - **Multiple instances**: see [Multiple Instances](#multiple-instances).
 - **Shared APIs owned by Core**: user and account info, tracking consent and the configuration options above are documented here. When they change, also check the docs that describe their effect on events: `DatadogRUM/RUM_FEATURE.md`, `DatadogLogs/LOGS_FEATURE.md`, `DatadogTrace/TRACE_FEATURE.md`.
 - **Cross-platform SDKs**: bridges such as React Native and Kotlin Multiplatform set source, version and SDK version through `additionalConfiguration`, and read user and account IDs with `@_spi(Internal)` `CrossPlatformExtension.subscribe(toSharedContext:)`.
-- **Network instrumentation**: `URLSessionInstrumentation.enableDurationBreakdown(with:)` is documented in `DatadogRUM/RUM_FEATURE.md` and `DatadogTrace/TRACE_FEATURE.md`.
+- **Network instrumentation**: `urlSessionInstrumentation` holds the settings shared by RUM and Trace URLSession tracking (first-party hosts tracing, `trackDetailedTimings`). Their effect is documented in `DatadogRUM/RUM_FEATURE.md` and `DatadogTrace/TRACE_FEATURE.md`. If it is set but no feature tracks URLSession, `Datadog.initialize` logs a warning on the next main-thread pass.
 
 ## Additional Context
 
-- **Objective-C**: `DDDatadog` mirrors the Swift API. `DDConfiguration(clientToken:env:)` exposes options as properties, with `setEncryption`, `setServerDateProvider` and `setRemoteConfiguration` setters. `additionalConfiguration` is public there for cross-platform SDKs and is not a supported customer API.
-- **Deprecated**: Objective-C `DDURLSessionInstrumentation` `enable(configuration:)` and `enable(configuration:instanceName:)`. Use `enableDurationBreakdown(with:)` and `enableDurationBreakdown(with:instanceName:)`.
+- **Objective-C**: `DDDatadog` mirrors the Swift API. `DDConfiguration(clientToken:env:)` exposes options as properties, with `setEncryption`, `setServerDateProvider`, `setRemoteConfiguration` and `setURLSessionInstrumentation` setters. `DDURLSessionInstrumentationConfiguration` (`init`, `setFirstPartyHostsTracing:`, `trackDetailedTimings`) takes a `DDURLSessionInstrumentationFirstPartyHostsTracing` built with `hosts` or `hostsWithHeaderTypes`, with an optional `sampleRate`. `additionalConfiguration` is public there for cross-platform SDKs and is not a supported customer API.
 - `Datadog.flushAndDeinitialize()` exists only in test builds (`DD_SDK_COMPILED_FOR_TESTING`). `Datadog.flush()` is `@_spi(Internal)`.
 - `stopInstance` stops every feature in the instance and unregisters it; a new `initialize` with the same name is then allowed. `clearAllData` deletes unsent data of the products currently enabled in the instance and keeps it running. Batches of a product not yet enabled in this launch stay on disk; once it is enabled, granted batches upload and pending batches (`intermediate-v2`) are deleted.
 - App extensions use shorter batches (1 s) and faster first uploads, since extensions are short-lived.

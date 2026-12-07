@@ -226,12 +226,15 @@ class HeadBasedSamplingTests: XCTestCase {
         let distributedTraceSampling: SampleRate = .maxSampleRate // keep all
 
         // Given
-        traceConfig.sampleRate = localTraceSampling
-        traceConfig.urlSessionTracking = .init(
-            firstPartyHostsTracing: .trace(hosts: ["foo.com"], sampleRate: distributedTraceSampling)
+        try core.register(
+            urlSessionInstrumentation: .init(
+                firstPartyHostsTracing: .trace(hosts: ["foo.com"], sampleRate: distributedTraceSampling),
+                trackDetailedTimings: true
+            )
         )
+        traceConfig.sampleRate = localTraceSampling
+        traceConfig.urlSessionTracking = .init()
         Trace.enable(with: traceConfig, in: core)
-        URLSessionInstrumentation.enableDurationBreakdown(with: .init(delegateClass: InstrumentedSessionDelegate.self), in: core)
 
         // When
         let request = try sendURLSessionRequest(to: URL(string: "https://foo.com/request")!, using: InstrumentedSessionDelegate())
@@ -265,12 +268,15 @@ class HeadBasedSamplingTests: XCTestCase {
         let distributedTraceSampling: SampleRate = 0 // drop all
 
         // Given
-        traceConfig.sampleRate = localTraceSampling
-        traceConfig.urlSessionTracking = .init(
-            firstPartyHostsTracing: .trace(hosts: ["foo.com"], sampleRate: distributedTraceSampling, traceControlInjection: .all)
+        try core.register(
+            urlSessionInstrumentation: .init(
+                firstPartyHostsTracing: .trace(hosts: ["foo.com"], sampleRate: distributedTraceSampling, traceControlInjection: .all),
+                trackDetailedTimings: true
+            )
         )
+        traceConfig.sampleRate = localTraceSampling
+        traceConfig.urlSessionTracking = .init()
         Trace.enable(with: traceConfig, in: core)
-        URLSessionInstrumentation.enableDurationBreakdown(with: .init(delegateClass: InstrumentedSessionDelegate.self), in: core)
 
         // When
         let request = try sendURLSessionRequest(to: URL(string: "https://foo.com/request")!, using: InstrumentedSessionDelegate())
@@ -297,12 +303,15 @@ class HeadBasedSamplingTests: XCTestCase {
         let distributedTraceSampling: SampleRate = 0 // drop all
 
         // Given
-        traceConfig.sampleRate = localTraceSampling
-        traceConfig.urlSessionTracking = .init(
-            firstPartyHostsTracing: .trace(hosts: ["foo.com"], sampleRate: distributedTraceSampling)
+        try core.register(
+            urlSessionInstrumentation: .init(
+                firstPartyHostsTracing: .trace(hosts: ["foo.com"], sampleRate: distributedTraceSampling),
+                trackDetailedTimings: true
+            )
         )
+        traceConfig.sampleRate = localTraceSampling
+        traceConfig.urlSessionTracking = .init()
         Trace.enable(with: traceConfig, in: core)
-        URLSessionInstrumentation.enableDurationBreakdown(with: .init(delegateClass: InstrumentedSessionDelegate.self), in: core)
 
         // When
         let span = Tracer.shared(in: core).startSpan(operationName: "active.span").setActive()
@@ -346,12 +355,15 @@ class HeadBasedSamplingTests: XCTestCase {
         let distributedTraceSampling: SampleRate = .maxSampleRate // keep all
 
         // Given
-        traceConfig.sampleRate = localTraceSampling
-        traceConfig.urlSessionTracking = .init(
-            firstPartyHostsTracing: .trace(hosts: ["foo.com"], sampleRate: distributedTraceSampling, traceControlInjection: .all)
+        try core.register(
+            urlSessionInstrumentation: .init(
+                firstPartyHostsTracing: .trace(hosts: ["foo.com"], sampleRate: distributedTraceSampling, traceControlInjection: .all),
+                trackDetailedTimings: true
+            )
         )
+        traceConfig.sampleRate = localTraceSampling
+        traceConfig.urlSessionTracking = .init()
         Trace.enable(with: traceConfig, in: core)
-        URLSessionInstrumentation.enableDurationBreakdown(with: .init(delegateClass: InstrumentedSessionDelegate.self), in: core)
 
         // When
         let span = Tracer.shared(in: core).startSpan(operationName: "active.span").setActive()
@@ -385,12 +397,15 @@ class HeadBasedSamplingTests: XCTestCase {
         let distributedTraceSampling: SampleRate = .maxSampleRate // keep all
 
         // Given
-        traceConfig.sampleRate = localTraceSampling
-        traceConfig.urlSessionTracking = .init(
-            firstPartyHostsTracing: .trace(hosts: ["foo.com"], sampleRate: distributedTraceSampling, traceControlInjection: .sampled)
+        try core.register(
+            urlSessionInstrumentation: .init(
+                firstPartyHostsTracing: .trace(hosts: ["foo.com"], sampleRate: distributedTraceSampling, traceControlInjection: .sampled),
+                trackDetailedTimings: true
+            )
         )
+        traceConfig.sampleRate = localTraceSampling
+        traceConfig.urlSessionTracking = .init()
         Trace.enable(with: traceConfig, in: core)
-        URLSessionInstrumentation.enableDurationBreakdown(with: .init(delegateClass: InstrumentedSessionDelegate.self), in: core)
 
         // When
         let span = Tracer.shared(in: core).startSpan(operationName: "active.span").setActive()

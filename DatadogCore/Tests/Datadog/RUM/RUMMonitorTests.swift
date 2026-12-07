@@ -11,6 +11,7 @@ import AppKit
 import UIKit
 #endif
 import TestUtilities
+@_spi(Internal)
 import DatadogInternal
 
 @testable import DatadogRUM
@@ -259,9 +260,8 @@ class RUMMonitorTests: XCTestCase {
     }
 
     func testLoadingResourceWithURL_thenMarksFirstPartyURLs() throws {
-        config.urlSessionTracking = RUM.Configuration.URLSessionTracking(
-            firstPartyHostsTracing: .trace(hosts: ["foo.com"])
-        )
+        try core.register(urlSessionInstrumentation: .init(firstPartyHostsTracing: .trace(hosts: ["foo.com"])))
+        config.urlSessionTracking = RUM.Configuration.URLSessionTracking()
         RUM.enable(with: config, in: core)
 
         let monitor = RUMMonitor.shared(in: core)
@@ -282,9 +282,8 @@ class RUMMonitorTests: XCTestCase {
     }
 
     func testLoadingResourceWithURLString_thenMarksFirstPartyURLs() throws {
-        config.urlSessionTracking = RUM.Configuration.URLSessionTracking(
-            firstPartyHostsTracing: .trace(hosts: ["foo.com"])
-        )
+        try core.register(urlSessionInstrumentation: .init(firstPartyHostsTracing: .trace(hosts: ["foo.com"])))
+        config.urlSessionTracking = RUM.Configuration.URLSessionTracking()
         RUM.enable(with: config, in: core)
 
         let monitor = RUMMonitor.shared(in: core)
