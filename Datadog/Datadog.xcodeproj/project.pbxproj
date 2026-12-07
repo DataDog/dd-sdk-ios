@@ -7,7 +7,6 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		FF3BE7A10000000000000018 /* ffe-system-test-data in Resources */ = {isa = PBXBuildFile; fileRef = FF3BE7A10000000000000017 /* ffe-system-test-data */; };
 		FFE000000000000000000001 /* CanonicalPrecomputedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFE000000000000000000002; };
 		02421F8E41E4BAF26F46A7B7 /* quant_enc.c in Sources */ = {isa = PBXBuildFile; fileRef = C6D2D3B98BAE2DA102048FE8 /* quant_enc.c */; };
 		03E5AAE1DA9D09623B342041 /* RulesConfigurationDecoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1C6285EC06C4E653BDC6F52 /* RulesConfigurationDecoder.swift */; };
@@ -2114,7 +2113,6 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
-		FF3BE7A10000000000000017 /* ffe-system-test-data */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "ffe-system-test-data"; sourceTree = "<group>"; };
 		FFE000000000000000000002 /* CanonicalPrecomputedTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanonicalPrecomputedTests.swift; sourceTree = "<group>"; };
 		008B404A7E4C9A91B701C156 /* enc_sse41.c */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.c; path = enc_sse41.c; sourceTree = "<group>"; };
 		021E7D50031B06FE72D0D1A8 /* huffman_utils.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = huffman_utils.h; sourceTree = "<group>"; };
@@ -8151,20 +8149,11 @@
 			path = Stats;
 			sourceTree = "<group>";
 		};
-		FF3BE7A10000000000000019 /* Resources */ = {
-			isa = PBXGroup;
-			children = (
-				FF3BE7A10000000000000017 /* ffe-system-test-data */,
-			);
-			path = Resources;
-			sourceTree = "<group>";
-		};
 		EE5AA88CB8A8CCB8CE17925F /* Rules */ = {
 			isa = PBXGroup;
 			children = (
 				B43BCA29BE82B01352C4DBCB /* RulesConfigurationDecoderTests.swift */,
 				8DCF4A03B0774AF1E820189F /* UFCReaderTests.swift */,
-				FF3BE7A10000000000000019 /* Resources */,
 			);
 			name = Rules;
 			path = Rules;
@@ -8954,7 +8943,6 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				FF3BE7A10000000000000018 /* ffe-system-test-data in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

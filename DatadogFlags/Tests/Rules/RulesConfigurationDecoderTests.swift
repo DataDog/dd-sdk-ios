@@ -8,6 +8,12 @@ import XCTest
 
 @testable import DatadogFlags
 
+#if targetEnvironment(simulator) || targetEnvironment(macCatalyst) || os(macOS)
+private let canReadTheBuildCheckout = true
+#else
+private let canReadTheBuildCheckout = false
+#endif
+
 final class RulesConfigurationDecoderTests: XCTestCase {
     /// The rules response from the browser SDK fixture `rules-v1-wire.json`, so both SDKs decode the same bytes.
     private let browserFixture = Data(base64Encoded: "CgQIABAAEgRwcm9kGm0KCXRlc3QtZmxhZxJgCAAQBBoECAAoASIsCgphbGxvY2F0aW9uEAAaDBIKCgRzYWx0EAEYZCIMCgQIABBkEAAYByABKAEiJgoIZmFsbGJhY2saDBIKCgRzYWx0EAEYZCIMCgQIABBkEAAYByACIgYSBAoCCAMiAgoAKgJvbioDb2ZmKgJVUyoHY291bnRyeTIEXlVTJDoJCgExCgEyCgEzSgYqBAgAEAJQAA==")!
@@ -317,9 +323,20 @@ final class RulesConfigurationDecoderTests: XCTestCase {
     // MARK: - Malformed data
 
     func testAcceptsAndRejectsTheSameBytesAsSwiftProtobuf() throws {
-        // The shared decoding vectors of ffe-system-test-data (see `Resources/ffe-system-test-data/README.md`). The
-        // expected outcome of each vector is the outcome of SwiftProtobuf 1.41.0.
-        let vectors = try JSONDecoder().decode(DecodingVectors.self, from: Data(contentsOf: fixture("ufc-protobuf-decoding/decoding-vectors.json")))
+        // The shared decoding vectors of ffe-system-test-data. The expected outcome of each vector is the outcome of
+        // SwiftProtobuf 1.41.0. A physical device cannot read the build machine's checkout through `#filePath`.
+        try XCTSkipUnless(canReadTheBuildCheckout, "The decoding vectors load from the build machine's checkout")
+        // The vectors are git-ignored and fetched by `make feature-flags-fixtures-pull`, at the commit pinned in
+        // `ci/feature-flags-precomputed-fixtures.json`.
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent() // Rules
+            .deletingLastPathComponent() // Tests
+            .deletingLastPathComponent() // DatadogFlags
+            .appendingPathComponent("Fixtures/ufc-protobuf-decoding")
+        guard FileManager.default.fileExists(atPath: root.appendingPathComponent("SOURCE.json").path) else {
+            return XCTFail("The shared decoding vectors are missing. Run `make feature-flags-fixtures-pull`.")
+        }
+        let vectors = try JSONDecoder().decode(DecodingVectors.self, from: Data(contentsOf: root.appendingPathComponent("decoding-vectors.json")))
         XCTAssertFalse(vectors.cases.isEmpty)
         for vector in vectors.cases {
             let bytes = try XCTUnwrap(Data(hex: vector.input), "\(vector.name): the input is not hex")
@@ -373,16 +390,6 @@ final class RulesConfigurationDecoderTests: XCTestCase {
             let expected: Expected
         }
         let cases: [Case]
-    }
-
-    private func fixture(_ path: String) throws -> URL {
-        #if SWIFT_PACKAGE
-        let bundle = Bundle.module
-        #else
-        let bundle = Bundle(for: RulesConfigurationDecoderTests.self)
-        #endif
-        let root = try XCTUnwrap(bundle.url(forResource: "ffe-system-test-data", withExtension: nil), "The fixtures are missing from the test bundle")
-        return root.appendingPathComponent(path)
     }
 }
 
