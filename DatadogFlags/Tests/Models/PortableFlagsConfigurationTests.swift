@@ -204,6 +204,8 @@ final class PortableFlagsConfigurationTests: XCTestCase {
             let assignments = try XCTUnwrap(parsed.precomputed).assignments
             XCTAssertEqual(Array(assignments.flags.keys), ["good"])
             XCTAssertEqual(assignments.failedFlags, ["bad": "Invalid precomputed flag configuration"])
+            // An invalid assignment is not an invalid error record.
+            XCTAssertEqual(parsed.precomputed?.invalidEvaluationErrorKeys, [])
             XCTAssertEqual(PortableFlagsConfiguration.fromString(try parsed.toString()).precomputed?.assignments, assignments)
         }
     }
@@ -298,6 +300,7 @@ final class PortableFlagsConfigurationTests: XCTestCase {
             let failed = ["bad": "Invalid precomputed flag configuration", "bad-record": "Invalid precomputed flag evaluation error"]
             XCTAssertEqual(precomputed.assignments.failedFlags, failed, type)
             XCTAssertEqual(Array(precomputed.evaluationErrors.keys), ["failed"], type)
+            XCTAssertEqual(precomputed.invalidEvaluationErrorKeys, ["bad-record"], type)
             let encoded = try parsed.toString()
             XCTAssertEqual(try XCTUnwrap(json(encoded)["precomputed"] as? [String: Any])["response"] as? String, response, type)
             XCTAssertEqual(PortableFlagsConfiguration.fromString(encoded).precomputed?.assignments, precomputed.assignments, type)
@@ -406,9 +409,11 @@ final class PortableFlagsConfigurationTests: XCTestCase {
         ]
         for invalidError in invalidErrors {
             let parsed = PortableFlagsConfiguration.fromString(try wire(attributes: ["flagEvaluationErrors": ["bad": invalidError]]))
-            let assignments = try XCTUnwrap(parsed.precomputed).assignments
-            XCTAssertEqual(Array(assignments.flags.keys), ["flag"], "\(invalidError)")
-            XCTAssertEqual(assignments.failedFlags, ["bad": "Invalid precomputed flag evaluation error"], "\(invalidError)")
+            let precomputed = try XCTUnwrap(parsed.precomputed)
+            XCTAssertEqual(Array(precomputed.assignments.flags.keys), ["flag"], "\(invalidError)")
+            XCTAssertEqual(precomputed.assignments.failedFlags, ["bad": "Invalid precomputed flag evaluation error"], "\(invalidError)")
+            XCTAssertEqual(precomputed.invalidEvaluationErrorKeys, ["bad"], "\(invalidError)")
+            XCTAssertEqual(PortableFlagsConfiguration.fromString(try parsed.toString()).precomputed?.invalidEvaluationErrorKeys, ["bad"])
         }
     }
 

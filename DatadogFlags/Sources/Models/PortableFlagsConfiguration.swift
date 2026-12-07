@@ -45,6 +45,9 @@ internal struct PortableFlagsConfiguration {
         let assignments: FlagAssignmentsResponse
         /// The valid records of `flagEvaluationErrors`, by flag key (a salted hash in an encoded configuration).
         let evaluationErrors: [String: EvaluationError]
+        /// The keys of the `flagEvaluationErrors` records that are not valid. These flags are also in `failedFlags`.
+        /// Check this set, not the message, to tell an invalid error record from an invalid assignment.
+        let invalidEvaluationErrorKeys: Set<String>
         /// The `dependencyEvaluations` of each flag and error record that has some, by flag key.
         let dependencyEvaluations: [String: [DependencyEvaluation]]
 
@@ -76,6 +79,7 @@ internal struct PortableFlagsConfiguration {
             self.etag = etag
             self.assignments = parsed.assignments
             self.evaluationErrors = parsed.evaluationErrors
+            self.invalidEvaluationErrorKeys = parsed.invalidEvaluationErrorKeys
             self.dependencyEvaluations = parsed.dependencyEvaluations
         }
 
@@ -110,6 +114,7 @@ internal struct PortableFlagsConfiguration {
         private struct ParsedResponse {
             let assignments: FlagAssignmentsResponse
             let evaluationErrors: [String: EvaluationError]
+            let invalidEvaluationErrorKeys: Set<String>
             let dependencyEvaluations: [String: [DependencyEvaluation]]
         }
 
@@ -209,12 +214,14 @@ internal struct PortableFlagsConfiguration {
             }
             // A valid error record is kept with its error code, so that reads return the server's error.
             var validErrors: [String: EvaluationError] = [:]
+            var invalidErrorKeys: Set<String> = []
             for (key, entry) in evaluationErrors {
                 if let record = entry.value, case let (error, dependencies)? = parseEvaluationError(record, isDependencyKey: isDependencyKey) {
                     validErrors[key] = error
                     dependencyEvaluations[key] = dependencies.isEmpty ? nil : dependencies
                 } else {
                     failedFlags[key] = invalidEvaluationErrorMessage
+                    invalidErrorKeys.insert(key)
                 }
             }
             let assignments = FlagAssignmentsResponse(
@@ -228,7 +235,12 @@ internal struct PortableFlagsConfiguration {
                 // Keeps evaluation telemetry consent, as the network parser does.
                 observeFullEvaluationData: parsed.observeFullEvaluationData
             )
-            return ParsedResponse(assignments: assignments, evaluationErrors: validErrors, dependencyEvaluations: dependencyEvaluations)
+            return ParsedResponse(
+                assignments: assignments,
+                evaluationErrors: validErrors,
+                invalidEvaluationErrorKeys: invalidErrorKeys,
+                dependencyEvaluations: dependencyEvaluations
+            )
         }
 
         private static func validTimestamp(_ value: AnyValue) -> Bool {
