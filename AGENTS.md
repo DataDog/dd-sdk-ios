@@ -13,8 +13,11 @@ The SDK powers mission-critical telemetry for thousands of customer apps. All ch
 
 ## Documentation Map
 
+Use the [documentation index](docs/README.md) for current guides and purposes.
+
 ```
 AGENTS.md                ← You are here (entry point)
+docs/README.md           ← Documentation routes and purposes
 ZEN.md                   ← SDK philosophy and principles
 CONTRIBUTING.md          ← General contribution guidelines
 
@@ -54,6 +57,7 @@ Feature-specific docs (in each module directory):
 | Add a new feature, command, or provider | `docs/DEVELOPMENT.md` |
 | Write or fix tests | `docs/TESTING.md` |
 | Check naming, lint, commit format | `docs/CONVENTIONS.md` |
+| Run or maintain Foundation checks before commits and PRs | `docs/DEVELOPMENT.md` |
 | Touch swizzling code | `docs/SWIZZLING.md` |
 | Report an error to internal telemetry | `docs/ERROR_HANDLING.md` |
 | Modify a fragile area | `docs/KNOWN_CONCERNS.md` |
