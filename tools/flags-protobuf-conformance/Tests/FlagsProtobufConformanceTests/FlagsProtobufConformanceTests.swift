@@ -8,14 +8,14 @@ import XCTest
 @testable import FlagsProtobufConformance
 
 final class FlagsProtobufConformanceTests: XCTestCase {
-    /// The copy of the shared vectors that `DatadogFlagsTests` also checks.
+    /// The shared vectors that `DatadogFlagsTests` also checks, fetched by `make feature-flags-fixtures-pull`.
     private let fixtures = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent() // the package
         .deletingLastPathComponent().deletingLastPathComponent() // the repository
-        .appendingPathComponent("DatadogFlags/Tests/Rules/Resources/ffe-system-test-data")
+        .appendingPathComponent("DatadogFlags/Fixtures/ufc-protobuf-decoding")
 
     func testSwiftProtobufAndTheDecoderGiveTheExpectedOutcomeOfEachVector() throws {
-        let vectors = try DecodingVectors.load(from: fixtures.appendingPathComponent("ufc-protobuf-decoding/decoding-vectors.json"))
+        let vectors = try DecodingVectors.load(from: fixtures.appendingPathComponent("decoding-vectors.json"))
         XCTAssertFalse(vectors.cases.isEmpty)
         XCTAssertEqual(vectors.mismatches().map(\.description), [])
         XCTAssertEqual(Comparison.compare(vectors.inputs).differences.map(\.description), [])

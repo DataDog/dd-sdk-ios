@@ -47,9 +47,9 @@ A difference prints the name of the input, which says how the tool made it, and 
 
 ## Shared decoding vectors
 
-`DatadogFlags/Tests/Rules/Resources/ffe-system-test-data/` has a copy of `ufc-protobuf-decoding/decoding-vectors.json` from [DataDog/ffe-system-test-data](https://github.com/DataDog/ffe-system-test-data), with its commit in the README there. The vectors list bytes that every SDK decoder must accept or reject. `DatadogFlagsTests` and the Android SDK check them, and this tool also checks them with SwiftProtobuf and compares their decoded values.
+The tool also checks the shared UFC protobuf decoding vectors of [DataDog/ffe-system-test-data](https://github.com/DataDog/ffe-system-test-data) (`ufc-protobuf-decoding/decoding-vectors.json`). The vectors list bytes that every SDK decoder must accept or reject. `DatadogFlagsTests` and the Android SDK check them too; this tool also checks them with SwiftProtobuf, and compares their decoded values.
 
-To check a change to the vectors before it merges in ffe-system-test-data, run `flags-protobuf-conformance check-vectors <path to decoding-vectors.json>`.
+`ci/feature-flags-precomputed-fixtures.json` pins them, and `run.sh` fetches them first into the git-ignored `DatadogFlags/Fixtures/ufc-protobuf-decoding` folder, as `make feature-flags-fixtures-pull` does. To check a change to the vectors before it merges in ffe-system-test-data, run `flags-protobuf-conformance check-vectors <path to decoding-vectors.json>`.
 
 ## After a schema or SwiftProtobuf change
 

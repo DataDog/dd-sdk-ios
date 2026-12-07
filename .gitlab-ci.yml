@@ -462,6 +462,7 @@ Flags Protobuf Conformance:
         paths:
           - "DatadogFlags/Sources/Rules/**/*"
           - "DatadogFlags/Protos/**/*"
+          - "ci/feature-flags-precomputed-fixtures.json"
           - "tools/flags-protobuf-conformance/**/*"
         compare_to: 'develop'
   dependencies: []
