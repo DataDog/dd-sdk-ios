@@ -287,6 +287,29 @@ class TelemetryTests: XCTestCase {
         XCTAssertEqual(metric.sampleRate, MetricTelemetry.defaultSampleRate)
     }
 
+    func testConfigurationTelemetry_mergesExperimentalFeaturesFromAllFeatures() throws {
+        // Given
+        func configuration(_ features: [String]?) throws -> ConfigurationTelemetry {
+            let receiver = FeatureMessageReceiverMock()
+            let core = PassthroughCoreMock(messageReceiver: receiver)
+            core.telemetry.configuration(experimentalFeatures: features)
+            return try XCTUnwrap(receiver.messages.lastTelemetry?.asConfiguration)
+        }
+        let rum = try configuration(["rum.viewUpdates:true"])
+        let sr = try configuration(["sr.swiftui:false"])
+        let none = try configuration(nil)
+
+        // Then
+        XCTAssertEqual(rum.merged(with: sr).experimentalFeatures, ["rum.viewUpdates:true", "sr.swiftui:false"])
+        XCTAssertEqual(sr.merged(with: rum).experimentalFeatures, ["rum.viewUpdates:true", "sr.swiftui:false"])
+        XCTAssertEqual(rum.merged(with: none).experimentalFeatures, ["rum.viewUpdates:true"])
+        XCTAssertNil(none.merged(with: none).experimentalFeatures)
+
+        // The latest value of the same flag wins
+        let rumUpdated = try configuration(["rum.viewUpdates:false"])
+        XCTAssertEqual(rum.merged(with: rumUpdated).merged(with: sr).experimentalFeatures, ["rum.viewUpdates:false", "sr.swiftui:false"])
+    }
+
     func testTailSampleRateInMethodCalledMetric() throws {
         let metricTrace = telemetry.startMethodCalled(operationName: .mockAny(), callerClass: .mockAny(), headSampleRate: 100)
         telemetry.stopMethodCalled(metricTrace, isSuccessful: .mockAny(), tailSampleRate: 42.5)

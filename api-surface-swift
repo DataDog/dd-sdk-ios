@@ -325,6 +325,7 @@ public enum Trace
         public var networkInfoEnabled: Bool
         public var eventMapper: EventMapper?
         public var customEndpoint: URL?
+        public var statsComputationEnabled: Bool
         public var customStatsEndpoint: URL?
         public var featureFlags: FeatureFlags
         public struct URLSessionTracking: Sendable
@@ -336,7 +337,7 @@ public enum Trace
             public static let defaultRedactedStatusCodes: Set<Int> = [404]
             public var redactedStatusCodes: Set<Int>
             public init(firstPartyHostsTracing: FirstPartyHostsTracing,redactedStatusCodes: Set<Int> = defaultRedactedStatusCodes,spanCustomization: SpanCustomization? = nil)
-        public init(sampleRate: SampleRate = .maxSampleRate,service: String? = nil,tags: [String: OTTagValue]? = nil,urlSessionTracking: URLSessionTracking? = nil,bundleWithRumEnabled: Bool = true,networkInfoEnabled: Bool = false,eventMapper: EventMapper? = nil,customEndpoint: URL? = nil,customStatsEndpoint: URL? = nil,featureFlags: FeatureFlags = .defaults)
+        public init(sampleRate: SampleRate = .maxSampleRate,service: String? = nil,tags: [String: OTTagValue]? = nil,urlSessionTracking: URLSessionTracking? = nil,bundleWithRumEnabled: Bool = true,networkInfoEnabled: Bool = false,eventMapper: EventMapper? = nil,customEndpoint: URL? = nil,statsComputationEnabled: Bool = false,customStatsEndpoint: URL? = nil,featureFlags: FeatureFlags = .defaults)
 [?] extension Trace.Configuration
     public typealias FeatureFlags = [FeatureFlag: Bool]
     public enum FeatureFlag: String, Sendable
@@ -1597,7 +1598,10 @@ public final class FlagsClient
     public struct Configuration
         public var experimentationOptOutMode: ExperimentationOptOutMode
         public var enableEvaluationTelemetryOptOutParameter: Bool
-        public init(enableEvaluationTelemetryOptOutParameter: Bool = false,experimentationOptOutMode: ExperimentationOptOutMode = .disabled)
+        public var trackExposures: Bool
+        public var trackEvaluations: Bool
+        public init(enableEvaluationTelemetryOptOutParameter: Bool = false,experimentationOptOutMode: ExperimentationOptOutMode = .disabled,trackExposures: Bool = true,trackEvaluations: Bool = true)
+        public init(enableEvaluationTelemetryOptOutParameter: Bool,experimentationOptOutMode: ExperimentationOptOutMode)
         public init(enableEvaluationTelemetryOptOutParameter: Bool)
     public static let defaultName = "default"
     public static func create(name: String = FlagsClient.defaultName,in core: DatadogCoreProtocol = CoreRegistry.default) -> FlagsClientProtocol
@@ -1609,6 +1613,7 @@ public final class FlagsClient
     public func setEvaluationContext(_ context: FlagsEvaluationContext,completion: @escaping (Result<Void, FlagsError>) -> Void)
     public func getDetails<T>(key: String, defaultValue: T) -> FlagDetails<T> where T: Equatable, T: FlagValue
 [?] extension FlagsClient: FlagsClientInternal
+    public func getDetailsWithExposure<T>(key: String, defaultValue: T) -> FlagDetailsWithExposure<T>? where T: Equatable, T: FlagValue
     public func getFlagAssignments() -> [String: FlagAssignment]?
     public func sendFlagEvaluation(key: String, assignment: FlagAssignment, context: FlagsEvaluationContext)
     public func sendFlagExposure(key: String, assignment: FlagAssignment, context: FlagsEvaluationContext)
@@ -1618,6 +1623,7 @@ public final class FlagsClient
 [?] extension FlagsClient
     public func getFlagAssignmentsWithConsent() -> (assignments: [String: FlagAssignment], observeFullEvaluationData: Bool)?
 public protocol FlagsClientInternal: AnyObject
+    func getDetailsWithExposure<T>(key: String, defaultValue: T) -> FlagDetailsWithExposure<T>? where T: Equatable, T: FlagValue
     func getFlagAssignments() -> [String: FlagAssignment]?
     func getFlagAssignmentsWithConsent() -> (assignments: [String: FlagAssignment], observeFullEvaluationData: Bool)?
     func sendFlagEvaluation(key: String, assignment: FlagAssignment, context: FlagsEvaluationContext)
@@ -1626,6 +1632,7 @@ public protocol FlagsClientInternal: AnyObject
     func sendFlagEvaluationEvent(key: String,assignment: FlagAssignment?,context: FlagsEvaluationContext,telemetryTargetingKey: String?,observeFullEvaluationData: Bool,errorCode: String?)
     func sendFlagRUMEvaluation(key: String, variant: String, context: FlagsEvaluationContext)
 [?] extension FlagsClientInternal
+    public func getDetailsWithExposure<T>(key: String, defaultValue: T) -> FlagDetailsWithExposure<T>? where T: Equatable, T: FlagValue
     public func getFlagAssignments() -> [String: FlagAssignment]?
     public func sendFlagEvaluation(key: String, assignment: FlagAssignment, context: FlagsEvaluationContext)
     public func sendFlagExposure(key: String, assignment: FlagAssignment, context: FlagsEvaluationContext)
@@ -1634,6 +1641,17 @@ public protocol FlagsClientInternal: AnyObject
 [?] extension FlagsClientInternal
     public func getFlagAssignmentsWithConsent() -> (assignments: [String: FlagAssignment], observeFullEvaluationData: Bool)?
     public func sendFlagEvaluationEvent(key: String,assignment: FlagAssignment?,context: FlagsEvaluationContext,telemetryTargetingKey: String?,observeFullEvaluationData: Bool,errorCode: String?)
+public struct FlagExposureDecision: Equatable
+    public let isExposure: Bool
+    public let isCacheHit: Bool
+    public let targetingKey: String?
+    public let features: [String: AnyValue]
+    public var shouldSend: Bool
+    public init(isExposure: Bool, isCacheHit: Bool, targetingKey: String?, features: [String: AnyValue])
+public struct FlagDetailsWithExposure<T: Equatable>
+    public let details: FlagDetails<T>
+    public let exposure: FlagExposureDecision
+    public init(details: FlagDetails<T>, exposure: FlagExposureDecision)
 public protocol FlagsClientProtocol: AnyObject
     var state: FlagsStateObservable
     func onFirstFlags(_ listener: @escaping FlagsClientEventListener) -> any FlagsSubscription
@@ -1720,6 +1738,17 @@ public struct FlagAssignment: Equatable
     public var serialID: Int?
     public var observeFullEvaluationData: Bool = false
     public init(allocationKey: String, variationKey: String, variation: Variation, reason: String, doLog: Bool, serialID: Int? = nil)
+    public init(allocationKey: String,variationKey: String,variation: Variation,reason: String,doLog: Bool,serialID: Int?,observeFullEvaluationData: Bool,snapshotFeatures: [FlagSnapshotFeature])
+    public var snapshotFeatures: [FlagSnapshotFeature]
+public enum FlagSnapshotFeatureValue: Equatable
+    case string(String)
+    case number(Double)
+    case bool(Bool)
+public struct FlagSnapshotFeature: Equatable
+    public let key: String
+    public let value: FlagSnapshotFeatureValue
+    public let destinations: [String]
+    public init(key: String, value: FlagSnapshotFeatureValue, destinations: [String])
     public init(from decoder: any Decoder) throws
     public func encode(to encoder: any Encoder) throws
 public enum FlagEvaluationError: Error
@@ -1728,6 +1757,7 @@ public enum FlagEvaluationError: Error
     case typeMismatch
     case invalidContext
     case general
+    case parseError
 public struct FlagDetails<T>: Equatable where T: Equatable
     public var key: String
     public var value: T
@@ -1736,7 +1766,9 @@ public struct FlagDetails<T>: Equatable where T: Equatable
     public var error: FlagEvaluationError?
     public var allocationKey: String?
     public var observeFullEvaluationData: Bool = false
+    public var flagMetadata: [String: AnyValue] = [:]
     public init(key: String,value: T,variant: String? = nil,reason: String? = nil,error: FlagEvaluationError? = nil,allocationKey: String? = nil)
+    public static func == (lhs: FlagDetails<T>, rhs: FlagDetails<T>) -> Bool
 public struct FlagsSnapshot: Equatable, Encodable
     public let assignments: [String: FlagSnapshot]
     public init(assignments: [String: FlagSnapshot])
