@@ -57,6 +57,10 @@ internal struct PortableFlagsConfiguration {
                 guard case .string = targetingKey else { throw Failure.invalidPrecomputed }
             }
             if let fetchedAt, !fetchedAt.isFinite { throw Failure.invalidPrecomputed }
+            // Deep nesting can overflow the stack of the recursive decoders, so reject it before decoding.
+            guard PortableFlagsConfiguration.nestingDepth(response) <= PortableFlagsConfiguration.maxNestingDepth else {
+                throw Failure.invalidPrecomputed
+            }
             let parsed = try Self.decodeResponse(response)
             self.response = response
             // The assignment token is a credential. The browser removes it before it saves a context.
@@ -277,10 +281,41 @@ internal struct PortableFlagsConfiguration {
     /// Mirrors the browser's precomputed-only reader; rules entries are not decoded or retained.
     /// A configuration with only a rules entry fails with `unsupportedRules`.
     static func fromString(_ wire: String) -> PortableFlagsConfiguration {
-        guard let envelope = try? JSONDecoder().decode(Envelope.self, from: Data(wire.utf8)) else {
+        guard nestingDepth(wire) <= maxNestingDepth,
+              let envelope = try? JSONDecoder().decode(Envelope.self, from: Data(wire.utf8)) else {
             return .init(precomputed: nil, failure: .invalidEnvelope)
         }
         return .init(precomputed: envelope.precomputed, failure: envelope.failure)
+    }
+
+    /// The deepest nesting that the reader accepts, in the envelope and in the response. The decoders recurse once per
+    /// level, and deeper input can overflow a 512 KB thread stack.
+    static let maxNestingDepth = 100
+
+    /// The deepest nesting of arrays and objects in `json`. Brackets inside strings do not count.
+    static func nestingDepth(_ json: String) -> Int {
+        var depth = 0, deepest = 0, inString = false, escaped = false
+        for byte in json.utf8 {
+            if inString {
+                if escaped {
+                    escaped = false
+                } else if byte == UInt8(ascii: "\\") {
+                    escaped = true
+                } else if byte == UInt8(ascii: "\"") {
+                    inString = false
+                }
+                continue
+            }
+            switch byte {
+            case UInt8(ascii: "\""): inString = true
+            case UInt8(ascii: "["), UInt8(ascii: "{"):
+                depth += 1
+                deepest = max(deepest, depth)
+            case UInt8(ascii: "]"), UInt8(ascii: "}"): depth -= 1
+            default: break
+            }
+        }
+        return deepest
     }
 
     func toString() throws -> String {
