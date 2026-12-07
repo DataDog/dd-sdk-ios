@@ -571,6 +571,9 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         let evaluator = try evaluator(errors: ["root": record, "parent": NSNull()])
 
         XCTAssertEqual(evaluator.details(key: "root", defaultValue: false), .init(key: "root", value: false, error: .parseError))
+        // An invalid top-level assignment is not an invalid error record, so the root keeps the server error.
+        let withInvalidAssignment = try self.evaluator(flags: ["parent": flag(value: "not-a-boolean")], errors: ["root": record])
+        XCTAssertEqual(withInvalidAssignment.details(key: "root", defaultValue: false), .init(key: "root", value: false, reason: "ERROR", error: .general))
     }
 
     func testEncodedConfigurationChecksOnlyFailedDependencies() throws {
