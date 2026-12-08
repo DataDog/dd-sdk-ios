@@ -5083,6 +5083,44 @@ final class FlagsExpireAfterTests: XCTestCase {
         repository.flush()
     }
 
+    /// A startup cache with a stored time after now that loads during the request gets a later deadline than the
+    /// request. A response over the limit still drops it, so a later failed fetch cannot serve it.
+    func testAnOverAgeResponseDropsAStartupCacheThatLoadedDuringTheRequest() throws {
+        let stored = try XCTUnwrap(try cachedStore(date: storedDate(2_000)).storage["client"])
+        let dataStore = DelayedReadDataStore(storage: ["client": stored])
+        var uptime: TimeInterval = 0
+        let repository = makeRepository(
+            expireAfter: 60,
+            clock: DateProviderMock(now: Date(timeIntervalSince1970: 1_000)),
+            scheduler: ExpiryScheduler(),
+            dataStore: dataStore
+        ) { uptime }
+        wait(for: [dataStore.readStarted], timeout: 1)
+        deferFetch = true
+        var result: Result<Void, FlagsError>?
+        repository.setEvaluationContext(context) { result = $0 }
+
+        // The cache loads 50 s after the request starts, so its deadline (110 s) is after the request's (60 s).
+        uptime = 50
+        dataStore.resumeRead()
+        dataStore.flush()
+
+        uptime = 100
+        pendingFetches.removeFirst()(success)
+        guard case .failure(.flagsExpired)? = result else {
+            return XCTFail("expected flagsExpired, got \(String(describing: result))")
+        }
+
+        repository.setEvaluationContext(context) { result = $0 }
+        pendingFetches.removeFirst()(failure)
+        guard case .failure(.flagsExpired)? = result else {
+            return XCTFail("expected flagsExpired, got \(String(describing: result))")
+        }
+        XCTAssertEqual(repository.state.currentState, .error)
+        XCTAssertNil(repository.flagAssignment(for: "flag"))
+        repository.flush()
+    }
+
     // MARK: - Timer
 
     func testTheTimerRetiresTheFlagsAndAFailedRefreshKeepsTheCause() {

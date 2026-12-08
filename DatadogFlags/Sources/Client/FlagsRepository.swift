@@ -807,8 +807,8 @@ internal final class FlagsRepository {
         state.staleCheckDeadline = nil
     }
 
-    /// Prepares flags loaded from the local cache. Their age counts from the stored request time, or from this load
-    /// when no time is stored. A stored time after now (a device clock set back) counts as age 0, so the client
+    /// Prepares flags loaded from the local cache. Their age counts from the stored request time. Flags with no
+    /// stored time do not decode. A stored time after now (a device clock set back) counts as age 0, so the client
     /// keeps the flags for at most the limit from this load. Returns `nil` for flags already past the limit.
     private func prepareCachedFlagsData(_ data: FlagsData) -> FlagsData? {
         var data = data
@@ -1322,11 +1322,9 @@ extension FlagsRepository: FlagsRepositoryProtocol {
                             isExpired = true
                             logExpiration = !state.hasExpiredFlags
                             state.flagsData = nil
-                            // Older cached flags are over the limit too, and the timer that would retire them stops here.
-                            if let cached = state.cachedFlagsData,
-                               !self.canServe(cached) || self.isPastExpirationDeadline(cached) {
-                                state.cachedFlagsData = nil
-                            }
+                            // The cached flags leave too, and the timer that would retire them stops here. A startup cache
+                            // that loaded during this request with a stored time after now can still pass both age checks.
+                            state.cachedFlagsData = nil
                             state.hasExpiredFlags = true
                             state.expiredContext = context
                             state.unservedExpiredContext = nil
