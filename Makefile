@@ -3,6 +3,7 @@ all: env-check repo-setup dependencies templates
 		lint lint-cpp license-check \
 		test test-ios test-ios-all test-tvos test-tvos-all test-visionos test-visionos-all \
 		ui-test ui-test-all ui-test-build ui-test-run ui-tests-open \
+		feature-flags-fixtures-pull \
 		sr-snapshot-test sr-snapshots-pull sr-snapshots-push sr-layer-snapshot-test sr-layer-snapshots-pull sr-layer-snapshots-push sr-snapshot-tests-open \
 		tools-test \
 		smoke-test smoke-test-ios smoke-test-ios-all smoke-test-tvos smoke-test-tvos-all smoke-test-macos smoke-test-macos-all \
@@ -14,7 +15,6 @@ all: env-check repo-setup dependencies templates
 		profiling-protoc \
 		dogfood-shopist dogfood-datadog-app \
 		release-build release-validate release-publish-github \
-		release-publish-podspec release-publish-internal-podspecs release-publish-dependent-podspecs \
 		set-ci-secret
 
 REPO_ROOT := $(PWD)
@@ -98,8 +98,11 @@ DEFAULT_USE_TEST_VISIBILITY := 0
 
 SKIP_OBJC_TYPES ?= TelemetryUsageEvent
 
+# Schemes whose test plans include DatadogFlagsTests need the shared Flags conformance fixtures
+FEATURE_FLAGS_FIXTURE_SCHEMES := DatadogFlags UnitTests-%
+
 # Run unit tests for specified SCHEME
-test:
+test: $(if $(filter $(FEATURE_FLAGS_FIXTURE_SCHEMES),$(SCHEME)),feature-flags-fixtures-pull)
 	@$(call require_param,SCHEME)
 	@$(call require_param,OS)
 	@$(call require_param,PLATFORM)
@@ -386,6 +389,11 @@ protoc-pprof:
 	@$(ECHO_TITLE) "protoc-pprof"
 	./tools/protoc-pprof.sh --proto-path DatadogProfiling/Protos/profile.proto --output-dir DatadogProfiling/Mach
 
+# Fetches shared Flags conformance fixtures at the pinned ffe-system-test-data commit (no-op when up to date)
+feature-flags-fixtures-pull:
+	@$(ECHO_TITLE) "make feature-flags-fixtures-pull"
+	python3 ci/sync-feature-flags-precomputed-fixtures.py
+
 # Pushes current SR snapshots to snapshots repo
 sr-snapshots-push:
 	@$(ECHO_TITLE) "make sr-snapshots-push"
@@ -513,32 +521,6 @@ release-publish-github:
 	DRY_RUN=$(DRY_RUN) OVERWRITE_EXISTING=$(OVERWRITE_EXISTING) ./tools/release/publish-github.sh \
 		 --artifacts-path "$(ARTIFACTS_PATH)" \
 		 --tag "$(GIT_TAG)"
-
-# Publish Cocoapods podspec to trunk
-release-publish-podspec:
-	@$(call require_param,PODSPEC_NAME)
-	@$(call require_param,ARTIFACTS_PATH)
-	@:$(eval DRY_RUN ?= 1)
-	@$(ECHO_TITLE) "make release-publish-podspec PODSPEC_NAME='$(PODSPEC_NAME)' ARTIFACTS_PATH='$(ARTIFACTS_PATH)' DRY_RUN='$(DRY_RUN)'"
-	DRY_RUN=$(DRY_RUN) ./tools/release/publish-podspec.sh \
-		 --artifacts-path "$(ARTIFACTS_PATH)" \
-		 --podspec-name "$(PODSPEC_NAME)"
-
-# Publish DatadogInternal podspec
-release-publish-internal-podspecs:
-	@$(MAKE) release-publish-podspec PODSPEC_NAME="DatadogInternal.podspec"
-
-# Publish podspecs that depend on DatadogInternal
-release-publish-dependent-podspecs:
-	@$(MAKE) release-publish-podspec PODSPEC_NAME="DatadogCore.podspec"
-	@$(MAKE) release-publish-podspec PODSPEC_NAME="DatadogLogs.podspec"
-	@$(MAKE) release-publish-podspec PODSPEC_NAME="DatadogTrace.podspec"
-	@$(MAKE) release-publish-podspec PODSPEC_NAME="DatadogRUM.podspec"
-	@$(MAKE) release-publish-podspec PODSPEC_NAME="DatadogSessionReplay.podspec"
-	@$(MAKE) release-publish-podspec PODSPEC_NAME="DatadogCrashReporting.podspec"
-	@$(MAKE) release-publish-podspec PODSPEC_NAME="DatadogWebViewTracking.podspec"
-	@$(MAKE) release-publish-podspec PODSPEC_NAME="DatadogFlags.podspec"
-	@$(MAKE) release-publish-podspec PODSPEC_NAME="DatadogProfiling.podspec"
 
 # Set ot update CI secrets
 set-ci-secret:

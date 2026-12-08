@@ -126,16 +126,33 @@ extension SessionReplay.Configuration {
 
 extension SessionReplay.Configuration.FeatureFlags {
     /// The defaults Feature Flags applied to Session Replay Configuration
+    ///
+    /// **Every new flag must have an entry here**, so it is reported in configuration telemetry.
     public static var defaults: Self {
-        [
+        var defaults: Self = [
             .swiftui: false,
+            .heatmaps: false,
+            .compositionTreeRecording: false,
         ]
+        // Built from its raw value to avoid a deprecation warning. Customers can still pass it, so it is still reported.
+        if let deprecated = Key(rawValue: "screenChangeScheduling") {
+            defaults[deprecated] = false
+        }
+        return defaults
     }
 
     /// Enabled feature flag string values reported in RUM events.
     internal var stringValues: [String] {
         filter { $0.value }
             .map { $0.key.rawValue }
+            .sorted()
+    }
+
+    /// All flags with their resolved values, as `sr.<flag>:<value>` strings reported in configuration telemetry.
+    internal var telemetryValues: [String] {
+        Self.defaults
+            .merging(self) { _, custom in custom }
+            .map { "sr.\($0.key.rawValue):\($0.value)" }
             .sorted()
     }
 

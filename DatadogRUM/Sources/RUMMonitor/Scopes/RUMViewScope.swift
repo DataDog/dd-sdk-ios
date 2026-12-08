@@ -282,6 +282,7 @@ extension RUMViewScope {
                 // This is the case of duplicated "start" command. We know that the Session scope has created another instance of
                 // the `RUMViewScope` for tracking this View, so we mark this one as inactive.
                 isActiveView = false
+                attributes = command.globalAttributes.merging(self.attributes) { $1 }
             } else {
                 // Reset to nil for a new view
                 accessibilityState = nil

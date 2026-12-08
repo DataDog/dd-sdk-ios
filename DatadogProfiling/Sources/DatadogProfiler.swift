@@ -125,6 +125,8 @@ internal final class DatadogProfiler: ProfilingHandler, @unchecked Sendable {
     deinit {
         dd_profiler_set_allocation_failure_callback(Unmanaged.passUnretained(self).toOpaque(), nil)
         stopTimer()
+        dd_profiler_stop()
+        discardCurrentProfile()
     }
 }
 

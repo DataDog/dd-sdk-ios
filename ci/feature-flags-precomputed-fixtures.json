@@ -1,0 +1,24 @@
+{
+  "sources": [
+    {
+      "name": "precomputed-assignments",
+      "kind": "precomputed-assignments",
+      "prefix": "precomputed-assignments/",
+      "destination": "DatadogFlags/Fixtures/precomputed",
+      "commit": "f8765f73e41eff57429dbb60289147e7d9c52b2b",
+      "files": {
+        "schemas/precomputed-assignment.schema.json": "schema.json",
+        "precomputed-assignments/README.md": "README.md",
+        "LICENSE": "LICENSE",
+        "NOTICE": "NOTICE"
+      }
+    },
+    {
+      "name": "ufc-protobuf-decoding",
+      "kind": "files",
+      "prefix": "ufc-protobuf-decoding/",
+      "destination": "DatadogFlags/Fixtures/ufc-protobuf-decoding",
+      "commit": "c40dad7e495ea2ccb164b96bbc100b7104f18a7d"
+    }
+  ]
+}

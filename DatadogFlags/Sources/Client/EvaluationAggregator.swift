@@ -51,6 +51,7 @@ internal final class EvaluationAggregator {
             : nil
         // AnyValue, Array and Dictionary are value types: this is an owned copy-on-write value.
         let context = observeFullEvaluationData ? evaluationContext.attributes : [:]
+        let features = errorMessage == nil ? assignment.features.values(for: .evaluation) : [:]
         let now = dateProvider.now.timeIntervalSince1970.dd.toInt64Milliseconds
 
         let key = AggregationKey(
@@ -60,7 +61,8 @@ internal final class EvaluationAggregator {
             targetingKey: targetingKey,
             errorMessage: errorMessage,
             context: context,
-            observeFullEvaluationData: observeFullEvaluationData
+            observeFullEvaluationData: observeFullEvaluationData,
+            features: features
         )
 
         var shouldFlush = false
@@ -84,7 +86,8 @@ internal final class EvaluationAggregator {
                     firstEvaluation: now,
                     lastEvaluation: now,
                     evaluationCount: 1,
-                    runtimeDefaultUsed: runtimeDefaultUsed ? true : nil
+                    runtimeDefaultUsed: runtimeDefaultUsed ? true : nil,
+                    features: features
                 )
 
                 aggregations[key] = aggregated
@@ -190,13 +193,16 @@ internal struct TelemetryTargetingKey {
 }
 
 private struct AggregationKey: Hashable {
-    let flagKey: String
+    // Encoded lookup keys preserve UTF-8 identity, including canonically equivalent Unicode.
+    let flagKey: Data
     let variantKey: String
     let allocationKey: String
     let targetingKey: String?
     let errorMessage: String?
     let context: [String: AnyValue]
     let observeFullEvaluationData: Bool
+    /// `EVALUATION` features split buckets, next to the consent dimension.
+    let features: [String: AnyValue]
 
     init(
         flagKey: String,
@@ -205,15 +211,17 @@ private struct AggregationKey: Hashable {
         targetingKey: String?,
         errorMessage: String?,
         context: [String: AnyValue],
-        observeFullEvaluationData: Bool
+        observeFullEvaluationData: Bool,
+        features: [String: AnyValue]
     ) {
-        self.flagKey = flagKey
+        self.flagKey = Data(flagKey.utf8)
         self.variantKey = variantKey
         self.allocationKey = allocationKey
         self.targetingKey = targetingKey
         self.errorMessage = errorMessage
         self.context = context
         self.observeFullEvaluationData = observeFullEvaluationData
+        self.features = features
     }
 }
 
@@ -230,6 +238,7 @@ private struct AggregatedEvaluation {
     var lastEvaluation: Int64
     var evaluationCount: Int
     let runtimeDefaultUsed: Bool?
+    let features: [String: AnyValue]
 
     func toFlagEvaluationEvent() -> FlagEvaluationEvent {
         let eventContext: FlagEvaluationEvent.EvaluationEventContext? = context.isEmpty ? nil : .init(
@@ -249,7 +258,8 @@ private struct AggregatedEvaluation {
             targetingKey: targetingKey,
             runtimeDefaultUsed: runtimeDefaultUsed,
             error: errorMessage.map { .init(message: $0) },
-            context: eventContext
+            context: eventContext,
+            features: features.isEmpty ? nil : features
         )
     }
 }
