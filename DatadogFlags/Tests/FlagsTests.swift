@@ -7,6 +7,9 @@
 import XCTest
 import TestUtilities
 import DatadogInternal
+@testable import DatadogCore
+
+@_spi(Internal)
 @testable import DatadogFlags
 
 final class FlagsTests: XCTestCase {
@@ -142,5 +145,158 @@ final class FlagsTests: XCTestCase {
 
         // Then
         XCTAssertEqual(repository.flushCallsCount, 1)
+    }
+
+    // MARK: - Clear All Data
+
+    // These tests use a real `DatadogCore` and real files, so they cover the full path from
+    // `DatadogCore.clearAllData()` to the Flags data store on disk.
+
+    func testClearAllDataDeletesCachedFlagsFromDisk() throws {
+        let directory = try makeCoreDirectory()
+        defer { try? deleteCoreDirectory(directory) }
+        let clientName = "client"
+
+        // Given
+        let core1 = createCore(in: directory)
+        let client1 = try enableFlagsAndCreateClient(named: clientName, in: core1, servingVariationFor: { $0.targetingKey })
+        try setEvaluationContext(.init(targetingKey: "user-a"), on: client1)
+        core1.flush()
+        XCTAssertEqual(try flagsDataStoreFileNames(in: core1), [clientName])
+        core1.flushAndTearDown()
+
+        // The next launch loads the cached assignments, so the cache is real before it is cleared:
+        let core2 = createCore(in: directory)
+        let client2 = try enableFlagsAndCreateClient(named: clientName, in: core2)
+        XCTAssertEqual(client2.getStringDetails(key: "flag", defaultValue: "default").value, "user-a")
+        XCTAssertEqual(cachedFlagsData(forClientNamed: clientName, in: core2)?.context.targetingKey, "user-a")
+
+        // When
+        core2.clearAllData()
+        core2.flush()
+
+        // Then
+        XCTAssertEqual(try flagsDataStoreFileNames(in: core2), [])
+        XCTAssertNil(cachedFlagsData(forClientNamed: clientName, in: core2))
+        core2.flushAndTearDown()
+
+        // The next launch has no cached assignments:
+        let core3 = createCore(in: directory)
+        defer { core3.flushAndTearDown() }
+        let client3 = try enableFlagsAndCreateClient(named: clientName, in: core3)
+        let details = client3.getStringDetails(key: "flag", defaultValue: "default")
+        XCTAssertEqual(details.value, "default")
+        XCTAssertEqual(details.error, .providerNotReady)
+        XCTAssertNil(cachedFlagsData(forClientNamed: clientName, in: core3))
+    }
+
+    func testNewEvaluationContextReplacesTheCachedFlagsOfTheClient() throws {
+        let directory = try makeCoreDirectory()
+        defer { try? deleteCoreDirectory(directory) }
+        let clientName = "client"
+
+        // Given
+        let core = createCore(in: directory)
+        defer { core.flushAndTearDown() }
+        let client = try enableFlagsAndCreateClient(named: clientName, in: core, servingVariationFor: { $0.targetingKey })
+        try setEvaluationContext(.init(targetingKey: "user-a"), on: client)
+        core.flush()
+        XCTAssertEqual(cachedFlagsData(forClientNamed: clientName, in: core)?.context.targetingKey, "user-a")
+
+        // When
+        try setEvaluationContext(.init(targetingKey: "user-b"), on: client)
+        core.flush()
+
+        // Then
+        XCTAssertEqual(try flagsDataStoreFileNames(in: core), [clientName])
+        let cached = try XCTUnwrap(cachedFlagsData(forClientNamed: clientName, in: core))
+        XCTAssertEqual(cached.context.targetingKey, "user-b")
+        XCTAssertEqual(cached.flags["flag"]?.variation, .string("user-b"))
+        XCTAssertEqual(client.getStringDetails(key: "flag", defaultValue: "default").value, "user-b")
+    }
+
+    // MARK: - Clear All Data Helpers
+
+    private func makeCoreDirectory() throws -> CoreDirectory {
+        let directory = CoreDirectory(
+            osDirectory: Directory(url: obtainUniqueTemporaryDirectory()),
+            coreDirectory: Directory(url: obtainUniqueTemporaryDirectory())
+        )
+        try FileManager.default.createDirectory(at: directory.osDirectory.url, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: directory.coreDirectory.url, withIntermediateDirectories: true)
+        return directory
+    }
+
+    private func deleteCoreDirectory(_ directory: CoreDirectory) throws {
+        try FileManager.default.removeItem(at: directory.osDirectory.url)
+        try FileManager.default.removeItem(at: directory.coreDirectory.url)
+    }
+
+    private func createCore(in directory: CoreDirectory) -> DatadogCore {
+        DatadogCore(
+            directory: directory,
+            dateProvider: SystemDateProvider(),
+            initialConsent: .granted,
+            performance: .mockAny(),
+            httpClient: HTTPClientMock(),
+            encryption: nil,
+            contextProvider: .mockWith(context: .mockWith(trackingConsent: .granted)),
+            applicationVersion: .mockAny(),
+            maxBatchesPerUpload: .mockRandom(min: 1, max: 100),
+            backgroundTasksEnabled: .mockAny()
+        )
+    }
+
+    /// Enables Flags in `core` and creates a client. If `variation` is `nil`, assignment requests do not complete.
+    private func enableFlagsAndCreateClient(
+        named name: String,
+        in core: DatadogCore,
+        servingVariationFor variation: ((FlagsEvaluationContext) -> String)? = nil
+    ) throws -> FlagsClientProtocol {
+        let fetcher = FlagAssignmentsFetcherMock { context, completion in
+            guard let variation else {
+                return
+            }
+            let assignment = FlagAssignment(
+                allocationKey: "allocation",
+                variationKey: "variant",
+                variation: .string(variation(context)),
+                reason: "TARGETING_MATCH",
+                doLog: false
+            )
+            completion(.success(FlagAssignmentsResponse(flags: ["flag": assignment])))
+        }
+        try Flags.enableOrThrow(
+            with: .init(trackExposures: false, trackEvaluations: false),
+            in: core,
+            flagAssignmentsFetcher: fetcher
+        )
+        return FlagsClient.create(name: name, in: core)
+    }
+
+    private func setEvaluationContext(_ context: FlagsEvaluationContext, on client: FlagsClientProtocol) throws {
+        let completed = expectation(description: "evaluation context set")
+        var result: Result<Void, FlagsError>?
+        client.setEvaluationContext(context) {
+            result = $0
+            completed.fulfill()
+        }
+        wait(for: [completed], timeout: 2)
+        try XCTUnwrap(result).get()
+    }
+
+    private func flagsDataStoreFileNames(in core: DatadogCore) throws -> [String] {
+        let path = core.directory.getDataStorePath(forFeatureNamed: FlagsFeature.name)
+        guard let directory = try core.directory.coreDirectory.subdirectoryIfExists(path: path) else {
+            return []
+        }
+        return try directory.files().map { $0.name }
+    }
+
+    private func cachedFlagsData(forClientNamed name: String, in core: DatadogCore) -> FlagsData? {
+        var flagsData: FlagsData?
+        core.scope(for: FlagsFeature.self).flagsDataStore.flagsData(forClientNamed: name) { flagsData = $0 }
+        core.flush()
+        return flagsData
     }
 }
