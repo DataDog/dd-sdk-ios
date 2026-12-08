@@ -141,10 +141,11 @@ internal enum FlagsResponseSignature {
     }
 
     /// Entry point 2, the steps after the certificate chain: the body digest (step 10, rule 12), then the encoding of
-    /// the signature and the signature over the signature base (step 11, rule 11). `leafPublicKey` is the SEC1
-    /// uncompressed point of the leaf of a verified chain. `body` is the same bytes that the caller gave to
+    /// the signature and the signature over the signature base (step 11, rule 11). `leafPublicKey` must be the key
+    /// of `proof.leafDER`, as the chain verifier parsed it. It is a parsed key, so a caller cannot give a malformed
+    /// point that would fail as `signature-mismatch`. `body` is the same bytes that the caller gave to
     /// `checkResponse`. `Proof` holds only what the headers give, so the caller gives the body again for step 10.
-    static func verifySignature(_ proof: Proof, body: Data, leafPublicKey: Data) throws {
+    static func verifySignature(_ proof: Proof, body: Data, leafPublicKey: P256.Signing.PublicKey) throws {
         try checkBody(proof, body: body)
         try verifySignature(proof.signature, message: Data(proof.signatureBase.utf8), key: leafPublicKey)
     }
@@ -409,12 +410,11 @@ internal enum FlagsResponseSignature {
 
     /// Rule 11: `ecdsa-p256-sha256` with a raw `r || s` signature (RFC 9421 section 3.3.4). `r` and `s` are in
     /// `[1, n - 1]`, and `s` is at most `(n - 1) / 2` (low-S). A high-S signature is a second encoding of the same
-    /// signature, so the verifier rejects it. `key` is a SEC1 uncompressed point.
-    static func verifySignature(_ signature: Data, message: Data, key: Data) throws {
+    /// signature, so the verifier rejects it.
+    static func verifySignature(_ signature: Data, message: Data, key: P256.Signing.PublicKey) throws {
         try checkSignatureEncoding(signature)
-        guard let publicKey = try? P256.Signing.PublicKey(x963Representation: key),
-            let parsed = try? P256.Signing.ECDSASignature(rawRepresentation: signature),
-            publicKey.isValidSignature(parsed, for: message)
+        guard let parsed = try? P256.Signing.ECDSASignature(rawRepresentation: signature),
+            key.isValidSignature(parsed, for: message)
         else {
             throw Failure(.invalidSignature, "signature-mismatch")
         }

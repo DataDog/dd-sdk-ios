@@ -225,7 +225,7 @@ final class FlagsResponseSignatureTests: XCTestCase {
             body: body,
             now: Date(timeIntervalSince1970: now)
         )
-        try Signature.verifySignature(proof, body: body, leafPublicKey: key.publicKey.x963Representation)
+        try Signature.verifySignature(proof, body: body, leafPublicKey: key.publicKey)
         return proof
     }
 
@@ -397,7 +397,9 @@ final class FlagsResponseSignatureTests: XCTestCase {
     func testOnlyTheGivenPublicKeyVerifies() throws {
         let request = try makeRequest()
         let signed = try signer().sign(request, body: body)
-        for key in [P256.Signing.PrivateKey().publicKey.x963Representation, Data(count: 65), Data()] {
+        // A malformed point cannot become a key, so it cannot reach `verifySignature`.
+        XCTAssertThrowsError(try P256.Signing.PublicKey(x963Representation: Data(count: 65)))
+        for key in [P256.Signing.PrivateKey().publicKey] {
             let proof = try Signature.checkResponse(
                 request: request,
                 response: try response(request, signed.headers),
@@ -727,14 +729,14 @@ final class FlagsResponseSignatureTests: XCTestCase {
     func testTheDigestAndTheSignatureBytesAreCheckedAfterTheChain() throws {
         let request = try makeRequest()
         let now = Date(timeIntervalSince1970: Self.now)
-        let leafKey = key.publicKey.x963Representation
+        let leafKey = key.publicKey
         // Entry point 1 (steps 1 to 8) accepts a wrong body and a high-S signature: steps 10 and 11 decide them.
         let highS = try signer { $0.signatureBytes = Signer.flipS }.sign(request, body: body)
         let proof = try Signature.checkResponse(request: request, response: response(request, highS.headers), body: Data("{}".utf8), now: now)
         assertRejects("response-digest", .invalidSignature) { try Signature.verifySignature(proof, body: Data("{}".utf8), leafPublicKey: leafKey) }
         assertRejects("signature-high-s", .invalidProof) { try Signature.verifySignature(proof, body: self.body, leafPublicKey: leafKey) }
         // The digest check (step 10) runs before the signature checks (step 11).
-        assertRejects("response-digest", .invalidSignature) { try Signature.verifySignature(proof, body: Data(), leafPublicKey: Data()) }
+        assertRejects("response-digest", .invalidSignature) { try Signature.verifySignature(proof, body: Data(), leafPublicKey: P256.Signing.PrivateKey().publicKey) }
         // The time check (step 8) is in entry point 1.
         assertRejects("response-time", .expiredProof) {
             _ = try Signature.checkResponse(request: request, response: self.response(request, highS.headers), body: self.body, now: now + 300)
@@ -806,9 +808,9 @@ final class FlagsResponseSignatureCorpusTests: XCTestCase {
         return try XCTUnwrap(HTTPURLResponse(url: url, statusCode: XCTUnwrap(message.status), httpVersion: "HTTP/1.1", headerFields: fields))
     }
 
-    /// The SEC1 point that follows the P-256 `SubjectPublicKeyInfo` prefix in the leaf DER of the case, if any.
-    /// A test shortcut for the chain verifier, which gives this key in production.
-    private func leafPublicKey(_ message: Message) -> Data {
+    /// The key of the SEC1 point that follows the P-256 `SubjectPublicKeyInfo` prefix in the leaf DER of the case,
+    /// if any. A test shortcut for the chain verifier, which gives this key in production.
+    private func leafPublicKey(_ message: Message) -> P256.Signing.PublicKey? {
         let spkiPrefix: [UInt8] = [
             0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01, 0x06, 0x08, 0x2A, 0x86, 0x48,
             0xCE, 0x3D, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00
@@ -816,16 +818,16 @@ final class FlagsResponseSignatureCorpusTests: XCTestCase {
         guard let value = message.headers.first(where: { $0[0].lowercased() == FlagsResponseSignature.certificateHeader })?[1],
             let der = Data(base64Encoded: value.trimmingCharacters(in: .whitespaces))
         else {
-            return Data()
+            return nil
         }
         let bytes = [UInt8](der)
         guard bytes.count >= spkiPrefix.count + 65 else {
-            return Data()
+            return nil
         }
         for start in 0...(bytes.count - spkiPrefix.count - 65) where Array(bytes[start..<start + spkiPrefix.count]) == spkiPrefix {
-            return Data(bytes[(start + spkiPrefix.count)..<(start + spkiPrefix.count + 65)])
+            return try? P256.Signing.PublicKey(x963Representation: bytes[(start + spkiPrefix.count)..<(start + spkiPrefix.count + 65)])
         }
-        return Data()
+        return nil
     }
 
     // swiftlint:disable:next function_body_length cyclomatic_complexity
@@ -858,7 +860,7 @@ final class FlagsResponseSignatureCorpusTests: XCTestCase {
                     now: Date(timeIntervalSince1970: vector.now)
                 )
                 if !isChainCase {
-                    try FlagsResponseSignature.verifySignature(proof, body: body, leafPublicKey: leafPublicKey(vector.response))
+                    try FlagsResponseSignature.verifySignature(proof, body: body, leafPublicKey: XCTUnwrap(leafPublicKey(vector.response), vector.id))
                 }
                 result = .success(proof)
             } catch let failure as FlagsResponseSignature.Failure {
