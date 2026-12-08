@@ -99,7 +99,7 @@ internal struct CrashReportReceiver: FeatureMessageReceiver {
         }
 
         // RUMM-2516 if a cross-platform crash was reported, do not send its native version
-        if var lastRUMViewEvent = try? context.lastRUMViewEvent?.decode(RUMViewEvent.self) {
+        if var lastRUMViewEvent = decodeLastRUMViewEvent(from: context) {
             if let lastRUMAttributes = context.lastRUMAttributes {
                 // RUM-3588: If last RUM attributes are available, use them to replace view attributes as we know that
                 // global RUM attributes can be updated more often than attributes in `lastRUMView`.
@@ -126,6 +126,19 @@ internal struct CrashReportReceiver: FeatureMessageReceiver {
         }
 
         return sendCrashReportToNewSession(report, crashContext: context, using: adjustedCrashTimings)
+    }
+
+    /// Decodes the last RUM view event, which the crash context stores as a type-erased value.
+    private func decodeLastRUMViewEvent(from context: CrashContext) -> RUMViewEvent? {
+        guard let lastRUMViewEvent = context.lastRUMViewEvent else {
+            return nil
+        }
+        do {
+            return try lastRUMViewEvent.decode(RUMViewEvent.self)
+        } catch {
+            featureScope.telemetry.error("Failed to decode the last RUM view event from the crash context", error: error)
+            return nil
+        }
     }
 
     /// If the crash occurred in an existing RUM session and we know its `lastRUMViewEvent` we send the error using that session UUID and link
