@@ -8,7 +8,15 @@ import XCTest
 
 @testable import DatadogFlags
 
-/// Runs the shared `ffe-system-test-data` cases (see `Resources/ffe-system-test-data/README.md`) against `RulesEvaluator`.
+#if targetEnvironment(simulator) || targetEnvironment(macCatalyst) || os(macOS)
+private let canReadTheBuildCheckout = true
+#else
+private let canReadTheBuildCheckout = false
+#endif
+
+/// Runs the shared `ffe-system-test-data` cases against `RulesEvaluator`. `make feature-flags-fixtures-pull` fetches them
+/// into the git-ignored `DatadogFlags/Fixtures/rules` folder, at the commits pinned by the `rules-*` sources of
+/// `ci/feature-flags-precomputed-fixtures.json`.
 final class RulesSystemTestDataTests: XCTestCase {
     /// A fixed clock. No case tests an exact clock boundary: the allocation windows run from 2022 to 2050.
     private let now = Date(timeIntervalSince1970: 1_796_083_200) // 2026-12-01T00:00:00Z
@@ -37,6 +45,13 @@ final class RulesSystemTestDataTests: XCTestCase {
         return skipped
     }()
 
+    /// Case files that the fetch copies but whose cases do not apply here, with the reason.
+    private static let skippedFiles: [String: String] = [
+        "test-case-disabled-flag.json": "The backend converter leaves disabled flags out of the protobuf.",
+        "test-case-null-shard-range-isolation.json": "The converter turns the null range into an empty range, so the protobuf has no error to report.",
+        "backtracking.json": "The suite enables these cases only for a linear-time regex engine. ICU backtracks, so some cases would take seconds or more.",
+    ]
+
     // MARK: - Core suite
 
     func testCoreCasesAgainstTheBackendProtobuf() throws {
@@ -55,8 +70,9 @@ final class RulesSystemTestDataTests: XCTestCase {
                 check(testCase, evaluator: evaluator, name: "\(file)#\(index)")
             }
         }
-        XCTAssertEqual(executed, 376)
-        XCTAssertEqual(skipped, 18)
+        // The pins can move, so the counts can change; at fe24ed2c, 376 cases run and 18 are skipped.
+        XCTAssertGreaterThan(executed, 0)
+        XCTAssertGreaterThan(skipped, 0)
     }
 
     // MARK: - Dependent flags suite
@@ -94,14 +110,14 @@ final class RulesSystemTestDataTests: XCTestCase {
             assertEvents(evaluationEvents, match: expectations["evaluationEvents"], exact: exact, "\(name) evaluation events")
             assertEvents(exposures, match: expectations["exposures"], exact: exact, "\(name) exposures")
         }
-        XCTAssertEqual(cases.count, 16)
+        XCTAssertFalse(cases.isEmpty)
     }
 
     // MARK: - Regex suite
 
     /// The suite is for evaluators with the Rust dialect and a linear-time engine. `RulesRegex` translates the dialect,
-    /// but ICU backtracks. The suite's README enables `backtracking.json` only for a linear-time engine, so it is not
-    /// copied, and the other three case files run.
+    /// but ICU backtracks. The suite's README enables `backtracking.json` only for a linear-time engine, so it is
+    /// skipped, and the other case files run.
     func testRegexSuite() throws {
         let configuration = try UFCTestConverter.configuration(fromJSON: Data(contentsOf: fixture("evaluation-suites/regex/ufc-config.json")))
         let evaluator = RulesEvaluator(configuration: configuration)
@@ -113,8 +129,9 @@ final class RulesSystemTestDataTests: XCTestCase {
                 check(testCase, evaluator: evaluator, name: "\(file)#\(index)")
             }
         }
-        XCTAssertEqual(try caseFiles(in: "evaluation-suites/regex/cases"), ["literals.json", "semantics.json", "unsupported-syntax.json"])
-        XCTAssertEqual(executed, 57)
+        XCTAssertFalse(try caseFiles(in: "evaluation-suites/regex/cases").contains("backtracking.json"))
+        // At fe24ed2c, 57 cases run, from literals.json, semantics.json and unsupported-syntax.json.
+        XCTAssertGreaterThan(executed, 0)
     }
 
     // MARK: - Experimentation opt-out
@@ -157,7 +174,10 @@ final class RulesSystemTestDataTests: XCTestCase {
                 }
             }
         }
-        XCTAssertEqual(executed, ["experimentationOptOutImmediate": 28, "experimentationOptOutFutureExperimentsOnly": 44])
+        // At fe24ed2c, 28 cases run in immediate mode and 44 in future-experiments-only mode.
+        for (capability, _) in modes {
+            XCTAssertGreaterThan(executed[capability, default: 0], 0, capability)
+        }
     }
 
     // MARK: - Case runner
@@ -315,18 +335,42 @@ final class RulesSystemTestDataTests: XCTestCase {
 
     // MARK: - Fixtures
 
+    /// The fetched folder of each upstream path, as the `rules-*` sources of `ci/feature-flags-precomputed-fixtures.json`
+    /// write them.
+    private static let fetchedFolders: [(upstream: String, folder: String)] = [
+        ("ufc-config.json", "core/ufc-config.json"),
+        ("evaluation-cases", "core"),
+        ("rules-resources/generated/canonical-evaluator", "canonical-evaluator"),
+        ("evaluation-suites/dependent-flags", "dependent-flags"),
+        ("evaluation-suites/regex", "regex"),
+    ]
+
+    /// The fetched file or folder of `path`, an upstream path of ffe-system-test-data.
     private func fixture(_ path: String) throws -> URL {
-        #if SWIFT_PACKAGE
-        let bundle = Bundle.module
-        #else
-        let bundle = Bundle(for: RulesSystemTestDataTests.self)
-        #endif
-        let root = try XCTUnwrap(bundle.url(forResource: "ffe-system-test-data", withExtension: nil), "The fixtures are missing from the test bundle")
-        return root.appendingPathComponent(path)
+        // A physical device cannot read the build machine's checkout through `#filePath`.
+        try XCTSkipUnless(canReadTheBuildCheckout, "The shared rules fixtures load from the build machine's checkout")
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent() // Rules
+            .deletingLastPathComponent() // Tests
+            .deletingLastPathComponent() // DatadogFlags
+            .appendingPathComponent("Fixtures/rules")
+        guard let match = Self.fetchedFolders.first(where: { path == $0.upstream || path.hasPrefix($0.upstream + "/") }) else {
+            throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: path])
+        }
+        // Each source folder has the `SOURCE.json` of its snapshot.
+        let source = root.appendingPathComponent(String(match.folder.prefix { $0 != "/" }))
+        guard FileManager.default.fileExists(atPath: source.appendingPathComponent("SOURCE.json").path) else {
+            XCTFail("The shared rules fixtures are missing. Run `make feature-flags-fixtures-pull`.")
+            throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: source.path])
+        }
+        return root.appendingPathComponent(match.folder + path.dropFirst(match.upstream.count))
     }
 
+    /// The case files in `directory`, without the files that the fetch adds and the skipped files.
     private func caseFiles(in directory: String) throws -> [String] {
-        let files = try FileManager.default.contentsOfDirectory(atPath: fixture(directory).path).filter { $0.hasSuffix(".json") }.sorted()
+        let files = try FileManager.default.contentsOfDirectory(atPath: fixture(directory).path)
+            .filter { $0.hasSuffix(".json") && !["index.json", "SOURCE.json", "ufc-config.json"].contains($0) && Self.skippedFiles[$0] == nil }
+            .sorted()
         XCTAssertFalse(files.isEmpty, "No case files in \(directory)")
         return files
     }

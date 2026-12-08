@@ -8,6 +8,12 @@ import XCTest
 
 @testable import DatadogFlags
 
+#if targetEnvironment(simulator) || targetEnvironment(macCatalyst) || os(macOS)
+private let canReadTheBuildCheckout = true
+#else
+private let canReadTheBuildCheckout = false
+#endif
+
 final class RulesConfigurationDecoderTests: XCTestCase {
     /// The rules response from the browser SDK fixture `rules-v1-wire.json`, so both SDKs decode the same bytes.
     private let browserFixture = Data(base64Encoded: "CgQIABAAEgRwcm9kGm0KCXRlc3QtZmxhZxJgCAAQBBoECAAoASIsCgphbGxvY2F0aW9uEAAaDBIKCgRzYWx0EAEYZCIMCgQIABBkEAAYByABKAEiJgoIZmFsbGJhY2saDBIKCgRzYWx0EAEYZCIMCgQIABBkEAAYByACIgYSBAoCCAMiAgoAKgJvbioDb2ZmKgJVUyoHY291bnRyeTIEXlVTJDoJCgExCgEyCgEzSgYqBAgAEAJQAA==")!
@@ -316,30 +322,26 @@ final class RulesConfigurationDecoderTests: XCTestCase {
 
     // MARK: - Malformed data
 
-    func testAcceptsAndRejectsTheSameBytesAsSwiftProtobuf() {
-        // Each case gives the same result with SwiftProtobuf 1.41.0. Field 1000 is unknown to the schema.
-        let unpaddedHeader: [UInt8] = [0x01, 0x41] // field 2 (`environment_name`) is "A" after its header
-        let cases: [(name: String, bytes: [UInt8], accepted: Bool)] = [
-            ("unknown group", [0xC3, 0x3E, 0x08, 0x01, 0xC4, 0x3E], true),
-            ("unknown group with the end tag of another group", [0xC3, 0x3E, 0xCC, 0x3E], false),
-            ("unknown group without an end tag", [0xC3, 0x3E, 0x08, 0x01], false),
-            ("end tag outside a group", [0xC4, 0x3E], false),
-            ("known field sent as a group", [0x13, 0x08, 0x05, 0x14], true),
-            ("group in a map entry", field(3, field(1, Array("f".utf8)) + [0x4B, 0x4C]), true),
-            ("5-byte field header", [0x92, 0x80, 0x80, 0x80, 0x00] + unpaddedHeader, true),
-            ("6-byte field header", [0x92, 0x80, 0x80, 0x80, 0x80, 0x00] + unpaddedHeader, false),
-            ("6-byte field header in a map entry", field(3, [0x8A, 0x80, 0x80, 0x80, 0x80, 0x00, 0x01, 0x66]), true),
-            ("field number 0", [0x00, 0x01], false),
-            ("wire type 7", [0x0F], false),
-            ("11-byte varint", [0x50] + [UInt8](repeating: 0xFF, count: 10) + [0x01], false),
-            ("invalid UTF-8 in a map key", field(3, field(1, [0xFF])), false),
-            ("any bytes in a bytes field", field(9, field(10, field(2, [0xFF]))), true),
-            ("packed run that ends inside a varint", field(9, field(1, field(1, [0x80]))), false),
-            ("known field with another wire type", [0x15, 1, 2, 3, 4] + field(2, Array("A".utf8)), true),
-        ]
-        for testCase in cases {
-            let decoded = try? RulesConfigurationDecoder.decode(Data(testCase.bytes))
-            XCTAssertEqual(decoded != nil, testCase.accepted, testCase.name)
+    func testAcceptsAndRejectsTheSameBytesAsSwiftProtobuf() throws {
+        // The shared decoding vectors of ffe-system-test-data. The expected outcome of each vector is the outcome of
+        // SwiftProtobuf 1.41.0. A physical device cannot read the build machine's checkout through `#filePath`.
+        try XCTSkipUnless(canReadTheBuildCheckout, "The decoding vectors load from the build machine's checkout")
+        // The vectors are git-ignored and fetched by `make feature-flags-fixtures-pull`, at the commit pinned in
+        // `ci/feature-flags-precomputed-fixtures.json`.
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent() // Rules
+            .deletingLastPathComponent() // Tests
+            .deletingLastPathComponent() // DatadogFlags
+            .appendingPathComponent("Fixtures/ufc-protobuf-decoding")
+        guard FileManager.default.fileExists(atPath: root.appendingPathComponent("SOURCE.json").path) else {
+            return XCTFail("The shared decoding vectors are missing. Run `make feature-flags-fixtures-pull`.")
+        }
+        let vectors = try JSONDecoder().decode(DecodingVectors.self, from: Data(contentsOf: root.appendingPathComponent("decoding-vectors.json")))
+        XCTAssertFalse(vectors.cases.isEmpty)
+        for vector in vectors.cases {
+            let bytes = Data(hex: vector.input)
+            let decoded = try? RulesConfigurationDecoder.decode(bytes)
+            XCTAssertEqual(decoded == nil ? "rejected" : "accepted", vector.expected.outcome, vector.name)
         }
     }
 
@@ -375,5 +377,18 @@ final class RulesConfigurationDecoderTests: XCTestCase {
             rejected += (try? RulesConfigurationDecoder.decode(Data(bytes))) == nil ? 1 : 0
         }
         XCTAssertGreaterThan(rejected, 0)
+    }
+
+    // MARK: - Shared vectors
+
+    /// `ufc-protobuf-decoding/decoding-vectors.json` of ffe-system-test-data.
+    private struct DecodingVectors: Decodable {
+        struct Case: Decodable {
+            struct Expected: Decodable { let outcome: String }
+            let name: String
+            let input: String
+            let expected: Expected
+        }
+        let cases: [Case]
     }
 }

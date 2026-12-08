@@ -30,6 +30,35 @@ Each client keeps its own configuration and current policy. If a client name alr
 
 This option controls evaluation telemetry only. Exposure events can still contain subject data. It does not replace the SDK tracking-consent API.
 
+## Evaluating flags without tracking
+
+Create a separate client with tracking turned off to read a flag without recording it, for example to choose notification content when the notification is sent. Record the exposure later by evaluating the flag through a client that tracks it:
+
+```swift
+// In an async throwing context.
+Flags.enable()
+let peekClient = FlagsClient.create(
+    configuration: .init(trackExposures: false, trackEvaluations: false),
+    name: "peek"
+)
+let client = FlagsClient.create()
+
+// Give both clients the same context, and wait for each fetch before reading flags.
+let context = FlagsEvaluationContext(targetingKey: "user-123")
+try await peekClient.setEvaluationContext(context)
+try await client.setEvaluationContext(context)
+
+let variant = peekClient.getStringValue(key: "notification-copy", defaultValue: "control")
+
+// Later, when the user opens the notification:
+_ = client.getStringValue(key: "notification-copy", defaultValue: "control")
+```
+
+- `trackExposures: false`: the client's evaluations are not exposures. It sends no exposure events, gives the OpenFeature provider's `ExposureHook` no exposure, and records nothing in its exposure cache, so a later evaluation of the same flag and subject through another client still counts as a new exposure, if the allocation logs exposures.
+- `trackEvaluations: false`: the client sends no evaluation events and adds no feature flag evaluations to RUM.
+
+Both default to `true` and can only narrow the SDK-wide `Flags.Configuration` settings `trackExposures`, `trackEvaluations` and `rumIntegrationEnabled`; they never re-enable tracking turned off there. Flag values and assignments are unchanged. Each client fetches its own assignments, so give both clients the same evaluation context. The second client makes one more request, and its variant can differ if the flag changes between the two fetches. If a client name already exists, `create` returns that client and keeps its original configuration.
+
 ## Subject authorization for assignment downloads
 
 Subject authorization prevents the SDK from returning retained assignments for one subject while the app requests assignments for another subject. If your environment requires subject authorization, obtain a JWT for the subject from your backend and include it in the complete evaluation context update:
@@ -193,6 +222,24 @@ If PR creation fails, the workflow retains the signed update branch for inspecti
 Merge the upstream fixture contract before merging its consumer PRs.
 The update workflow never merges or publishes an SDK release.
 
+## Shared rules decoding tests
+
+`RulesConfigurationDecoderTests` also runs the shared UFC protobuf decoding vectors of [ffe-system-test-data](https://github.com/DataDog/ffe-system-test-data) (`ufc-protobuf-decoding/decoding-vectors.json`). Each vector gives protobuf bytes and whether the rules decoder must accept or reject them. The expected outcomes are those of SwiftProtobuf 1.41.0, and the Android SDK checks the same vectors.
+The `ufc-protobuf-decoding` source in `ci/feature-flags-precomputed-fixtures.json` pins them. `make feature-flags-fixtures-pull` fetches them into the git-ignored `DatadogFlags/Fixtures/ufc-protobuf-decoding` folder, with the same checks as the precomputed fixtures.
+
+## Shared rules evaluation tests
+
+`RulesSystemTestDataTests` runs the shared rules-based evaluation cases of [ffe-system-test-data](https://github.com/DataDog/ffe-system-test-data) against `RulesEvaluator`. The `rules-*` sources in `ci/feature-flags-precomputed-fixtures.json` pin them at the commit that the browser SDK uses, and `make feature-flags-fixtures-pull` fetches them into the git-ignored `DatadogFlags/Fixtures/rules` folder:
+
+| Source | Upstream path | Use |
+| --- | --- | --- |
+| `rules-core` | `evaluation-cases/` and `ufc-config.json` | The core cases, evaluated against `ufc.pb`. Their `capabilities` give the results with an experimentation opt-out. |
+| `rules-canonical-evaluator` | `rules-resources/generated/canonical-evaluator/` | `ufc.pb`, the shared `ufc-config.json` converted to protobuf by the backend converter, and `configuration-wire.json`, the same configuration as a portable string. |
+| `rules-dependent-flags` | `evaluation-suites/dependent-flags/` | The dependent-flags suite, converted from JSON with `UFCTestConverter`. |
+| `rules-regex` | `evaluation-suites/regex/` | The regex suite, converted the same way. |
+
+The tests skip the cases that do not apply, with the reason for each one: flags that the backend converter leaves out of `ufc.pb` or changes, `test-case-disabled-flag.json`, `test-case-null-shard-range-isolation.json`, and the regex suite's `backtracking.json`, which needs a linear-time regex engine. Every other case runs. The counts are not fixed, so a pin update runs the new cases without a test change.
+
 ## Evaluation telemetry privacy
 
 Evaluation telemetry is protected by default. Each event sends the targeting key as `sha256_` followed by the lowercase hex SHA-256 of its UTF-8 bytes, and omits the evaluation context. An empty targeting key is sent as an empty string. With the default experimentation opt-out mode (`.disabled`), an evaluation made before a flags configuration is available sends its event with the targeting key omitted. With `.immediate` or `.futureExperimentsOnly`, an evaluation for a requested context whose configuration is still loading sends that context's targeting key in protected form. In both consent modes, the SDK omits a targeting key that fails strict UTF-8 encoding, such as one with an unpaired UTF-16 surrogate, and still counts the evaluation.
@@ -216,8 +263,8 @@ The flags configuration can carry `features` for the split that serves a flag. E
 - Values in `flagMetadata` are `.string`, `.double` or `.bool`. The `__dd_feature.` prefix is the stable contract. A failed evaluation has an empty dictionary.
 - To record exposures in your own data store, use the `ExposureHook` of the Datadog OpenFeature provider ([dd-openfeature-provider-swift](https://github.com/DataDog/dd-openfeature-provider-swift)). It receives each evaluation with the exposure decision that the SDK uses for Datadog.
 - The SDK makes one exposure decision for each evaluation. An exposure is a successful evaluation of an allocation that logs exposures. The provider's hook also requires a non-blank allocation key and variant.
-- Each client deduplicates exposures in memory, for up to 5,000 subject and flag pairs. The cache keeps the latest assignment for each subject and flag. After an exposure of another assignment, after an eviction, or after the app restarts, the next exposure is new.
-- With `trackExposures` set to `false`, the SDK stops sending exposures to Datadog and keeps deduplicating them, so the provider's hook keeps correct decisions. Evaluation counts keep their usual behaviour.
+- Each client deduplicates exposures in memory, for up to 5,000 subject and flag pairs. The cache keeps the latest assignment for each subject and flag. After an exposure of another assignment, an eviction, or an app restart, the next exposure is new. Clients keep deduplicating while tracking consent is denied. Once Flags observes consent changing from denied to pending or granted, each client starts with an empty cache.
+- With `trackExposures` set to `false`, the SDK stops sending exposures to Datadog and keeps deduplicating them, so the provider's hook keeps correct decisions. `FlagsClient.Configuration.trackExposures` set to `false` goes further for one client: its evaluations are not exposures, for Datadog or for the hook. Evaluation counts keep their usual behaviour.
 - The SDK records an exposure when the flag resolves in the native client. OpenFeature Swift hooks are non-throwing, so the result that the provider returns is final. Inside an OpenFeature `MultiProvider`, the SDK records exposures for every evaluation of the Datadog provider. A strategy that evaluates every provider and picks one, such as a comparison strategy, can make the SDK record an exposure for a result that the app discards.
 - Evaluations through the internal bridge (React Native) record exposures in the same cache.
 - Evaluations made directly through `FlagsClient` on the same client also record exposures in this cache and skip the provider's `ExposureHook`. When you use the hook, evaluate those flags through OpenFeature.

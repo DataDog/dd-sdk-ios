@@ -20,7 +20,6 @@ internal struct FlagsFeature: DatadogRemoteFeature {
     let initializationTimeout: TimeInterval?
     let requestBuilder: any FeatureRequestBuilder
     let messageReceiver: any FeatureMessageReceiver
-    let trackingConsentObserver: TrackingConsentObserver
     let clientRegistry: FlagsClientRegistry
     let makeExposureLogger: (any FeatureScope) -> any ExposureLogging
     let makeEvaluationLogger: (any FeatureScope) -> any EvaluationLogging
@@ -49,14 +48,17 @@ internal struct FlagsFeature: DatadogRemoteFeature {
             customIntakeURL: configuration.customExposureEndpoint,
             telemetry: featureScope.telemetry
         )
-        trackingConsentObserver = TrackingConsentObserver()
-        messageReceiver = trackingConsentObserver
+        let consent = ExposureTrackingConsent()
+        messageReceiver = consent
         clientRegistry = FlagsClientRegistry()
         makeExposureLogger = { featureScope in
-            ExposureLogger(
+            let tracker = ExposureTracker()
+            consent.register(tracker)
+            return ExposureLogger(
                 dateProvider: SystemDateProvider(),
                 featureScope: featureScope,
-                sendsExposures: configuration.trackExposures
+                sendsExposures: configuration.trackExposures,
+                loggedExposures: tracker
             )
         }
 
@@ -107,6 +109,36 @@ internal struct FlagsFeature: DatadogRemoteFeature {
     }
 }
 
+internal final class ExposureTrackingConsent: FeatureMessageReceiver {
+    private struct State {
+        let trackers = NSHashTable<ExposureTracker>.weakObjects()
+        // Evaluations can briefly use the previous cache while the core consent update is in transit.
+        var consent: TrackingConsent = .pending
+    }
+
+    @ReadWriteLock
+    private var state = State()
+
+    func register(_ tracker: ExposureTracker) {
+        _state.mutate { $0.trackers.add(tracker) }
+    }
+
+    func receive(message: FeatureMessage, from core: DatadogCoreProtocol) -> Bool {
+        guard case .context(let context) = message else {
+            return false
+        }
+        var trackers: [ExposureTracker] = []
+        _state.mutate { state in
+            if state.consent == .notGranted, context.trackingConsent != .notGranted {
+                trackers = state.trackers.allObjects
+            }
+            state.consent = context.trackingConsent
+        }
+        trackers.forEach { $0.clear() }
+        return true
+    }
+}
+
 extension FlagsFeature: Flushable {
     func flush() {
         evaluationAggregator?.sendEvaluations()
@@ -119,20 +151,5 @@ extension FlagsFeature: DataClearable {
     func clearAllData() {
         // Otherwise the exposure cache saves its entries again after the core clears the data store.
         tracker.clearAllData()
-    }
-}
-
-/// Keeps the tracking consent of the latest core context, so a bridge call reads it without waiting on the core.
-internal final class TrackingConsentObserver: FeatureMessageReceiver {
-    /// `nil` until the core publishes a context.
-    @ReadWriteLock
-    private(set) var trackingConsent: TrackingConsent?
-
-    func receive(message: FeatureMessage, from core: DatadogCoreProtocol) -> Bool {
-        guard case .context(let context) = message else {
-            return false
-        }
-        trackingConsent = context.trackingConsent
-        return true
     }
 }

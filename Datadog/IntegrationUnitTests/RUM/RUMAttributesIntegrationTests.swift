@@ -57,6 +57,39 @@ final class RUMAttributesIntegrationTests: XCTestCase {
         }
     }
 
+    func testWhenViewRestartsWithTheSameKey_thePreviousViewKeepsGlobalAttributes() throws {
+        // Given
+        RUM.enable(with: rumConfig, in: core)
+        let monitor = RUMMonitor.shared(in: core)
+        let viewKey = "home"
+        monitor.addAttributes(["globalKey": "initialValue", "sharedKey": "globalValue"])
+        monitor.startView(key: viewKey, name: "FirstView", attributes: ["sharedKey": "viewValue"])
+
+        // When
+        monitor.addAttributes(["globalKey": "updatedValue"])
+        monitor.addAction(type: .custom, name: "Restart")
+        monitor.startView(key: viewKey, name: "SecondView")
+
+        // Then
+        let session = try RUMSessionMatcher
+            .groupMatchersBySessions(try core.waitAndReturnRUMEventMatchers())
+            .takeSingle()
+        let firstView = try XCTUnwrap(session.views.first(where: { $0.name == "FirstView" }))
+        let secondView = try XCTUnwrap(session.views.first(where: { $0.name == "SecondView" }))
+        let firstViewActiveEvent = try XCTUnwrap(firstView.reconstructedViewEvents.last(where: { $0.view.isActive == true }))
+        let firstViewFinalEvent = try XCTUnwrap(firstView.latestViewEvent)
+        let secondViewEvent = try XCTUnwrap(secondView.latestViewEvent)
+
+        XCTAssertEqual(firstViewActiveEvent.view.action.count, 1)
+        XCTAssertEqual(firstViewActiveEvent.attribute(forKey: "globalKey"), "updatedValue")
+        XCTAssertEqual(firstViewFinalEvent.view.isActive, false)
+        XCTAssertEqual(firstViewFinalEvent.attribute(forKey: "globalKey"), "updatedValue")
+        XCTAssertEqual(firstViewFinalEvent.attribute(forKey: "sharedKey"), "viewValue")
+        XCTAssertEqual(secondViewEvent.view.isActive, true)
+        XCTAssertEqual(secondViewEvent.attribute(forKey: "globalKey"), "updatedValue")
+        XCTAssertEqual(secondViewEvent.attribute(forKey: "sharedKey"), "globalValue")
+    }
+
     func testWhenViewStops_theViewAttributesAreNotUpdated_withGlobalAttributes() throws {
         // Given
         let initialAttributes: [AttributeKey: AttributeValue] = ["key1": "value1", "key2": "value2"]

@@ -22,24 +22,25 @@ internal struct ExposureDecision: Equatable {
 
 internal protocol ExposureLogging {
     /// Records the exposure in the cache and returns the verdict. Call it for successful evaluations.
-    /// - Parameter sendsToDatadog: `false` records in the cache and writes no event, whatever exposure tracking is set to.
-    @discardableResult
-    func logExposure(
-        for flagKey: String,
-        assignment: FlagAssignment,
-        evaluationContext: FlagsEvaluationContext,
-        sendsToDatadog: Bool
-    ) -> ExposureDecision
-}
-
-extension ExposureLogging {
     @discardableResult
     func logExposure(
         for flagKey: String,
         assignment: FlagAssignment,
         evaluationContext: FlagsEvaluationContext
+    ) -> ExposureDecision
+}
+
+/// The exposure logger of a client with `FlagsClient.Configuration.trackExposures` set to `false`.
+///
+/// Unlike the SDK-wide setting, which keeps the cache so the provider's hook still receives verdicts, such a client
+/// reads flags before the user sees them. Its evaluations are not exposures: nothing is sent, cached, or given to the hook.
+internal final class NOPExposureLogger: ExposureLogging {
+    func logExposure(
+        for flagKey: String,
+        assignment: FlagAssignment,
+        evaluationContext: FlagsEvaluationContext
     ) -> ExposureDecision {
-        logExposure(for: flagKey, assignment: assignment, evaluationContext: evaluationContext, sendsToDatadog: true)
+        .notAnExposure
     }
 }
 
@@ -47,21 +48,26 @@ internal final class ExposureLogger: ExposureLogging {
     private let dateProvider: any DateProvider
     private let featureScope: any FeatureScope
     private let sendsExposures: Bool
-    private let loggedExposures = ExposureTracker()
+    private let loggedExposures: ExposureTracker
 
     /// - Parameter sendsExposures: `true` writes new exposures to Datadog. The cache records in both modes, which keeps verdicts correct.
-    init(dateProvider: any DateProvider, featureScope: any FeatureScope, sendsExposures: Bool = true) {
+    init(
+        dateProvider: any DateProvider,
+        featureScope: any FeatureScope,
+        sendsExposures: Bool = true,
+        loggedExposures: ExposureTracker = ExposureTracker()
+    ) {
         self.dateProvider = dateProvider
         self.featureScope = featureScope
         self.sendsExposures = sendsExposures
+        self.loggedExposures = loggedExposures
     }
 
     @discardableResult
     func logExposure(
         for flagKey: String,
         assignment: FlagAssignment,
-        evaluationContext: FlagsEvaluationContext,
-        sendsToDatadog: Bool
+        evaluationContext: FlagsEvaluationContext
     ) -> ExposureDecision {
         guard assignment.doLog else {
             return .notAnExposure
@@ -80,7 +86,7 @@ internal final class ExposureLogger: ExposureLogging {
         }
 
         let decision = ExposureDecision(isExposure: true, isCacheHit: false)
-        guard sendsExposures, sendsToDatadog else {
+        guard sendsExposures else {
             return decision
         }
 

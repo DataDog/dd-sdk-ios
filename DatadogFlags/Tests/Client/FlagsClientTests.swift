@@ -605,6 +605,40 @@ final class FlagsClientTests: XCTestCase {
         XCTAssertTrue(printFunction.printedMessages.contains { $0.contains("mode `.immediate`") && $0.contains("mode `.disabled`") })
     }
 
+    func testExistingNamedClientReportsIgnoredTrackingOptions() {
+        let printFunction = PrintFunctionSpy()
+        consolePrint = printFunction.print
+        defer { consolePrint = { message, _ in print(message) } }
+        let core = FeatureRegistrationCoreMock()
+        Flags.enable(in: core)
+        let original = FlagsClient.create(name: "existing", in: core)
+        let duplicate = FlagsClient.create(configuration: .init(trackExposures: false), name: "existing", in: core)
+        XCTAssertIdentical(original, duplicate)
+        XCTAssertEqual(
+            printFunction.printedMessages,
+            [
+                "🔥 Datadog SDK usage error: Attempted to create a `FlagsClient` named 'existing' with `trackExposures: false` and `trackEvaluations: true`, but one already exists with `trackExposures: true` and `trackEvaluations: true`. The existing client will be used, and new configuration will be ignored."
+            ]
+        )
+    }
+
+    func testExistingNamedClientReportsIgnoredEvaluationTrackingOption() {
+        let printFunction = PrintFunctionSpy()
+        consolePrint = printFunction.print
+        defer { consolePrint = { message, _ in print(message) } }
+        let core = FeatureRegistrationCoreMock()
+        Flags.enable(in: core)
+        let original = FlagsClient.create(name: "existing", in: core)
+        let duplicate = FlagsClient.create(configuration: .init(trackEvaluations: false), name: "existing", in: core)
+        XCTAssertIdentical(original, duplicate)
+        XCTAssertEqual(
+            printFunction.printedMessages,
+            [
+                "🔥 Datadog SDK usage error: Attempted to create a `FlagsClient` named 'existing' with `trackExposures: true` and `trackEvaluations: false`, but one already exists with `trackExposures: true` and `trackEvaluations: true`. The existing client will be used, and new configuration will be ignored."
+            ]
+        )
+    }
+
     func testCreate() {
         // Given
         let printFunction = PrintFunctionSpy()
@@ -1092,6 +1126,220 @@ final class FlagsClientTests: XCTestCase {
         // Then
         XCTAssertEqual(core.events(ofType: ExposureEvent.self).count, 1, "Exposure should still be logged")
         XCTAssertEqual(messageReceiver.messages.filter(\.isRUMMessage).count, 0, "No RUM messages should be sent")
+    }
+
+    // MARK: - Per-client tracking
+
+    private static let cachedAssignment = FlagAssignment(
+        allocationKey: "allocation",
+        variationKey: "variant",
+        variation: .string("cached"),
+        reason: "TARGETING_MATCH",
+        doLog: true
+    )
+
+    private func coreWithCachedFlags(
+        forClientsNamed names: [String],
+        messageReceiver: FeatureMessageReceiver
+    ) throws -> SingleFeatureCoreMock<FlagsFeature> {
+        let data = try JSONEncoder().encode(
+            FlagsData(
+                flags: ["test": Self.cachedAssignment],
+                context: FlagsEvaluationContext(targetingKey: "subject"),
+                date: .mockAny()
+            )
+        )
+        return SingleFeatureCoreMock<FlagsFeature>(
+            dataStore: DataStoreMock(
+                storage: Dictionary(uniqueKeysWithValues: names.map { ($0, DataStoreValueResult.value(data, dataStoreDefaultKeyVersion)) })
+            ),
+            messageReceiver: messageReceiver
+        )
+    }
+
+    func testClientTrackingConfigurationDefaultsToEnabled() {
+        let configurations: [FlagsClient.Configuration] = [
+            .init(),
+            .init(enableEvaluationTelemetryOptOutParameter: true),
+            .init(enableEvaluationTelemetryOptOutParameter: true, experimentationOptOutMode: .immediate),
+            .init(experimentationOptOutMode: .futureExperimentsOnly)
+        ]
+        for configuration in configurations {
+            XCTAssertTrue(configuration.trackExposures)
+            XCTAssertTrue(configuration.trackEvaluations)
+        }
+    }
+
+    func testClientTrackingOptionsControlExposuresAndRUMWithoutChangingValues() throws {
+        for trackExposures in [false, true] {
+            for trackEvaluations in [false, true] {
+                // Given
+                let messageReceiver = FeatureMessageReceiverMock()
+                let core = try coreWithCachedFlags(forClientsNamed: ["client"], messageReceiver: messageReceiver)
+                Flags.enable(in: core)
+                let client = FlagsClient.create(
+                    configuration: .init(trackExposures: trackExposures, trackEvaluations: trackEvaluations),
+                    name: "client",
+                    in: core
+                )
+
+                // When
+                let details = client.getDetails(key: "test", defaultValue: "default")
+
+                // Then
+                let configuration = "trackExposures=\(trackExposures), trackEvaluations=\(trackEvaluations)"
+                XCTAssertNil(details.error, configuration)
+                XCTAssertEqual(details.value, "cached", configuration)
+                XCTAssertEqual(details.variant, "variant", configuration)
+                XCTAssertEqual(details.allocationKey, "allocation", configuration)
+                XCTAssertEqual(core.events(ofType: ExposureEvent.self).count, trackExposures ? 1 : 0, configuration)
+                XCTAssertEqual(messageReceiver.messages.filter(\.isRUMMessage).count, trackEvaluations ? 1 : 0, configuration)
+            }
+        }
+    }
+
+    func testClientTrackingOptionsControlEvaluationEvents() throws {
+        for trackExposures in [false, true] {
+            for trackEvaluations in [false, true] {
+                // Given
+                let core = DatadogCoreProxy(context: .mockWith(trackingConsent: .granted))
+                defer { XCTAssertNoThrow(try core.flushAndTearDown()) }
+
+                Flags.enable(in: core)
+                let client = try XCTUnwrap(
+                    FlagsClient.create(
+                        configuration: .init(trackExposures: trackExposures, trackEvaluations: trackEvaluations),
+                        name: "client",
+                        in: core
+                    ) as? FlagsClientInternal
+                )
+                let context = FlagsEvaluationContext(targetingKey: "subject")
+
+                // When
+                client.sendFlagEvaluation(key: "flag", assignment: .mockAnyBoolean(doLog: true), context: context)
+                client.sendFlagEvaluationEvent(key: "missing", assignment: nil, context: context, errorCode: "FLAG_NOT_FOUND")
+                core.get(feature: FlagsFeature.self)?.flush()
+
+                // Then
+                let configuration = "trackExposures=\(trackExposures), trackEvaluations=\(trackEvaluations)"
+                let exposures = core.waitAndReturnEvents(ofFeature: FlagsFeature.name, ofType: ExposureEvent.self)
+                let evaluations = core.waitAndReturnEvents(ofFeature: FlagsEvaluationFeature.name, ofType: FlagEvaluationEvent.self)
+                XCTAssertEqual(exposures.count, trackExposures ? 1 : 0, configuration)
+                XCTAssertEqual(evaluations.count, trackEvaluations ? 2 : 0, configuration)
+            }
+        }
+    }
+
+    func testClientWithoutExposuresDoesNotSuppressLaterExposureFromDefaultClient() throws {
+        // Given
+        let core = try coreWithCachedFlags(
+            forClientsNamed: [FlagsClient.defaultName, "peek"],
+            messageReceiver: FeatureMessageReceiverMock()
+        )
+        Flags.enable(in: core)
+        let peekClient = FlagsClient.create(
+            configuration: .init(trackExposures: false, trackEvaluations: false),
+            name: "peek",
+            in: core
+        )
+        let defaultClient = FlagsClient.create(in: core)
+
+        // When
+        let peeked = peekClient.getDetails(key: "test", defaultValue: "default")
+        XCTAssertTrue(core.events(ofType: ExposureEvent.self).isEmpty, "Peeking must not log an exposure")
+        let recorded = defaultClient.getDetails(key: "test", defaultValue: "default")
+        _ = defaultClient.getDetails(key: "test", defaultValue: "default")
+
+        // Then
+        XCTAssertEqual(peeked, recorded)
+        let exposures = core.events(ofType: ExposureEvent.self)
+        XCTAssertEqual(exposures.count, 1, "The default client logs the exposure once, unaffected by the earlier peek")
+        XCTAssertEqual(exposures.first?.flag.key, "test")
+        XCTAssertEqual(exposures.first?.subject.id, "subject")
+        XCTAssertEqual(exposures.first?.variant.key, "variant")
+    }
+
+    func testClientTrackingOptionsCannotReenableSDKWideExposuresOrRUM() throws {
+        let sdkConfigurations: [(name: String, configuration: Flags.Configuration, exposures: Int, rumMessages: Int)] = [
+            ("trackExposures=false", .init(trackExposures: false), 0, 1),
+            ("rumIntegrationEnabled=false", .init(rumIntegrationEnabled: false), 1, 0)
+        ]
+        for (name, sdkConfiguration, expectedExposures, expectedRUMMessages) in sdkConfigurations {
+            // Given
+            let messageReceiver = FeatureMessageReceiverMock()
+            let core = try coreWithCachedFlags(forClientsNamed: ["client"], messageReceiver: messageReceiver)
+            Flags.enable(with: sdkConfiguration, in: core)
+            let client = FlagsClient.create(
+                configuration: .init(trackExposures: true, trackEvaluations: true),
+                name: "client",
+                in: core
+            )
+
+            // When
+            let details = client.getDetails(key: "test", defaultValue: "default")
+
+            // Then
+            XCTAssertEqual(details.value, "cached", name)
+            XCTAssertEqual(core.events(ofType: ExposureEvent.self).count, expectedExposures, name)
+            XCTAssertEqual(messageReceiver.messages.filter(\.isRUMMessage).count, expectedRUMMessages, name)
+        }
+    }
+
+    func testClientTrackingOptionsControlBridgeExposureAndRUMMethods() throws {
+        for trackExposures in [false, true] {
+            for trackEvaluations in [false, true] {
+                // Given
+                let messageReceiver = FeatureMessageReceiverMock()
+                let core = try coreWithCachedFlags(forClientsNamed: ["client"], messageReceiver: messageReceiver)
+                Flags.enable(in: core)
+                let client = try XCTUnwrap(
+                    FlagsClient.create(
+                        configuration: .init(trackExposures: trackExposures, trackEvaluations: trackEvaluations),
+                        name: "client",
+                        in: core
+                    ) as? FlagsClientInternal
+                )
+                let context = FlagsEvaluationContext(targetingKey: "subject")
+
+                // When
+                client.sendFlagExposure(key: "test", assignment: Self.cachedAssignment, context: context)
+                client.sendFlagRUMEvaluation(key: "test", variant: "variant", context: context)
+
+                // Then
+                let configuration = "trackExposures=\(trackExposures), trackEvaluations=\(trackEvaluations)"
+                XCTAssertEqual(core.events(ofType: ExposureEvent.self).count, trackExposures ? 1 : 0, configuration)
+                XCTAssertEqual(messageReceiver.messages.filter(\.isRUMMessage).count, trackEvaluations ? 1 : 0, configuration)
+            }
+        }
+    }
+
+    func testClientTrackingOptionsCannotReenableSDKWideEvaluations() throws {
+        // Given
+        let core = DatadogCoreProxy(context: .mockWith(trackingConsent: .granted))
+        defer { XCTAssertNoThrow(try core.flushAndTearDown()) }
+
+        Flags.enable(with: .init(trackEvaluations: false), in: core)
+        let client = try XCTUnwrap(
+            FlagsClient.create(
+                configuration: .init(trackExposures: true, trackEvaluations: true),
+                name: "client",
+                in: core
+            ) as? FlagsClientInternal
+        )
+        let context = FlagsEvaluationContext(targetingKey: "subject")
+
+        // When
+        client.sendFlagEvaluation(key: "flag", assignment: .mockAnyBoolean(doLog: true), context: context)
+        client.sendFlagEvaluationEvent(key: "missing", assignment: nil, context: context, errorCode: "FLAG_NOT_FOUND")
+        core.get(feature: FlagsFeature.self)?.flush()
+
+        // Then
+        let exposures = core.waitAndReturnEvents(ofFeature: FlagsFeature.name, ofType: ExposureEvent.self)
+        let evaluations = core.waitAndReturnEvents(ofFeature: FlagsEvaluationFeature.name, ofType: FlagEvaluationEvent.self)
+        XCTAssertEqual(exposures.count, 1, "Exposure logging stays enabled")
+        // The SDK-wide setting registers no evaluation feature, so this holds whatever the client asks for.
+        XCTAssertNil(core.get(feature: FlagsEvaluationFeature.self))
+        XCTAssertTrue(evaluations.isEmpty)
     }
 
     func testClientsCreatedAfterEnableUseTheConfiguredFlagSelectionForTheirCache() throws {
@@ -2204,6 +2452,30 @@ final class FlagsClientExposureDecisionTests: XCTestCase {
         XCTAssertEqual([first.exposure.isCacheHit, repeated.exposure.isCacheHit], [false, true])
     }
 
+    func testWithClientTrackExposuresDisabledEvaluationsAreNotExposures() throws {
+        let data = try JSONEncoder().encode(FlagsData(flags: ["flag": holdoutAssignment], context: context, date: .mockAny()))
+        let core = SingleFeatureCoreMock<FlagsFeature>(
+            dataStore: DataStoreMock(storage: [
+                "peek": .value(data, dataStoreDefaultKeyVersion),
+                FlagsClient.defaultName: .value(data, dataStoreDefaultKeyVersion),
+            ])
+        )
+        Flags.enable(in: core)
+        let peekClient = try XCTUnwrap(FlagsClient.create(configuration: .init(trackExposures: false), name: "peek", in: core) as? FlagsClientInternal)
+        let defaultClient = try XCTUnwrap(FlagsClient.create(in: core) as? FlagsClientInternal)
+
+        let peeks = try (0..<2).map { _ in try XCTUnwrap(peekClient.getDetailsWithExposure(key: "flag", defaultValue: false)) }
+        let recorded = try XCTUnwrap(defaultClient.getDetailsWithExposure(key: "flag", defaultValue: false))
+
+        // The provider's hook sees no exposure from the peek client, and the default client's exposure stays new.
+        XCTAssertEqual(peeks.map(\.exposure.isExposure), [false, false])
+        XCTAssertEqual(peeks.map(\.exposure.isCacheHit), [false, false])
+        XCTAssertEqual(peeks.map(\.details.value), [recorded.details.value, recorded.details.value])
+        XCTAssertTrue(recorded.exposure.isExposure)
+        XCTAssertFalse(recorded.exposure.isCacheHit)
+        XCTAssertEqual(core.events(ofType: ExposureEvent.self).count, 1)
+    }
+
     func testWithTrackExposuresEnabledDatadogAndTheDecisionAgree() throws {
         let data = try JSONEncoder().encode(FlagsData(flags: ["flag": holdoutAssignment], context: context, date: .mockAny()))
         let core = SingleFeatureCoreMock<FlagsFeature>(
@@ -2292,217 +2564,5 @@ final class ExposureDecisionRecorder: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return values
-    }
-}
-
-final class SnapshotExposureAdmissionTests: XCTestCase {
-    private final class Consent {
-        var value: TrackingConsent? = .granted
-    }
-
-    private let consent = Consent()
-    private let featureScope = FeatureScopeMock()
-    private let repository = FlagsRepositoryMock()
-    private let evaluationLogger = EvaluationLoggerMock()
-    private let rumReporter = RUMFlagEvaluationReporterMock()
-    private let subject = FlagsEvaluationContext(targetingKey: "subject", attributes: ["plan": .string("pro")])
-
-    private func makeClient(trackExposures: Bool = true) -> FlagsClient {
-        FlagsClient(
-            repository: repository,
-            exposureLogger: ExposureLogger(dateProvider: DateProviderMock(), featureScope: featureScope, sendsExposures: trackExposures),
-            evaluationLogger: evaluationLogger,
-            rumFlagEvaluationReporter: rumReporter,
-            trackingConsent: { [consent] in consent.value }
-        )
-    }
-
-    private func assignment(
-        allocation: String = "allocation",
-        variation: String = "on",
-        serialID: Int? = 7,
-        doLog: Bool = true,
-        features: [FlagSnapshotFeature] = []
-    ) -> FlagAssignment {
-        FlagAssignment(
-            allocationKey: allocation,
-            variationKey: variation,
-            variation: .boolean(true),
-            reason: "TARGETING_MATCH",
-            doLog: doLog,
-            serialID: serialID,
-            observeFullEvaluationData: false,
-            snapshotFeatures: features
-        )
-    }
-
-    private var exposures: [ExposureEvent] { featureScope.eventsWritten(ofType: ExposureEvent.self) }
-
-    func testAdmitsTheSuppliedOfflineAssignmentWithoutReadingTheClientAssignments() throws {
-        repository.flagsData = FlagsData(
-            flags: ["flag": .init(allocationKey: "installed", variationKey: "installed", variation: .boolean(false), reason: "STATIC", doLog: true, serialID: 1)],
-            context: subject,
-            date: Date(),
-            observeFullEvaluationData: false
-        )
-        let client = makeClient()
-        let supplied = assignment(serialID: 0, features: [
-            FlagSnapshotFeature(key: "holdout.key", value: .string("h-1"), destinations: ["HOOK"]),
-            FlagSnapshotFeature(key: "holdout.assignment_group", value: .string("2026"), destinations: ["EXPOSURE"]),
-            FlagSnapshotFeature(key: "weight", value: .number(2), destinations: ["EVALUATION"]),
-        ])
-
-        XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: supplied, context: subject, sendToDatadog: true), .admitted)
-
-        let exposure = try XCTUnwrap(exposures.first)
-        XCTAssertEqual(exposures.count, 1)
-        XCTAssertEqual(exposure.allocation.key, "allocation")
-        XCTAssertEqual(exposure.variant.key, "on")
-        XCTAssertEqual(exposure.serialID, 0)
-        XCTAssertEqual(exposure.subject.id, "subject")
-        XCTAssertEqual(exposure.features, ["holdout.assignment_group": .string("2026")])
-        XCTAssertTrue(evaluationLogger.logEvaluationCalls.isEmpty)
-        XCTAssertTrue(rumReporter.sendFlagEvaluationCalls.isEmpty)
-    }
-
-    func testAClientWithoutSupportIsUnavailable() {
-        let core = SingleFeatureCoreMock<FlagsFeature>()
-        Flags.enable(in: core)
-        let client: FlagsClientInternal = FallbackFlagsClient(name: FlagsClient.defaultName, core: core)
-
-        XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: assignment(), context: subject, sendToDatadog: true), .unavailable)
-    }
-
-    func testAMissingSubjectOrAnAssignmentWithoutExposureKeysIsIneligible() {
-        let client = makeClient()
-        let empty = FlagsEvaluationContext(targetingKey: "", attributes: [:])
-        let ineligible: [(FlagAssignment, FlagsEvaluationContext?)] = [
-            (assignment(), nil),
-            (assignment(), .empty),
-            (assignment(doLog: false), empty),
-            (assignment(allocation: " \t"), empty),
-            (assignment(variation: "\n"), empty),
-            (assignment(allocation: "", variation: ""), empty),
-        ]
-        for (index, (assignment, context)) in ineligible.enumerated() {
-            XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: assignment, context: context, sendToDatadog: true), .ineligible, "case \(index)")
-        }
-        XCTAssertEqual(exposures.count, 0)
-        XCTAssertTrue(repository.capturedExposureContexts.isEmpty)
-
-        XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: assignment(), context: empty, sendToDatadog: true), .admitted)
-        XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: assignment(), context: empty, sendToDatadog: true), .duplicate)
-        XCTAssertEqual(exposures.map(\.subject.id), [""])
-    }
-
-    func testConsentOtherThanGrantedIsUnavailableAndLeavesTheCacheEmpty() {
-        let client = makeClient()
-        for value in [nil, TrackingConsent.pending, .notGranted] {
-            consent.value = value
-            XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: assignment(), context: subject, sendToDatadog: true), .unavailable)
-        }
-        XCTAssertEqual(exposures.count, 0)
-
-        consent.value = .granted
-        XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: assignment(), context: subject, sendToDatadog: true), .admitted)
-        XCTAssertEqual(exposures.count, 1)
-    }
-
-    func testTheNativeContextPolicyGatesAdmissionAndSeesTheContextWithoutCredentials() throws {
-        let client = makeClient()
-        let credentialed = FlagsEvaluationContext(targetingKey: "subject", attributes: [
-            "plan": .string("pro"),
-            "dd_assignment_token": .string("secret-token"),
-        ])
-
-        repository.acceptsCapturedExposures = false
-        XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: assignment(), context: credentialed, sendToDatadog: true), .unavailable)
-        XCTAssertEqual(exposures.count, 0)
-
-        repository.acceptsCapturedExposures = true
-        XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: assignment(), context: credentialed, sendToDatadog: true), .admitted)
-        XCTAssertEqual(repository.capturedExposureContexts, [subject, subject])
-        XCTAssertEqual(try XCTUnwrap(exposures.first).subject.attributes, ["plan": .string("pro")])
-    }
-
-    func testRecordOnlyAndSendingCallsShareOneCache() {
-        let client = makeClient()
-        let hook = [FlagSnapshotFeature(key: "holdout.key", value: .string("h-1"), destinations: ["HOOK"])]
-
-        XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: assignment(), context: subject, sendToDatadog: false), .admitted)
-        XCTAssertEqual(exposures.count, 0)
-        XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: assignment(), context: subject, sendToDatadog: true), .duplicate)
-        XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: assignment(features: hook), context: subject, sendToDatadog: true), .duplicate)
-        XCTAssertEqual(exposures.count, 0)
-
-        XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: assignment(variation: "off"), context: subject, sendToDatadog: true), .admitted)
-        XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: assignment(variation: "off", serialID: 8), context: subject, sendToDatadog: true), .admitted)
-        XCTAssertEqual(exposures.map(\.serialID), [7, 8])
-    }
-
-    func testDisabledExposureTrackingAdmitsAndWritesNothing() {
-        let client = makeClient(trackExposures: false)
-
-        XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: assignment(), context: subject, sendToDatadog: true), .admitted)
-        XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: assignment(), context: subject, sendToDatadog: true), .duplicate)
-        XCTAssertEqual(exposures.count, 0)
-    }
-
-    func testNativeEvaluationsAndAdmissionsShareTheCache() {
-        repository.flagsData = FlagsData(flags: ["flag": assignment()], context: subject, date: Date(), observeFullEvaluationData: false)
-        let client = makeClient()
-
-        XCTAssertTrue(client.getBooleanValue(key: "flag", defaultValue: false))
-        XCTAssertEqual(exposures.count, 1)
-        XCTAssertEqual(client.admitSnapshotExposure(key: "flag", assignment: assignment(), context: subject, sendToDatadog: true), .duplicate)
-        XCTAssertEqual(exposures.count, 1)
-    }
-
-    func testConcurrentMatchingCallsAdmitOnce() {
-        for round in 0..<100 {
-            let featureScope = FeatureScopeMock()
-            let client = FlagsClient(
-                repository: FlagsRepositoryMock(),
-                exposureLogger: ExposureLogger(dateProvider: DateProviderMock(), featureScope: featureScope),
-                evaluationLogger: NOPEvaluationLogger(),
-                rumFlagEvaluationReporter: NOPRUMFlagEvaluationReporter(),
-                trackingConsent: { .granted }
-            )
-            let supplied = assignment()
-            let subject = subject
-            let lock = NSLock()
-            var decisions: [FlagSnapshotExposureDecision] = []
-            DispatchQueue.concurrentPerform(iterations: 16) { _ in
-                let decision = client.admitSnapshotExposure(key: "flag", assignment: supplied, context: subject, sendToDatadog: true)
-                lock.lock()
-                decisions.append(decision)
-                lock.unlock()
-            }
-            XCTAssertEqual(decisions.filter { $0 == .admitted }.count, 1, "round \(round)")
-            XCTAssertEqual(decisions.filter { $0 == .duplicate }.count, 15, "round \(round)")
-            XCTAssertEqual(featureScope.eventsWritten.count, 1, "round \(round)")
-        }
-    }
-}
-
-final class TrackingConsentObserverTests: XCTestCase {
-    func testItKeepsTheConsentOfTheLatestCoreContext() {
-        let observer = TrackingConsentObserver()
-        let core = PassthroughCoreMock()
-        XCTAssertNil(observer.trackingConsent)
-
-        XCTAssertFalse(observer.receive(message: .payload("other"), from: core))
-        XCTAssertNil(observer.trackingConsent)
-
-        XCTAssertTrue(observer.receive(message: .context(.mockWith(trackingConsent: .granted)), from: core))
-        XCTAssertEqual(observer.trackingConsent, .granted)
-        XCTAssertTrue(observer.receive(message: .context(.mockWith(trackingConsent: .notGranted)), from: core))
-        XCTAssertEqual(observer.trackingConsent, .notGranted)
-    }
-
-    func testTheFeatureReceivesCoreMessagesThroughTheObserver() {
-        let feature = FlagsFeature(configuration: .init(), featureScope: FeatureScopeMock(), core: FeatureRegistrationCoreMock())
-
-        XCTAssertTrue((feature.messageReceiver as? TrackingConsentObserver) === feature.trackingConsentObserver)
     }
 }
