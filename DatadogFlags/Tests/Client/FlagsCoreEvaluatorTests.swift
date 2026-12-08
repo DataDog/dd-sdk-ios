@@ -657,6 +657,31 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false), .init(key: "flag", value: false, error: .parseError))
     }
 
+    func testInvalidRulesEntryIsParseErrorWhenThePrecomputedEntryDoesNotMatch() throws {
+        // As in the browser's `selectFlagsConfiguration`: without an opt-out, the rules error comes before the context.
+        let other: [String: Any] = ["targetingKey": "other", "plan": "pro"]
+        let cases: [(rules: Any?, error: FlagEvaluationError)] = [
+            (["response": 42], .parseError), (["response": "rules"], .parseError), (nil, .invalidContext),
+        ]
+        for (rules, error) in cases {
+            let name = String(describing: rules)
+            var events: [FlagsCoreEvaluator.Event] = []
+            let evaluator = FlagsCoreEvaluator { events.append($0) }
+            XCTAssertThrowsError(try evaluator.setContext(user))
+
+            try evaluator.setConfiguration(wire(context: other, rules: rules))
+
+            XCTAssertEqual(events, [.error(error)], name)
+            XCTAssertThrowsError(try evaluator.setContext(user), name) { XCTAssertEqual($0 as? FlagEvaluationError, error, name) }
+            XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false), .init(key: "flag", value: false, error: error), name)
+        }
+        // With an opt-out, the browser reports the context first.
+        let optedOut = FlagsEvaluationContext(targetingKey: "user", attributes: ["dd_experimentation_opt_out_at": .string(optOutAt)])
+        let evaluator = FlagsCoreEvaluator(experimentationOptOutMode: .immediate) { _ in }
+        try evaluator.setConfiguration(wire(context: other, rules: ["response": 42]))
+        XCTAssertThrowsError(try evaluator.setContext(optedOut)) { XCTAssertEqual($0 as? FlagEvaluationError, .invalidContext) }
+    }
+
     func testEncodedConfigurationResolvesPlainKeys() throws {
         let evaluator = FlagsCoreEvaluator { _ in }
         try evaluator.setConfiguration(wire(version: 2, flags: [digest: flag()], attributes: encoding))
@@ -729,14 +754,17 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         flags: [String: Any]? = nil,
         context: [String: Any]? = nil,
         attributes: [String: Any] = [:],
-        fetchedAt: Double? = nil
+        fetchedAt: Double? = nil,
+        rules: Any? = nil
     ) throws -> String {
         let attributes = ["createdAt": "2026-01-01T00:00:00Z", "flags": flags ?? ["flag": flag()]]
             .merging(attributes) { _, replacement in replacement }
         var precomputed: [String: Any] = ["response": try string(["data": ["attributes": attributes]])]
         precomputed["context"] = context
         precomputed["fetchedAt"] = fetchedAt
-        return try string(["version": version, "precomputed": precomputed])
+        var envelope: [String: Any] = ["version": version, "precomputed": precomputed]
+        envelope["rules"] = rules
+        return try string(envelope)
     }
 
     private func string(_ object: [String: Any]) throws -> String {
