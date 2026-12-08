@@ -52,9 +52,9 @@ public final class objc_TraceConfiguration: NSObject {
         get { swiftConfig.customEndpoint }
     }
 
-    public var statsComputationEnabled: Bool {
-        set { swiftConfig.statsComputationEnabled = newValue }
-        get { swiftConfig.statsComputationEnabled }
+    public var computeClientSideStats: Bool {
+        set { swiftConfig.computeClientSideStats = newValue }
+        get { swiftConfig.computeClientSideStats }
     }
 
     public var customStatsEndpoint: URL? {
@@ -65,8 +65,8 @@ public final class objc_TraceConfiguration: NSObject {
     /// Experimental feature flags, keyed by flag name. Unknown names are ignored.
     ///
     /// Available flags:
-    /// - `client_side_stats`: deprecated, use `statsComputationEnabled` instead.
-    @available(*, deprecated, message: "Use statsComputationEnabled instead.")
+    /// - `client_side_stats`: deprecated, use `computeClientSideStats` instead.
+    @available(*, deprecated, message: "Use computeClientSideStats instead.")
     public var featureFlags: [String: Bool] {
         set { swiftConfig.featureFlags = newValue.dd.featureFlags }
         get { swiftConfig.featureFlags.dd.featureFlags }

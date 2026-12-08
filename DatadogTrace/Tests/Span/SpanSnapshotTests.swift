@@ -22,7 +22,7 @@ class SpanSnapshotTests: XCTestCase {
                 let tracer: DatadogTracer = .mockWith(
                     core: core,
                     samplingProvider: sampled ? TracerSamplerProviderMock.mockKeepAll() : TracerSamplerProviderMock.mockRejectAll(),
-                    spanEventBuilder: .mockWith(statsComputationEnabled: true),
+                    spanEventBuilder: .mockWith(computeClientSideStats: true),
                     onSpanFinished: capture.capture
                 )
                 let parent = tracer.startSpan(operationName: "parent", tags: [SpanTags.service: "parent-service"])
@@ -125,7 +125,7 @@ class SpanSnapshotTests: XCTestCase {
             networkInfoEnabled: false,
             eventsMapper: nil,
             bundleWithRUM: false,
-            statsComputationEnabled: true,
+            computeClientSideStats: true,
             telemetry: NOPTelemetry()
         )
         let tracer: DatadogTracer = .mockWith(featureScope: scope, spanEventBuilder: builder, onSpanFinished: capture.capture)
@@ -147,7 +147,7 @@ class SpanSnapshotTests: XCTestCase {
                 networkInfoEnabled: false,
                 eventsMapper: nil,
                 bundleWithRUM: false,
-                statsComputationEnabled: true,
+                computeClientSideStats: true,
                 telemetry: NOPTelemetry()
             )
             let tracer: DatadogTracer = .mockWith(
