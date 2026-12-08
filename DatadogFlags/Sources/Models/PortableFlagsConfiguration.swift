@@ -413,8 +413,12 @@ internal struct PortableFlagsConfiguration {
         /// - `=` anywhere, which ends a group, so padding is optional;
         /// - line feeds, carriage returns, tabs and spaces, which are skipped.
         ///
-        /// Returns `nil` for any other character, or when the last group has one character only.
+        /// Returns `nil` for any other character, or when the string ends with a group of one character that no `=` ends.
         /// `Data(base64Encoded:)` rejects the URL-safe alphabet and a string without padding.
+        ///
+        /// One difference: the browser's library sizes its output from the last two characters, so it can drop the last
+        /// byte when a single `=` is followed by one white space character (for example `"QUJDRUY=\n"`). This decoder
+        /// keeps every byte.
         static func base64Decode(_ string: String) -> Data? {
             var bytes: [UInt8] = []
             bytes.reserveCapacity(string.utf8.count * 3 / 4)
