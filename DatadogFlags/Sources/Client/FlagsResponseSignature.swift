@@ -123,8 +123,9 @@ internal enum FlagsResponseSignature {
     /// Entry point 1, the steps before the certificate chain. Checks a response to `request`, the SDK's own copy of the
     /// signed request, and throws a `Failure` with the reason and the rule code of the corpus.
     ///
-    /// Steps 1 to 8 run in the order of the shared corpus: the request copy, the body size, the proof headers and
-    /// the signature base, then the `created` and `expires` times at `now`. `now` is the time of the time rules.
+    /// Steps 1 to 8 run in the order of the shared corpus: the request copy, the body size (`response-too-large`,
+    /// after the request copy and before the proof), the proof headers and the signature base, then the `created`
+    /// and `expires` times at `now`. `now` is the time of the time rules.
     /// The caller can raise it to a clock floor.
     ///
     /// The caller then verifies the certificate chain of `Proof.leafDER` and `Proof.intermediateDERs` (step 9), and
@@ -168,9 +169,6 @@ internal enum FlagsResponseSignature {
             parts.host.map({ !$0.isEmpty }) == true,
             (request.httpBody?.count ?? 0) <= 1_024 * 1_024
         else {
-            throw fail("request-shape")
-        }
-        guard let token = request.value(forHTTPHeaderField: "dd-client-token"), !trimmed(token).isEmpty else {
             throw fail("request-shape")
         }
         guard let accept = request.value(forHTTPHeaderField: acceptSignatureHeader),
@@ -254,9 +252,11 @@ internal enum FlagsResponseSignature {
         let certificateValues = headerValues(response, certificateHeader)
         let chainValues = headerValues(response, chainHeader)
         let digestValues = headerValues(response, responseDigestHeader)
+        // An empty proof header counts as absent.
         guard let input = inputs.first, let signature = signatures.first,
-            let certificateValue = certificateValues.first, let chainValue = chainValues.first,
-            let digestValue = digestValues.first
+            let certificateValue = certificateValues.first, !trimmed(certificateValue).isEmpty,
+            let chainValue = chainValues.first, !trimmed(chainValue).isEmpty,
+            let digestValue = digestValues.first, !trimmed(digestValue).isEmpty
         else {
             throw fail("missing-proof", .missingProof)
         }
@@ -531,7 +531,7 @@ internal enum FlagsResponseSignature {
         guard !string.isEmpty, string.utf8.count <= 16, string.utf8.allSatisfy({ (48...57).contains($0) }),
             string == "0" || !string.hasPrefix("0"), let value = UInt64(string), value <= 9_007_199_254_740_991
         else {
-            throw Failure(.invalidProof, "minimum-leaf-not-before")
+            throw Failure(.invalidProof, "minimum-leaf-not-before-syntax")
         }
         return value
     }

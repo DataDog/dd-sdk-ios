@@ -292,9 +292,7 @@ final class FlagsResponseSignatureTests: XCTestCase {
             ("http", { $0.url = URL(string: "http://preview.ff-cdn.datad0g.com/precompute-assignments") }),
             ("user", { $0.url = URL(string: "https://user@preview.ff-cdn.datad0g.com/precompute-assignments") }),
             ("password", { $0.url = URL(string: "https://user:secret@preview.ff-cdn.datad0g.com/p") }),
-            ("fragment", { $0.url = URL(string: "https://preview.ff-cdn.datad0g.com/precompute-assignments#f") }),
-            ("no token", { $0.setValue(nil, forHTTPHeaderField: "dd-client-token") }),
-            ("blank token", { $0.setValue("   ", forHTTPHeaderField: "dd-client-token") })
+            ("fragment", { $0.url = URL(string: "https://preview.ff-cdn.datad0g.com/precompute-assignments#f") })
         ]
         changes.append(("body over 1 MiB", { request in
             request.httpBody = Data(count: 1_024 * 1_024 + 1)
@@ -312,6 +310,14 @@ final class FlagsResponseSignatureTests: XCTestCase {
         largest.httpBody = Data(count: 1_024 * 1_024)
         largest.setValue(contentDigest(Data(count: 1_024 * 1_024)), forHTTPHeaderField: "Content-Digest")
         XCTAssertNoThrow(try Signature.signedRequest(largest))
+        // The token is not part of the request shape. A request without it fails when the signature covers it.
+        var blank = request
+        blank.setValue("   ", forHTTPHeaderField: "dd-client-token")
+        XCTAssertNoThrow(try Signature.signedRequest(blank))
+        var noToken = request
+        noToken.setValue(nil, forHTTPHeaderField: "dd-client-token")
+        XCTAssertNoThrow(try Signature.signedRequest(noToken))
+        assertRejects("covered-component-absent", .invalidProof) { try verify(noToken, signer()) }
     }
 
     func testStep1AcceptSignatureAndRequestDigestBoundaries() throws {
@@ -485,7 +491,7 @@ final class FlagsResponseSignatureTests: XCTestCase {
         XCTAssertNil(uncovered.minimumNotBefore)
 
         for value in ["0123", "-1", "9007199254740992", ""] {
-            assertRejects("minimum-leaf-not-before", .invalidProof) {
+            assertRejects("minimum-leaf-not-before-syntax", .invalidProof) {
                 try verify(try makeRequest(), self.signer { $0.responseHeaders["x-datadog-feature-flags-minimum-leaf-not-before"] = value })
             }
         }
@@ -588,6 +594,11 @@ final class FlagsResponseSignatureTests: XCTestCase {
         assertRejects("missing-proof", .missingProof) { try verify(request, signer { $0.tamper = { $0["signature"] = nil } }) }
         assertRejects("missing-proof", .missingProof) {
             try verify(request, signer { $0.tamper = { $0["x-datadog-feature-flags-content-digest"] = nil } })
+        }
+        // An empty proof header counts as absent.
+        for name in ["x-datadog-feature-flags-signing-certificate", "x-datadog-feature-flags-signing-chain",
+                     "x-datadog-feature-flags-content-digest"] {
+            assertRejects("missing-proof", .missingProof) { try verify(request, signer { $0.tamper = { $0[name] = " " } }) }
         }
         assertRejects("signature-input-syntax", .invalidProof) {
             try verify(request, signer { $0.tamper = { $0["signature-input"] = $0["signature-input"]! + "," } })
