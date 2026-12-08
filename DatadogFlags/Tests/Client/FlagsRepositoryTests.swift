@@ -4961,6 +4961,39 @@ final class FlagsExpireAfterTests: XCTestCase {
         repository.flush()
     }
 
+    /// An older request for the same context gets a response over the limit while the latest request is in flight.
+    /// The latest request then fails, and its failure reports the expiration.
+    func testAFailureOfTheLatestRequestAfterAnOlderOverAgeResponseReportsFlagsExpired() {
+        let scheduler = ExpiryScheduler()
+        var uptime: TimeInterval = 0
+        deferFetch = true
+        let repository = makeRepository(
+            expireAfter: 60,
+            clock: DateProviderMock(now: Date(timeIntervalSince1970: 1_000)),
+            scheduler: scheduler
+        ) { uptime }
+        var olderResult: Result<Void, FlagsError>?
+        var latestResult: Result<Void, FlagsError>?
+        repository.setEvaluationContext(context) { olderResult = $0 }
+        uptime = 10
+        repository.setEvaluationContext(context) { latestResult = $0 }
+
+        // The older response arrives 70 s after its request.
+        uptime = 70
+        pendingFetches.removeFirst()(success)
+        XCTAssertEqual(repository.state.currentState, .error)
+        guard case .failure(.flagsExpired)? = olderResult else {
+            return XCTFail("expected flagsExpired for the older request, got \(String(describing: olderResult))")
+        }
+
+        pendingFetches.removeFirst()(failure)
+        guard case .failure(.flagsExpired)? = latestResult else {
+            return XCTFail("expected flagsExpired for the latest request, got \(String(describing: latestResult))")
+        }
+        XCTAssertEqual(repository.state.currentState, .error)
+        repository.flush()
+    }
+
     /// A cache of another context that was already past the limit at launch was never served, so neither the reads nor
     /// the failure of the first request report its expiration.
     func testAnExpiredCacheOfAnotherContextAtLaunchDoesNotReportTheExpiration() throws {

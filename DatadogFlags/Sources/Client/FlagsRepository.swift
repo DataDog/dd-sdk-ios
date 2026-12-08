@@ -978,6 +978,11 @@ internal final class FlagsRepository {
                 // A no-token success for the same context can precede the first typed rejection.
                 // That rejection still needs to select a stale fallback and publish its state.
                 guard case .assignmentAuthorizationFailed = error else {
+                    // An older response for this context can be over `expireAfter` while this request is in flight.
+                    // The client serves defaults, and the limit stays the cause until a new response arrives.
+                    if state.hasExpiredFlags && state.expiredContext == context {
+                        reportedError = .flagsExpired
+                    }
                     return
                 }
             }
