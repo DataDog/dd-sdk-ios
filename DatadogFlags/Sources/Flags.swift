@@ -109,13 +109,13 @@ public enum Flags {
         ///
         /// For flags fetched in this process, a timer on the monotonic clock retires them, so a step back of the device
         /// clock cannot extend the age. For flags loaded from the local cache, the age uses the stored request time on
-        /// the device clock. A stored time after now counts as age 0, and cached flags with no stored time count from
-        /// their load.
+        /// the device clock. A stored time after now counts as age 0. Cached flags with no valid stored time do not
+        /// load.
         ///
         /// A context update completes with ``FlagsError/flagsExpired`` when its response is already over the
-        /// limit, or when it fails after the limit retired the flags. A ``FlagsError/assignmentAuthorizationFailed``
-        /// failure keeps its own error. Before the first context update, the client state stays
-        /// ``FlagsClientState/notReady``.
+        /// limit, or when it fails after the limit retired the flags of the same context. A failure for another context
+        /// reports its own error. A ``FlagsError/assignmentAuthorizationFailed`` failure keeps its own error. Before the
+        /// first context update, the client state stays ``FlagsClientState/notReady``.
         ///
         /// `nil` or `.infinity` is no limit. A negative value or NaN is 0: the client serves no flags.
         ///

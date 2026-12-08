@@ -19,8 +19,6 @@ internal struct FlagsData: Equatable, Codable {
     var expirationDeadline: TimeInterval? = nil
     /// The monotonic time when the flags reach `staleAfter`, set at install or load. Never encoded.
     var staleDeadline: TimeInterval? = nil
-    /// The decoded snapshot has no stored request time. The repository counts its age from the load. Never encoded.
-    var isMissingStoredDate = false
     let obfuscation: FlagKeyObfuscation?
     let flagSelection: CanonicalFlagSelection?
     // Optional so snapshots written before opt-out support remain readable.
@@ -70,8 +68,8 @@ internal struct FlagsData: Equatable, Codable {
         self.init(
             flags: try container.decode([String: FlagAssignment].self, forKey: .flags),
             context: try container.decode(FlagsEvaluationContext.self, forKey: .context),
-            // A missing time counts from the load. A time that does not decode fails the whole snapshot.
-            date: try container.decodeIfPresent(Date.self, forKey: .date) ?? .distantPast,
+            // A missing, null or invalid request time fails the whole snapshot: the age limits need it.
+            date: try container.decode(Date.self, forKey: .date),
             obfuscation: try container.decodeIfPresent(FlagKeyObfuscation.self, forKey: .obfuscation),
             flagSelection: try container.decodeIfPresent(CanonicalFlagSelection.self, forKey: .flagSelection),
             experimentationOptOutPolicy: try container.decodeIfPresent(ExperimentationOptOut.self, forKey: .experimentationOptOutPolicy),
@@ -79,7 +77,6 @@ internal struct FlagsData: Equatable, Codable {
             keySpellings: try container.decodeIfPresent([FlagKeySpelling].self, forKey: .keySpellings) ?? [],
             unparsedFlagKeys: try container.decodeIfPresent([String].self, forKey: .unparsedFlagKeys) ?? []
         )
-        isMissingStoredDate = try !container.contains(.date) || container.decodeNil(forKey: .date)
     }
 
     func encode(to encoder: any Encoder) throws {

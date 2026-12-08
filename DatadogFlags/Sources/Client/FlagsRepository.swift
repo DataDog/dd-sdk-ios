@@ -308,10 +308,15 @@ internal final class FlagsRepository {
         /// The served flags reached `expireAfter`. A failed refresh then reports `.flagsExpired`, and the
         /// warning is logged once. A successful install or reset clears it.
         var hasExpiredFlags = false
+        /// The context of the flags that reached `expireAfter`. A failure for another context reports its own error.
+        var expiredContext: FlagsEvaluationContext?
+        /// The context of a cache that was already past `expireAfter` when it loaded. The client never served it, so
+        /// an evaluation for another context does not report its expiration.
+        var unservedExpiredContext: FlagsEvaluationContext?
         var cancelExpirationCheck: FlagsInitializationTimeoutCancellation?
         /// The deadline of the scheduled age timer.
         var expirationCheckDeadline: TimeInterval?
-        /// The served flags reached `staleAfter`. The info log is written once for each episode. A successful install
+        /// The served flags reached `staleAfter`. The debug log is written once for each episode. A successful install
         /// of flags younger than `staleAfter`, or a reset, clears it.
         var hasStaleFlags = false
         /// The `staleDeadline` of the flags that the monotonic clock found past `staleAfter`. Reads compare it with the
@@ -546,8 +551,17 @@ internal final class FlagsRepository {
                 return
             }
             var notifyListeners: (() -> Void)?
+            var logExpired = false
             self._repositoryState.mutate { state in
                 guard contextUpdateID == state.contextUpdateID else {
+                    return
+                }
+                // The timeout can run before the age timer. Flags past their monotonic deadline retire here, as the
+                // timer would retire them, also when the device clock was set back.
+                if let data = state.flagsData, self.isPastExpirationDeadline(data) {
+                    let retirement = self.retireFlagsData(in: &state)
+                    notifyListeners = retirement.notify
+                    logExpired = retirement.log
                     return
                 }
                 let hasEligibleAssignments = self.canServe(state.readableFlagsData) && (
@@ -560,6 +574,9 @@ internal final class FlagsRepository {
                     timeoutState,
                     unlessCurrentStateIs: [.ready, .stale]
                 )
+            }
+            if logExpired {
+                Self.logFlagsExpired()
             }
             completion(.failure(.initializationTimedOut))
             notifyListeners?()
@@ -601,6 +618,8 @@ internal final class FlagsRepository {
         }
         let log = !state.hasExpiredFlags
         state.hasExpiredFlags = true
+        state.expiredContext = retired?.context
+        state.unservedExpiredContext = nil
         state.cancelExpirationCheck?()
         state.cancelExpirationCheck = nil
         state.expirationCheckDeadline = nil
@@ -705,7 +724,7 @@ internal final class FlagsRepository {
 
     /// Marks the served flags as past `staleAfter`. Call it under the repository lock. Only a `ready` client changes
     /// to `stale`: a `reconciling` client keeps its state, and a `stale` client sends no new event. Returns the listener
-    /// notification and whether to log the info message.
+    /// notification and whether to log the debug message.
     private func markStale(_ data: FlagsData, in state: inout RepositoryState) -> (notify: (() -> Void)?, log: Bool) {
         state.reachedStaleDeadline = data.staleDeadline
         let log = !state.hasStaleFlags
@@ -794,9 +813,6 @@ internal final class FlagsRepository {
     private func prepareCachedFlagsData(_ data: FlagsData) -> FlagsData? {
         var data = data
         let now = dateProvider.now
-        if data.isMissingStoredDate {
-            data.date = now
-        }
         let age = max(0, now.timeIntervalSince(data.date))
         if let staleAfter {
             data.staleDeadline = uptime() + (staleAfter - age)
@@ -842,6 +858,8 @@ internal final class FlagsRepository {
                 if state.flagsDataVersion == 0, let loadedData, cachedData == nil {
                     log = !state.hasExpiredFlags
                     state.hasExpiredFlags = true
+                    state.expiredContext = loadedData.context
+                    state.unservedExpiredContext = loadedData.context
                     // The subject's evaluation telemetry opt-out outlives its assignments.
                     state.telemetry.keepUntilRequest(loadedData.context)
                 }
@@ -976,9 +994,16 @@ internal final class FlagsRepository {
             // Only use cached flags if they match the requested context to avoid
             // serving flags from a different user/context.
             let fallback = state.flagsData(matching: context, allowingSameSubject: state.assignmentSubjectIsolationRequired)
+            // An expiration that this request observes itself is its cause. An earlier one is the cause only for the
+            // context that expired.
+            var expiredForRequest = state.hasExpiredFlags
+                && (state.expiredContext == nil || state.expiredContext == context)
             if let fallback, !canServe(fallback) || isPastExpirationDeadline(fallback) {
                 log = !state.hasExpiredFlags
                 state.hasExpiredFlags = true
+                state.expiredContext = fallback.context
+                state.unservedExpiredContext = nil
+                expiredForRequest = true
                 // The expired fallback leaves the cache too, so a later context request cannot install it again.
                 if state.cachedFlagsData?.expirationDeadline == fallback.expirationDeadline,
                    state.cachedFlagsData?.date == fallback.date {
@@ -1008,7 +1033,7 @@ internal final class FlagsRepository {
                 newState = .error
                 // After the age limit retired the flags, the limit stays the cause until a new response arrives.
                 // A typed authorization rejection stays visible: the app must renew its token.
-                if state.hasExpiredFlags && !isAuthorizationRejection {
+                if expiredForRequest && !isAuthorizationRejection {
                     reportedError = .flagsExpired
                 }
             }
@@ -1061,6 +1086,7 @@ extension FlagsRepository: FlagsRepositoryProtocol {
             // After a context request, a client past `expireAfter` cannot resolve flags, also while a refresh is in
             // flight. Before the first context request, it is not ready.
             let expirationError = !readable && state.hasStartedEvaluationContextRequest && state.hasExpiredFlags
+                && (state.unservedExpiredContext == nil || state.unservedExpiredContext == state.latestRequestedContext)
             // Until a context is requested, a pending cache read may still contain an opt-out.
             let isPolicyLoading = state.shouldWaitForFlagsDataRead && state.latestRequestedContext == nil
             let telemetryContext = state.experimentationOptOutMode == .disabled
@@ -1302,9 +1328,15 @@ extension FlagsRepository: FlagsRepositoryProtocol {
                                 state.cachedFlagsData = nil
                             }
                             state.hasExpiredFlags = true
+                            state.expiredContext = context
+                            state.unservedExpiredContext = nil
                             state.cancelExpirationCheck?()
                             state.cancelExpirationCheck = nil
                             state.expirationCheckDeadline = nil
+                            // The rejection supersedes a pending startup cache read, as a success does. The client
+                            // serves defaults until a new response arrives.
+                            state.flagsDataVersion += 1
+                            callbacks = state.finishWaitingForInitialFlagsData()
                             notifyListeners = self.stateManager.updateStateWithoutNotifying(.error)
                             return
                         }
@@ -1330,6 +1362,8 @@ extension FlagsRepository: FlagsRepositoryProtocol {
                         }
                     }
                     state.hasExpiredFlags = false
+                    state.expiredContext = nil
+                    state.unservedExpiredContext = nil
                     state.flagsData = flagsData
                     state.assignmentSubjectIsolationRequired = false
                     publish = state.readableFlagsData.flatMap { self.firstFlags.reserve(keys: $0.allFlagKeys) }
@@ -1346,6 +1380,8 @@ extension FlagsRepository: FlagsRepositoryProtocol {
                     Self.logFlagsStale()
                 }
                 if isExpired {
+                    // Release the requests that waited for the startup cache read, even when the state does not change.
+                    Self.executePendingDiskReadCallbacks(callbacks.map { $0.prepare() })
                     complete(.failure(.flagsExpired), notifyListeners: notifyListeners, completion: operationCompletion)
                     return
                 }
@@ -1410,6 +1446,8 @@ extension FlagsRepository: FlagsRepositoryProtocol {
             state.hasInvalidContext = false
             state.assignmentSubjectIsolationRequired = false
             state.hasExpiredFlags = false
+            state.expiredContext = nil
+            state.unservedExpiredContext = nil
             state.cancelExpirationCheck?()
             state.cancelExpirationCheck = nil
             state.expirationCheckDeadline = nil
