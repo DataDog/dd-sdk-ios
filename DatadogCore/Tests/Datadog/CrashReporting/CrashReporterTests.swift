@@ -7,6 +7,7 @@
 import XCTest
 import TestUtilities
 import DatadogInternal
+import DatadogRUM
 import DatadogLogs
 
 @testable import DatadogCore

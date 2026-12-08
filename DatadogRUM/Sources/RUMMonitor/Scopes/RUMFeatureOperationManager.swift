@@ -103,7 +103,7 @@ internal class RUMFeatureOperationManager {
                     id: command.vitalId,
                     name: command.name,
                     operationKey: command.operationKey,
-                    stepType: command.stepType,
+                    stepType: Vital.StepType(rawValue: command.stepType.rawValue),
                     date: command.time,
                     serverTimeOffset: context.serverTimeOffset
                 )

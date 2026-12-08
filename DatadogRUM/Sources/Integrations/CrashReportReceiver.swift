@@ -99,7 +99,7 @@ internal struct CrashReportReceiver: FeatureMessageReceiver {
         }
 
         // RUMM-2516 if a cross-platform crash was reported, do not send its native version
-        if var lastRUMViewEvent = context.lastRUMViewEvent {
+        if var lastRUMViewEvent = try? context.lastRUMViewEvent?.decode(RUMViewEvent.self) {
             if let lastRUMAttributes = context.lastRUMAttributes {
                 // RUM-3588: If last RUM attributes are available, use them to replace view attributes as we know that
                 // global RUM attributes can be updated more often than attributes in `lastRUMView`.

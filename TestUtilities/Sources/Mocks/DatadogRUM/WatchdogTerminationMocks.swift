@@ -78,7 +78,7 @@ public final class WatchdogTerminationReporterMock: WatchdogTerminationReporting
         self.didSend = didSend
     }
 
-    public func send(date: Date?, state: DatadogRUM.AppStateInfo, viewEvent: DatadogInternal.RUMViewEvent) {
+    public func send(date: Date?, state: DatadogRUM.AppStateInfo, viewEvent: DatadogRUM.RUMViewEvent) {
         sendParams = SendParams(date: date, state: state, viewEvent: viewEvent)
         didSend.fulfill()
     }

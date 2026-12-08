@@ -15,6 +15,32 @@ public enum RUMPayloadMessages {
     public static let sessionStop = "rum-session-stop"
 }
 
+/// The active RUM view event, sent by RUM on the message-bus.
+///
+/// `DatadogInternal` does not define the RUM event models (they are in `DatadogRUM`), so the view event is type-erased.
+/// Modules that do not depend on `DatadogRUM` (for example Crash Reporting) can store and encode it, but not read it.
+public struct RUMViewEventPayload {
+    /// The type-erased RUM view event.
+    public let viewEvent: AnyCodable
+
+    public init<Event: Encodable>(_ viewEvent: Event) {
+        self.viewEvent = AnyCodable(viewEvent)
+    }
+}
+
+extension AnyCodable {
+    /// Decodes a concrete type from a type-erased value.
+    ///
+    /// The value can hold the concrete type itself, or a JSON tree decoded from a persisted context.
+    public func decode<T: Decodable>(_ type: T.Type) throws -> T {
+        if let value = value as? T {
+            return value
+        }
+        let data = try JSONEncoder().encode(self)
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+}
+
 /// Lightweight representation of current RUM session state, used to compute `RUMOffViewEventsHandlingRule`.
 /// It gets serialized into fatal error context for computing the rule upon app process restart.
 public struct RUMSessionState: Codable, Equatable {

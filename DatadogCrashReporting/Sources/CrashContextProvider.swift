@@ -31,7 +31,7 @@ internal class CrashContextCoreProvider: CrashContextProvider {
         didSet { _context.map(_callback) }
     }
 
-    private var viewEvent: RUMViewEvent?
+    private var viewEvent: AnyCodable?
 
     private var isRUMSessionStopped = false
 
@@ -64,9 +64,9 @@ extension CrashContextCoreProvider: FeatureMessageReceiver {
         switch message {
         case .context(let context):
             update(context: context)
-        case let .payload(viewEvent as RUMViewEvent):
+        case let .payload(payload as RUMViewEventPayload):
             // A new RUM view means tracking resumed, if it was stopped with `stopSession()`.
-            queue.async { self.update(viewEvent: viewEvent, isRUMSessionStopped: false) }
+            queue.async { self.update(viewEvent: payload.viewEvent, isRUMSessionStopped: false) }
         case let .payload(message as String) where message == RUMPayloadMessages.viewReset:
             queue.async { self.update(viewEvent: nil, isRUMSessionStopped: self.isRUMSessionStopped) }
         case let .payload(message as String) where message == RUMPayloadMessages.sessionStop:
@@ -86,7 +86,7 @@ extension CrashContextCoreProvider: FeatureMessageReceiver {
 
     /// Updates the last RUM view and the session stop together, so the crash context is published once.
     /// Must be called on `queue`.
-    private func update(viewEvent: RUMViewEvent?, isRUMSessionStopped: Bool) {
+    private func update(viewEvent: AnyCodable?, isRUMSessionStopped: Bool) {
         self.viewEvent = viewEvent
         self.isRUMSessionStopped = isRUMSessionStopped
 
