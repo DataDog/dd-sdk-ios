@@ -403,7 +403,8 @@ internal struct PortableFlagsConfiguration {
             self.evaluator = RulesEvaluator(configuration: configuration)
         }
 
-        /// The protobuf body. An entry always has one: its `response` decoded when the entry was created.
+        /// The protobuf body, decoded from `response` again on each access. The entry checked or built `response` when
+        /// it was created, so the result is not `nil` in practice.
         var body: Data? {
             Self.base64Decode(response)
         }
@@ -499,7 +500,7 @@ internal struct PortableFlagsConfiguration {
     }
 
     /// Builds a configuration with a rules entry from the protobuf body of the rules endpoint, like the browser's
-    /// `configurationFromRulesBinary`. The rules fetch calls it, with the time of the request and the `ETag` of the response.
+    /// `configurationFromRulesBinary`. A rules fetch passes the time of the request and the `ETag` of the response.
     ///
     /// Unlike `fromString(_:)`, it throws, as the browser's function does.
     /// - Throws: `Failure.undecodableRules` if `body` does not decode, `Failure.invalidRules` if `fetchedAt` is not finite.
