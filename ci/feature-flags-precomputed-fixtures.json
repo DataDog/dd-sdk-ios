@@ -18,7 +18,7 @@
       "kind": "files",
       "prefix": "ufc-protobuf-decoding/",
       "destination": "DatadogFlags/Fixtures/ufc-protobuf-decoding",
-      "commit": "c40dad7e495ea2ccb164b96bbc100b7104f18a7d"
+      "commit": "ec4c94a275d7a80fb103b495e9fc2e9032221050"
     }
   ]
 }
