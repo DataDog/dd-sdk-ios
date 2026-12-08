@@ -20,7 +20,6 @@
 		FF3BE7A10000000000000012 /* RulesSystemTestDataTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF3BE7A10000000000000011 /* RulesSystemTestDataTests.swift */; };
 		FF3BE7A10000000000000014 /* RulesTestConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF3BE7A10000000000000013 /* RulesTestConfiguration.swift */; };
 		FF3BE7A10000000000000016 /* UFCTestConverter.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF3BE7A10000000000000015 /* UFCTestConverter.swift */; };
-		FF3BE7A10000000000000018 /* ffe-system-test-data in Resources */ = {isa = PBXBuildFile; fileRef = FF3BE7A10000000000000017 /* ffe-system-test-data */; };
 		02421F8E41E4BAF26F46A7B7 /* quant_enc.c in Sources */ = {isa = PBXBuildFile; fileRef = C6D2D3B98BAE2DA102048FE8 /* quant_enc.c */; };
 		03E5AAE1DA9D09623B342041 /* RulesConfigurationDecoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1C6285EC06C4E653BDC6F52 /* RulesConfigurationDecoder.swift */; };
 		0474714B086BA0F36C4D3EBB /* DDSketch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B9DD22142B7F7F44A9BAC86 /* DDSketch.swift */; };
@@ -2139,7 +2138,6 @@
 		FF3BE7A10000000000000011 /* RulesSystemTestDataTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RulesSystemTestDataTests.swift; sourceTree = "<group>"; };
 		FF3BE7A10000000000000013 /* RulesTestConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RulesTestConfiguration.swift; sourceTree = "<group>"; };
 		FF3BE7A10000000000000015 /* UFCTestConverter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UFCTestConverter.swift; sourceTree = "<group>"; };
-		FF3BE7A10000000000000017 /* ffe-system-test-data */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "ffe-system-test-data"; sourceTree = "<group>"; };
 		008B404A7E4C9A91B701C156 /* enc_sse41.c */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.c; path = enc_sse41.c; sourceTree = "<group>"; };
 		021E7D50031B06FE72D0D1A8 /* huffman_utils.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = huffman_utils.h; sourceTree = "<group>"; };
 		048E335C84F4B41E3ACA3B91 /* HeatmapIdentifierTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeatmapIdentifierTests.swift; sourceTree = "<group>"; };
@@ -8181,14 +8179,6 @@
 			path = Stats;
 			sourceTree = "<group>";
 		};
-		FF3BE7A10000000000000019 /* Resources */ = {
-			isa = PBXGroup;
-			children = (
-				FF3BE7A10000000000000017 /* ffe-system-test-data */,
-			);
-			path = Resources;
-			sourceTree = "<group>";
-		};
 		EE5AA88CB8A8CCB8CE17925F /* Rules */ = {
 			isa = PBXGroup;
 			children = (
@@ -8200,7 +8190,6 @@
 				FF3BE7A1000000000000001A /* RulesRegexTests.swift */,
 				FF3BE7A10000000000000013 /* RulesTestConfiguration.swift */,
 				FF3BE7A10000000000000015 /* UFCTestConverter.swift */,
-				FF3BE7A10000000000000019 /* Resources */,
 			);
 			name = Rules;
 			path = Rules;
@@ -8990,7 +8979,6 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				FF3BE7A10000000000000018 /* ffe-system-test-data in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
