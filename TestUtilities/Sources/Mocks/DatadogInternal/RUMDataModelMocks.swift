@@ -6,7 +6,7 @@
 
 import Foundation
 import DatadogInternal
-import DatadogRUM
+@testable import DatadogRUM
 
 extension RUMSessionState: AnyMockable, RandomMockable {
     public static func mockAny() -> RUMSessionState {

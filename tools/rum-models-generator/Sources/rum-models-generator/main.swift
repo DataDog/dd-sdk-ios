@@ -24,6 +24,8 @@ private struct RootCommand: ParsableCommand {
         case rum = "rum"
         /// Decorate generated code using RUM conventions, for the RUM models defined in `DatadogInternal`.
         case rumInternal = "rum-internal"
+        /// Decorate generated code using RUM conventions, for the internal RUM models defined in `DatadogRUM`.
+        case rumInternalAccess = "rum-internal-access"
         /// Decorate generated code using Session Replay conventions.
         case sessionReplay = "sr"
         /// Decorate generated code using Remote Configuration conventions.
@@ -49,6 +51,8 @@ private struct RootCommand: ParsableCommand {
                 print(try generateRUMSwiftModels(from: schemaURL))
             case .rumInternal:
                 print(try generateRUMInternalSwiftModels(from: schemaURL))
+            case .rumInternalAccess:
+                print(try generateRUMInternalAccessSwiftModels(from: schemaURL))
             case .sessionReplay:
                 print(try generateSRSwiftModels(from: schemaURL))
             case .remoteConfiguration:
@@ -77,7 +81,7 @@ private struct RootCommand: ParsableCommand {
             switch convention {
             case .rum:
                 print(try generateRUMObjcInteropModels(from: schemaURL, skip: .init(skip)))
-            case .rumInternal:
+            case .rumInternal, .rumInternalAccess:
                 throw Exception.unimplemented("Generating Objc-interop code for internal RUM models is not supported.")
             case .sessionReplay:
                 print(try generateSRObjcInteropModels(from: schemaURL, skip: .init(skip)))

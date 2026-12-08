@@ -17,6 +17,23 @@ internal let rumInternalTypeNames: Set<String> = [
     "RUMEventAttributes",
 ]
 
+/// RUM model types that only the SDK uses. They are defined in `DatadogRUM` with `internal` access level,
+/// so they are not part of the public API. They have no Objective-C interop code.
+internal let rumInternalAccessTypeNames: Set<String> = [
+    "RUMTelemetryDevice",
+    "RUMTelemetryOperatingSystem",
+    "RUMTimeseriesCpuEvent",
+    "RUMTimeseriesMemoryEvent",
+    "RUMViewUpdateEvent",
+    "RUMVitalAppLaunchEvent",
+    "RUMVitalDurationEvent",
+    "RUMVitalOperationStepEvent",
+    "TelemetryConfigurationEvent",
+    "TelemetryDebugEvent",
+    "TelemetryErrorEvent",
+    "TelemetryUsageEvent",
+]
+
 /// Generates the RUM models that are defined in `DatadogInternal`.
 internal func generateRUMInternalSwiftModels(from schema: URL) throws -> String {
     let generator = ModelsGenerator()
@@ -52,8 +69,29 @@ internal func generateRUMInternalSwiftModels(from schema: URL) throws -> String 
         .print(using: template, and: printer)
 }
 
-/// Generates the RUM models that are defined in `DatadogRUM`.
+/// Generates the public RUM models that are defined in `DatadogRUM`.
 internal func generateRUMSwiftModels(from schema: URL) throws -> String {
+    return try generateRUMSwiftModels(
+        from: schema,
+        accessLevel: .public,
+        filter: { $0.skip(types: rumInternalTypeNames.union(rumInternalAccessTypeNames)) }
+    )
+}
+
+/// Generates the internal RUM models that are defined in `DatadogRUM`.
+internal func generateRUMInternalAccessSwiftModels(from schema: URL) throws -> String {
+    return try generateRUMSwiftModels(
+        from: schema,
+        accessLevel: .internal,
+        filter: { $0.keep(types: rumInternalAccessTypeNames) }
+    )
+}
+
+private func generateRUMSwiftModels(
+    from schema: URL,
+    accessLevel: SwiftPrinter.Configuration.AccessLevel,
+    filter: (GeneratedCode) -> GeneratedCode
+) throws -> String {
     let generator = ModelsGenerator()
 
     let template = OutputTemplate(
@@ -76,15 +114,16 @@ internal func generateRUMSwiftModels(from schema: URL) throws -> String {
     )
     let printer = SwiftPrinter(
         configuration: .init(
-            accessLevel: .public
+            accessLevel: accessLevel
         )
     )
 
-    return try generator
+    let code = try generator
         .generateCode(from: schema)
         .decorate(using: RUMCodeDecorator())
         .sortTypes()
-        .skip(types: rumInternalTypeNames)
+
+    return try filter(code)
         .print(using: template, and: printer)
 }
 
@@ -125,6 +164,7 @@ internal func generateRUMObjcInteropModels(from schema: URL, skip typesToSkip: S
         .generateCode(from: schema)
         .skip(types: typesToSkip)
         .decorate(using: RUMCodeDecorator())
+        .skip(types: rumInternalAccessTypeNames)
         .sortTypes()
         .print(using: template, and: printer)
 }

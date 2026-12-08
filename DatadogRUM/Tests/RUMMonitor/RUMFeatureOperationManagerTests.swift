@@ -92,7 +92,7 @@ class RUMFeatureOperationManagerTests: XCTestCase {
         XCTAssertEqual(vital.name, command.name)
         XCTAssertEqual(vital.operationKey, command.operationKey)
         XCTAssertEqual(vital.stepType, command.stepType)
-        XCTAssertEqual(vital.failureReason, command.failureReason)
+        XCTAssertEqual(vital.failureReason?.rawValue, command.failureReason?.rawValue)
         XCTAssertNil(vital.vitalDescription)
 
         // Profiling Status
@@ -239,7 +239,7 @@ class RUMFeatureOperationManagerTests: XCTestCase {
             XCTAssertEqual(vital.name, operation.name)
             XCTAssertEqual(vital.operationKey, operation.operationKey)
             XCTAssertEqual(vital.stepType, operation.stepType)
-            XCTAssertEqual(vital.failureReason, operation.failureReason)
+            XCTAssertEqual(vital.failureReason?.rawValue, operation.failureReason?.rawValue)
             XCTAssertNil(vital.vitalDescription)
         }
     }

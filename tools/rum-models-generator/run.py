@@ -31,6 +31,7 @@ RC_SCHEMA_LOCAL_PATH = f'dd-source/{RC_SCHEMA_REPO_PATH}'  # relative to cwd (sc
 # Generated file paths (relative to repository root)
 RUM_SWIFT_GENERATED_FILE_PATH = '/DatadogRUM/Sources/DataModels/RUMDataModels.swift'
 RUM_INTERNAL_SWIFT_GENERATED_FILE_PATH = '/DatadogInternal/Sources/Models/RUM/RUMCommonDataModels.swift'
+RUM_INTERNAL_ACCESS_SWIFT_GENERATED_FILE_PATH = '/DatadogRUM/Sources/DataModels/RUMInternalDataModels.swift'
 RUM_OBJC_GENERATED_FILE_PATH = '/DatadogRUM/Sources/DataModels/RUMDataModels+objc.swift'
 SR_SWIFT_GENERATED_FILE_PATH = '/DatadogSessionReplay/Sources/Models/SRDataModels.swift'
 RC_SWIFT_GENERATED_FILE_PATH = '/DatadogInternal/Sources/Models/RC/RCDataModels.swift'
@@ -58,6 +59,9 @@ class Context:
     # Resolved path to source code file with RUM model definitions shared through `DatadogInternal` (Swift)
     rum_internal_swift_generated_file_path: str
 
+    # Resolved path to source code file with RUM model definitions that have `internal` access level in `DatadogRUM` (Swift)
+    rum_internal_access_swift_generated_file_path: str
+
     # Resolved path to source code file with RUM model definitions (Objc)
     rum_objc_generated_file_path: str
 
@@ -79,6 +83,7 @@ class Context:
         - rc_schema_path = {self.rc_schema_path}
         - rum_swift_generated_file_path = {self.rum_swift_generated_file_path}
         - rum_internal_swift_generated_file_path = {self.rum_internal_swift_generated_file_path}
+        - rum_internal_access_swift_generated_file_path = {self.rum_internal_access_swift_generated_file_path}
         - rum_objc_generated_file_path = {self.rum_objc_generated_file_path}
         - sr_swift_generated_file_path = {self.sr_swift_generated_file_path}
         - rc_swift_generated_file_path = {self.rc_swift_generated_file_path}
@@ -154,7 +159,7 @@ def generate_code(ctx: Context, language: str, convention: str, json_schema: str
     Generates code for given language and conventions from provided JSON schema.
     :param ctx: generation `Context`
     :param language: 'swift' or 'objc'
-    :param convention: 'rum', 'rum-internal', 'sr', or 'rc'
+    :param convention: 'rum', 'rum-internal', 'rum-internal-access', 'sr', or 'rc'
     :param json_schema: the path to JSON schema
     :param source_url: URL appended as the final comment (e.g. GitHub permalink to the schema file)
     :return: generated code as it should be written to target `*.swift` file
@@ -174,7 +179,7 @@ def validate_code(ctx: Context, language: str, convention: str, json_schema: str
     Verifies if code in given target file matches its definition generated from given JSON schema.
     :param ctx: generation `Context`
     :param language: 'swift' or 'objc'
-    :param convention: 'rum', 'sr', or 'rc'
+    :param convention: 'rum', 'rum-internal', 'rum-internal-access', 'sr', or 'rc'
     :param json_schema: the path to JSON schema
     :param target_file: the file to verify
     :param source_url: URL used in the trailing comment; must match what was used during generation
@@ -203,6 +208,9 @@ def generate_rum_models(ctx: Context):
     with open(ctx.rum_internal_swift_generated_file_path, 'w') as file:
         file.write(generate_code(ctx, language='swift', convention='rum-internal', json_schema=ctx.rum_schema_path, source_url=source_url))
 
+    with open(ctx.rum_internal_access_swift_generated_file_path, 'w') as file:
+        file.write(generate_code(ctx, language='swift', convention='rum-internal-access', json_schema=ctx.rum_schema_path, source_url=source_url))
+
     with open(ctx.rum_objc_generated_file_path, 'w') as file:
         file.write(generate_code(ctx, language='objc', convention='rum', json_schema=ctx.rum_schema_path, source_url=source_url))
 
@@ -218,6 +226,7 @@ def generate_sr_models(ctx: Context):
 def validate_rum_models(ctx: Context):
     swift_sha = read_sha_from_generated_file(path=ctx.rum_swift_generated_file_path)
     internal_swift_sha = read_sha_from_generated_file(path=ctx.rum_internal_swift_generated_file_path)
+    internal_access_swift_sha = read_sha_from_generated_file(path=ctx.rum_internal_access_swift_generated_file_path)
     objc_sha = read_sha_from_generated_file(path=ctx.rum_objc_generated_file_path)
 
     if swift_sha != objc_sha:
@@ -225,6 +234,9 @@ def validate_rum_models(ctx: Context):
 
     if swift_sha != internal_swift_sha:
         raise Exception(f'SHAs in generated RUM swift and internal swift code do not match ({swift_sha} != {internal_swift_sha}).')
+
+    if swift_sha != internal_access_swift_sha:
+        raise Exception(f'SHAs in generated RUM swift and internal access swift code do not match ({swift_sha} != {internal_access_swift_sha}).')
 
     sha = clone_schemas_repo(git_ref=swift_sha)
     source_url = rum_events_format_source_url(sha)
@@ -234,6 +246,9 @@ def validate_rum_models(ctx: Context):
 
     validate_code(ctx, language='swift', convention='rum-internal', json_schema=ctx.rum_schema_path,
                   target_file=ctx.rum_internal_swift_generated_file_path, source_url=source_url)
+
+    validate_code(ctx, language='swift', convention='rum-internal-access', json_schema=ctx.rum_schema_path,
+                  target_file=ctx.rum_internal_access_swift_generated_file_path, source_url=source_url)
 
     validate_code(ctx, language='objc', convention='rum', json_schema=ctx.rum_schema_path,
                   target_file=ctx.rum_objc_generated_file_path, source_url=source_url)
@@ -317,6 +332,7 @@ if __name__ == "__main__":
             git_ref=args.git_ref if args.command else None,
             rum_swift_generated_file_path=os.path.abspath(f'{repository_root}/{RUM_SWIFT_GENERATED_FILE_PATH}'),
             rum_internal_swift_generated_file_path=os.path.abspath(f'{repository_root}/{RUM_INTERNAL_SWIFT_GENERATED_FILE_PATH}'),
+            rum_internal_access_swift_generated_file_path=os.path.abspath(f'{repository_root}/{RUM_INTERNAL_ACCESS_SWIFT_GENERATED_FILE_PATH}'),
             rum_objc_generated_file_path=os.path.abspath(f'{repository_root}/{RUM_OBJC_GENERATED_FILE_PATH}'),
             sr_swift_generated_file_path=os.path.abspath(f'{repository_root}/{SR_SWIFT_GENERATED_FILE_PATH}'),
             rc_swift_generated_file_path=os.path.abspath(f'{repository_root}/{RC_SWIFT_GENERATED_FILE_PATH}'),

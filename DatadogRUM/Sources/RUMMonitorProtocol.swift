@@ -16,7 +16,11 @@ import DatadogInternal
 public typealias RUMResourceType = RUMResourceEvent.Resource.ResourceType
 
 /// The type of RUM feature operation failure reason.
-public typealias RUMFeatureOperationFailureReason = RUMVitalOperationStepEvent.Vital.FailureReason
+public enum RUMFeatureOperationFailureReason: String, Codable {
+    case error = "error"
+    case abandoned = "abandoned"
+    case other = "other"
+}
 
 /// The type of a RUM action.
 public enum RUMActionType {

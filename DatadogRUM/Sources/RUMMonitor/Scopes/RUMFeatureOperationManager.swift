@@ -82,7 +82,7 @@ internal class RUMFeatureOperationManager {
 
     private func writeVitalEvent(from command: RUMOperationStepVitalCommand, context: DatadogContext, writer: Writer, activeView: RUMViewScope?) {
         let vital = RUMVitalOperationStepEvent.Vital(
-            failureReason: command.failureReason,
+            failureReason: command.failureReason.map { .init($0) },
             id: command.vitalId,
             name: command.name,
             operationKey: command.operationKey,

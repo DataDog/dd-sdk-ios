@@ -812,7 +812,7 @@ internal struct RUMOperationStepVitalCommand: RUMCommand {
     /// The step type (start, end, retry, etc.)
     var stepType: RUMVitalOperationStepEvent.Vital.StepType
     /// The reason for failure, if applicable
-    var failureReason: RUMVitalOperationStepEvent.Vital.FailureReason?
+    var failureReason: RUMFeatureOperationFailureReason?
     /// Additional options for this operation.
     var options: OperationOptions? = nil
     // Common properties

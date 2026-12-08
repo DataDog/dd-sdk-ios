@@ -6,7 +6,7 @@
 
 import Foundation
 import DatadogInternal
-import DatadogRUM
+@testable import DatadogRUM
 
 // MARK: - RUMViewEvent apply extensions
 

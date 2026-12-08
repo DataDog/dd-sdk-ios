@@ -1286,6 +1286,7 @@
 		D28F836829C9E71D00EF8EA2 /* DDSpanTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D28F836729C9E71C00EF8EA2 /* DDSpanTests.swift */; };
 		D28F836C29C9E7A300EF8EA2 /* TracingURLSessionHandlerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D28F836A29C9E7A300EF8EA2 /* TracingURLSessionHandlerTests.swift */; };
 		D28FB6962DB7D3F000CD76D0 /* RUMDataModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = D28FB6952DB7D3F000CD76D0 /* RUMDataModels.swift */; };
+		D28FB6982DB7D3F000CD76D0 /* RUMInternalDataModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = D28FB6972DB7D3F000CD76D0 /* RUMInternalDataModels.swift */; };
 		D2F0A0022F00000100C0FFEE /* RUMCommonDataModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2F0A0012F00000100C0FFEE /* RUMCommonDataModels.swift */; };
 		D28FCC352B5EBAAF00CCC077 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = D28FCC342B5EBAAF00CCC077 /* PrivacyInfo.xcprivacy */; };
 		D29294E0291D5ED100F8EFF9 /* ApplicationVersionPublisher.swift in Sources */ = {isa = PBXBuildFile; fileRef = D29294DF291D5ECD00F8EFF9 /* ApplicationVersionPublisher.swift */; };
@@ -3526,6 +3527,7 @@
 		D28F836729C9E71C00EF8EA2 /* DDSpanTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DDSpanTests.swift; sourceTree = "<group>"; };
 		D28F836A29C9E7A300EF8EA2 /* TracingURLSessionHandlerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TracingURLSessionHandlerTests.swift; sourceTree = "<group>"; };
 		D28FB6952DB7D3F000CD76D0 /* RUMDataModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RUMDataModels.swift; sourceTree = "<group>"; };
+		D28FB6972DB7D3F000CD76D0 /* RUMInternalDataModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RUMInternalDataModels.swift; sourceTree = "<group>"; };
 		D2F0A0012F00000100C0FFEE /* RUMCommonDataModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RUMCommonDataModels.swift; sourceTree = "<group>"; };
 		D28FCC342B5EBAAF00CCC077 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = PrivacyInfo.xcprivacy; path = ../Resources/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		D29294DF291D5ECD00F8EFF9 /* ApplicationVersionPublisher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApplicationVersionPublisher.swift; sourceTree = "<group>"; };
@@ -6561,6 +6563,7 @@
 				86DE9C5E2EB22417006DADE7 /* GraphQLResponse.swift */,
 				11F55FD82DCE183500DE4944 /* RUMDataModels+objc.swift */,
 				D28FB6952DB7D3F000CD76D0 /* RUMDataModels.swift */,
+				D28FB6972DB7D3F000CD76D0 /* RUMInternalDataModels.swift */,
 				864A70782DDF742A00AC0619 /* AccessibilityInfo.swift */,
 				618715F824DC13A100FC0F69 /* RUMDataModelsMapping.swift */,
 			);
@@ -10538,6 +10541,7 @@
 				09C638563046E7AF00874FA6 /* AccessibilityUtilities.swift in Sources */,
 				11F55FD92DCE183500DE4944 /* RUMDataModels+objc.swift in Sources */,
 				D28FB6962DB7D3F000CD76D0 /* RUMDataModels.swift in Sources */,
+				D28FB6982DB7D3F000CD76D0 /* RUMInternalDataModels.swift in Sources */,
 				D29A9F7C29DD85BB005C54A4 /* RUMEventBuilder.swift in Sources */,
 				D2023A872FFBE06800A80981 /* RUMConfiguration+RemoteConfiguration.swift in Sources */,
 				118ACA3C2EEED247004E7F20 /* AppLaunchMetricController.swift in Sources */,
