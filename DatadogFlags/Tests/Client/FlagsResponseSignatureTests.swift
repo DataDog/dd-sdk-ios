@@ -598,8 +598,11 @@ final class FlagsResponseSignatureTests: XCTestCase {
             try verify(request, signer { $0.tamper = { $0["x-datadog-feature-flags-content-digest"] = nil } })
         }
         // An empty proof header counts as absent.
-        for name in ["x-datadog-feature-flags-signing-certificate", "x-datadog-feature-flags-signing-chain",
-                     "x-datadog-feature-flags-content-digest"] {
+        for name in [
+            "x-datadog-feature-flags-signing-certificate",
+            "x-datadog-feature-flags-signing-chain",
+            "x-datadog-feature-flags-content-digest",
+        ] {
             assertRejects("missing-proof", .missingProof) { try verify(request, signer { $0.tamper = { $0[name] = " " } }) }
         }
         assertRejects("signature-input-syntax", .invalidProof) {
