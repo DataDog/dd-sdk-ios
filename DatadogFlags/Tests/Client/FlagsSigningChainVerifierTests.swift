@@ -179,13 +179,13 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
         XCTAssertEqual(
             chain,
             .init(
-                leafPublicKey: leaf.publicKey,
+                leafPublicKey: try P256.Signing.PublicKey(x963Representation: leaf.publicKey),
                 leafNotBefore: leaf.notBefore,
                 anchor: c.root,
                 anchorID: Data(SHA256.hash(data: root.subjectPublicKeyInfo)).base64EncodedString()
             )
         )
-        XCTAssertEqual(chain.leafPublicKey.count, 65)
+        XCTAssertEqual(chain.leafPublicKey.x963Representation, leaf.publicKey)
     }
 
     func testHeaderLimitsRunBeforeTheChainRules() throws {
