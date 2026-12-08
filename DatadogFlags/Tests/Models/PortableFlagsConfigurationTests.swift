@@ -424,6 +424,15 @@ final class PortableFlagsConfigurationTests: XCTestCase {
         }
         let long = Data((0..<200).map { UInt8($0) })
         XCTAssertEqual(decode(long.base64EncodedString(options: [.lineLength76Characters, .endLineWithLineFeed])), long)
+        // The browser's library skips only four white space characters: line feed, carriage return, tab and space.
+        // It rejects these others.
+        for string in ["AA\u{0B}A", "AA\u{0C}A", "AA\u{A0}A"] {
+            XCTAssertNil(decode(string), string.debugDescription)
+        }
+        // One difference: the browser's library sizes its output from the last two characters, so it can drop the last
+        // byte when a single `=` is followed by one white space character. This decoder keeps every byte.
+        XCTAssertEqual(decode("QUJDRUY=\n"), Data("ABCEF".utf8))
+        XCTAssertEqual(decode("QUJDRUY= "), Data("ABCEF".utf8))
     }
 
     func testAnEmptyRulesResponseIsAConfigurationWithoutFlags() throws {
@@ -475,6 +484,7 @@ final class PortableFlagsConfigurationTests: XCTestCase {
         for entry in entries {
             let parsed = PortableFlagsConfiguration.fromString(try rulesWire(["response": rulesResponse], precomputed: entry))
             XCTAssertEqual(parsed.precomputedError, .invalidPrecomputed, "\(entry)")
+            XCTAssertEqual(parsed.precomputedError?.message, "Invalid precomputed configuration wire entry")
             XCTAssertNil(parsed.precomputed)
             XCTAssertNil(parsed.rulesError)
             XCTAssertNil(parsed.configurationError)
