@@ -19,6 +19,37 @@
       "prefix": "ufc-protobuf-decoding/",
       "destination": "DatadogFlags/Fixtures/ufc-protobuf-decoding",
       "commit": "c40dad7e495ea2ccb164b96bbc100b7104f18a7d"
+    },
+    {
+      "name": "rules-core",
+      "kind": "files",
+      "prefix": "evaluation-cases/",
+      "destination": "DatadogFlags/Fixtures/rules/core",
+      "commit": "fe24ed2c4872bf109b0c71ffb2229152d76b8963",
+      "files": {
+        "ufc-config.json": "ufc-config.json"
+      }
+    },
+    {
+      "name": "rules-canonical-evaluator",
+      "kind": "files",
+      "prefix": "rules-resources/generated/canonical-evaluator/",
+      "destination": "DatadogFlags/Fixtures/rules/canonical-evaluator",
+      "commit": "fe24ed2c4872bf109b0c71ffb2229152d76b8963"
+    },
+    {
+      "name": "rules-dependent-flags",
+      "kind": "files",
+      "prefix": "evaluation-suites/dependent-flags/",
+      "destination": "DatadogFlags/Fixtures/rules/dependent-flags",
+      "commit": "fe24ed2c4872bf109b0c71ffb2229152d76b8963"
+    },
+    {
+      "name": "rules-regex",
+      "kind": "files",
+      "prefix": "evaluation-suites/regex/",
+      "destination": "DatadogFlags/Fixtures/rules/regex",
+      "commit": "fe24ed2c4872bf109b0c71ffb2229152d76b8963"
     }
   ]
 }
