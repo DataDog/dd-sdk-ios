@@ -77,6 +77,19 @@ public struct GeneratedCode {
         return GeneratedCode(swiftTypes: filteredTypes)
     }
 
+    /// Keeps only the list of types which should be included in generated code.
+    /// - Parameter types: a set of type names to keep
+    /// - Returns: a new schema with only the kept types.
+    public func keep(types typesToKeep: Set<String>) -> GeneratedCode {
+        let filteredTypes = swiftTypes.filter {
+            guard let typeName = $0.typeName else {
+                return false
+            }
+            return typesToKeep.contains(typeName)
+        }
+        return GeneratedCode(swiftTypes: filteredTypes)
+    }
+
     /// Renders generated code with provided template.
     public func print(using template: OutputTemplate, and printer: CodePrinter) throws -> String {
         let codeText = try printer.print(code: self)
