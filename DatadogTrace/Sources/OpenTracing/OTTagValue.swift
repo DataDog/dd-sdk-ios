@@ -11,11 +11,14 @@ import Foundation
 public typealias OTTagValue = Encodable & Sendable
 
 /// Converts an untyped value, e.g. from the Objective-C bridge, into a tag value: strings and URLs are kept as they are,
-/// so they are sent without JSON encoding, and anything else is wrapped in `AnyEncodable`.
+/// so they are sent without JSON encoding, Swift booleans keep their type, `AnyEncodable` values are unwrapped,
+/// and anything else is wrapped in `AnyEncodable`.
 internal func castTagValueToSwift(_ value: Any) -> OTTagValue {
     switch value {
     case let string as String: return string
     case let url as URL: return url
+    case let bool as Bool where type(of: value) == Bool.self: return bool
+    case let encodable as AnyEncodable: return castTagValueToSwift(encodable.value)
     default: return AnyEncodable(value)
     }
 }

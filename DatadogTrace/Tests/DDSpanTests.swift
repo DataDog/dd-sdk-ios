@@ -274,7 +274,7 @@ class DDSpanTests: XCTestCase {
         let span = tracer.startSpan(operationName: .mockAny())
 
         // When
-        span.setTag(key: "local", value: AnyEncodable(["foo": "local-value", "count": 2]))
+        span.setTag(key: "local", value: AnyEncodable(["foo": "local-value", "count": 2]) as! OTTagValue)
         span.finish()
 
         // Then
@@ -287,6 +287,30 @@ class DDSpanTests: XCTestCase {
                 "local.count": "2",
             ]
         )
+    }
+
+    func testWhenNestedDictionaryIsWrappedInAnyEncodable_itIsFlattened() throws {
+        let core = PassthroughCoreMock()
+        let tracer: DatadogTracer = .mockWith(core: core)
+        let span = tracer.startSpan(operationName: .mockAny())
+
+        span.setTag(key: "ctx", value: AnyEncodable(["nested": AnyEncodable(["leaf": "value"])]) as! OTTagValue)
+        span.finish()
+
+        let events: [SpanEventsEnvelope] = core.events()
+        XCTAssertEqual(events.first?.spans.first?.tags, ["ctx.nested.leaf": "value"])
+    }
+
+    func testWhenSettingSamplingTagInDictionaryWrappedInAnyEncodable_itSetsSamplingDecision() {
+        let core = PassthroughCoreMock(messageReceiver: FeatureMessageReceiverMock())
+        let tracer: DatadogTracer = .mockWith(core: core)
+        let span = tracer.startSpan(operationName: "the span") as! DDSpan
+        let context = span.context as! DDSpanContext
+
+        span.setTag(key: "manual", value: AnyEncodable(["drop": true]) as! OTTagValue)
+
+        XCTAssertEqual(context.samplingDecision.samplingPriority, .manualDrop)
+        XCTAssertEqual(context.samplingDecision.decisionMaker, .manual)
     }
 
     func testWhenSettingDictionaryWithBothSamplingTags_itAppliesThemInKeyOrder() {
