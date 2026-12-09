@@ -258,7 +258,7 @@ When `Datadog.Configuration.remoteConfiguration` is set, Core fetches and caches
 
 - **RUM**: Required - Session Replay cannot work without RUM enabled. View and action tracking must be configured.
 - **WebView Tracking**: Enables Session Replay in web views. Requires:
-  - `WebViewTracking.enable(webView:hosts:)` called on the native side
+  - `WebViewTracking.enable(webView:allowedHosts:)` called on the native side
   - Web page instrumented with Datadog Browser SDK
   - See `DatadogWebViewTracking/Sources/WebViewTracking.swift`
 - **Tracking Consent**: Respects user consent settings from Core SDK

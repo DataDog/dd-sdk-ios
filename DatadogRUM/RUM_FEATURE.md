@@ -356,7 +356,7 @@ When `Datadog.Configuration.remoteConfiguration` is set, Core fetches and caches
 - **Remote Configuration**: when configured, drives RUM's distributed-tracing enablement (`trace` namespace) instead of Trace's own remote configuration — see [Remote Configuration](#remote-configuration)
 - **Session Replay**: RUM must be enabled for Session Replay to work
 - **WebView Tracking**: Enables RUM tracking in web views. Requires:
-  - `WebViewTracking.enable(webView:hosts:)` called on the native side
+  - `WebViewTracking.enable(webView:allowedHosts:)` called on the native side (the `hosts:` label is deprecated)
   - Web page instrumented with Datadog Browser SDK
   - See `DatadogWebViewTracking/Sources/WebViewTracking.swift`
 
