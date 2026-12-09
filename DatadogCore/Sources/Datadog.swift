@@ -88,12 +88,12 @@ public enum Datadog {
     ///   - id: Mandatory User ID
     ///   - name: Name representing the user, if any
     ///   - email: User's email, if any
-    ///   - extraInfo: User's custom attributes, if any
+    ///   - attributes: User's custom attributes, if any
     public static func setUserInfo(
         id: String,
         name: String? = nil,
         email: String? = nil,
-        extraInfo: [AttributeKey: AttributeValue] = [:],
+        attributes: [AttributeKey: AttributeValue] = [:],
         in core: DatadogCoreProtocol = CoreRegistry.default
     ) {
         let core = core as? DatadogCore
@@ -101,8 +101,46 @@ public enum Datadog {
             id: id,
             name: name,
             email: email,
-            extraInfo: extraInfo
+            extraInfo: attributes
         )
+    }
+
+    /// Sets current user information.
+    ///
+    /// Those will be added to logs, traces and RUM events automatically.
+    ///
+    /// - Parameters:
+    ///   - id: Mandatory User ID
+    ///   - name: Name representing the user, if any
+    ///   - email: User's email, if any
+    ///   - extraInfo: User's custom attributes, if any
+    // TODO: RUM-20325 Remove in v4.
+    // swiftlint:disable function_default_parameter_at_end
+    @available(*, deprecated, renamed: "setUserInfo(id:name:email:attributes:in:)", message: "Use setUserInfo(id:name:email:attributes:in:) instead.")
+    public static func setUserInfo(
+        id: String,
+        name: String? = nil,
+        email: String? = nil,
+        extraInfo: [AttributeKey: AttributeValue],
+        in core: DatadogCoreProtocol = CoreRegistry.default
+    ) {
+        setUserInfo(id: id, name: name, email: email, attributes: extraInfo, in: core)
+    }
+    // swiftlint:enable function_default_parameter_at_end
+
+    /// Add custom attributes to the current user information
+    ///
+    /// These attributes will be added to already existing attributes that are added
+    /// to logs traces and RUM events automatically.
+    ///
+    /// - Parameters:
+    ///   - attributes: User's additional custom attributes
+    public static func addUserAttributes(
+        _ attributes: [AttributeKey: AttributeValue?],
+        in core: DatadogCoreProtocol = CoreRegistry.default
+    ) {
+        let core = core as? DatadogCore
+        core?.addUserExtraInfo(attributes)
     }
 
     /// Add custom attributes to the current user information
@@ -112,12 +150,13 @@ public enum Datadog {
     ///
     /// - Parameters:
     ///   - extraInfo: User's additional custom attributes
+    // TODO: RUM-20325 Remove in v4.
+    @available(*, deprecated, renamed: "addUserAttributes(_:in:)", message: "Use addUserAttributes(_:in:) instead.")
     public static func addUserExtraInfo(
         _ extraInfo: [AttributeKey: AttributeValue?],
         in core: DatadogCoreProtocol = CoreRegistry.default
     ) {
-        let core = core as? DatadogCore
-        core?.addUserExtraInfo(extraInfo)
+        addUserAttributes(extraInfo, in: core)
     }
 
     /// Clear the current user information
@@ -147,19 +186,55 @@ public enum Datadog {
     /// - Parameters:
     ///   - id: Account ID
     ///   - name: Name representing the account, if any
-    ///   - extraInfo: Account's custom attributes, if any
+    ///   - attributes: Account's custom attributes, if any
     public static func setAccountInfo(
         id: String,
         name: String? = nil,
-        extraInfo: [AttributeKey: AttributeValue] = [:],
+        attributes: [AttributeKey: AttributeValue] = [:],
         in core: DatadogCoreProtocol = CoreRegistry.default
     ) {
         let core = core as? DatadogCore
         core?.setAccountInfo(
             id: id,
             name: name,
-            extraInfo: extraInfo
+            extraInfo: attributes
         )
+    }
+
+    /// Sets current account information.
+    ///
+    /// Those will be added to logs, traces and RUM events automatically.
+    ///
+    /// - Parameters:
+    ///   - id: Account ID
+    ///   - name: Name representing the account, if any
+    ///   - extraInfo: Account's custom attributes, if any
+    // TODO: RUM-20325 Remove in v4.
+    // swiftlint:disable function_default_parameter_at_end
+    @available(*, deprecated, renamed: "setAccountInfo(id:name:attributes:in:)", message: "Use setAccountInfo(id:name:attributes:in:) instead.")
+    public static func setAccountInfo(
+        id: String,
+        name: String? = nil,
+        extraInfo: [AttributeKey: AttributeValue],
+        in core: DatadogCoreProtocol = CoreRegistry.default
+    ) {
+        setAccountInfo(id: id, name: name, attributes: extraInfo, in: core)
+    }
+    // swiftlint:enable function_default_parameter_at_end
+
+    /// Add custom attributes to the current account information
+    ///
+    /// These attributes will be added to already existing attributes that are added
+    /// to logs traces and RUM events automatically.
+    ///
+    /// - Parameters:
+    ///   - attributes: Account's additional custom attributes
+    public static func addAccountAttributes(
+        _ attributes: [AttributeKey: AttributeValue?],
+        in core: DatadogCoreProtocol = CoreRegistry.default
+    ) {
+        let core = core as? DatadogCore
+        core?.addAccountExtraInfo(attributes)
     }
 
     /// Add custom attributes to the current account information
@@ -169,12 +244,13 @@ public enum Datadog {
     ///
     /// - Parameters:
     ///   - extraInfo: User's additional custom attributes
+    // TODO: RUM-20325 Remove in v4.
+    @available(*, deprecated, renamed: "addAccountAttributes(_:in:)", message: "Use addAccountAttributes(_:in:) instead.")
     public static func addAccountExtraInfo(
         _ extraInfo: [AttributeKey: AttributeValue?],
         in core: DatadogCoreProtocol = CoreRegistry.default
     ) {
-        let core = core as? DatadogCore
-        core?.addAccountExtraInfo(extraInfo)
+        addAccountAttributes(extraInfo, in: core)
     }
 
     /// Clear the current account information

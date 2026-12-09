@@ -29,7 +29,7 @@ internal class TSHomeViewController: UIViewController {
             Datadog.setUserInfo(
                 id: "id",
                 name: "John Doe",
-                extraInfo: [
+                attributes: [
                     "current-consent-value": consentValueLabel.text!
                 ]
             )

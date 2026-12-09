@@ -76,11 +76,11 @@ public final class objc_Datadog: NSObject {
     }
 
     public static func setUserInfo(userId: String, name: String? = nil, email: String? = nil, extraInfo: [String: Any] = [:]) {
-        Datadog.setUserInfo(id: userId, name: name, email: email, extraInfo: extraInfo.dd.swiftAttributes)
+        Datadog.setUserInfo(id: userId, name: name, email: email, attributes: extraInfo.dd.swiftAttributes)
     }
 
     public static func setUserInfo(userId: String, instanceName: String?, name: String? = nil, email: String? = nil, extraInfo: [String: Any] = [:]) {
-        Datadog.setUserInfo(id: userId, name: name, email: email, extraInfo: extraInfo.dd.swiftAttributes, in: CoreRegistry.instance(named: instanceName ?? CoreRegistry.defaultInstanceName))
+        Datadog.setUserInfo(id: userId, name: name, email: email, attributes: extraInfo.dd.swiftAttributes, in: CoreRegistry.instance(named: instanceName ?? CoreRegistry.defaultInstanceName))
     }
 
     public static func clearUserInfo() {
@@ -92,27 +92,27 @@ public final class objc_Datadog: NSObject {
     }
 
     public static func addUserExtraInfo(_ extraInfo: [String: Any]) {
-        Datadog.addUserExtraInfo(extraInfo.dd.swiftAttributes)
+        Datadog.addUserAttributes(extraInfo.dd.swiftAttributes)
     }
 
     public static func addUserExtraInfo(_ extraInfo: [String: Any], instanceName: String?) {
-        Datadog.addUserExtraInfo(extraInfo.dd.swiftAttributes, in: CoreRegistry.instance(named: instanceName ?? CoreRegistry.defaultInstanceName))
+        Datadog.addUserAttributes(extraInfo.dd.swiftAttributes, in: CoreRegistry.instance(named: instanceName ?? CoreRegistry.defaultInstanceName))
     }
 
     public static func setAccountInfo(accountId: String, name: String? = nil, extraInfo: [String: Any] = [:]) {
-        Datadog.setAccountInfo(id: accountId, name: name, extraInfo: extraInfo.dd.swiftAttributes)
+        Datadog.setAccountInfo(id: accountId, name: name, attributes: extraInfo.dd.swiftAttributes)
     }
 
     public static func setAccountInfo(accountId: String, instanceName: String?, name: String? = nil, extraInfo: [String: Any] = [:]) {
-        Datadog.setAccountInfo(id: accountId, name: name, extraInfo: extraInfo.dd.swiftAttributes, in: CoreRegistry.instance(named: instanceName ?? CoreRegistry.defaultInstanceName))
+        Datadog.setAccountInfo(id: accountId, name: name, attributes: extraInfo.dd.swiftAttributes, in: CoreRegistry.instance(named: instanceName ?? CoreRegistry.defaultInstanceName))
     }
 
     public static func addAccountExtraInfo(_ extraInfo: [String: Any]) {
-        Datadog.addAccountExtraInfo(extraInfo.dd.swiftAttributes)
+        Datadog.addAccountAttributes(extraInfo.dd.swiftAttributes)
     }
 
     public static func addAccountExtraInfo(_ extraInfo: [String: Any], instanceName: String?) {
-        Datadog.addAccountExtraInfo(extraInfo.dd.swiftAttributes, in: CoreRegistry.instance(named: instanceName ?? CoreRegistry.defaultInstanceName))
+        Datadog.addAccountAttributes(extraInfo.dd.swiftAttributes, in: CoreRegistry.instance(named: instanceName ?? CoreRegistry.defaultInstanceName))
     }
 
     public static func clearAccountInfo() {

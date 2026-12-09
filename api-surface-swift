@@ -23,10 +23,14 @@ public enum Datadog
     public static func isInitialized(instanceName name: String = CoreRegistry.defaultInstanceName) -> Bool
     public static func instance(named name: String) -> DatadogCoreProtocol
     public static func sdkInstance(named name: String) -> DatadogCoreProtocol
-    public static func setUserInfo(id: String,name: String? = nil,email: String? = nil,extraInfo: [AttributeKey: AttributeValue] = [:],in core: DatadogCoreProtocol = CoreRegistry.default)
+    public static func setUserInfo(id: String,name: String? = nil,email: String? = nil,attributes: [AttributeKey: AttributeValue] = [:],in core: DatadogCoreProtocol = CoreRegistry.default)
+    public static func setUserInfo(id: String,name: String? = nil,email: String? = nil,extraInfo: [AttributeKey: AttributeValue],in core: DatadogCoreProtocol = CoreRegistry.default)
+    public static func addUserAttributes(_ attributes: [AttributeKey: AttributeValue?],in core: DatadogCoreProtocol = CoreRegistry.default)
     public static func addUserExtraInfo(_ extraInfo: [AttributeKey: AttributeValue?],in core: DatadogCoreProtocol = CoreRegistry.default)
     public static func clearUserInfo(in core: DatadogCoreProtocol = CoreRegistry.default)
-    public static func setAccountInfo(id: String,name: String? = nil,extraInfo: [AttributeKey: AttributeValue] = [:],in core: DatadogCoreProtocol = CoreRegistry.default)
+    public static func setAccountInfo(id: String,name: String? = nil,attributes: [AttributeKey: AttributeValue] = [:],in core: DatadogCoreProtocol = CoreRegistry.default)
+    public static func setAccountInfo(id: String,name: String? = nil,extraInfo: [AttributeKey: AttributeValue],in core: DatadogCoreProtocol = CoreRegistry.default)
+    public static func addAccountAttributes(_ attributes: [AttributeKey: AttributeValue?],in core: DatadogCoreProtocol = CoreRegistry.default)
     public static func addAccountExtraInfo(_ extraInfo: [AttributeKey: AttributeValue?],in core: DatadogCoreProtocol = CoreRegistry.default)
     public static func clearAccountInfo(in core: DatadogCoreProtocol = CoreRegistry.default)
     public static func set(trackingConsent: TrackingConsent, in core: DatadogCoreProtocol = CoreRegistry.default)
