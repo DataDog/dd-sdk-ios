@@ -675,7 +675,7 @@ class WebViewTrackingTests: XCTestCase {
 
         XCTAssertEqual(
             dd.logger.warnLogs.map({ $0.message }),
-            Array(repeating: "`WebViewTracking.enable(webView:hosts:)` was called more than once for the same WebView. Second call will be ignored. Make sure you call it only once.", count: multipleTimes - 1)
+            Array(repeating: "`WebViewTracking.enable(webView:allowedHosts:)` was called more than once for the same WebView. Second call will be ignored. Make sure you call it only once.", count: multipleTimes - 1)
         )
     }
 
@@ -722,6 +722,46 @@ class WebViewTrackingTests: XCTestCase {
 
         XCTAssertEqual(controller.userScripts.count, 1)
         XCTAssertEqual(controller.messageHandlers.count, 1)
+    }
+
+    func testEnableWithAllowedHosts() throws {
+        let controller = DDUserContentController()
+        let configuration = WKWebViewConfiguration()
+        configuration.userContentController = controller
+        let webview = WKWebView(frame: .zero, configuration: configuration)
+
+        WebViewTracking.enable(webView: webview, allowedHosts: ["datadoghq.com", "shopist.io"], in: PassthroughCoreMock())
+
+        let script = try XCTUnwrap(controller.userScripts.last)
+        XCTAssertTrue(script.source.contains(#"return '["datadoghq.com","shopist.io"]'"#))
+    }
+
+    func testEnableWithOnlyWebView() throws {
+        let controller = DDUserContentController()
+        let configuration = WKWebViewConfiguration()
+        configuration.userContentController = controller
+        let webview = WKWebView(frame: .zero, configuration: configuration)
+
+        WebViewTracking.enable(webView: webview, in: PassthroughCoreMock())
+
+        let script = try XCTUnwrap(controller.userScripts.last)
+        XCTAssertTrue(script.source.contains("return '[]'"))
+        XCTAssertEqual(controller.messageHandlers.count, 1)
+    }
+
+    @available(*, deprecated)
+    func testEnableWithHostsForwardsToAllowedHosts() throws {
+        let controller = DDUserContentController()
+        let configuration = WKWebViewConfiguration()
+        configuration.userContentController = controller
+        let webview = WKWebView(frame: .zero, configuration: configuration)
+
+        WebViewTracking.enable(webView: webview, hosts: ["datadoghq.com"], logsSampleRate: 30, in: PassthroughCoreMock())
+
+        let script = try XCTUnwrap(controller.userScripts.last)
+        XCTAssertTrue(script.source.contains(#"return '["datadoghq.com"]'"#))
+        let messageHandler = try XCTUnwrap(controller.messageHandlers.first?.handler) as? DDScriptMessageHandler
+        XCTAssertEqual(messageHandler?.emitter.logsSampler.samplingRate, 30)
     }
 
     func testWhenStoppingTracking_itKeepsNonDatadogComponents() throws {

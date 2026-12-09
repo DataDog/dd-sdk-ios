@@ -26,20 +26,20 @@ public enum WebViewTracking {
     /// Enables SDK to correlate Datadog RUM events and Logs from the WebView with native RUM session.
     ///
     /// If the content loaded in WebView uses Datadog Browser SDK (`v4.2.0+`) and matches specified
-    /// `hosts`, web events will be correlated with the RUM session from native SDK.
+    /// `allowedHosts`, web events will be correlated with the RUM session from native SDK.
     ///
-    /// Each entry in `hosts` can be a plain hostname (`"example.com"`) or a wildcard pattern with a
+    /// Each entry in `allowedHosts` can be a plain hostname (`"example.com"`) or a wildcard pattern with a
     /// single `*` (`"*.example.com"`, `"preview-*.shopist.io"`). Invalid entries are dropped with a warning.
     ///
     /// - Parameters:
     ///   - webView: The web-view to track.
-    ///   - hosts: A set of hosts or wildcard patterns instrumented with Browser SDK to capture Datadog events from.
+    ///   - allowedHosts: A set of hosts or wildcard patterns instrumented with Browser SDK to capture Datadog events from.
     ///   - logsSampleRate: The sampling rate for logs coming from the WebView. Must be a value between `0` and `100`,
     ///   where 0 means no logs will be sent and 100 means all will be uploaded. Default: `100`.
     ///   - core: Datadog SDK core to use for tracking.
     public static func enable(
         webView: WKWebView,
-        hosts: Set<String> = [],
+        allowedHosts: Set<String> = [],
         logsSampleRate: SampleRate = .maxSampleRate,
         in core: DatadogCoreProtocol = CoreRegistry.default
     ) {
@@ -49,7 +49,7 @@ public enum WebViewTracking {
             try runOnMainThreadSync {
                 try enableOrThrow(
                     tracking: webView,
-                    hosts: hosts,
+                    hosts: allowedHosts,
                     hostsSanitizer: HostsSanitizer(),
                     logsSampleRate: logsSampleRate,
                     in: core
@@ -58,6 +58,25 @@ public enum WebViewTracking {
         } catch let error {
             consolePrint("\(error)", .error)
         }
+    }
+
+    /// Enables SDK to correlate Datadog RUM events and Logs from the WebView with native RUM session.
+    ///
+    /// - Parameters:
+    ///   - webView: The web-view to track.
+    ///   - hosts: A set of hosts or wildcard patterns instrumented with Browser SDK to capture Datadog events from.
+    ///   - logsSampleRate: The sampling rate for logs coming from the WebView. Must be a value between `0` and `100`,
+    ///   where 0 means no logs will be sent and 100 means all will be uploaded. Default: `100`.
+    ///   - core: Datadog SDK core to use for tracking.
+    // TODO: RUM-20325 Remove in v4.
+    @available(*, deprecated, renamed: "enable(webView:allowedHosts:logsSampleRate:in:)", message: "Use enable(webView:allowedHosts:logsSampleRate:in:) instead.")
+    public static func enable(
+        webView: WKWebView,
+        hosts: Set<String>,
+        logsSampleRate: SampleRate = .maxSampleRate,
+        in core: DatadogCoreProtocol = CoreRegistry.default
+    ) {
+        enable(webView: webView, allowedHosts: hosts, logsSampleRate: logsSampleRate, in: core)
     }
 
     /// Disables Datadog iOS SDK and Datadog Browser SDK integration.
@@ -90,7 +109,7 @@ public enum WebViewTracking {
         logsSampleRate: Float,
         in core: DatadogCoreProtocol
     ) throws {
-        guard try prepareWebView(webView, logsSampleRate: logsSampleRate, callerName: "WebViewTracking.enable(webView:hosts:)", in: core) else {
+        guard try prepareWebView(webView, logsSampleRate: logsSampleRate, callerName: "WebViewTracking.enable(webView:allowedHosts:)", in: core) else {
             return
         }
 

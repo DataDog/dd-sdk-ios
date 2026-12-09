@@ -22,7 +22,7 @@ class SessionReplayWebViewController: UIViewController, WKUIDelegate {
         super.viewDidLoad()
         WebViewTracking.enable(
             webView: webView,
-            hosts: ["datadoghq.dev"]
+            allowedHosts: ["datadoghq.dev"]
         )
     }
 

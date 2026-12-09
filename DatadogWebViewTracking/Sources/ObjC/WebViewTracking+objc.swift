@@ -36,7 +36,7 @@ public final class objc_WebViewTracking: NSObject {
     ) {
         WebViewTracking.enable(
             webView: webView,
-            hosts: hosts,
+            allowedHosts: hosts,
             logsSampleRate: logsSampleRate
         )
     }
@@ -61,7 +61,7 @@ public final class objc_WebViewTracking: NSObject {
     ) {
         WebViewTracking.enable(
             webView: webView,
-            hosts: hosts,
+            allowedHosts: hosts,
             logsSampleRate: logsSampleRate,
             in: CoreRegistry.instance(named: instanceName ?? CoreRegistry.defaultInstanceName)
         )

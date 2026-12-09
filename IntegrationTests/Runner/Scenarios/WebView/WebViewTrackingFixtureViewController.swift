@@ -37,7 +37,7 @@ class ShopistWebviewViewController: UIViewController {
         super.viewWillAppear(animated)
         WebViewTracking.enable(
             webView: webView,
-            hosts: ["shopist.io"]
+            allowedHosts: ["shopist.io"]
         )
     }
 
