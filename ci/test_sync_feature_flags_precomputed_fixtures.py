@@ -47,6 +47,7 @@ class LoadSourcesTests(unittest.TestCase):
             {'sources': [source(prefix='no-slash')]},
             {'sources': [source(prefix='../escape/')]},
             {'sources': [source(commit='abc')]},
+            {'sources': [source(update='false')]},
             {'sources': [source(files=['LICENSE'])]},
             {'sources': [source(files={'LICENSE': '/tmp/LICENSE'})]},
             {'sources': [source(files={'LICENSE': '../LICENSE'})]},
@@ -144,6 +145,16 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(sync.sync(self.consumer, spec, self.update_args()), (self.pin, 2, False))
         self.assertEqual((self.consumer / 'Fixtures/chain/root-a.pem').read_text(), 'root\n')
         sync.verify(self.consumer / 'Fixtures/chain', spec)
+
+    def test_update_keeps_the_pin_of_a_source_with_update_false(self):
+        old_pin = self.pin
+        (self.repository / 'response-signing/chain/root-a.pem').write_text('root, changed\n')
+        self.pin = commit(self.repository, 'moves main')
+        frozen = source(commit=old_pin, update=False)
+        self.assertEqual(sync.sync(self.consumer, frozen, self.update_args()), (old_pin, 2, False))
+        self.assertEqual((self.consumer / 'Fixtures/chain/root-a.pem').read_text(), 'root\n')
+        moving = source(commit=old_pin)
+        self.assertEqual(sync.sync(self.consumer, moving, self.update_args())[0], self.pin)
 
     def test_update_stops_when_the_old_pin_is_unreadable(self):
         spec = source(commit='f' * 40)
