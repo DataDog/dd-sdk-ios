@@ -76,7 +76,12 @@ let client = FlagsClient.create(
         // Honor the `dd_evaluation_telemetry_opt_out` context attribute. Default: false.
         enableEvaluationTelemetryOptOutParameter: false,
         // How to apply the `dd_experimentation_opt_out_at` context attribute. Default: .disabled.
-        experimentationOptOutMode: .disabled
+        experimentationOptOutMode: .disabled,
+        // Log exposures for this client. Can only narrow `Flags.Configuration.trackExposures`. Default: true.
+        trackExposures: true,
+        // Report evaluations and RUM flag evaluations for this client. Can only narrow
+        // `Flags.Configuration.trackEvaluations` and `rumIntegrationEnabled`. Default: true.
+        trackEvaluations: true
     ),
     name: FlagsClient.defaultName // "default"
 )
@@ -235,8 +240,9 @@ See [the README](README.md#subject-authorization-for-assignment-downloads) for t
 - Evaluation errors are limited to stable OpenFeature codes. Any other string becomes `GENERAL`, so customer data from an error cannot enter telemetry.
 - Both are written through the SDK's storage, so they follow tracking consent like other events.
 - **Split features:** each assignment can carry `features` with `HOOK`, `EXPOSURE` or `EVALUATION` destinations. `HOOK` features appear in `FlagDetails.flagMetadata` and reach the OpenFeature provider's exposure hook, `EXPOSURE` features in a `features` object on exposure events, and `EVALUATION` features in the evaluation bucket key and rows.
-- **Exposure decisions:** the SDK makes one decision per evaluation and gives it to the Datadog OpenFeature provider through `@_spi(Internal)` `getDetailsWithExposure(key:defaultValue:)`. The provider's `ExposureHook` passes it to customer code. With `trackExposures` set to `false`, the SDK stops sending exposures and keeps deduplicating them.
+- **Exposure decisions:** the SDK makes one decision per evaluation and gives it to the Datadog OpenFeature provider through `@_spi(Internal)` `getDetailsWithExposure(key:defaultValue:)`. The provider's `ExposureHook` passes it to customer code. With `trackExposures` set to `false`, the SDK stops sending exposures and keeps deduplicating them. The per-client `FlagsClient.Configuration.trackExposures` differs; see below.
 - With `enableEvaluationTelemetryOptOutParameter`, a context attribute `dd_evaluation_telemetry_opt_out: .bool(true)` suppresses evaluation events and RUM annotations for that subject, but not exposures. See `DatadogFlags/README.md`.
+- `FlagsClient.Configuration.trackExposures` and `trackEvaluations` turn tracking off for one client, for example to read a flag without recording it and record the exposure later through another client. They only narrow the SDK-wide `Flags.Configuration` settings. A client with `trackExposures: false` treats its evaluations as not exposures: it sends none, gives the OpenFeature provider's `ExposureHook` none, and records nothing in its exposure cache. Unlike the SDK-wide setting, it does not keep exposures for the hook. Another client still logs its exposure for the same subject and flag. A client with `trackEvaluations: false` sends no evaluation events and no RUM flag evaluations. Flag values are unchanged.
 
 ### Experimentation Opt-Out
 - `experimentationOptOutMode` reads the context attribute `dd_experimentation_opt_out_at`, an RFC3339 timestamp string. `.immediate` excludes the subject from all experiment allocations; `.futureExperimentsOnly` excludes experiments activated at or after the timestamp.
@@ -272,7 +278,7 @@ See [the README](README.md#subject-authorization-for-assignment-downloads) for t
 **Solutions:** Check `env` and `site` in `Datadog.Configuration` match the environment where the flag is configured.
 
 ### "New client configuration is ignored"
-**Causes:** A client with that name already exists. `create` returns the existing client and keeps its original configuration. `Flags.Configuration` is also fixed after `Flags.enable()`.
+**Causes:** A client with that name already exists. `create` returns the existing client, keeps its original configuration, and reports a usage error. The error names the first difference it finds: the experimentation opt-out mode, or else the `trackExposures` and `trackEvaluations` settings. `Flags.Configuration` is also fixed after `Flags.enable()`.
 
 **Solutions:** Use a new client name, or set the configuration on the first `create` call.
 
@@ -292,7 +298,7 @@ See [the README](README.md#subject-authorization-for-assignment-downloads) for t
 
 ### "No exposures in Datadog"
 **Causes:**
-- `trackExposures` is `false`.
+- `trackExposures` is `false` in `Flags.Configuration` or in the client's `FlagsClient.Configuration`.
 - The allocation is not an experiment (no `doLog`). Plain rollouts log no exposures.
 - The same subject already saw that variant in this process (deduplication).
 - Tracking consent is not `.granted`.
@@ -300,9 +306,11 @@ See [the README](README.md#subject-authorization-for-assignment-downloads) for t
 **Solutions:** Confirm `trackExposures`, that the flag runs an experiment allocation, and the tracking consent value. The OpenFeature provider's `ExposureHook` shows the decision for each evaluation: `isExposure` and `isCacheHit`.
 
 ### "No RUM annotations or evaluation data for some users"
-**Causes:** `enableEvaluationTelemetryOptOutParameter` is `true` and the context has `dd_evaluation_telemetry_opt_out: .bool(true)`. Until the cached policy loads at startup, evaluation telemetry is also suppressed.
+**Causes:**
+- `enableEvaluationTelemetryOptOutParameter` is `true` and the context has `dd_evaluation_telemetry_opt_out: .bool(true)`. Until the cached policy loads at startup, evaluation telemetry is also suppressed.
+- The evaluations go through a client created with `FlagsClient.Configuration(trackEvaluations: false)`.
 
-**Solutions:** Check the context attributes for those users. This is expected behavior when the opt-out is set.
+**Solutions:** Check the context attributes for those users and which client evaluates the flag. This is expected behavior when the opt-out is set or the client turns off evaluation tracking.
 
 ### "`setEvaluationContext` fails with `.initializationTimedOut`"
 **Causes:** The first fetch took longer than `initializationTimeout` (default 5 s), often on a slow network. The fetch keeps running and the client may become `.ready` later.
@@ -311,14 +319,14 @@ See [the README](README.md#subject-authorization-for-assignment-downloads) for t
 
 ## Feature Interactions
 
-- **RUM**: optional. With `rumIntegrationEnabled`, each successful evaluation adds `feature_flags.<key> = <variant key>` to the active view. RUM must be enabled for this; without it, messages are ignored. When RUM is enabled before the fetch, the request also carries the RUM application ID.
-- **Tracking consent**: exposures and evaluation events are stored and uploaded like other events, following the SDK's tracking consent. Assignment fetching does not depend on consent.
-- **Cross-platform SDKs**: React Native and other bridges use `@_spi(Internal)` methods (`getFlagAssignments`, `getFlagAssignmentsWithConsent`, `sendFlagEvaluation`, `sendFlagExposure`, `sendFlagEvaluationEvent`, `sendFlagRUMEvaluation`, `admitSnapshotExposure`). Bridges that replay evaluations use the consent-aware snapshot and evaluation overload so each event keeps the privacy policy captured with its assignments. `FlagAssignment.snapshotFeatures` and the matching initializer carry split features across the bridge with the same normalization as a decoded response. `admitSnapshotExposure` records the exposure of an assignment that the bridge evaluated, in the cache that native evaluations use, and returns `admitted`, `duplicate`, `ineligible` or `unavailable`. It requires a subject, `doLog`, non-blank allocation and variant keys, granted tracking consent, and a context that the native opt-out and subject-authorization policy accepts. A call with `sendToDatadog: false` records in the cache and writes no event. Obfuscated flag keys are supported only when the SDK source is `ios`. `getFlagAssignments` and `getFlagAssignmentsWithConsent` omit numeric assignments with no valid `Int` or `Double` value.
+- **RUM**: optional. With `rumIntegrationEnabled`, each successful evaluation adds `feature_flags.<key> = <variant key>` to the active view, except through a client with `FlagsClient.Configuration.trackEvaluations` set to `false`. RUM must be enabled for this; without it, messages are ignored. When RUM is enabled before the fetch, the request also carries the RUM application ID.
+- **Tracking consent**: exposures and evaluation events follow the SDK's storage and upload consent. Clients with exposure tracking enabled deduplicate in memory under every consent state. When Flags observes a change from denied to pending or granted, it clears each client's exposure cache so the next evaluation can record the exposure again. A direct change from pending to granted preserves the cache. Assignment fetching does not depend on consent.
+- **Cross-platform SDKs**: React Native and other bridges use `@_spi(Internal)` methods (`getFlagAssignments`, `getFlagAssignmentsWithConsent`, `sendFlagEvaluation`, `sendFlagExposure`, `sendFlagEvaluationEvent`, `sendFlagRUMEvaluation`). Bridges that replay evaluations use the consent-aware snapshot and evaluation overload so each event keeps the privacy policy captured with its assignments. `FlagAssignment.snapshotFeatures` and the matching initializer carry split features across the bridge with the same normalization as a decoded response. Obfuscated flag keys are supported only when the SDK source is `ios`. `getFlagAssignments` and `getFlagAssignmentsWithConsent` omit numeric assignments with no valid `Int` or `Double` value.
 - **OpenFeature**: `dd-openfeature-provider-swift` wraps `FlagsClient` and reads `state` to map provider status. Exposures are recorded when the native client resolves the flag, so an OpenFeature `MultiProvider` records exposures for every evaluation of the Datadog provider. The provider's `ExposureHook` reads the decision through `getDetailsWithExposure(key:defaultValue:)`.
 
 ## Additional Context
 
-- `FlagsClient.Configuration` has a second initializer, `init(enableEvaluationTelemetryOptOutParameter:)`, kept for binary compatibility. `Flags.Configuration` also keeps an initializer without `flagSelection`.
+- `FlagsClient.Configuration` keeps `init(enableEvaluationTelemetryOptOutParameter:)` and `init(enableEvaluationTelemetryOptOutParameter:experimentationOptOutMode:)` for binary compatibility. `Flags.Configuration` also keeps an initializer without `flagSelection`.
 - `FlagsSnapshot`, `FlagSnapshot` and `snapshot()` are marked as preview and may change.
 - `FlagsClientState` documentation mentions `reset()`, but reset is internal and not available to apps.
 - `onFirstFlags` listeners run on a background queue, or on the calling thread if the first configuration was already published. `flagsChanged` lists configuration keys, which may be obfuscated rather than plaintext names. The no-op fallback client calls the listener immediately with an empty list.

@@ -72,6 +72,12 @@ internal final class ExposureTracker {
         self.assignmentsByExposureKey.countLimit = countLimit
     }
 
+    func clear() {
+        lock.lock()
+        defer { lock.unlock() }
+        assignmentsByExposureKey.removeAllObjects()
+    }
+
     func track(_ exposure: Exposure) -> Bool {
         lock.lock()
         defer { lock.unlock() }

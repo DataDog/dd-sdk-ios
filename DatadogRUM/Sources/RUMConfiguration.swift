@@ -970,6 +970,16 @@ extension RUM.Configuration.FeatureFlags {
         ]
     }
 
+    /// All flags with their resolved values, as `rum.<flag>:<value>` strings reported in configuration telemetry.
+    ///
+    /// Flags come from `.defaults` and from what the customer set, so **every new flag must have an entry in `.defaults`**.
+    internal var telemetryValues: [String] {
+        Self.defaults
+            .merging(self) { _, custom in custom }
+            .map { "rum.\($0.key.rawValue):\($0.value)" }
+            .sorted()
+    }
+
     /// Accesses the feature flag value.
     ///
     /// Falls back to the flag's entry in `.defaults` when not explicitly set, or `false` if it has no default.
