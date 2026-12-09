@@ -1,7 +1,7 @@
 ---
 last_updated: 2026-12-09
 sdk_version: 3.23.0
-verified_against_commit: 6f27d3abe
+verified_against_commit: efcf2e60f
 tracked_files:
   - DatadogCore/Sources/Datadog.swift
   - DatadogCore/Sources/DatadogConfiguration.swift
@@ -83,10 +83,10 @@ Datadog.initialize(
 Datadog.set(trackingConsent: .granted)
 
 // User and account info, added to logs, traces and RUM events.
-Datadog.setUserInfo(id: "user-123", name: "Jane", email: "jane@example.com", extraInfo: ["plan": "premium"])
-Datadog.addUserExtraInfo(["beta": true])
-Datadog.setAccountInfo(id: "account-1", name: "Acme", extraInfo: ["tier": "gold"])
-Datadog.addAccountExtraInfo(["region": "eu"])
+Datadog.setUserInfo(id: "user-123", name: "Jane", email: "jane@example.com", attributes: ["plan": "premium"])
+Datadog.addUserAttributes(["beta": true])
+Datadog.setAccountInfo(id: "account-1", name: "Acme", attributes: ["tier": "gold"])
+Datadog.addAccountAttributes(["region": "eu"])
 Datadog.clearUserInfo()
 Datadog.clearAccountInfo()
 
@@ -292,6 +292,7 @@ By default the SDK computes a server time offset with Datadog NTP pools (`0-3.da
 - **Objective-C**: `DDDatadog` mirrors the Swift API. `DDConfiguration(clientToken:env:)` exposes options as properties, with `setEncryption`, `setServerDateProvider` and `setRemoteConfiguration` setters. `additionalConfiguration` is public there for cross-platform SDKs and is not a supported customer API.
 - **Deprecated**: Objective-C `DDURLSessionInstrumentation` `enable(configuration:)` and `enable(configuration:instanceName:)`. Use `enableDurationBreakdown(with:)` and `enableDurationBreakdown(with:instanceName:)`.
 - **Deprecated**: `Datadog.verbosityLevel`, `Datadog.sdkInstance(named:)` and `DataEncryption`. Use `Datadog.verbosity`, `Datadog.instance(named:)` and `Encryption`. Objective-C keeps `setVerbosityLevel`, `verbosityLevel()` and `DDDataEncryption`.
+- **Deprecated**: `Datadog.addUserExtraInfo`, `Datadog.addAccountExtraInfo` and the `extraInfo:` label of `Datadog.setUserInfo` and `Datadog.setAccountInfo`. Use `Datadog.addUserAttributes`, `Datadog.addAccountAttributes` and `attributes:`. Objective-C keeps `addUserExtraInfo`, `addAccountExtraInfo` and `extraInfo:`.
 - `Datadog.flushAndDeinitialize()` exists only in test builds (`DD_SDK_COMPILED_FOR_TESTING`). `Datadog.flush()` is `@_spi(Internal)`.
 - `stopInstance` stops every feature in the instance and unregisters it; a new `initialize` with the same name is then allowed. `clearAllData` deletes unsent data of the products currently enabled in the instance and keeps it running. Batches of a product not yet enabled in this launch stay on disk; once it is enabled, granted batches upload and pending batches (`intermediate-v2`) are deleted.
 - App extensions use shorter batches (1 s) and faster first uploads, since extensions are short-lived.
