@@ -1,7 +1,7 @@
 ---
 last_updated: 2026-12-09
 sdk_version: 3.23.0
-verified_against_commit: a9805b775
+verified_against_commit: 44d6bac10
 tracked_files:
   - DatadogRUM/Sources/RUM.swift
   - DatadogRUM/Sources/RUMConfiguration.swift
@@ -156,10 +156,10 @@ RUM.enable(
         errorEventMapper: nil,
         longTaskEventMapper: nil,
         
-        // Session start callback
+        // Session start callback (the `onSessionStart:` label and property are deprecated)
         // Note: this is a `@Sendable` closure (SessionListener) — it may be
         // invoked from a background queue, so only capture Sendable state.
-        onSessionStart: { sessionId, isDiscarded in
+        sessionListener: { sessionId, isDiscarded in
             // `sessionId` matches the emitted RUM event `session.id`
             print("Session \(sessionId) started, sampled out: \(isDiscarded)")
         },
