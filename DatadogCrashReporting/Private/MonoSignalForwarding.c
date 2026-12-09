@@ -66,6 +66,17 @@ static int signal_index(int signum) {
     return -1;
 }
 
+/// Whether the forwarding handler is installed. Crash Reporting can be enabled more than once, and by then the current
+/// handlers are the forwarding handler itself: capturing them again would make it forward to itself.
+static bool forwarding_installed(void) {
+    for (size_t i = 0; i < FORWARDED_SIGNALS_COUNT; i++) {
+        if (atomic_load_explicit(&forwarding_enabled[i], memory_order_acquire)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void *handler_address(const struct sigaction *action) {
     if (!(action->sa_flags & SA_SIGINFO)) {
         return NULL;
@@ -155,6 +166,9 @@ static bool find_dotnet_executable(const struct sigaction *action, uintptr_t *co
 }
 
 bool dd_mono_forwarding_capture_previous_handlers(void) {
+    if (forwarding_installed()) {
+        return true;
+    }
     struct sigaction previous[FORWARDED_SIGNALS_COUNT];
     for (size_t i = 0; i < FORWARDED_SIGNALS_COUNT; i++) {
         if (sigaction(forwarded_signals[i], NULL, &previous[i]) != 0) {
@@ -187,6 +201,9 @@ bool dd_mono_forwarding_capture_previous_handlers(void) {
 }
 
 bool dd_mono_forwarding_install(void) {
+    if (forwarding_installed()) {
+        return true;
+    }
     if (atomic_load_explicit(&find_managed_code, memory_order_relaxed) == NULL &&
         atomic_load_explicit(&executable_code_end, memory_order_relaxed) == 0) {
         return false;

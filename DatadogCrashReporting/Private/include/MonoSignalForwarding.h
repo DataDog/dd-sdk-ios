@@ -28,7 +28,9 @@ extern "C" {
  * Saves the current SIGSEGV and SIGBUS handlers and checks whether they belong to Mono, through the
  * `mono_jit_info_table_find` and `mono_domain_get` exports of the handler's image.
  *
- * @return `true` if both handlers belong to Mono.
+ * Does nothing if the forwarding handler is already installed (Crash Reporting enabled more than once).
+ *
+ * @return `true` if both handlers belong to Mono, or if forwarding is already installed.
  */
 bool dd_mono_forwarding_capture_previous_handlers(void);
 
@@ -36,7 +38,9 @@ bool dd_mono_forwarding_capture_previous_handlers(void);
  * If the captured handlers belong to Mono, saves the SIGSEGV and SIGBUS handlers installed since then (KSCrash's)
  * and installs a handler on top of them that forwards to Mono first the faults Mono can recover from.
  *
- * @return `true` if the forwarding handler was installed for both signals.
+ * Does nothing if it's already installed.
+ *
+ * @return `true` if the forwarding handler is installed for both signals.
  */
 bool dd_mono_forwarding_install(void);
 
