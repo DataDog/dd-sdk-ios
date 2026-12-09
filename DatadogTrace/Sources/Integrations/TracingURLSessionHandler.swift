@@ -46,7 +46,7 @@ internal struct TracingURLSessionHandler: DatadogURLSessionHandler {
     /// session created after `Trace.enable()` is still seen.
     let sessionSampler: SessionSampler?
     /// Optional callback to customize the span for each intercepted request.
-    let spanCustomization: Trace.Configuration.SpanCustomization?
+    let spanCustomization: Trace.Configuration.NetworkTracedRequestListener?
 
     weak var tracer: DatadogTracer?
 
@@ -93,7 +93,7 @@ internal struct TracingURLSessionHandler: DatadogURLSessionHandler {
         telemetry: Telemetry,
         redactedStatusCodes: Set<Int> = Trace.Configuration.URLSessionTracking.defaultRedactedStatusCodes,
         sessionSampler: SessionSampler? = nil,
-        spanCustomization: Trace.Configuration.SpanCustomization? = nil
+        spanCustomization: Trace.Configuration.NetworkTracedRequestListener? = nil
     ) {
         self.tracer = tracer
         self.contextReceiver = contextReceiver

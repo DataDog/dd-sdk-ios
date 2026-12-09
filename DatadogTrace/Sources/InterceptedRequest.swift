@@ -8,7 +8,7 @@ import Foundation
 import DatadogInternal
 
 extension Trace.Configuration {
-    /// An immutable snapshot of a network request, passed to ``SpanCustomization`` callbacks.
+    /// An immutable snapshot of a network request, passed to ``NetworkTracedRequestListener`` callbacks.
     ///
     /// Properties are copied from the original `URLRequest` at interception time and are safe to read
     /// from any thread.

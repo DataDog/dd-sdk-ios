@@ -32,7 +32,7 @@ extension Trace {
         ///
         /// Example — tagging GraphQL requests with the operation name:
         /// ```swift
-        /// Trace.Configuration.SpanCustomization { request, span, response, error in
+        /// Trace.Configuration.NetworkTracedRequestListener { request, span, response, error in
         ///     if let body = request.httpBody,
         ///        let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
         ///        let operationName = json["operationName"] as? String {
@@ -43,7 +43,12 @@ extension Trace {
         /// ```
         ///
         /// - Note: Keep the implementation fast and do not make any assumptions on the thread used to run it.
-        public typealias SpanCustomization = @Sendable (InterceptedRequest, OTSpan, URLResponse?, Error?) -> Void
+        public typealias NetworkTracedRequestListener = @Sendable (InterceptedRequest, OTSpan, URLResponse?, Error?) -> Void
+
+        /// A callback that allows customizing the span created for each intercepted network request.
+        // TODO: RUM-20325 Remove in v4.
+        @available(*, deprecated, renamed: "NetworkTracedRequestListener", message: "Use NetworkTracedRequestListener instead.")
+        public typealias SpanCustomization = NetworkTracedRequestListener
 
         /// The sampling rate for spans created with the default tracer.
         ///
@@ -146,8 +151,16 @@ extension Trace {
 
             /// Optional callback to customize spans for intercepted network requests.
             ///
-            /// - SeeAlso: ``SpanCustomization``
-            public var spanCustomization: SpanCustomization?
+            /// - SeeAlso: ``NetworkTracedRequestListener``
+            public var networkTracedRequestListener: NetworkTracedRequestListener?
+
+            /// Optional callback to customize spans for intercepted network requests.
+            // TODO: RUM-20325 Remove in v4.
+            @available(*, deprecated, renamed: "networkTracedRequestListener", message: "Use networkTracedRequestListener instead.")
+            public var spanCustomization: NetworkTracedRequestListener? {
+                get { networkTracedRequestListener }
+                set { networkTracedRequestListener = newValue }
+            }
 
             /// Defines configuration for first-party hosts in distributed tracing.
             public enum FirstPartyHostsTracing: Sendable {
@@ -225,16 +238,38 @@ extension Trace {
             ///   - firstPartyHostsTracing: Distributed tracing configuration for particular first-party hosts.
             ///   - redactedStatusCodes: HTTP status codes whose `resource.name` span tag is replaced with the
             ///     status code string. Defaults to `defaultRedactedStatusCodes` for backward compatibility.
-            ///   - spanCustomization: Optional callback to customize spans for intercepted requests.
+            ///   - networkTracedRequestListener: Optional callback to customize spans for intercepted requests.
             public init(
                 firstPartyHostsTracing: FirstPartyHostsTracing,
                 redactedStatusCodes: Set<Int> = defaultRedactedStatusCodes,
-                spanCustomization: SpanCustomization? = nil
+                networkTracedRequestListener: NetworkTracedRequestListener? = nil
             ) {
                 self.firstPartyHostsTracing = firstPartyHostsTracing
                 self.redactedStatusCodes = redactedStatusCodes
-                self.spanCustomization = spanCustomization
+                self.networkTracedRequestListener = networkTracedRequestListener
             }
+
+            // swiftlint:disable function_default_parameter_at_end
+            /// Configuration for automatic network requests tracing.
+            /// - Parameters:
+            ///   - firstPartyHostsTracing: Distributed tracing configuration for particular first-party hosts.
+            ///   - redactedStatusCodes: HTTP status codes whose `resource.name` span tag is replaced with the
+            ///     status code string. Defaults to `defaultRedactedStatusCodes` for backward compatibility.
+            ///   - spanCustomization: Optional callback to customize spans for intercepted requests.
+            // TODO: RUM-20325 Remove in v4.
+            @available(*, deprecated, renamed: "init(firstPartyHostsTracing:redactedStatusCodes:networkTracedRequestListener:)", message: "Use init(firstPartyHostsTracing:redactedStatusCodes:networkTracedRequestListener:) instead.")
+            public init(
+                firstPartyHostsTracing: FirstPartyHostsTracing,
+                redactedStatusCodes: Set<Int> = defaultRedactedStatusCodes,
+                spanCustomization: NetworkTracedRequestListener?
+            ) {
+                self.init(
+                    firstPartyHostsTracing: firstPartyHostsTracing,
+                    redactedStatusCodes: redactedStatusCodes,
+                    networkTracedRequestListener: spanCustomization
+                )
+            }
+            // swiftlint:enable function_default_parameter_at_end
         }
 
         // MARK: - Internal

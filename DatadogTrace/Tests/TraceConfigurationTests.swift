@@ -6,7 +6,7 @@
 
 import XCTest
 import DatadogInternal
-import DatadogTrace
+@testable import DatadogTrace
 
 class TraceConfigurationTests: XCTestCase {
     func testDefaultConfiguration() {
@@ -66,6 +66,57 @@ class TraceConfigurationTests: XCTestCase {
 
         // Then
         XCTAssertEqual(tracking.redactedStatusCodes, [404])
+    }
+
+    // MARK: - NetworkTracedRequestListener
+
+    func testNetworkTracedRequestListenerIsCalled() {
+        let expectation = expectation(description: "Call network traced request listener")
+        let listener: Trace.Configuration.NetworkTracedRequestListener = { request, _, _, _ in
+            XCTAssertEqual(request.httpMethod, "POST")
+            expectation.fulfill()
+        }
+        let tracking = Trace.Configuration.URLSessionTracking(
+            firstPartyHostsTracing: .trace(hosts: []),
+            networkTracedRequestListener: listener
+        )
+
+        tracking.networkTracedRequestListener?(.init(url: nil, httpMethod: "POST", httpBody: nil), DDNoopSpan(), nil, nil)
+
+        waitForExpectations(timeout: 1)
+    }
+
+    func testURLSessionTrackingHasNoNetworkTracedRequestListenerByDefault() {
+        let tracking = Trace.Configuration.URLSessionTracking(firstPartyHostsTracing: .trace(hosts: []))
+
+        XCTAssertNil(tracking.networkTracedRequestListener)
+    }
+
+    @available(*, deprecated)
+    func testSpanCustomizationPropertyRoundTrip() {
+        var tracking = Trace.Configuration.URLSessionTracking(firstPartyHostsTracing: .trace(hosts: []))
+        let customization: Trace.Configuration.SpanCustomization = { _, _, _, _ in }
+
+        tracking.spanCustomization = customization
+        XCTAssertNotNil(tracking.networkTracedRequestListener)
+        tracking.networkTracedRequestListener = nil
+        XCTAssertNil(tracking.spanCustomization)
+        tracking.networkTracedRequestListener = { _, _, _, _ in }
+        XCTAssertNotNil(tracking.spanCustomization)
+        tracking.spanCustomization = nil
+        XCTAssertNil(tracking.networkTracedRequestListener)
+    }
+
+    @available(*, deprecated)
+    func testSpanCustomizationInitLabelForwards() {
+        let tracking = Trace.Configuration.URLSessionTracking(
+            firstPartyHostsTracing: .trace(hosts: []),
+            redactedStatusCodes: [500],
+            spanCustomization: { _, _, _, _ in }
+        )
+
+        XCTAssertNotNil(tracking.networkTracedRequestListener)
+        XCTAssertEqual(tracking.redactedStatusCodes, [500])
     }
 
     // MARK: - FirstPartyHostsTracing

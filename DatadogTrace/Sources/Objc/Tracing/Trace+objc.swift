@@ -119,7 +119,7 @@ public final class objc_TraceURLSessionTracking: NSObject {
     }
 
     public func setSpanCustomization(_ spanCustomization: @escaping @Sendable (objc_TraceInterceptedRequest, objc_OTSpan, URLResponse?, Error?) -> Void) {
-        swiftConfig.spanCustomization = { request, span, response, error in
+        swiftConfig.networkTracedRequestListener = { request, span, response, error in
             spanCustomization(
                 objc_TraceInterceptedRequest(swiftType: request),
                 objc_SpanObjc(objcTracer: objc_Tracer(swiftTracer: span.tracer()), swiftSpan: span),

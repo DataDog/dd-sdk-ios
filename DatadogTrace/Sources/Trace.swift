@@ -101,7 +101,7 @@ public enum Trace {
                 telemetry: core.telemetry,
                 redactedStatusCodes: urlSessionTracking.redactedStatusCodes,
                 sessionSampler: core.sessionSampler,
-                spanCustomization: urlSessionTracking.spanCustomization
+                spanCustomization: urlSessionTracking.networkTracedRequestListener
             )
 
             try core.register(urlSessionHandler: urlSessionHandler)
