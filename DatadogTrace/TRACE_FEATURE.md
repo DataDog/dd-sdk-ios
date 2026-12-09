@@ -1,7 +1,7 @@
 ---
-last_updated: 2026-11-24
+last_updated: 2026-12-09
 sdk_version: 3.23.0
-verified_against_commit: 60015b4fa
+verified_against_commit: a3ec08d4b
 tracked_files:
   - DatadogTrace/Sources/Trace.swift
   - DatadogTrace/Sources/TraceConfiguration.swift
