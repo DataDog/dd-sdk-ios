@@ -1,5 +1,5 @@
 ---
-last_updated: 2026-11-26
+last_updated: 2026-11-27
 sdk_version: 3.22.0
 verified_against_commit: adb364d37
 tracked_files:
@@ -172,11 +172,13 @@ Continuous CPU and heap captures share a 60-second cadence. Their collection int
 
 Periodic CPU captures require a recording window of at least five seconds. If the next capture is due sooner, CPU recording continues until a later periodic capture. Heap snapshots continue independently and do not use this minimum.
 
-Periodic heap collection does not guarantee an upload. A heap snapshot can share an upload with a compatible CPU profile that supplies RUM correlations, including long tasks. Long-task events and attributes belong to that CPU profile; the memory profiler does not retain them or use them to make a heap-only upload eligible. Without CPU correlations or an eligible heap trigger, the writer drops the heap snapshot. Capturing still closes the allocation window and resets its allocation totals, while tracked live objects remain available to later captures.
+Periodic heap collection does not guarantee an upload. A heap snapshot can share an upload with a compatible CPU profile that supplies RUM correlations, including long tasks. Long-task events and attributes belong to that CPU profile; the memory profiler does not retain them or use them to make a heap-only upload eligible. Without CPU correlations or an eligible heap trigger, the writer drops the heap snapshot. A periodic capture still closes the allocation window and resets its allocation totals, while tracked live objects remain available to later captures.
 
 After launch, TTFD, app hangs, and memory warning errors schedule an asynchronous heap capture with a fixed one-second delay. Further triggers within that interval join the pending capture without extending its deadline. If a periodic tick closes the window first, it satisfies the pending request and writes the heap separately, preserving its triggering RUM correlations and the CPU profile's own timeline. Captures enter the normal storage and upload pipeline; they do not force an immediate network request.
 
-Event-triggered captures can emit an unchanged, nonempty live heap with zero allocation totals for the new window. Completely idle windows with no tracked live objects are skipped.
+Event-triggered captures preserve allocation records and the window start until the next periodic capture or lifecycle boundary. Triggers at 20 and 45 seconds report allocation activity for 0–20 and 0–45 seconds; the periodic capture reports 0–60 seconds and starts the next window. These overlapping allocation totals must not be summed. Each capture refreshes the live heap at its own end time, and reporting diagnostics count each allocation record or drop only once. The allocation log remains bounded across the whole window; triggers do not release its capacity.
+
+Event-triggered captures can emit an unchanged, nonempty live heap even when the current allocation window has no new allocations. Completely idle windows with no tracked live objects are skipped.
 
 | Profile data | Time semantics | Event-range selection |
 |---|---|---|

@@ -143,7 +143,7 @@ public:
         const int64_t now = static_cast<int64_t>(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW));
         return now >= window_start_monotonic ? now - window_start_monotonic : 0;
     }
-    dd_memory_capture_status_t capture(dd_memory_capture_t *capture);
+    dd_memory_capture_status_t capture(dd_memory_capture_t *capture, bool close_window);
     dd_memory_pprof_view_t serialize(const dd_memory_capture_t *capture);
     dd_memory_profiler_diagnostics_t consume_diagnostics();
     void allocation(const void *address, uint64_t size, const char *class_name,
@@ -164,8 +164,10 @@ private:
     void disable_allocations();
     void stop_locked();
     void collect_allocation_diagnostics();
+    void collect_window_diagnostics(const dd_memory_closed_window_diagnostics_t &current,
+                                    bool close_window);
     void notify_drain();
-    dd_memory_capture_status_t capture_locked(dd_memory_capture_t *capture);
+    dd_memory_capture_status_t capture_locked(dd_memory_capture_t *capture, bool close_window);
 #if defined(DEBUG)
     void record_capture_for_testing(
         dd_memory_capture_status_t status, const dd_memory_capture_t *capture);
@@ -179,6 +181,7 @@ private:
     std::condition_variable drained;
     std::atomic<bool> running{false};
     dd_memory_profiler_diagnostics_t diagnostics{};
+    dd_memory_closed_window_diagnostics_t previous_window_diagnostics{};
     dd_memory_live_set_diagnostics_t previous_live_diagnostics{};
     uint64_t previous_swift_reentrant_skips = 0;
     uint64_t previous_objc_reentrant_skips = 0;
@@ -236,6 +239,7 @@ bool dd_memory_profiler::start(bool testing, uint32_t failed_hook, bool at_launc
     }
 #endif
     diagnostics = {};
+    previous_window_diagnostics = {};
     diagnostics.swift_install_result = -1;
     diagnostics.objc_install_result = -1;
     previous_live_diagnostics = {};
@@ -396,6 +400,21 @@ void dd_memory_profiler::collect_allocation_diagnostics() {
     previous_objc_reentrant_skips = objc_skips;
 }
 
+void dd_memory_profiler::collect_window_diagnostics(
+    const dd_memory_closed_window_diagnostics_t &current, bool close_window) {
+    // Heap totals can overlap; reporting counters include each record only once.
+    diagnostics.window.recorded_allocations +=
+        current.recorded_allocations - previous_window_diagnostics.recorded_allocations;
+    diagnostics.window.dropped_alloc_records +=
+        current.dropped_alloc_records - previous_window_diagnostics.dropped_alloc_records;
+    diagnostics.window.omitted_class_names +=
+        current.omitted_class_names - previous_window_diagnostics.omitted_class_names;
+    diagnostics.window.peak_recorded_allocations = std::max(
+        diagnostics.window.peak_recorded_allocations, current.peak_recorded_allocations);
+    diagnostics.window.live_set = current.live_set;
+    previous_window_diagnostics = close_window ? dd_memory_closed_window_diagnostics_t{} : current;
+}
+
 void dd_memory_profiler::stop_locked() {
     started_at_launch = false;
     if (encoder != nullptr) {
@@ -417,11 +436,11 @@ void dd_memory_profiler::stop_locked() {
     running.store(false, std::memory_order_release);
     collect_allocation_diagnostics();
     const auto final_window = dd_memory_allocation_window_diagnostics(window);
-    diagnostics.window.recorded_allocations += final_window.recorded_allocations;
-    diagnostics.window.dropped_alloc_records += final_window.dropped_alloc_records;
-    diagnostics.window.peak_recorded_allocations = std::max(
-        diagnostics.window.peak_recorded_allocations, final_window.peak_recorded_allocations);
-    diagnostics.window.live_set = final_window.live_set;
+    collect_window_diagnostics({final_window.recorded_allocations,
+                                final_window.peak_recorded_allocations,
+                                final_window.dropped_alloc_records,
+                                final_window.omitted_class_names,
+                                final_window.live_set}, true);
     dd_memory_allocation_window_stop(window);
     dd_memory_allocation_window_destroy(window);
     window = nullptr;
@@ -436,9 +455,9 @@ void dd_memory_profiler::stop() {
     stop_locked();
 }
 
-dd_memory_capture_status_t dd_memory_profiler::capture(dd_memory_capture_t *capture) {
+dd_memory_capture_status_t dd_memory_profiler::capture(dd_memory_capture_t *capture, bool close_window) {
     std::lock_guard<std::mutex> lock(lifecycle_mutex);
-    const auto status = capture_locked(capture);
+    const auto status = capture_locked(capture, close_window);
 #if defined(DEBUG)
     record_capture_for_testing(status, capture);
 #endif
@@ -461,7 +480,7 @@ dd_memory_pprof_view_t dd_memory_profiler::serialize(const dd_memory_capture_t *
     return dd_memory_pprof_encoder_view(encoder);
 }
 
-dd_memory_capture_status_t dd_memory_profiler::capture_locked(dd_memory_capture_t *capture) {
+dd_memory_capture_status_t dd_memory_profiler::capture_locked(dd_memory_capture_t *capture, bool close_window) {
     if (capture == nullptr) {
         return DD_MEMORY_CAPTURE_FAILED;
     }
@@ -480,19 +499,23 @@ dd_memory_capture_status_t dd_memory_profiler::capture_locked(dd_memory_capture_
     if (end < window_start_monotonic) {
         return DD_MEMORY_CAPTURE_FAILED;
     }
-    // Freeze observer counts before closing the window. Aggregation, name
-    // resolution and serialization may allocate into the following window.
+    // Freeze observer counts before capture. Aggregation, name resolution and
+    // serialization may allocate after this reporting boundary.
     collect_allocation_diagnostics();
-    if (!dd_memory_allocation_window_close(window, generation)) {
+    const bool captured = close_window ? dd_memory_allocation_window_close(window, generation) :
+                                        dd_memory_allocation_window_snapshot(window, generation);
+    if (!captured) {
         return DD_MEMORY_CAPTURE_FAILED;
     }
-    diagnostics.window = dd_memory_allocation_window_closed_diagnostics(window);
-    const auto &closed = diagnostics.window;
+    const auto closed = dd_memory_allocation_window_closed_diagnostics(window);
+    collect_window_diagnostics(closed, close_window);
     capture->aggregation = dd_memory_allocation_window_view(window);
     capture->time_nanos = window_start_wall;
     capture->duration_nanos = end - window_start_monotonic;
-    window_start_wall += capture->duration_nanos;
-    window_start_monotonic = end;
+    if (close_window) {
+        window_start_wall += capture->duration_nanos;
+        window_start_monotonic = end;
+    }
     const bool idle = closed.recorded_allocations == 0 &&
                       closed.dropped_alloc_records == 0 &&
                       closed.live_set.occupancy == previous_occupancy;
@@ -732,7 +755,8 @@ extern "C" void dd_memory_profiler_stop(void) {
     }
 }
 
-extern "C" dd_memory_capture_status_t dd_memory_profiler_capture(dd_memory_capture_t *capture) {
+extern "C" dd_memory_capture_status_t dd_memory_profiler_capture(dd_memory_capture_t *capture,
+                                                               bool close_window) {
     auto *owner = profiler();
     if (owner == nullptr) {
         if (capture != nullptr) {
@@ -740,7 +764,7 @@ extern "C" dd_memory_capture_status_t dd_memory_profiler_capture(dd_memory_captu
         }
         return DD_MEMORY_CAPTURE_FAILED;
     }
-    return owner->capture(capture);
+    return owner->capture(capture, close_window);
 }
 
 extern "C" dd_memory_pprof_view_t dd_memory_profiler_serialize(const dd_memory_capture_t *capture) {
