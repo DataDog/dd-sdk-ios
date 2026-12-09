@@ -146,6 +146,22 @@ class DatadogTests: XCTestCase {
         XCTAssertEqual(context.trackingConsent, .pending)
     }
 
+    @available(*, deprecated)
+    func testDataEncryptionConformanceStillWorks() {
+        struct LegacyEncryption: DataEncryption {
+            func encrypt(data: Data) throws -> Data { data }
+            func decrypt(data: Data) throws -> Data { data }
+        }
+
+        let configuration = Datadog.Configuration(
+            clientToken: "abc-123",
+            env: "tests",
+            encryption: LegacyEncryption()
+        )
+
+        XCTAssertTrue(configuration.encryption is LegacyEncryption)
+    }
+
     func testGivenDefaultConfiguration_itCanBeInitialized() {
         Datadog.initialize(
             with: defaultConfig,
@@ -421,8 +437,34 @@ class DatadogTests: XCTestCase {
         Datadog.flushAndDeinitialize()
     }
 
-    func testDefaultVerbosityLevel() {
-        XCTAssertNil(Datadog.verbosityLevel)
+    func testDefaultVerbosity() {
+        XCTAssertNil(Datadog.verbosity)
+    }
+
+    func testVerbosityIsUsedByTheSDK() {
+        // Given
+        Datadog.verbosity = .debug
+        defer { Datadog.verbosity = nil }
+
+        Datadog.initialize(with: defaultConfig, trackingConsent: .mockRandom())
+        defer { Datadog.flushAndDeinitialize() }
+
+        // When
+        DD.logger.debug("debug message")
+
+        // Then
+        XCTAssertTrue(printFunction.printedMessages.contains { $0.contains("debug message") })
+    }
+
+    @available(*, deprecated)
+    func testVerbosityLevelForwardsToVerbosity() {
+        defer { Datadog.verbosity = nil }
+
+        Datadog.verbosityLevel = .warn
+        XCTAssertEqual(Datadog.verbosity, .warn)
+
+        Datadog.verbosity = .error
+        XCTAssertEqual(Datadog.verbosityLevel, .error)
     }
 
     func testGivenDataStoredInAllFeatureDirectories_whenClearAllDataIsUsed_allFilesAreRemoved() throws {
@@ -591,6 +633,33 @@ class DatadogTests: XCTestCase {
         // Then
         XCTAssertTrue(CoreRegistry.default is NOPDatadogCore)
         XCTAssertTrue(CoreRegistry.instance(named: "test") is DatadogCore)
+    }
+
+    func testInstanceNamedReturnsTheRegisteredCore() {
+        // Given
+        let core = Datadog.initialize(
+            with: defaultConfig,
+            trackingConsent: .mockRandom(),
+            instanceName: "x"
+        )
+        defer { Datadog.flushAndDeinitialize(instanceName: "x") }
+
+        // Then
+        XCTAssertTrue(Datadog.instance(named: "x") === core)
+    }
+
+    @available(*, deprecated)
+    func testSdkInstanceForwardsToInstance() {
+        // Given
+        let core = Datadog.initialize(
+            with: defaultConfig,
+            trackingConsent: .mockRandom(),
+            instanceName: "x"
+        )
+        defer { Datadog.flushAndDeinitialize(instanceName: "x") }
+
+        // Then
+        XCTAssertTrue(Datadog.sdkInstance(named: "x") === core)
     }
 
     func testStopSDKInstance() throws {

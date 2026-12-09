@@ -847,7 +847,7 @@ class ClientStatsFeatureTests: XCTestCase {
 
     func testStoredBucketBudgetSurvivesEncryptionThatDoublesTheSize() {
         // Actual JSON never exceeds the estimate, which never exceeds the budget. A hex-encoding
-        // `DataEncryption` doubles it, and the batch block adds a 2-byte type and a 4-byte length.
+        // `Encryption` doubles it, and the batch block adds a 2-byte type and a 4-byte length.
         let storageEventLimit = 1_024 * 1_024
         let blockHeaderSize = 6
         XCTAssertLessThanOrEqual(2 * ClientStatsFeature.maxStoredBucketSize + blockHeaderSize, storageEventLimit)

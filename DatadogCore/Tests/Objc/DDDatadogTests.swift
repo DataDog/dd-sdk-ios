@@ -164,19 +164,19 @@ class DDDatadogTests: XCTestCase {
     ]
 
     func testItForwardsSettingVerbosityLevelToSwift() {
-        defer { Datadog.verbosityLevel = nil }
+        defer { Datadog.verbosity = nil }
 
         zip(swiftVerbosityLevels, objcVerbosityLevels).forEach { swiftLevel, objcLevel in
             objc_Datadog.setVerbosityLevel(objcLevel)
-            XCTAssertEqual(Datadog.verbosityLevel, swiftLevel)
+            XCTAssertEqual(Datadog.verbosity, swiftLevel)
         }
     }
 
     func testItGetsVerbosityLevelFromSwift() {
-        defer { Datadog.verbosityLevel = nil }
+        defer { Datadog.verbosity = nil }
 
         zip(swiftVerbosityLevels, objcVerbosityLevels).forEach { swiftLevel, objcLevel in
-            Datadog.verbosityLevel = swiftLevel
+            Datadog.verbosity = swiftLevel
             XCTAssertEqual(objc_Datadog.verbosityLevel(), objcLevel)
         }
     }

@@ -12,7 +12,7 @@ import Foundation
 ///
 /// Do not dispatch to other queues in its methods: dispatching synchronously to the main queue, for example with
 /// `DispatchQueue.main.sync`, may cause a deadlock.
-public protocol DataEncryption {
+public protocol Encryption {
     /// Encrypts given `Data` with user-chosen encryption.
     ///
     /// - Parameter data: Data to encrypt.
@@ -30,3 +30,8 @@ public protocol DataEncryption {
     /// - Returns: The decrypted data.
     func decrypt(data: Data) throws -> Data
 }
+
+/// Interface that allows storing data in encrypted format.
+// TODO: RUM-20325 Remove in v4.
+@available(*, deprecated, renamed: "Encryption", message: "Use Encryption instead.")
+public typealias DataEncryption = Encryption

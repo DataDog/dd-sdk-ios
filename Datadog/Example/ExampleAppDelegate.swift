@@ -70,7 +70,7 @@ class ExampleAppDelegate: UIResponder, UIApplicationDelegate {
         )
 
         // Set highest verbosity level to see debugging logs from the SDK
-        Datadog.verbosityLevel = .debug
+        Datadog.verbosity = .debug
 
         // Enable Trace
         Trace.enable(

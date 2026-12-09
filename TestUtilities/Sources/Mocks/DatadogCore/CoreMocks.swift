@@ -27,7 +27,7 @@ extension Datadog.Configuration: AnyMockable {
         batchSize: BatchSize = .medium,
         uploadFrequency: UploadFrequency = .average,
         proxyConfiguration: [AnyHashable: Any]? = nil,
-        encryption: DataEncryption? = nil,
+        encryption: Encryption? = nil,
         serverDateProvider: ServerDateProvider? = nil
     ) -> Self {
         .init(
@@ -67,7 +67,7 @@ extension Datadog.Configuration.BatchProcessingLevel: RandomMockable {
     }
 }
 
-public struct DataEncryptionMock: DataEncryption {
+public struct DataEncryptionMock: Encryption {
     let enc: (Data) throws -> Data
     let dec: (Data) throws -> Data
 

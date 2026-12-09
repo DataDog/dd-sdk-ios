@@ -96,8 +96,8 @@ extension Datadog {
         public var proxyConfiguration: [AnyHashable: Any]?
 
         /// SeData encryption to use for on-disk data persistency by providing an object
-        /// complying with `DataEncryption` protocol.
-        public var encryption: DataEncryption?
+        /// complying with `Encryption` protocol.
+        public var encryption: Encryption?
 
         /// A custom NTP synchronization interface.
         ///
@@ -193,7 +193,7 @@ extension Datadog {
         ///                                 This can be used to a enable a custom proxy for uploading tracked data to Datadog's intake.
         ///
         ///   - encryption:                 Data encryption to use for on-disk data persistency by providing an object
-        ///                                 complying with `DataEncryption` protocol.
+        ///                                 complying with `Encryption` protocol.
         ///
         ///   - serverDateProvider:         A custom NTP synchronization interface.
         ///                                 By default, the Datadog SDK synchronizes with dedicated NTP pools provided by the
@@ -215,7 +215,7 @@ extension Datadog {
             batchSize: BatchSize = .medium,
             uploadFrequency: UploadFrequency = .average,
             proxyConfiguration: [AnyHashable: Any]? = nil,
-            encryption: DataEncryption? = nil,
+            encryption: Encryption? = nil,
             serverDateProvider: ServerDateProvider? = nil,
             batchProcessingLevel: BatchProcessingLevel = .medium,
             remoteConfiguration: RemoteConfiguration? = nil
@@ -267,7 +267,7 @@ extension Datadog {
         ///                                 This can be used to a enable a custom proxy for uploading tracked data to Datadog's intake.
         ///
         ///   - encryption:                 Data encryption to use for on-disk data persistency by providing an object
-        ///                                 complying with `DataEncryption` protocol.
+        ///                                 complying with `Encryption` protocol.
         ///
         ///   - serverDateProvider:         A custom NTP synchronization interface.
         ///                                 By default, the Datadog SDK synchronizes with dedicated NTP pools provided by the
@@ -297,7 +297,7 @@ extension Datadog {
             batchSize: BatchSize = .medium,
             uploadFrequency: UploadFrequency = .average,
             proxyConfiguration: [AnyHashable: Any]? = nil,
-            encryption: DataEncryption? = nil,
+            encryption: Encryption? = nil,
             serverDateProvider: ServerDateProvider? = nil,
             batchProcessingLevel: BatchProcessingLevel = .medium,
             backgroundTasksEnabled: Bool = false,

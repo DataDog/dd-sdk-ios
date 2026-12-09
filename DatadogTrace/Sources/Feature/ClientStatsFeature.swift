@@ -18,7 +18,7 @@ internal final class ClientStatsFeature: DatadogRemoteFeature, @unchecked Sendab
     static let name = "tracing-client-stats"
 
     /// Largest encoded bucket written as one storage event; larger buckets are split. Below half the
-    /// 1 MB event limit, so a piece still fits when a custom `DataEncryption` doubles its size, as
+    /// 1 MB event limit, so a piece still fits when a custom `Encryption` doubles its size, as
     /// hex encoding does, plus the 6-byte batch block header.
     static let maxStoredBucketSize = 500_000
 

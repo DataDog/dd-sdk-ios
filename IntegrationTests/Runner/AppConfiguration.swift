@@ -104,7 +104,7 @@ extension AppConfiguration {
         #endif
 
         // Set highest verbosity level to see debugging logs from the SDK
-        Datadog.verbosityLevel = .debug
+        Datadog.verbosity = .debug
 
         // Enable RUM Views debugging
         RUMMonitor.shared().debug = true

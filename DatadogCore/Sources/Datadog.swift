@@ -34,14 +34,24 @@ import DatadogInternal
 ///     
 public enum Datadog {
     /// Verbosity level of Datadog SDK. Can be used for debugging purposes.
-    /// If set, internal events occurring inside SDK will be printed to debugger console if their level is equal or greater than `verbosityLevel`.
+    /// If set, internal events occurring inside SDK will be printed to debugger console if their level is equal or greater than `verbosity`.
     /// Default is `nil`.
-    public static var verbosityLevel: CoreLoggerLevel? {
+    public static var verbosity: CoreLoggerLevel? {
         get { _verbosityLevel.wrappedValue }
         set { _verbosityLevel.wrappedValue = newValue }
     }
 
-    /// The backing storage for `verbosityLevel`, ensuring efficient synchronized
+    /// Verbosity level of Datadog SDK. Can be used for debugging purposes.
+    /// If set, internal events occurring inside SDK will be printed to debugger console if their level is equal or greater than `verbosityLevel`.
+    /// Default is `nil`.
+    // TODO: RUM-20325 Remove in v4.
+    @available(*, deprecated, renamed: "verbosity", message: "Use verbosity instead.")
+    public static var verbosityLevel: CoreLoggerLevel? {
+        get { verbosity }
+        set { verbosity = newValue }
+    }
+
+    /// The backing storage for `verbosity`, ensuring efficient synchronized
     /// read/write access to the shared value.
     private static let _verbosityLevel = ReadWriteLock<CoreLoggerLevel?>(wrappedValue: nil)
 
@@ -56,8 +66,18 @@ public enum Datadog {
     ///
     /// - Parameter name: The name of the instance to get.
     /// - Returns: The core instance if it exists, `NOPDatadogCore` instance otherwise.
-    public static func sdkInstance(named name: String) -> DatadogCoreProtocol {
+    public static func instance(named name: String) -> DatadogCoreProtocol {
         CoreRegistry.instance(named: name)
+    }
+
+    /// Returns the Datadog SDK instance for the given name.
+    ///
+    /// - Parameter name: The name of the instance to get.
+    /// - Returns: The core instance if it exists, `NOPDatadogCore` instance otherwise.
+    // TODO: RUM-20325 Remove in v4.
+    @available(*, deprecated, renamed: "instance(named:)", message: "Use instance(named:) instead.")
+    public static func sdkInstance(named name: String) -> DatadogCoreProtocol {
+        instance(named: name)
     }
 
     /// Sets current user information.
@@ -302,7 +322,7 @@ public enum Datadog {
             dateProvider: configuration.dateProvider,
             timeZone: .current,
             printFunction: consolePrint,
-            verbosityLevel: { Datadog.verbosityLevel }
+            verbosityLevel: { Datadog.verbosity }
         )
 
         return core
@@ -385,7 +405,7 @@ extension DatadogCore {
         let debug = configuration.processInfo.arguments.contains(LaunchArguments.Debug)
         if debug {
             consolePrint("⚠️ Overriding verbosity, upload frequency, and sample rates due to \(LaunchArguments.Debug) launch argument", .warn)
-            Datadog.verbosityLevel = .debug
+            Datadog.verbosity = .debug
         }
 
         let applicationVersion = configuration.additionalConfiguration[CrossPlatformAttributes.version] as? String
