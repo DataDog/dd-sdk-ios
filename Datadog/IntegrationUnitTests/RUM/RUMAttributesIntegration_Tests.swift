@@ -256,13 +256,13 @@ final class RUMAttributesIntegration_Tests: XCTestCase {
         monitor.startView(key: "key", name: viewName)
 
         monitor.addViewAttribute(forKey: "viewKey", value: "viewValue")
-        monitor.startResource(resourceKey: "resourceKey", url: .mockAny())
-        monitor.stopResource(resourceKey: "resourceKey", kind: .fetch)
+        monitor.startResource(key: "resourceKey", url: .mockAny())
+        monitor.stopResource(key: "resourceKey", kind: .fetch)
 
         monitor.addViewAttributes(["newViewKey": "newViewValue", "anotherViewKey": "anotherViewValue"])
         monitor.removeViewAttribute(forKey: "viewKey")
-        monitor.startResource(resourceKey: "resourceKey", url: .mockAny())
-        monitor.stopResource(resourceKey: "resourceKey", kind: .fetch)
+        monitor.startResource(key: "resourceKey", url: .mockAny())
+        monitor.stopResource(key: "resourceKey", kind: .fetch)
 
         monitor.removeViewAttributes(forKeys: ["newViewKey", "anotherViewKey"])
         monitor.stopView(key: "key")
@@ -390,14 +390,14 @@ final class RUMAttributesIntegration_Tests: XCTestCase {
         monitor.addViewAttribute(forKey: "newViewKey", value: "newViewValue")
 
         monitor.startResource(
-            resourceKey: "resourceKey",
+            key: "resourceKey",
             httpMethod: .get,
             urlString: .mockAny(),
             attributes: ["resourceKey": "resourceValue"]
         )
 
         monitor.stopResource(
-            resourceKey: "resourceKey",
+            key: "resourceKey",
             statusCode: 200,
             kind: .fetch,
             size: nil,
@@ -455,14 +455,14 @@ final class RUMAttributesIntegration_Tests: XCTestCase {
         monitor.addAction(type: .custom, name: "tap", attributes: ["actionKey": "actionValue"])
 
         monitor.startResource(
-            resourceKey: "resourceKey",
+            key: "resourceKey",
             httpMethod: .get,
             urlString: .mockAny(),
             attributes: ["resourceKey": "resourceValue"]
         )
 
         monitor.stopResource(
-            resourceKey: "resourceKey",
+            key: "resourceKey",
             statusCode: 200,
             kind: .fetch,
             size: nil,
@@ -518,7 +518,7 @@ final class RUMAttributesIntegration_Tests: XCTestCase {
         // When
         monitor.startView(key: h1Key, name: "Home", attributes: ["occurrence": h1Occurrence])
         monitor.startResource(
-            resourceKey: resourceKey,
+            key: resourceKey,
             httpMethod: .get,
             urlString: "https://example.com/h1",
             attributes: [:]
@@ -529,7 +529,7 @@ final class RUMAttributesIntegration_Tests: XCTestCase {
         monitor.addAction(type: .custom, name: "h2-action", attributes: ["action": "h2"])
         monitor.stopView(key: h1Key, attributes: ["occurrence": h2StopOccurrence])
         monitor.stopResource(
-            resourceKey: resourceKey,
+            key: resourceKey,
             statusCode: 200,
             kind: .fetch,
             size: nil,
@@ -631,14 +631,14 @@ final class RUMAttributesIntegration_Tests: XCTestCase {
         monitor.startView(key: "key", name: viewName, attributes: ["key": "viewValue"])
         monitor.addAction(type: .custom, name: "tap", attributes: ["key": "actionValue"])
         monitor.startResource(
-            resourceKey: "resourceKey",
+            key: "resourceKey",
             httpMethod: .get,
             urlString: .mockAny(),
             attributes: ["key": "resourceValue"]
         )
 
         monitor.stopResource(
-            resourceKey: "resourceKey",
+            key: "resourceKey",
             statusCode: 200,
             kind: .fetch,
             size: nil,
@@ -680,14 +680,14 @@ final class RUMAttributesIntegration_Tests: XCTestCase {
         monitor.addTiming(name: "addViewTiming")
         monitor.addAction(type: .custom, name: "tap", attributes: ["key": "actionValue"])
         monitor.startResource(
-            resourceKey: "resourceKey",
+            key: "resourceKey",
             httpMethod: .get,
             urlString: .mockAny(),
             attributes: ["key": "resourceValue"]
         )
 
         monitor.stopResource(
-            resourceKey: "resourceKey",
+            key: "resourceKey",
             statusCode: 200,
             kind: .fetch,
             size: nil,
@@ -827,7 +827,7 @@ final class RUMAttributesIntegration_Tests: XCTestCase {
         monitor.addAttribute(forKey: "globalKey", value: "globalValue")
         monitor.startView(key: view1, name: view1, attributes: ["viewKey": "viewValue"])
         monitor.startResource(
-            resourceKey: "resourceKey",
+            key: "resourceKey",
             httpMethod: .get,
             urlString: .mockAny(),
             attributes: ["resourceKey": "resourceValue"]
@@ -840,7 +840,7 @@ final class RUMAttributesIntegration_Tests: XCTestCase {
         monitor.addViewAttribute(forKey: "newView2Key", value: "newView2Value")
 
         monitor.stopResource(
-            resourceKey: "resourceKey",
+            key: "resourceKey",
             statusCode: 200,
             kind: .fetch,
             size: nil,
@@ -938,7 +938,7 @@ final class RUMAttributesIntegration_Tests: XCTestCase {
 
         // Add extra time to trigger the action timeout
         rumTime.now += 0.2.seconds // The discrete action timeout duration is 0.1 seconds
-        monitor.startResource(resourceKey: "resource1", url: .mockRandom()) // This new resource will trigger the stop action
+        monitor.startResource(key: "resource1", url: .mockRandom()) // This new resource will trigger the stop action
 
         // Then
         let session = try RUMSessionMatcher
@@ -971,7 +971,7 @@ final class RUMAttributesIntegration_Tests: XCTestCase {
 
         // Add extra time to trigger the action timeout
         rumTime.now += 11.seconds // The continuous action timeout duration is 10 seconds
-        monitor.startResource(resourceKey: "resource1", url: .mockRandom()) // This new resource will trigger the stop action
+        monitor.startResource(key: "resource1", url: .mockRandom()) // This new resource will trigger the stop action
 
         // Then
         let session = try RUMSessionMatcher
@@ -1037,27 +1037,27 @@ final class RUMAttributesIntegration_Tests: XCTestCase {
         monitor.addAttribute(forKey: "sameKey", value: "value1")
 
         monitor.startResource(
-            resourceKey: "resource1",
+            key: "resource1",
             httpMethod: .get,
             urlString: .mockAny(),
             attributes: ["key1": "value1"]
         )
         monitor.addAttribute(forKey: "key2", value: "value2")
         monitor.stopResource(
-            resourceKey: "resource1",
+            key: "resource1",
             statusCode: 500,
             kind: .fetch,
             size: nil
         )
 
         monitor.startResource(
-            resourceKey: "resource2",
+            key: "resource2",
             httpMethod: .get,
             urlString: .mockAny()
         )
         monitor.addAttribute(forKey: "key3", value: "value3")
         monitor.stopResource(
-            resourceKey: "resource2",
+            key: "resource2",
             statusCode: 200,
             kind: .fetch,
             size: nil,
@@ -1098,14 +1098,14 @@ final class RUMAttributesIntegration_Tests: XCTestCase {
         // When
         monitor.startView(key: "key", name: viewName, attributes: initialAttributes)
         monitor.startResource(
-            resourceKey: "resourceKey",
+            key: "resourceKey",
             httpMethod: .get,
             urlString: .mockAny(),
             attributes: ["additionalKey": "additionalValue"]
         )
 
         monitor.stopResource(
-            resourceKey: "resourceKey",
+            key: "resourceKey",
             statusCode: 200,
             kind: .fetch,
             size: nil,

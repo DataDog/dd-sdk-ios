@@ -266,9 +266,9 @@ class RUMSessionEndedMetricIntegrationTests: XCTestCase {
 
             // Track resource without view:
             dateProvider.now += 1.seconds
-            monitor.startResource(resourceKey: "resource", url: .mockAny())
+            monitor.startResource(key: "resource", url: .mockAny())
             dateProvider.now += 1.seconds
-            monitor.stopResource(resourceKey: "resource", response: .mockAny())
+            monitor.stopResource(key: "resource", response: .mockAny())
         }
 
         // When
@@ -345,7 +345,7 @@ class RUMSessionEndedMetricIntegrationTests: XCTestCase {
         // When
         (0..<expectedCount).forEach { _ in
             monitor.addAction(type: .tap, name: .mockAny())
-            monitor.startResource(resourceKey: .mockAny(), url: .mockAny())
+            monitor.startResource(key: .mockAny(), url: .mockAny())
             monitor.addError(message: .mockAny())
             monitor._internal?.addLongTask(at: Date(), duration: 1)
         }
@@ -475,7 +475,7 @@ private extension RUMSessionEndedMetricIntegrationTests {
         advanceTime(by: resourceStart - monotonicClock.elapsedTime)
         let resourceDate = dateProvider.now
         if !queueResourceStart {
-            monitor.startResource(resourceKey: "resource", url: URL(string: "https://example.com/resource")!)
+            monitor.startResource(key: "resource", url: URL(string: "https://example.com/resource")!)
             core.flush()
         }
 
@@ -483,10 +483,10 @@ private extension RUMSessionEndedMetricIntegrationTests {
         do {
             defer { contextQueue.resume() }
             if queueResourceStart {
-                monitor.startResource(resourceKey: "resource", url: URL(string: "https://example.com/resource")!)
+                monitor.startResource(key: "resource", url: URL(string: "https://example.com/resource")!)
             }
             advanceTime(by: 1.seconds)
-            monitor.stopResource(resourceKey: "resource", statusCode: 200, kind: .native)
+            monitor.stopResource(key: "resource", statusCode: 200, kind: .native)
             advanceTime(by: 2.seconds)
         }
 

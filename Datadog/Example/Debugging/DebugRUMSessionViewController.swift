@@ -109,7 +109,7 @@ private class DebugRUMSessionViewModel: ObservableObject {
         }
 
         let key = self.resourceKey
-        RUMMonitor.shared().startResource(resourceKey: key, url: mockURL())
+        RUMMonitor.shared().startResource(key: key, url: mockURL())
         sessionItems.append(
             SessionItem(
                 label: key,
@@ -119,7 +119,7 @@ private class DebugRUMSessionViewModel: ObservableObject {
                     self?.modifySessionItem(type: .resource, label: key) { mutableSessionItem in
                         mutableSessionItem.isPending = false
                         mutableSessionItem.stopAction = nil
-                        RUMMonitor.shared().stopResource(resourceKey: key, statusCode: nil, kind: .other)
+                        RUMMonitor.shared().stopResource(key: key, statusCode: nil, kind: .other)
                     }
                 }
             )

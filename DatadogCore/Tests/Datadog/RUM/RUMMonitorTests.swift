@@ -162,8 +162,8 @@ class RUMMonitorTests: XCTestCase {
 
         setGlobalAttributes(of: monitor)
         monitor.startView(key: .mockAny())
-        monitor.startResource(resourceKey: "/resource/1", request: .mockWith(httpMethod: "GET"))
-        monitor.stopResource(resourceKey: "/resource/1", response: .mockWith(statusCode: 200, mimeType: "image/png"))
+        monitor.startResource(key: "/resource/1", request: .mockWith(httpMethod: "GET"))
+        monitor.stopResource(key: "/resource/1", response: .mockWith(statusCode: 200, mimeType: "image/png"))
 
         let rumEventMatchers = try core.waitAndReturnRUMEventMatchers()
         verifyGlobalAttributes(in: rumEventMatchers)
@@ -185,9 +185,9 @@ class RUMMonitorTests: XCTestCase {
 
         setGlobalAttributes(of: monitor)
         monitor.startView(key: .mockAny())
-        monitor.startResource(resourceKey: "/resource/1", request: .mockWith(httpMethod: "POST"))
+        monitor.startResource(key: "/resource/1", request: .mockWith(httpMethod: "POST"))
         monitor.addResourceMetrics(
-            resourceKey: "/resource/1",
+            key: "/resource/1",
             metrics: .mockWith(
                 taskInterval: DateInterval(start: .mockDecember15th2019At10AMUTC(), duration: 4),
                 transactionMetrics: [
@@ -198,7 +198,7 @@ class RUMMonitorTests: XCTestCase {
                 ]
             )
         )
-        monitor.stopResource(resourceKey: "/resource/1", response: .mockWith(statusCode: 200, mimeType: "image/png"))
+        monitor.stopResource(key: "/resource/1", response: .mockWith(statusCode: 200, mimeType: "image/png"))
 
         let rumEventMatchers = try core.waitAndReturnRUMEventMatchers()
         verifyGlobalAttributes(in: rumEventMatchers)
@@ -221,8 +221,8 @@ class RUMMonitorTests: XCTestCase {
         setGlobalAttributes(of: monitor)
         let url: URL = .mockRandom()
         monitor.startView(key: .mockAny())
-        monitor.startResource(resourceKey: "/resource/1", url: url)
-        monitor.stopResource(resourceKey: "/resource/1", response: .mockWith(statusCode: 200, mimeType: "image/png"))
+        monitor.startResource(key: "/resource/1", url: url)
+        monitor.stopResource(key: "/resource/1", response: .mockWith(statusCode: 200, mimeType: "image/png"))
 
         let rumEventMatchers = try core.waitAndReturnRUMEventMatchers()
         verifyGlobalAttributes(in: rumEventMatchers)
@@ -242,8 +242,8 @@ class RUMMonitorTests: XCTestCase {
 
         setGlobalAttributes(of: monitor)
         monitor.startView(key: .mockAny())
-        monitor.startResource(resourceKey: "/resource/1", httpMethod: .post, urlString: "/some/url/string", attributes: [:])
-        monitor.stopResource(resourceKey: "/resource/1", statusCode: 333, kind: .beacon)
+        monitor.startResource(key: "/resource/1", httpMethod: .post, urlString: "/some/url/string", attributes: [:])
+        monitor.stopResource(key: "/resource/1", statusCode: 333, kind: .beacon)
 
         let rumEventMatchers = try core.waitAndReturnRUMEventMatchers()
         verifyGlobalAttributes(in: rumEventMatchers)
@@ -269,8 +269,8 @@ class RUMMonitorTests: XCTestCase {
         setGlobalAttributes(of: monitor)
         let url: URL = .mockRandom()
         monitor.startView(key: .mockAny())
-        monitor.startResource(resourceKey: "/resource/1", url: url)
-        monitor.stopResource(resourceKey: "/resource/1", response: .mockWith(statusCode: 200, mimeType: "image/png"))
+        monitor.startResource(key: "/resource/1", url: url)
+        monitor.stopResource(key: "/resource/1", response: .mockWith(statusCode: 200, mimeType: "image/png"))
 
         let rumEventMatchers = try core.waitAndReturnRUMEventMatchers()
         verifyGlobalAttributes(in: rumEventMatchers)
@@ -291,8 +291,8 @@ class RUMMonitorTests: XCTestCase {
 
         setGlobalAttributes(of: monitor)
         monitor.startView(key: .mockAny())
-        monitor.startResource(resourceKey: "/resource/1", httpMethod: .post, urlString: "http://www.foo.com/some/url/string", attributes: [:])
-        monitor.stopResource(resourceKey: "/resource/1", statusCode: 333, kind: .beacon)
+        monitor.startResource(key: "/resource/1", httpMethod: .post, urlString: "http://www.foo.com/some/url/string", attributes: [:])
+        monitor.stopResource(key: "/resource/1", statusCode: 333, kind: .beacon)
 
         let rumEventMatchers = try core.waitAndReturnRUMEventMatchers()
         verifyGlobalAttributes(in: rumEventMatchers)
@@ -310,13 +310,13 @@ class RUMMonitorTests: XCTestCase {
 
         setGlobalAttributes(of: monitor)
         monitor.startView(key: .mockAny())
-        monitor.startResource(resourceKey: "/resource/1", httpMethod: .post, urlString: "/some/url/string", attributes: [
+        monitor.startResource(key: "/resource/1", httpMethod: .post, urlString: "/some/url/string", attributes: [
             "_dd.graphql.operation_name": "GetCountry",
             "_dd.graphql.operation_type": "query",
             "_dd.graphql.payload": "{country(code:$code){name}}",
             "_dd.graphql.variables": "{\"code\":\"BE\"}"
         ])
-        monitor.stopResource(resourceKey: "/resource/1", response: .mockWith(statusCode: 200, mimeType: "text/json"))
+        monitor.stopResource(key: "/resource/1", response: .mockWith(statusCode: 200, mimeType: "text/json"))
 
         let rumEventMatchers = try core.waitAndReturnRUMEventMatchers()
         verifyGlobalAttributes(in: rumEventMatchers)
@@ -363,10 +363,10 @@ class RUMMonitorTests: XCTestCase {
         setGlobalAttributes(of: monitor)
         monitor.startView(key: .mockAny())
         monitor.startAction(type: .scroll, name: .mockAny())
-        monitor.startResource(resourceKey: "/resource/1", request: .mockWith(httpMethod: "GET"))
-        monitor.stopResource(resourceKey: "/resource/1", response: .mockWith(statusCode: 200))
-        monitor.startResource(resourceKey: "/resource/2", request: .mockWith(httpMethod: "POST"))
-        monitor.stopResource(resourceKey: "/resource/2", response: .mockWith(statusCode: 202))
+        monitor.startResource(key: "/resource/1", request: .mockWith(httpMethod: "GET"))
+        monitor.stopResource(key: "/resource/1", response: .mockWith(statusCode: 200))
+        monitor.startResource(key: "/resource/2", request: .mockWith(httpMethod: "POST"))
+        monitor.stopResource(key: "/resource/2", response: .mockWith(statusCode: 202))
         monitor.stopAction(type: .scroll)
 
         let rumEventMatchers = try core.waitAndReturnRUMEventMatchers()
@@ -461,8 +461,8 @@ class RUMMonitorTests: XCTestCase {
         monitor.startView(key: "view1", name: "View 1")
         monitor.startView(key: "view2", name: "View 2")
         monitor.addAction(type: .tap, name: .mockAny())
-        monitor.startResource(resourceKey: "/resource/1", request: .mockAny())
-        monitor.stopResource(resourceKey: "/resource/1", response: .mockAny())
+        monitor.startResource(key: "/resource/1", request: .mockAny())
+        monitor.stopResource(key: "/resource/1", response: .mockAny())
         monitor.stopView(key: "view1")
         monitor.stopView(key: "view2")
 
@@ -505,21 +505,21 @@ class RUMMonitorTests: XCTestCase {
 
         setGlobalAttributes(of: monitor)
         monitor.startView(key: "view1", name: "View 1")
-        monitor.startResource(resourceKey: "/resource/1", request: URLRequest(url: .mockWith(pathComponent: "/resource/1")))
-        monitor.startResource(resourceKey: "/resource/2", request: URLRequest(url: .mockWith(pathComponent: "/resource/2")))
+        monitor.startResource(key: "/resource/1", request: URLRequest(url: .mockWith(pathComponent: "/resource/1")))
+        monitor.startResource(key: "/resource/2", request: URLRequest(url: .mockWith(pathComponent: "/resource/2")))
         monitor.stopView(key: "view1")
 
         monitor.startView(key: "view2", name: "View 2")
-        monitor.startResource(resourceKey: "/resource/3", request: URLRequest(url: .mockWith(pathComponent: "/resource/3")))
-        monitor.startResource(resourceKey: "/resource/4", request: URLRequest(url: .mockWith(pathComponent: "/resource/4")))
-        monitor.startResource(resourceKey: "/resource/5", request: URLRequest(url: .mockWith(pathComponent: "/resource/5")))
-        monitor.stopResource(resourceKey: "/resource/1", response: .mockAny())
-        monitor.stopResourceWithError(resourceKey: "/resource/2", message: .mockAny())
-        monitor.stopResource(resourceKey: "/resource/3", response: .mockAny())
-        monitor.stopResource(resourceKey: "/resource/4", response: .mockAny())
+        monitor.startResource(key: "/resource/3", request: URLRequest(url: .mockWith(pathComponent: "/resource/3")))
+        monitor.startResource(key: "/resource/4", request: URLRequest(url: .mockWith(pathComponent: "/resource/4")))
+        monitor.startResource(key: "/resource/5", request: URLRequest(url: .mockWith(pathComponent: "/resource/5")))
+        monitor.stopResource(key: "/resource/1", response: .mockAny())
+        monitor.stopResourceWithError(key: "/resource/2", message: .mockAny())
+        monitor.stopResource(key: "/resource/3", response: .mockAny())
+        monitor.stopResource(key: "/resource/4", response: .mockAny())
         let customType: String = .mockRandom(among: .alphanumerics)
         let customStack: String = .mockRandom()
-        monitor.stopResourceWithError(resourceKey: "/resource/5", message: .mockAny(), type: customType, stack: customStack, response: nil, attributes: [:])
+        monitor.stopResourceWithError(key: "/resource/5", message: .mockAny(), type: customType, stack: customStack, response: nil, attributes: [:])
         monitor.stopView(key: "view2")
 
         let rumEventMatchers = try core.waitAndReturnRUMEventMatchers()
@@ -636,11 +636,11 @@ class RUMMonitorTests: XCTestCase {
 
         monitor.startView(key: .mockAny())
         monitor.startAction(type: .scroll, name: .mockAny())
-        monitor.startResource(resourceKey: "/resource/1", request: .mockAny())
-        monitor.startResource(resourceKey: "/resource/2", request: .mockAny())
+        monitor.startResource(key: "/resource/1", request: .mockAny())
+        monitor.startResource(key: "/resource/2", request: .mockAny())
         monitor.stopAction(type: .scroll)
-        monitor.stopResource(resourceKey: "/resource/1", response: .mockAny())
-        monitor.stopResourceWithError(resourceKey: "/resource/2", message: .mockAny())
+        monitor.stopResource(key: "/resource/1", response: .mockAny())
+        monitor.stopResourceWithError(key: "/resource/2", message: .mockAny())
         monitor.addError(message: .mockAny(), source: .source)
         monitor.stopView(key: .mockAny())
 
@@ -682,11 +682,11 @@ class RUMMonitorTests: XCTestCase {
 
         monitor.startView(key: .mockAny())
         monitor.startAction(type: .scroll, name: .mockAny())
-        monitor.startResource(resourceKey: "/resource/1", request: .mockAny())
-        monitor.startResource(resourceKey: "/resource/2", request: .mockAny())
+        monitor.startResource(key: "/resource/1", request: .mockAny())
+        monitor.startResource(key: "/resource/2", request: .mockAny())
         monitor.stopAction(type: .scroll)
-        monitor.stopResource(resourceKey: "/resource/1", response: .mockAny())
-        monitor.stopResourceWithError(resourceKey: "/resource/2", message: .mockAny())
+        monitor.stopResource(key: "/resource/1", response: .mockAny())
+        monitor.stopResourceWithError(key: "/resource/2", message: .mockAny())
         monitor.addError(message: .mockAny(), source: .source)
         monitor.stopView(key: .mockAny())
 
@@ -911,10 +911,10 @@ class RUMMonitorTests: XCTestCase {
         let monitor = RUMMonitor.shared(in: core)
         monitor.startView(key: .mockAny())
         monitor.addAction(type: .tap, name: .mockAny())
-        monitor.startResource(resourceKey: "/resource/1", request: .mockAny())
-        monitor.stopResource(resourceKey: "/resource/1", response: .mockAny())
-        monitor.startResource(resourceKey: "/resource/2", url: .mockAny())
-        monitor.stopResourceWithError(resourceKey: "/resource/2", message: .mockAny())
+        monitor.startResource(key: "/resource/1", request: .mockAny())
+        monitor.stopResource(key: "/resource/1", response: .mockAny())
+        monitor.startResource(key: "/resource/2", url: .mockAny())
+        monitor.stopResourceWithError(key: "/resource/2", message: .mockAny())
         monitor.addError(message: .mockAny())
 
         // Then
@@ -1045,10 +1045,10 @@ class RUMMonitorTests: XCTestCase {
         // When
         monitor.addAction(type: .custom, name: "A1")
         monitor.addError(message: "E1")
-        monitor.startResource(resourceKey: "R1", url: URL(string: "https://foo.com/R1")!)
+        monitor.startResource(key: "R1", url: URL(string: "https://foo.com/R1")!)
         monitor.startView(key: "FirstView")
         monitor.addAction(type: .tap, name: "A2")
-        monitor.stopResource(resourceKey: "R1", statusCode: 200, kind: .native)
+        monitor.stopResource(key: "R1", statusCode: 200, kind: .native)
 
         // Then
         let rumEventMatchers = try core.waitAndReturnRUMEventMatchers()
@@ -1114,8 +1114,8 @@ class RUMMonitorTests: XCTestCase {
         let monitor = RUMMonitor.shared(in: core)
 
         monitor.startView(key: .mockAny(), name: "OriginalViewName")
-        monitor.startResource(resourceKey: "/resource/1", url: URL(string: "https://foo.com?q=original-resource-url")!)
-        monitor.stopResource(resourceKey: "/resource/1", response: .mockAny())
+        monitor.startResource(key: "/resource/1", url: URL(string: "https://foo.com?q=original-resource-url")!)
+        monitor.stopResource(key: "/resource/1", response: .mockAny())
         monitor.addAction(type: .tap, name: "Original tap action name")
         monitor.addError(message: "Original error message")
         monitor._internal?.addLongTask(at: Date(), duration: 1.0)
@@ -1147,8 +1147,8 @@ class RUMMonitorTests: XCTestCase {
         let monitor = RUMMonitor.shared(in: core)
 
         monitor.startView(key: .mockAny())
-        monitor.startResource(resourceKey: "/resource/1", url: .mockAny())
-        monitor.stopResource(resourceKey: "/resource/1", response: .mockAny())
+        monitor.startResource(key: "/resource/1", url: .mockAny())
+        monitor.stopResource(key: "/resource/1", response: .mockAny())
         monitor.addAction(type: .tap, name: .mockAny())
         monitor.addError(message: .mockAny())
         monitor._internal?.addLongTask(at: Date(), duration: 1.0)
@@ -1219,10 +1219,10 @@ class RUMMonitorTests: XCTestCase {
             case 1: monitor.stopView(key: "view1")
             case 2: monitor.addError(error: ErrorMock(), source: .custom)
             case 3: monitor.addError(message: .mockAny(), source: .custom)
-            case 4: monitor.startResource(resourceKey: .mockAny(), request: .mockAny())
-            case 5: monitor.stopResource(resourceKey: .mockAny(), response: .mockAny())
-            case 6: monitor.stopResourceWithError(resourceKey: .mockAny(), error: ErrorMock())
-            case 7: monitor.stopResourceWithError(resourceKey: .mockAny(), message: .mockAny())
+            case 4: monitor.startResource(key: .mockAny(), request: .mockAny())
+            case 5: monitor.stopResource(key: .mockAny(), response: .mockAny())
+            case 6: monitor.stopResourceWithError(key: .mockAny(), error: ErrorMock())
+            case 7: monitor.stopResourceWithError(key: .mockAny(), message: .mockAny())
             case 8: monitor.startAction(type: .scroll, name: .mockRandom())
             case 9: monitor.stopAction(type: .scroll)
             case 10: monitor.addAction(type: .tap, name: .mockRandom())
@@ -1286,8 +1286,8 @@ class RUMMonitorTests: XCTestCase {
         monitor.startView(key: "View", name: nil, attributes: [:])
         monitor.addAction(type: .custom, name: "action1", attributes: ["abc": "456"])
 
-        monitor.startResource(resourceKey: "/resource1", url: URL(string: "https://foo.com/1")!, attributes: ["abc": "456"])
-        monitor.stopResource(resourceKey: "/resource1", response: .mockAny(), size: nil, attributes: ["abc": "789", "def": "789"])
+        monitor.startResource(key: "/resource1", url: URL(string: "https://foo.com/1")!, attributes: ["abc": "456"])
+        monitor.stopResource(key: "/resource1", response: .mockAny(), size: nil, attributes: ["abc": "789", "def": "789"])
 
         monitor.stopView(key: "View", attributes: [:])
 
@@ -1330,8 +1330,8 @@ class RUMMonitorTests: XCTestCase {
         // when
         monitor.addAction(type: .custom, name: "action1", attributes: ["abc": "456"])
 
-        monitor.startResource(resourceKey: "/resource1", url: URL(string: "https://foo.com/1")!, attributes: ["abc": "456"])
-        monitor.stopResource(resourceKey: "/resource1", response: .mockAny(), size: nil, attributes: ["abc": "789", "def": "789"])
+        monitor.startResource(key: "/resource1", url: URL(string: "https://foo.com/1")!, attributes: ["abc": "456"])
+        monitor.stopResource(key: "/resource1", response: .mockAny(), size: nil, attributes: ["abc": "789", "def": "789"])
 
         monitor.stopView(key: "View", attributes: [:])
 
@@ -1375,11 +1375,11 @@ class RUMMonitorTests: XCTestCase {
         // When
         monitor.startView(key: .mockAny())
         monitor.startAction(type: .scroll, name: .mockAny())
-        monitor.startResource(resourceKey: "/resource/1", request: .mockAny())
-        monitor.startResource(resourceKey: "/resource/2", request: .mockAny())
+        monitor.startResource(key: "/resource/1", request: .mockAny())
+        monitor.startResource(key: "/resource/2", request: .mockAny())
         monitor.stopAction(type: .scroll)
-        monitor.stopResource(resourceKey: "/resource/1", response: .mockAny())
-        monitor.stopResourceWithError(resourceKey: "/resource/2", message: .mockAny())
+        monitor.stopResource(key: "/resource/1", response: .mockAny())
+        monitor.stopResourceWithError(key: "/resource/2", message: .mockAny())
         monitor.addError(message: .mockAny(), source: .source)
         monitor._internal?.addLongTask(at: Date(), duration: 1.0)
         monitor.stopView(key: .mockAny())

@@ -38,18 +38,18 @@ class ViewLoadingMetricsTests: XCTestCase {
 
         // When (start view and initial resources)
         monitor.startView(key: "view", name: "ViewName")
-        monitor.startResource(resourceKey: "resource1", url: .mockRandom())
-        monitor.startResource(resourceKey: "resource2", url: .mockRandom())
+        monitor.startResource(key: "resource1", url: .mockRandom())
+        monitor.startResource(key: "resource2", url: .mockRandom())
         rumTime.now.addTimeInterval(TimeBasedTNSResourcePredicate.defaultThreshold * 0.99) // Wait no more than threshold, so next resource is still counted
-        monitor.startResource(resourceKey: "resource3", url: .mockRandom())
+        monitor.startResource(key: "resource3", url: .mockRandom())
 
         // When (end resources during the same view)
         rumTime.now.addTimeInterval(1)
-        monitor.stopResource(resourceKey: "resource1", response: .mockAny())
+        monitor.stopResource(key: "resource1", response: .mockAny())
         rumTime.now.addTimeInterval(1)
-        monitor.stopResource(resourceKey: "resource2", response: .mockAny())
+        monitor.stopResource(key: "resource2", response: .mockAny())
         rumTime.now.addTimeInterval(1)
-        monitor.stopResourceWithError(resourceKey: "resource3", error: ErrorMock(), response: nil)
+        monitor.stopResourceWithError(key: "resource3", error: ErrorMock(), response: nil)
 
         // Then
         let lastResourceTime = rumTime.now
@@ -78,8 +78,8 @@ class ViewLoadingMetricsTests: XCTestCase {
 
         // When (start view and initial resources)
         monitor.startView(key: "view", name: "ViewName")
-        monitor.startResource(resourceKey: "resource1", url: .mockRandom())
-        monitor.startResource(resourceKey: "resource2", url: .mockRandom())
+        monitor.startResource(key: "resource1", url: .mockRandom())
+        monitor.startResource(key: "resource2", url: .mockRandom())
         rumTime.now.addTimeInterval(TimeBasedTNSResourcePredicate.defaultThreshold * 0.99) // Wait no more than threshold, so next resource is still counted
 
         // When (end resources during the same view)
@@ -87,13 +87,13 @@ class ViewLoadingMetricsTests: XCTestCase {
         let resource1RealDuration: TimeInterval = 5
         let resource1TaskInterval: DateInterval = .init(start: viewStartTime, duration: resource1RealDuration)
         monitor.addResourceMetrics(
-            resourceKey: "resource1",
+            key: "resource1",
             metrics: .mockWith(taskInterval: resource1TaskInterval),
             attributes: [:]
         )
-        monitor.stopResource(resourceKey: "resource1", response: .mockAny())
+        monitor.stopResource(key: "resource1", response: .mockAny())
         rumTime.now.addTimeInterval(1)
-        monitor.stopResource(resourceKey: "resource2", response: .mockAny())
+        monitor.stopResource(key: "resource2", response: .mockAny())
 
         // Then
         let lastResourceTime = max(resource1TaskInterval.end, rumTime.now)
@@ -122,21 +122,21 @@ class ViewLoadingMetricsTests: XCTestCase {
 
         // When (start view and initial resources)
         monitor.startView(key: "view", name: "ViewName")
-        monitor.startResource(resourceKey: "resource1", url: .mockRandom())
-        monitor.startResource(resourceKey: "resource2", url: .mockRandom())
+        monitor.startResource(key: "resource1", url: .mockRandom())
+        monitor.startResource(key: "resource2", url: .mockRandom())
 
         // When (start non-initial resource after threshold)
         rumTime.now.addTimeInterval(TimeBasedTNSResourcePredicate.defaultThreshold * 1.01) // Wait more than threshold, so next resource is not counted
-        monitor.startResource(resourceKey: "resource3", url: .mockRandom())
+        monitor.startResource(key: "resource3", url: .mockRandom())
 
         // When (end resources during the same view)
         rumTime.now.addTimeInterval(1)
-        monitor.stopResource(resourceKey: "resource1", response: .mockAny())
+        monitor.stopResource(key: "resource1", response: .mockAny())
         rumTime.now.addTimeInterval(1)
-        monitor.stopResourceWithError(resourceKey: "resource2", error: ErrorMock(), response: nil)
+        monitor.stopResourceWithError(key: "resource2", error: ErrorMock(), response: nil)
         let lastInitialResourceTime = rumTime.now
         rumTime.now.addTimeInterval(1)
-        monitor.stopResource(resourceKey: "resource3", response: .mockAny())
+        monitor.stopResource(key: "resource3", response: .mockAny())
 
         // Then
         let session = try RUMSessionMatcher
@@ -163,20 +163,20 @@ class ViewLoadingMetricsTests: XCTestCase {
 
         // When (start view and resources)
         monitor.startView(key: "view1", name: "FirstView")
-        monitor.startResource(resourceKey: "resource1", url: .mockRandom())
-        monitor.startResource(resourceKey: "resource2", url: .mockRandom())
-        monitor.startResource(resourceKey: "resource3", url: .mockRandom())
+        monitor.startResource(key: "resource1", url: .mockRandom())
+        monitor.startResource(key: "resource2", url: .mockRandom())
+        monitor.startResource(key: "resource3", url: .mockRandom())
 
         // When (end some resource during the same view)
         rumTime.now.addTimeInterval(1)
-        monitor.stopResource(resourceKey: "resource1", response: .mockAny())
+        monitor.stopResource(key: "resource1", response: .mockAny())
 
         // When (start another view before other resources end)
         monitor.startView(key: "view2", name: "SecondView")
         rumTime.now.addTimeInterval(1)
-        monitor.stopResource(resourceKey: "resource2", response: .mockAny())
+        monitor.stopResource(key: "resource2", response: .mockAny())
         rumTime.now.addTimeInterval(1)
-        monitor.stopResource(resourceKey: "resource3", response: .mockAny())
+        monitor.stopResource(key: "resource3", response: .mockAny())
 
         // Then
         let session = try RUMSessionMatcher
@@ -208,18 +208,18 @@ class ViewLoadingMetricsTests: XCTestCase {
 
         // When (start view and initial resources)
         monitor.startView(key: "view", name: "ViewName")
-        monitor.startResource(resourceKey: "resource1", url: .mockRandom())
-        monitor.startResource(resourceKey: "resource2", url: droppedResourceURL)
-        monitor.startResource(resourceKey: "resource3", url: droppedResourceURL)
+        monitor.startResource(key: "resource1", url: .mockRandom())
+        monitor.startResource(key: "resource2", url: droppedResourceURL)
+        monitor.startResource(key: "resource3", url: droppedResourceURL)
 
         // When (end resources during the same view)
         rumTime.now.addTimeInterval(1)
-        monitor.stopResource(resourceKey: "resource1", response: .mockAny())
+        monitor.stopResource(key: "resource1", response: .mockAny())
         let resource1EndTime = rumTime.now
         rumTime.now.addTimeInterval(1)
-        monitor.stopResource(resourceKey: "resource2", response: .mockAny())
+        monitor.stopResource(key: "resource2", response: .mockAny())
         rumTime.now.addTimeInterval(1)
-        monitor.stopResourceWithError(resourceKey: "resource3", error: ErrorMock(), response: nil)
+        monitor.stopResourceWithError(key: "resource3", error: ErrorMock(), response: nil)
 
         // Then
         let session = try RUMSessionMatcher
@@ -277,26 +277,26 @@ class ViewLoadingMetricsTests: XCTestCase {
         rumTime.now += 0.15.seconds
 
         // When (start view-initial resource)
-        monitor.startResource(resourceKey: "resource1", url: viewLoadingURL1)
+        monitor.startResource(key: "resource1", url: viewLoadingURL1)
         rumTime.now += 0.5.seconds
 
         // When (start resource unrelated to view loading)
-        monitor.startResource(resourceKey: "resourceX", url: otherURL)
+        monitor.startResource(key: "resourceX", url: otherURL)
         rumTime.now += 0.5.seconds
 
         // When (complete view-initial resource and start two more)
-        monitor.stopResource(resourceKey: "resource1", response: .mockAny())
-        monitor.startResource(resourceKey: "resource2", url: viewLoadingURL2)
-        monitor.startResource(resourceKey: "resource3", url: viewLoadingURL3)
+        monitor.stopResource(key: "resource1", response: .mockAny())
+        monitor.startResource(key: "resource2", url: viewLoadingURL2)
+        monitor.startResource(key: "resource3", url: viewLoadingURL3)
         rumTime.now += 1.5.seconds
 
         // When (complete all pending resources)
-        monitor.stopResource(resourceKey: "resource3", response: .mockAny())
+        monitor.stopResource(key: "resource3", response: .mockAny())
         rumTime.now += 0.25.seconds
-        monitor.stopResource(resourceKey: "resource2", response: .mockAny())
+        monitor.stopResource(key: "resource2", response: .mockAny())
         let lastInitialResourceCompletionTime = rumTime.now
         rumTime.now += 0.5.seconds
-        monitor.stopResource(resourceKey: "resourceX", response: .mockAny())
+        monitor.stopResource(key: "resourceX", response: .mockAny())
 
         // Then
         let session = try RUMSessionMatcher
