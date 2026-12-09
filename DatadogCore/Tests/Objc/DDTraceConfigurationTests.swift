@@ -73,7 +73,7 @@ class DDTraceConfigurationTests: XCTestCase {
         }
         objc.setURLSessionTracking(tracking)
 
-        swift.urlSessionTracking?.spanCustomization?(
+        swift.urlSessionTracking?.networkTracedRequestListener?(
             .init(url: url, httpMethod: "POST", httpBody: httpBody),
             DDNoopSpan(),
             response,

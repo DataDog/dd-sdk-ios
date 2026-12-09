@@ -323,7 +323,8 @@ public enum Trace
 [?] extension Trace
     public struct Configuration: SampledTelemetry, Sendable
         public typealias EventMapper = @Sendable (SpanEvent) -> SpanEvent
-        public typealias SpanCustomization = @Sendable (InterceptedRequest, OTSpan, URLResponse?, Error?) -> Void
+        public typealias NetworkTracedRequestListener = @Sendable (InterceptedRequest, OTSpan, URLResponse?, Error?) -> Void
+        public typealias SpanCustomization = NetworkTracedRequestListener
         public var sampleRate: SampleRate
         public var service: String?
         public var tags: [String: OTTagValue]?
@@ -337,7 +338,8 @@ public enum Trace
         public var featureFlags: FeatureFlags
         public struct URLSessionTracking: Sendable
             public var firstPartyHostsTracing: FirstPartyHostsTracing
-            public var spanCustomization: SpanCustomization?
+            public var networkTracedRequestListener: NetworkTracedRequestListener?
+            public var spanCustomization: NetworkTracedRequestListener?
             public enum FirstPartyHostsTracing: Sendable
                 case trace(hosts: Set<String>,sampleRate: Float = .maxSampleRate,contextInjection: TraceContextInjection = .sampled)
                 case traceWithHeaders(hostsWithHeaders: [String: Set<TracingHeaderType>],sampleRate: Float = .maxSampleRate,contextInjection: TraceContextInjection = .sampled)
@@ -345,7 +347,8 @@ public enum Trace
                 public static func traceWithHeaders(hostsWithHeaders: [String: Set<TracingHeaderType>],sampleRate: Float = .maxSampleRate,traceControlInjection: TraceContextInjection) -> Self
             public static let defaultRedactedStatusCodes: Set<Int> = [404]
             public var redactedStatusCodes: Set<Int>
-            public init(firstPartyHostsTracing: FirstPartyHostsTracing,redactedStatusCodes: Set<Int> = defaultRedactedStatusCodes,spanCustomization: SpanCustomization? = nil)
+            public init(firstPartyHostsTracing: FirstPartyHostsTracing,redactedStatusCodes: Set<Int> = defaultRedactedStatusCodes,networkTracedRequestListener: NetworkTracedRequestListener? = nil)
+            public init(firstPartyHostsTracing: FirstPartyHostsTracing,redactedStatusCodes: Set<Int> = defaultRedactedStatusCodes,spanCustomization: NetworkTracedRequestListener?)
         public init(sampleRate: SampleRate = .maxSampleRate,service: String? = nil,tags: [String: OTTagValue]? = nil,urlSessionTracking: URLSessionTracking? = nil,bundleWithRumEnabled: Bool = true,networkInfoEnabled: Bool = false,eventMapper: EventMapper? = nil,customEndpoint: URL? = nil,statsComputationEnabled: Bool = false,customStatsEndpoint: URL? = nil,featureFlags: FeatureFlags = .defaults)
 [?] extension Trace.Configuration
     public typealias FeatureFlags = [FeatureFlag: Bool]
