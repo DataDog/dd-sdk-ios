@@ -1,7 +1,7 @@
 ---
-last_updated: 2026-11-24
+last_updated: 2026-12-09
 sdk_version: 3.23.0
-verified_against_commit: 1f00346a6
+verified_against_commit: a9805b775
 tracked_files:
   - DatadogTrace/Sources/Trace.swift
   - DatadogTrace/Sources/TraceConfiguration.swift
@@ -82,21 +82,21 @@ Trace.enable(
         // Default: nil (disabled)
         urlSessionTracking: Trace.Configuration.URLSessionTracking(
             // Choose how distributed tracing headers are injected:
-            //   .trace(hosts:sampleRate:traceControlInjection:)
+            //   .trace(hosts:sampleRate:contextInjection:)
             //     - Injects Datadog AND W3C `tracecontext` headers
-            //   .traceWithHeaders(hostsWithHeaders:sampleRate:traceControlInjection:)
+            //   .traceWithHeaders(hostsWithHeaders:sampleRate:contextInjection:)
             //     - Injects only the header types you specify per host
             // sampleRate is the URLSession distributed tracing propagation rate (default: 100).
             // If a RUM session is active, propagated trace context and RUM resources
             // use the composed rate (e.g. 50% RUM and 80% trace => 40%). The session is
             // read synchronously, so requests made right after RUM.enable() are covered.
-            // traceControlInjection: .sampled (only sampled first-party requests carry context)
-            //                        or .all (every matching first-party request carries context).
-            //                        Default: .sampled
+            // contextInjection: .sampled (only sampled first-party requests carry context)
+            //                   or .all (every matching first-party request carries context).
+            //                   Default: .sampled
             firstPartyHostsTracing: .trace(
                 hosts: ["api.example.com", "example.com"],
                 sampleRate: 100.0,
-                traceControlInjection: .sampled
+                contextInjection: .sampled
             ),
 
             // HTTP status codes whose `resource.name` span tag is replaced
@@ -263,12 +263,13 @@ Re-exported from `DatadogInternal` so they are available with `import DatadogTra
 
 ### Automatic Network Instrumentation
 Set `urlSessionTracking` to connect Trace to the shared automatic `URLSession` network instrumentation layer. The URLSession layer observes requests broadly; Trace uses the configured first-party hosts to decide where distributed tracing applies:
-- **First-party hosts**: `.trace(hosts:sampleRate:traceControlInjection:)` injects Datadog AND W3C `tracecontext` headers. Use `.traceWithHeaders(hostsWithHeaders:...)` to pick header types per host (Datadog, B3, B3 multi, W3C).
+- **First-party hosts**: `.trace(hosts:sampleRate:contextInjection:)` injects Datadog AND W3C `tracecontext` headers. Use `.traceWithHeaders(hostsWithHeaders:...)` to pick header types per host (Datadog, B3, B3 multi, W3C).
 - **Existing headers**: Trace does not overwrite trace propagation headers already set on the request. An existing `baggage` header is merged instead: its entries are kept, and the SDK's values (`session.id`, `user.id`, and `account.id`) win for matching keys. RUM `urlSessionTracking` merges `baggage` the same way.
 - **Trace spans**: Trace records URLSession spans only for first-party requests when Trace owns automatic URLSession tracking. Avoid enabling Trace `urlSessionTracking` and RUM `urlSessionTracking` for the same requests; the overlap is a current limitation and can produce undefined or incorrect behavior. If RUM owns resource tracking, configure RUM `urlSessionTracking.firstPartyHostsTracing` so RUM resources carry trace context for APM correlation.
 - **Sampling**: `firstPartyHostsTracing.sampleRate` is the URLSession distributed tracing propagation rate. If a RUM session is active, propagation and RUM resources use the composed RUM session and first-party tracing decision; for example, `sessionSampleRate: 50` and `firstPartyHostsTracing.sampleRate: 80` produce a 40% propagated trace context rate. The injected context also carries that session's ID, and both come from one snapshot unless an active parent span supplies the trace's decision.
 - **RUM ownership**: automatic URLSession spans use the request-time RUM context when it is captured by network instrumentation. A captured absence of RUM context stays absent when the request finishes; it does not attach the request to a later view. If the captured RUM context belongs to a different session than the one injected in the request, which can briefly happen right after a session starts or stops, the span gets no RUM tags rather than a session that disagrees with its request. Manual spans retain their existing start-time behavior.
-- **Injection strategy**: `traceControlInjection` — `.sampled` (default) only injects context on sampled first-party requests; `.all` injects context, including drop decisions, on every matching first-party request.
+- **Injection strategy**: `contextInjection` — `.sampled` (default) only injects context on sampled first-party requests; `.all` injects context, including drop decisions, on every matching first-party request.
+- **Deprecated**: the `traceControlInjection:` label of `.trace` and `.traceWithHeaders` remains available as static factories; use `contextInjection:`. Patterns that bind the case with labels must use `contextInjection:`; positional patterns keep working.
 - **Status-code redaction**: `redactedStatusCodes` (default `[404]`) replaces the `resource.name` tag with the status code string for matching responses. Pass an empty set to disable.
 - **Span customization**: `spanCustomization` (default: `nil`) is called for each URLSession span Trace creates, after the default tags are set and before the span is finished. Use the span's `setTag(key:value:)` or `setOperationName(_:)` to customize it based on the request, response, or error. The callback receives an `InterceptedRequest` (`url`, `httpMethod`, `httpBody`) captured when the request is intercepted, not the original `URLRequest`. It is not called for requests Trace does not create a span for, such as third-party requests or requests tracked by RUM (use RUM `resourceAttributesProvider` for those). `httpBody` is `nil` if the body is provided through `httpBodyStream` or if the task was created with `uploadTask(with:from:)` or `uploadTask(with:fromFile:)`. Keep the implementation fast and do not make any assumptions on the thread used to run it.
 - **Duration breakdown**: For DNS / SSL / TTFB timing, also call `URLSessionInstrumentation.enableDurationBreakdown(with: .init(delegateClass: YourURLSessionDelegate.self))` after `Trace.enable()`.
@@ -307,6 +308,7 @@ Automatically instrumented `URLSession` spans have no call site to tag. Do **not
 - **`statsComputationEnabled`** (default: `false`) — when enabled, the SDK aggregates APM stats (request hits, errors, and latency distributions) on-device from eligible finished spans, including sampled-out ones, and uploads them to the Datadog stats intake. Eligible spans are top-level and measured spans, and spans of kind `client`, `server`, `producer` or `consumer`. Uploaded spans are stamped with `_dd.compute_stats=0` so the backend does not compute stats for the same traffic again; when it is disabled, a `_dd.compute_stats` tag set by the app is uploaded unchanged. Enabling it does not change which spans are uploaded. Aggregation and upload respect tracking consent, and `Datadog.clearAllData()` also clears the stats still in memory. Stats are written to storage every 30 seconds, on a best-effort basis while the app may be suspended, and on macOS when the app terminates. Requests tracked by RUM `urlSessionTracking` produce no Trace span, so they are not aggregated. Also available on `DDTraceConfiguration` from Objective-C. The deprecated `featureFlags[.clientSideStats]` (`client_side_stats` in `DDTraceConfiguration.featureFlags`) still enables it, even when `statsComputationEnabled` is `false`.
 - **Cardinality limit**: each time bucket retains at most 100 regular groups across deployments, plus one overflow group per deployment. Extra keys are aggregated under service `tracer_blocked_value`, preserving counts and latency statistics by deployment but excluding that traffic from queries filtered to the original service. Overflow is exported with its bucket, never early. A bucket holds at most 10 overflow groups; spans of further deployments are dropped and counted in telemetry. Only the version can change at runtime, so this needs spans from more than 10 versions ending in the same bucket. This bounds retained groups per bucket, not total SDK memory. A bucket larger than 500 KB, under half the 1 MB storage event limit and possible with wide latency ranges, is stored in pieces that are merged again at upload; pieces in different requests set `SplitPayload`. A group too large to store even alone, only possible with very long strings in the group or its bucket metadata, is dropped, logged and counted in telemetry.
 - **Service entries**: root spans, children of explicitly remote contexts, and local children whose `service.name` differs from their parent's are top-level for stats. Service overrides are captured when the child finishes, before event mapping, including updates made after span creation. Automatic `URLSession` spans compare with the span that was active when the request was instrumented, when that span is their parent. This intentionally differs from Go's start-time classification; later parent changes do not reclassify finished children. The parent ID and uploaded span fields are unchanged. OpenTelemetry local-service comparisons require a parent span object (explicit or active); a bare local `SpanContext` has no service metadata and is not assumed to be remote, so its child is not a service entry. `SpanEvent.serviceName` is read-only: adding a `service.name` tag in an event mapper does not override that field or create a service boundary. No child stats are buffered waiting for a parent to finish.
+- **Deprecated**: the `clientSideStats` feature flag still turns on `statsComputationEnabled`; use `statsComputationEnabled`.
 - **`customStatsEndpoint`** (default: `nil`) — overrides the client-side stats intake URL. Independent of `customEndpoint` (spans) and has no effect unless client-side stats are enabled. Also available on `DDTraceConfiguration` from Objective-C.
 
 ### Manual Header Propagation

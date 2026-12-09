@@ -25,7 +25,7 @@ struct TraceScenario: Scenario {
                     firstPartyHostsTracing: .trace(
                         hosts: ["httpbin.org"],
                         sampleRate: 100,
-                        traceControlInjection: .all
+                        contextInjection: .all
                     )
                 ),
                 // Exercise the client-side stats upload pipeline (MessagePack + deflate to

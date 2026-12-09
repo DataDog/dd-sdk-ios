@@ -273,14 +273,14 @@ private extension RUM.Configuration.URLSessionTracking {
     func overriding(with trace: RemoteConfiguration.Trace) -> Self {
         var tracking = self
         let sampleRate = trace.sampleRate.map { SampleRate($0) }
-        let traceControlInjection = trace.traceContextInjection.map { TraceContextInjection($0) }
+        let contextInjection = trace.traceContextInjection.map { TraceContextInjection($0) }
 
         guard let tracedHosts = trace.tracedHosts else {
             // No hosts in the remote config: keep whatever propagation exists, refreshing only its
             // sample rate / injection strategy when the remote provides them.
             tracking.firstPartyHostsTracing = tracking.firstPartyHostsTracing?.overriding(
                 sampleRate: sampleRate,
-                traceControlInjection: traceControlInjection
+                contextInjection: contextInjection
             )
             return tracking
         }
@@ -295,7 +295,7 @@ private extension RUM.Configuration.URLSessionTracking {
         tracking.firstPartyHostsTracing = FirstPartyHostsTracing(
             tracedHosts,
             sampleRate: sampleRate ?? tracking.firstPartyHostsTracing?.sampleRate,
-            traceControlInjection: traceControlInjection ?? tracking.firstPartyHostsTracing?.traceControlInjection
+            contextInjection: contextInjection ?? tracking.firstPartyHostsTracing?.contextInjection
         )
         return tracking
     }
@@ -325,7 +325,7 @@ private extension RUM.Configuration.URLSessionTracking.FirstPartyHostsTracing {
     }
 
     /// The trace context injection strategy carried by this configuration.
-    var traceControlInjection: TraceContextInjection {
+    var contextInjection: TraceContextInjection {
         switch self {
         case let .trace(_, _, injection), let .traceWithHeaders(_, _, injection):
             return injection
@@ -340,14 +340,14 @@ private extension RUM.Configuration.URLSessionTracking.FirstPartyHostsTracing {
     /// - Parameters:
     ///   - tracedHosts: The remote `trace` namespace's traced hosts; must be non-empty.
     ///   - sampleRate: The trace propagation sample rate to apply.
-    ///   - traceControlInjection: The trace context injection strategy to apply.
-    init(_ tracedHosts: [RemoteConfiguration.Trace.TracedHosts], sampleRate: SampleRate?, traceControlInjection: TraceContextInjection?) {
+    ///   - contextInjection: The trace context injection strategy to apply.
+    init(_ tracedHosts: [RemoteConfiguration.Trace.TracedHosts], sampleRate: SampleRate?, contextInjection: TraceContextInjection?) {
         self = .traceWithHeaders(
             hostsWithHeaders: tracedHosts.reduce(into: [:]) {
                 $0[$1.host] = Set($1.propagatorTypes.map { TracingHeaderType($0) })
             },
             sampleRate: sampleRate ?? .maxSampleRate,
-            traceControlInjection: traceControlInjection ?? .sampled
+            contextInjection: contextInjection ?? .sampled
         )
     }
 
@@ -356,23 +356,23 @@ private extension RUM.Configuration.URLSessionTracking.FirstPartyHostsTracing {
     ///
     /// - Parameters:
     ///   - sampleRate: The trace propagation sample rate to apply, or `nil` to keep the current one.
-    ///   - traceControlInjection: The trace context injection strategy to apply, or `nil` to keep the
+    ///   - contextInjection: The trace context injection strategy to apply, or `nil` to keep the
     ///     current one.
     /// - Returns: A configuration with the same hosts (and header formats), the given sample rate and
     ///   injection strategy overriding the current ones where present.
-    func overriding(sampleRate: SampleRate?, traceControlInjection: TraceContextInjection?) -> Self {
+    func overriding(sampleRate: SampleRate?, contextInjection: TraceContextInjection?) -> Self {
         switch self {
         case let .trace(hosts, currentSampleRate, currentInjection):
             return .trace(
                 hosts: hosts,
                 sampleRate: sampleRate ?? currentSampleRate,
-                traceControlInjection: traceControlInjection ?? currentInjection
+                contextInjection: contextInjection ?? currentInjection
             )
         case let .traceWithHeaders(hostsWithHeaders, currentSampleRate, currentInjection):
             return .traceWithHeaders(
                 hostsWithHeaders: hostsWithHeaders,
                 sampleRate: sampleRate ?? currentSampleRate,
-                traceControlInjection: traceControlInjection ?? currentInjection
+                contextInjection: contextInjection ?? currentInjection
             )
         }
     }

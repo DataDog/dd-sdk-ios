@@ -267,7 +267,7 @@ class HeadBasedSamplingTests: XCTestCase {
         // Given
         traceConfig.sampleRate = localTraceSampling
         traceConfig.urlSessionTracking = .init(
-            firstPartyHostsTracing: .trace(hosts: ["foo.com"], sampleRate: distributedTraceSampling, traceControlInjection: .all)
+            firstPartyHostsTracing: .trace(hosts: ["foo.com"], sampleRate: distributedTraceSampling, contextInjection: .all)
         )
         Trace.enable(with: traceConfig, in: core)
         URLSessionInstrumentation.enableDurationBreakdown(with: .init(delegateClass: InstrumentedSessionDelegate.self), in: core)
@@ -348,7 +348,7 @@ class HeadBasedSamplingTests: XCTestCase {
         // Given
         traceConfig.sampleRate = localTraceSampling
         traceConfig.urlSessionTracking = .init(
-            firstPartyHostsTracing: .trace(hosts: ["foo.com"], sampleRate: distributedTraceSampling, traceControlInjection: .all)
+            firstPartyHostsTracing: .trace(hosts: ["foo.com"], sampleRate: distributedTraceSampling, contextInjection: .all)
         )
         Trace.enable(with: traceConfig, in: core)
         URLSessionInstrumentation.enableDurationBreakdown(with: .init(delegateClass: InstrumentedSessionDelegate.self), in: core)
@@ -387,7 +387,7 @@ class HeadBasedSamplingTests: XCTestCase {
         // Given
         traceConfig.sampleRate = localTraceSampling
         traceConfig.urlSessionTracking = .init(
-            firstPartyHostsTracing: .trace(hosts: ["foo.com"], sampleRate: distributedTraceSampling, traceControlInjection: .sampled)
+            firstPartyHostsTracing: .trace(hosts: ["foo.com"], sampleRate: distributedTraceSampling, contextInjection: .sampled)
         )
         Trace.enable(with: traceConfig, in: core)
         URLSessionInstrumentation.enableDurationBreakdown(with: .init(delegateClass: InstrumentedSessionDelegate.self), in: core)

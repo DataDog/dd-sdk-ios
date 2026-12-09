@@ -199,7 +199,7 @@ class RUMConfiguration_RemoteConfigurationTests: XCTestCase {
     func testWhenRemoteTraceProvidesHostsWithoutSampleRateOrInjection_itPreservesInCodeValues() {
         var configuration: RUM.Configuration = .mockWith {
             $0.urlSessionTracking = .init(
-                firstPartyHostsTracing: .trace(hosts: ["in-code.example.com"], sampleRate: 30, traceControlInjection: .all)
+                firstPartyHostsTracing: .trace(hosts: ["in-code.example.com"], sampleRate: 30, contextInjection: .all)
             )
         }
 
@@ -218,7 +218,7 @@ class RUMConfiguration_RemoteConfigurationTests: XCTestCase {
     func testWhenRemoteTraceProvidesOnlySampleRate_itUpdatesExistingTracingSampleRate() {
         var configuration: RUM.Configuration = .mockWith {
             $0.urlSessionTracking = .init(
-                firstPartyHostsTracing: .trace(hosts: ["in-code.example.com"], sampleRate: 20, traceControlInjection: .all)
+                firstPartyHostsTracing: .trace(hosts: ["in-code.example.com"], sampleRate: 20, contextInjection: .all)
             )
         }
 
