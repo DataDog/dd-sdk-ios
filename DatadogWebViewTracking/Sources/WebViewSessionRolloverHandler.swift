@@ -124,7 +124,7 @@ internal class WebViewSessionRolloverHandler {
 
     /// Registers a WebView in this handler.
     ///
-    /// Call this from ``WebViewTracking/enable(webView:hosts:logsSampleRate:in:)`` when instrumenting
+    /// Call this from ``WebViewTracking/enable(webView:allowedHosts:logsSampleRate:in:)`` when instrumenting
     /// a WebView, so it can be properly updated on RUM session rollovers.
     ///
     /// - Parameters:
