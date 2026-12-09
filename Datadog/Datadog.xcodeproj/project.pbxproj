@@ -82,6 +82,10 @@
 		1019DFD92FB1BB2E006599B4 /* DatadogSiteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1019DFD82FB1BB23006599B4 /* DatadogSiteTests.swift */; };
 		105A620FA1057874EB1324D1 /* thread_utils.c in Sources */ = {isa = PBXBuildFile; fileRef = 26220F98E84CECB9FB9A3545 /* thread_utils.c */; };
 		1078B5138B9AC8B7ECA58D7C /* CollapsingLowestDenseStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59B98EA5D5BFA33BE350E840 /* CollapsingLowestDenseStore.swift */; };
+		10C7A83F30C955CB00C38A68 /* MonoSignalForwarding.c in Sources */ = {isa = PBXBuildFile; fileRef = 10C7A83E30C955CB00C38A68 /* MonoSignalForwarding.c */; };
+		10C7A84030C955CB00C38A68 /* MonoSignalForwarding.h in Headers */ = {isa = PBXBuildFile; fileRef = 10C7A83B30C955CB00C38A68 /* MonoSignalForwarding.h */; settings = {ATTRIBUTES = (Private, ); }; };
+		10C7A84130C955CB00C38A68 /* MonoSignalForwarding_testing.h in Headers */ = {isa = PBXBuildFile; fileRef = 10C7A83C30C955CB00C38A68 /* MonoSignalForwarding_testing.h */; };
+		10C7A84330C956DF00C38A68 /* MonoSignalForwardingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10C7A84230C956DF00C38A68 /* MonoSignalForwardingTests.swift */; };
 		10E9062A2FBDB81A002D5F45 /* RemoteConfigurationProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10E906292FBDB818002D5F45 /* RemoteConfigurationProvider.swift */; };
 		10E9062C2FBDBA4B002D5F45 /* RemoteConfigurationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10E9062B2FBDBA3C002D5F45 /* RemoteConfigurationTests.swift */; };
 		11030D5F2D959EAD00732D5F /* DatadogLogs.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D207317C29A5226A00ECBF94 /* DatadogLogs.framework */; };
@@ -2176,6 +2180,11 @@
 		0DC99690D2C06742BC91A65E /* webp_enc.c */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.c; path = webp_enc.c; sourceTree = "<group>"; };
 		0E778A27EA7132C0DDC16E25 /* backward_references_enc.c */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.c; path = backward_references_enc.c; sourceTree = "<group>"; };
 		1019DFD82FB1BB23006599B4 /* DatadogSiteTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatadogSiteTests.swift; sourceTree = "<group>"; };
+		10C7A83A30C955CB00C38A68 /* module.modulemap */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.module-map"; path = module.modulemap; sourceTree = "<group>"; };
+		10C7A83B30C955CB00C38A68 /* MonoSignalForwarding.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MonoSignalForwarding.h; sourceTree = "<group>"; };
+		10C7A83C30C955CB00C38A68 /* MonoSignalForwarding_testing.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MonoSignalForwarding_testing.h; sourceTree = "<group>"; };
+		10C7A83E30C955CB00C38A68 /* MonoSignalForwarding.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = MonoSignalForwarding.c; path = ../DatadogCrashReporting/Private/MonoSignalForwarding.c; sourceTree = SOURCE_ROOT; };
+		10C7A84230C956DF00C38A68 /* MonoSignalForwardingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MonoSignalForwardingTests.swift; sourceTree = "<group>"; };
 		10E906292FBDB818002D5F45 /* RemoteConfigurationProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteConfigurationProvider.swift; sourceTree = "<group>"; };
 		10E9062B2FBDBA3C002D5F45 /* RemoteConfigurationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteConfigurationTests.swift; sourceTree = "<group>"; };
 		11014EACF1FB9927DAD57822 /* EvaluationMocks.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = EvaluationMocks.swift; sourceTree = "<group>"; };
@@ -4103,6 +4112,17 @@
 			);
 			path = AppKit;
 			sourceTree = "<group>";
+		};
+		10C7A83D30C955CB00C38A68 /* include */ = {
+			isa = PBXGroup;
+			children = (
+				10C7A83A30C955CB00C38A68 /* module.modulemap */,
+				10C7A83B30C955CB00C38A68 /* MonoSignalForwarding.h */,
+				10C7A83C30C955CB00C38A68 /* MonoSignalForwarding_testing.h */,
+			);
+			name = include;
+			path = ../DatadogCrashReporting/Private/include;
+			sourceTree = SOURCE_ROOT;
 		};
 		111201C02E93C13000375DA3 /* AppState */ = {
 			isa = PBXGroup;
@@ -6119,6 +6139,8 @@
 				D296F1182EF97E9500BD088B /* CrashReportSender.swift */,
 				D296F11B2EF97F0700BD088B /* CrashReportException.swift */,
 				D22689C12EB12D1F00875E44 /* KSCrashIntegration */,
+				10C7A83D30C955CB00C38A68 /* include */,
+				10C7A83E30C955CB00C38A68 /* MonoSignalForwarding.c */,
 			);
 			name = DatadogCrashReporting;
 			path = ../DatadogCrashReporting/Sources;
@@ -7209,6 +7231,7 @@
 				D2268AE92EB50F7F00875E44 /* DatadogDiagnosticFilterTests.swift */,
 				D2268AEF2EB51FB600875E44 /* DatadogCrashReportFilterTests.swift */,
 				D253E65D2EBA478E0074BEC4 /* KSCrashBacktraceTests.swift */,
+				10C7A84230C956DF00C38A68 /* MonoSignalForwardingTests.swift */,
 			);
 			path = KSCrashIntegration;
 			sourceTree = "<group>";
@@ -8204,6 +8227,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				61B7886425C180CB002675B5 /* DatadogCrashReporting.h in Headers */,
+				10C7A84030C955CB00C38A68 /* MonoSignalForwarding.h in Headers */,
+				10C7A84130C955CB00C38A68 /* MonoSignalForwarding_testing.h in Headers */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -9947,6 +9972,7 @@
 			files = (
 				D253E65C2EBA31C40074BEC4 /* KSCrashBacktrace.swift in Sources */,
 				D2268AD22EB4DA4100875E44 /* DatadogTypeSafeFilter.swift in Sources */,
+				10C7A83F30C955CB00C38A68 /* MonoSignalForwarding.c in Sources */,
 				D293302C2A137DAD0029C9EA /* CrashReportingFeature.swift in Sources */,
 				D22689C32EB12D3D00875E44 /* KSCrashPlugin.swift in Sources */,
 				D214DA8329DF2D5E004D0AE8 /* CrashReporting.swift in Sources */,
@@ -9972,6 +9998,7 @@
 				D2268AEB2EB50F7F00875E44 /* DatadogDiagnosticFilterTests.swift in Sources */,
 				D296F1272EF98E9C00BD088B /* CrashReportSenderTests.swift in Sources */,
 				D22689C82EB2151F00875E44 /* KSCrashPluginTests.swift in Sources */,
+				10C7A84330C956DF00C38A68 /* MonoSignalForwardingTests.swift in Sources */,
 				D296F1252EF9896500BD088B /* CrashContextCoreProviderTests.swift in Sources */,
 				D296F11F2EF9820D00BD088B /* CrashReportingFeatureTests.swift in Sources */,
 				D253E65F2EBA478E0074BEC4 /* KSCrashBacktraceTests.swift in Sources */,
@@ -12137,6 +12164,7 @@
 				SKIP_INSTALL = YES;
 				SUPPORTED_PLATFORMS = "appletvos appletvsimulator iphoneos iphonesimulator macosx watchos watchsimulator xros xrsimulator";
 				SUPPORTS_MACCATALYST = NO;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/../DatadogCrashReporting/Private/include";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				TARGETED_DEVICE_FAMILY = "1,2,3,4,7";
 			};
@@ -12169,6 +12197,7 @@
 				SKIP_INSTALL = YES;
 				SUPPORTED_PLATFORMS = "appletvos appletvsimulator iphoneos iphonesimulator macosx watchos watchsimulator xros xrsimulator";
 				SUPPORTS_MACCATALYST = NO;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/../DatadogCrashReporting/Private/include";
 				TARGETED_DEVICE_FAMILY = "1,2,3,4,7";
 			};
 			name = Release;
@@ -12200,6 +12229,7 @@
 				SKIP_INSTALL = YES;
 				SUPPORTED_PLATFORMS = "appletvos appletvsimulator iphoneos iphonesimulator macosx watchos watchsimulator xros xrsimulator";
 				SUPPORTS_MACCATALYST = NO;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/../DatadogCrashReporting/Private/include";
 				TARGETED_DEVICE_FAMILY = "1,2,3,4,7";
 			};
 			name = Integration;
@@ -12221,6 +12251,7 @@
 				SUPPORTED_PLATFORMS = "appletvos appletvsimulator iphoneos iphonesimulator macosx watchos watchsimulator xros xrsimulator";
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = YES;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/../DatadogCrashReporting/Private/include";
 				TARGETED_DEVICE_FAMILY = "1,2,3,4,7";
 			};
 			name = Debug;
@@ -12242,6 +12273,7 @@
 				SUPPORTED_PLATFORMS = "appletvos appletvsimulator iphoneos iphonesimulator macosx watchos watchsimulator xros xrsimulator";
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = YES;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/../DatadogCrashReporting/Private/include";
 				TARGETED_DEVICE_FAMILY = "1,2,3,4,7";
 			};
 			name = Release;
@@ -12263,6 +12295,7 @@
 				SUPPORTED_PLATFORMS = "appletvos appletvsimulator iphoneos iphonesimulator macosx watchos watchsimulator xros xrsimulator";
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = YES;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/../DatadogCrashReporting/Private/include";
 				TARGETED_DEVICE_FAMILY = "1,2,3,4,7";
 			};
 			name = Integration;

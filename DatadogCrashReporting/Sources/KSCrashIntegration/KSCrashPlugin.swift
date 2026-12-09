@@ -18,6 +18,14 @@ internal import KSCrashFilters
 @_implementationOnly import KSCrashRecording
 @_implementationOnly import KSCrashFilters
 #endif
+
+// Keep this implementation-only. Otherwise, DatadogCrashReportingPrivate becomes a transitive module dependency,
+// but it is not distributed as an XCFramework.
+#if swift(>=6.0)
+internal import DatadogCrashReportingPrivate
+#else
+@_implementationOnly import DatadogCrashReportingPrivate
+#endif
 // swiftlint:enable duplicate_imports
 
 /// The implementation of `CrashReportingPlugin`.
@@ -29,7 +37,11 @@ internal class KSCrashPlugin: NSObject, CrashReportingPlugin {
 
     init(_ kscrash: KSCrash = .shared, telemetry: Telemetry = NOPTelemetry()) throws {
         do {
+            // In .NET MAUI apps, Mono must handle the faults it recovers from (`NullReferenceException`) before KSCrash
+            // reports them as crashes.
+            dd_mono_forwarding_capture_previous_handlers()
             try kscrash.install(with: .datadog())
+            dd_mono_forwarding_install()
             kscrash.reportStore?.sink = CrashReportFilterPipeline(
                 filters: [
                     DatadogTypeSafeFilter(),

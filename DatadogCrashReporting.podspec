@@ -22,10 +22,20 @@ Pod::Spec.new do |s|
 
   s.source = { :git => 'https://github.com/DataDog/dd-sdk-ios.git', :tag => s.version.to_s }
 
-  s.source_files = "DatadogCrashReporting/Sources/**/*.swift"
+  s.source_files = ["DatadogCrashReporting/Sources/**/*.swift",
+                    "DatadogCrashReporting/Private/**/*.{h,c}"]
+
+  s.private_header_files = ["DatadogCrashReporting/Private/**/*.h"]
+
+  s.preserve_paths = "DatadogCrashReporting/Private/include/module.modulemap"
+
   s.dependency 'DatadogInternal', s.version.to_s
   s.dependency 'KSCrash/Recording', '2.5.1'
   s.dependency 'KSCrash/Filters', '2.5.1'
+
+  s.pod_target_xcconfig = {
+    'SWIFT_INCLUDE_PATHS' => '$(PODS_TARGET_SRCROOT)/DatadogCrashReporting/Private/include'
+  }
 
   s.resource_bundle = {
     "DatadogCrashReporting" => "DatadogCrashReporting/Resources/PrivacyInfo.xcprivacy"
