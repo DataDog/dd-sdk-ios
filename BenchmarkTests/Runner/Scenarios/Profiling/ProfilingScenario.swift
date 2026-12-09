@@ -55,7 +55,10 @@ struct ProfilingScenario: Scenario {
             with: RUM.Configuration(
                 applicationID: info.applicationID,
                 longTaskThreshold: 0.1,
-                appHangThreshold: 0.4
+                appHangThreshold: 0.4,
+                // Heavy-allocation workloads create synthetic outliers in profiler diagnostics.
+                // Keep benchmark telemetry out of SDK health dashboards.
+                telemetrySampleRate: 0
             )
         )
 

@@ -134,10 +134,9 @@ internal final class DatadogProfiler: ProfileSnapshotProvider, @unchecked Sendab
 
     deinit {
         dd_profiler_set_allocation_failure_callback(Unmanaged.passUnretained(self).toOpaque(), nil)
-        stopTimer()
+        stopScheduling()
         dd_profiler_stop()
         discardCurrentProfile()
-        stopScheduling()
     }
 }
 
