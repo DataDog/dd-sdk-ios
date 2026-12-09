@@ -145,58 +145,6 @@ class MonoSignalForwardingTests: XCTestCase {
         XCTAssertEqual(FakeHandlers.kscrashCalls, 0)
     }
 
-    // MARK: - Forwarding without Mono's API (device builds)
-
-    func testExecutableRange_pcInExecutable_monoRecovers_kscrashIsNotCalled() {
-        // Given
-        configureForwardingByExecutableRange(for: SIGSEGV)
-        FakeHandlers.monoRecovers = true
-
-        // When
-        handle(SIGSEGV, faultAddress: 0x8)
-
-        // Then
-        XCTAssertEqual(FakeHandlers.monoCalls, 1)
-        XCTAssertEqual(FakeHandlers.kscrashCalls, 0)
-    }
-
-    func testExecutableRange_monoDoesNotRecover_callsKSCrashOnce() {
-        // Given
-        configureForwardingByExecutableRange(for: SIGSEGV)
-
-        // When
-        handle(SIGSEGV, faultAddress: 0x8)
-
-        // Then
-        XCTAssertEqual(FakeHandlers.monoCalls, 1)
-        XCTAssertEqual(FakeHandlers.kscrashCalls, 1)
-    }
-
-    func testExecutableRange_pcOutsideExecutable_isNotForwardedToMono() {
-        // Given: a fault in another image (a system framework, the Datadog SDK...)
-        configureForwardingByExecutableRange(for: SIGSEGV)
-        dd_mono_test_context_set_pc(context, pc + 0x1000)
-
-        // When
-        handle(SIGSEGV, faultAddress: 0x8)
-
-        // Then
-        XCTAssertEqual(FakeHandlers.monoCalls, 0)
-        XCTAssertEqual(FakeHandlers.kscrashCalls, 1)
-    }
-
-    func testExecutableRange_faultAbove4KB_isNotForwardedToMono() {
-        // Given
-        configureForwardingByExecutableRange(for: SIGSEGV)
-
-        // When
-        handle(SIGSEGV, faultAddress: 4_097)
-
-        // Then
-        XCTAssertEqual(FakeHandlers.monoCalls, 0)
-        XCTAssertEqual(FakeHandlers.kscrashCalls, 1)
-    }
-
     // MARK: - Installation
 
     func testInstall_withNonMonoPreviousHandlers_installsNothing() {
@@ -249,42 +197,11 @@ class MonoSignalForwardingTests: XCTestCase {
         XCTAssertEqual(FakeHandlers.kscrashCalls, 1)
     }
 
-    func testInstall_withoutMonoAPI_detectsDotNetByItsObjectiveCClass() throws {
-        // Given: Mono's API isn't exported (device builds), but the handlers' image (this test image) defines the
-        // .NET for iOS runtime's `XamarinGCHandle` class
-        let originals = saveActions()
-        defer { restore(originals) }
-        dd_mono_forwarding_ignore_mono_api_for_testing(true)
-        defer { dd_mono_forwarding_ignore_mono_api_for_testing(false) }
-        XCTAssertNotNil(NSClassFromString("XamarinGCHandle"))
-        setAction(FakeHandlers.mono, for: SIGSEGV)
-        setAction(FakeHandlers.mono, for: SIGBUS)
-
-        // When
-        let captured = dd_mono_forwarding_capture_previous_handlers()
-        setAction(FakeHandlers.kscrash, for: SIGSEGV)
-        setAction(FakeHandlers.kscrash, for: SIGBUS)
-        let installed = dd_mono_forwarding_install()
-
-        // Then
-        XCTAssertTrue(captured)
-        XCTAssertTrue(installed)
-
-        // When: a fault whose PC is outside this image (`raise` runs in libsystem_kernel)
-        raise(SIGBUS)
-
-        // Then: it goes to KSCrash only
-        XCTAssertEqual(FakeHandlers.monoCalls, 0)
-        XCTAssertEqual(FakeHandlers.kscrashCalls, 1)
-    }
-
     func testEnablingTwice_keepsForwardingToMono() {
-        // Given: forwarding installed in an app whose executable holds the runtime's `XamarinGCHandle` class, Mono's
-        // handlers and, when the SDK is linked statically, the forwarding handler itself
+        // Given: forwarding installed, with Mono's handlers and API in this test image, which also holds the forwarding
+        // handler when the SDK is linked statically (SPM)
         let originals = saveActions()
         defer { restore(originals) }
-        dd_mono_forwarding_ignore_mono_api_for_testing(true)
-        defer { dd_mono_forwarding_ignore_mono_api_for_testing(false) }
         setAction(FakeHandlers.mono, for: SIGSEGV)
         setAction(FakeHandlers.mono, for: SIGBUS)
         XCTAssertTrue(dd_mono_forwarding_capture_previous_handlers())
@@ -326,12 +243,6 @@ class MonoSignalForwardingTests: XCTestCase {
         var mono = action(FakeHandlers.mono)
         var kscrash = action(FakeHandlers.kscrash)
         dd_mono_forwarding_set_for_testing(signum, &mono, &kscrash, FakeHandlers.findManagedCode, FakeHandlers.currentDomain)
-    }
-
-    private func configureForwardingByExecutableRange(for signum: Int32) {
-        var mono = action(FakeHandlers.mono)
-        var kscrash = action(FakeHandlers.kscrash)
-        dd_mono_forwarding_set_executable_range_for_testing(signum, &mono, &kscrash, pc - 0x100, pc + 0x100)
     }
 
     private func handle(_ signum: Int32, faultAddress: UInt) {
@@ -382,10 +293,6 @@ private enum FakeHandlers {
         FakeHandlers.hasDomain ? UnsafeMutableRawPointer(bitPattern: 0x1) : nil
     }
 }
-
-/// The .NET for iOS runtime defines this class in the app executable, next to Mono.
-@objc(XamarinGCHandle)
-private class FakeXamarinGCHandle: NSObject {}
 
 /// Mono's embedding API, exported from this test image so that `FakeHandlers.mono` is detected as Mono's handler.
 @_cdecl("mono_jit_info_table_find")
