@@ -84,7 +84,7 @@ extension AppConfiguration {
         appConfiguration.testScenario?.configureFeatures()
 
         // Set user information
-        Datadog.setUserInfo(id: "abcd-1234", name: "foo", email: "foo@example.com", extraInfo: ["key-extraUserInfo": "value-extraUserInfo"])
+        Datadog.setUserInfo(id: "abcd-1234", name: "foo", email: "foo@example.com", attributes: ["key-extraUserInfo": "value-extraUserInfo"])
 
         // Create Logger
         logger = Logger.create(

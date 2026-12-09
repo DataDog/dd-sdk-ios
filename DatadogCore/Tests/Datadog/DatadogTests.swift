@@ -243,7 +243,7 @@ class DatadogTests: XCTestCase {
             id: "foo",
             name: "bar",
             email: "foo@bar.com",
-            extraInfo: ["abc": 123]
+            attributes: ["abc": 123]
         )
         core?.set(anonymousId: "anonymous-id")
 
@@ -276,10 +276,10 @@ class DatadogTests: XCTestCase {
             id: "foo",
             name: "bar",
             email: "foo@bar.com",
-            extraInfo: ["abc": 123]
+            attributes: ["abc": 123]
         )
 
-        Datadog.addUserExtraInfo(["second": 667])
+        Datadog.addUserAttributes(["second": 667])
 
         XCTAssertEqual(core?.userInfoPublisher.current.id, "foo")
         XCTAssertEqual(core?.userInfoPublisher.current.name, "bar")
@@ -304,10 +304,10 @@ class DatadogTests: XCTestCase {
             id: "foo",
             name: "bar",
             email: "foo@bar.com",
-            extraInfo: ["abc": 123]
+            attributes: ["abc": 123]
         )
 
-        Datadog.addUserExtraInfo(["abc": nil, "second": 667])
+        Datadog.addUserAttributes(["abc": nil, "second": 667])
 
         XCTAssertEqual(core?.userInfoPublisher.current.id, "foo")
         XCTAssertEqual(core?.userInfoPublisher.current.name, "bar")
@@ -329,15 +329,67 @@ class DatadogTests: XCTestCase {
             id: "foo",
             name: "bar",
             email: "foo@bar.com",
-            extraInfo: ["abc": 123]
+            attributes: ["abc": 123]
         )
 
-        Datadog.addUserExtraInfo(["abc": 444])
+        Datadog.addUserAttributes(["abc": 444])
 
         XCTAssertEqual(core?.userInfoPublisher.current.id, "foo")
         XCTAssertEqual(core?.userInfoPublisher.current.name, "bar")
         XCTAssertEqual(core?.userInfoPublisher.current.email, "foo@bar.com")
         XCTAssertEqual(core?.userInfoPublisher.current.extraInfo as? [String: Int], ["abc": 444])
+
+        Datadog.flushAndDeinitialize()
+    }
+
+    func testSetUserInfoWithOnlyID() {
+        Datadog.initialize(
+            with: defaultConfig,
+            trackingConsent: .mockRandom()
+        )
+
+        let core = CoreRegistry.default as? DatadogCore
+
+        Datadog.setUserInfo(id: "foo")
+
+        XCTAssertEqual(core?.userInfoPublisher.current.id, "foo")
+        XCTAssertNil(core?.userInfoPublisher.current.name)
+        XCTAssertNil(core?.userInfoPublisher.current.email)
+        XCTAssertEqual(core?.userInfoPublisher.current.extraInfo as? [String: Int], [:])
+
+        Datadog.flushAndDeinitialize()
+    }
+
+    @available(*, deprecated)
+    func testUserExtraInfoLabelForwards() {
+        Datadog.initialize(
+            with: defaultConfig,
+            trackingConsent: .mockRandom()
+        )
+
+        let core = CoreRegistry.default as? DatadogCore
+
+        Datadog.setUserInfo(id: "foo", extraInfo: ["abc": 123])
+
+        XCTAssertEqual(core?.userInfoPublisher.current.id, "foo")
+        XCTAssertEqual(core?.userInfoPublisher.current.extraInfo as? [String: Int], ["abc": 123])
+
+        Datadog.flushAndDeinitialize()
+    }
+
+    @available(*, deprecated)
+    func testAddUserExtraInfoForwards() {
+        Datadog.initialize(
+            with: defaultConfig,
+            trackingConsent: .mockRandom()
+        )
+
+        let core = CoreRegistry.default as? DatadogCore
+
+        Datadog.setUserInfo(id: "foo", attributes: ["abc": 123])
+        Datadog.addUserExtraInfo(["abc": nil, "second": 667])
+
+        XCTAssertEqual(core?.userInfoPublisher.current.extraInfo as? [String: Int], ["second": 667])
 
         Datadog.flushAndDeinitialize()
     }
@@ -355,7 +407,7 @@ class DatadogTests: XCTestCase {
         Datadog.setAccountInfo(
             id: "foo",
             name: "bar",
-            extraInfo: ["abc": 123]
+            attributes: ["abc": 123]
         )
 
         XCTAssertEqual(core?.accountInfoPublisher.current?.id, "foo")
@@ -376,10 +428,10 @@ class DatadogTests: XCTestCase {
         Datadog.setAccountInfo(
             id: "foo",
             name: "bar",
-            extraInfo: ["abc": 123]
+            attributes: ["abc": 123]
         )
 
-        Datadog.addAccountExtraInfo(["second": 667])
+        Datadog.addAccountAttributes(["second": 667])
 
         XCTAssertEqual(core?.accountInfoPublisher.current?.id, "foo")
         XCTAssertEqual(core?.accountInfoPublisher.current?.name, "bar")
@@ -402,10 +454,10 @@ class DatadogTests: XCTestCase {
         Datadog.setAccountInfo(
             id: "foo",
             name: "bar",
-            extraInfo: ["abc": 123]
+            attributes: ["abc": 123]
         )
 
-        Datadog.addAccountExtraInfo(["abc": nil, "second": 667])
+        Datadog.addAccountAttributes(["abc": nil, "second": 667])
 
         XCTAssertEqual(core?.accountInfoPublisher.current?.id, "foo")
         XCTAssertEqual(core?.accountInfoPublisher.current?.name, "bar")
@@ -425,14 +477,65 @@ class DatadogTests: XCTestCase {
         Datadog.setAccountInfo(
             id: "foo",
             name: "bar",
-            extraInfo: ["abc": 123]
+            attributes: ["abc": 123]
         )
 
-        Datadog.addAccountExtraInfo(["abc": 444])
+        Datadog.addAccountAttributes(["abc": 444])
 
         XCTAssertEqual(core?.accountInfoPublisher.current?.id, "foo")
         XCTAssertEqual(core?.accountInfoPublisher.current?.name, "bar")
         XCTAssertEqual(core?.accountInfoPublisher.current?.extraInfo as? [String: Int], ["abc": 444])
+
+        Datadog.flushAndDeinitialize()
+    }
+
+    func testSetAccountInfoWithOnlyID() {
+        Datadog.initialize(
+            with: defaultConfig,
+            trackingConsent: .mockRandom()
+        )
+
+        let core = CoreRegistry.default as? DatadogCore
+
+        Datadog.setAccountInfo(id: "foo")
+
+        XCTAssertEqual(core?.accountInfoPublisher.current?.id, "foo")
+        XCTAssertNil(core?.accountInfoPublisher.current?.name)
+        XCTAssertEqual(core?.accountInfoPublisher.current?.extraInfo as? [String: Int], [:])
+
+        Datadog.flushAndDeinitialize()
+    }
+
+    @available(*, deprecated)
+    func testAccountExtraInfoLabelForwards() {
+        Datadog.initialize(
+            with: defaultConfig,
+            trackingConsent: .mockRandom()
+        )
+
+        let core = CoreRegistry.default as? DatadogCore
+
+        Datadog.setAccountInfo(id: "foo", extraInfo: ["abc": 123])
+
+        XCTAssertEqual(core?.accountInfoPublisher.current?.id, "foo")
+        XCTAssertEqual(core?.accountInfoPublisher.current?.extraInfo as? [String: Int], ["abc": 123])
+
+        Datadog.flushAndDeinitialize()
+    }
+
+    @available(*, deprecated)
+    func testAddAccountExtraInfoForwards() {
+        Datadog.initialize(
+            with: defaultConfig,
+            trackingConsent: .mockRandom()
+        )
+
+        let core = CoreRegistry.default as? DatadogCore
+
+        Datadog.setAccountInfo(id: "foo", attributes: ["abc": 123])
+        Datadog.addAccountExtraInfo(["abc": nil, "second": 667])
+
+        XCTAssertEqual(core?.accountInfoPublisher.current?.extraInfo as? [String: Int], ["second": 667])
 
         Datadog.flushAndDeinitialize()
     }
