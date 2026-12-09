@@ -8,7 +8,6 @@
 #define DD_MONO_SIGNAL_FORWARDING_TESTING_H_
 
 #include <signal.h>
-#include <stdbool.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -32,20 +31,6 @@ void dd_mono_forwarding_set_for_testing(int signum,
                                         const struct sigaction *kscrash,
                                         dd_mono_find_managed_code_fn find,
                                         dd_mono_get_current_domain_fn get_domain);
-
-/**
- * Same as `dd_mono_forwarding_set_for_testing`, for when Mono's API isn't exported (device builds): faults are
- * forwarded to Mono when PC is in `[code_start, code_end)`, the app executable that holds Mono and the AOT-compiled
- * managed code.
- */
-void dd_mono_forwarding_set_executable_range_for_testing(int signum,
-                                                         const struct sigaction *mono,
-                                                         const struct sigaction *kscrash,
-                                                         uintptr_t code_start,
-                                                         uintptr_t code_end);
-
-/** Makes `dd_mono_forwarding_capture_previous_handlers` behave as if Mono's API wasn't exported. */
-void dd_mono_forwarding_ignore_mono_api_for_testing(bool ignore);
 
 /** Clears all forwarding state. Doesn't change the process signal handlers. */
 void dd_mono_forwarding_reset_for_testing(void);

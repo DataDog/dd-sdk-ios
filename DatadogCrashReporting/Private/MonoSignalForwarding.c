@@ -8,8 +8,6 @@
 #include "MonoSignalForwarding_testing.h"
 
 #include <dlfcn.h>
-#include <mach-o/getsect.h>
-#include <objc/runtime.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdint.h>
@@ -23,10 +21,11 @@
 // `NullReferenceException`), the signal isn't a crash: KSCrash isn't called, so it neither reports it nor disables
 // its monitors. Every other fault goes to KSCrash, as without forwarding.
 //
-// Unlike Android, Mono's API isn't always exported on iOS: on device, Mono is linked statically into the app
-// executable, which only exports the symbols in its `-exported_symbols_list` (dotnet/macios). Without that API, the
-// .NET runtime is detected by its `XamarinGCHandle` Objective-C class, and a fault is treated as managed code when its
-// PC is in the app executable, where the AOT-compiled managed code is.
+// Forwarding needs Mono's `mono_jit_info_table_find` and `mono_domain_get` exports, to tell managed code from native
+// code. Without them, nothing is installed: a native fault sent to Mono first would be lost, since Mono's native crash
+// handler resets SIGABRT and SIGILL to their defaults before aborting. On device, Mono is linked statically into the
+// app executable, which only exports the symbols in its `-exported_symbols_list` (dotnet/macios), so the app (or the
+// .NET MAUI SDK) has to export them.
 
 _Static_assert(ATOMIC_BOOL_LOCK_FREE == 2, "atomic bools must be lock-free in a signal handler");
 _Static_assert(ATOMIC_POINTER_LOCK_FREE == 2, "atomic pointers must be lock-free in a signal handler");
@@ -44,13 +43,6 @@ static atomic_bool forwarding_enabled[FORWARDED_SIGNALS_COUNT];
 /// Set by `dd_mono_forwarding_capture_previous_handlers` when the previous handlers belong to Mono.
 static _Atomic(dd_mono_find_managed_code_fn) find_managed_code = NULL;
 static _Atomic(dd_mono_get_current_domain_fn) get_current_domain = NULL;
-
-/// Set instead when Mono's API isn't exported: the app executable's code, which holds Mono and the AOT-compiled
-/// managed code.
-static _Atomic(uintptr_t) executable_code_start = 0;
-static _Atomic(uintptr_t) executable_code_end = 0;
-
-static bool mono_api_ignored = false;
 
 /// Mono's implicit null checks only cover addresses up to 4 KB, whatever the system page size (16 KB on iOS arm64):
 /// `mono_is_addr_implicit_null_check` compares with `mono_target_pagesize()`, which is 4 KB on all targets. Faults above
@@ -141,30 +133,6 @@ static bool find_mono_api(const struct sigaction *action,
     return true;
 }
 
-/// Whether `action` is a handler from the app executable of a .NET for iOS app, which defines the runtime's
-/// `XamarinGCHandle` class. If so, returns the executable's code range.
-static bool find_dotnet_executable(const struct sigaction *action, uintptr_t *code_start, uintptr_t *code_end) {
-    void *address = handler_address(action);
-    Dl_info handler_image;
-    if (address == NULL || dladdr(address, &handler_image) == 0 || handler_image.dli_fbase == NULL) {
-        return false;
-    }
-    Class runtime_class = objc_getClass("XamarinGCHandle");
-    Dl_info class_image;
-    if (runtime_class == Nil || dladdr((const void *)runtime_class, &class_image) == 0 ||
-        class_image.dli_fbase != handler_image.dli_fbase) {
-        return false;
-    }
-    unsigned long size = 0;
-    const uint8_t *text = getsegmentdata((const struct mach_header_64 *)handler_image.dli_fbase, "__TEXT", &size);
-    if (text == NULL || size == 0) {
-        return false;
-    }
-    *code_start = (uintptr_t)text;
-    *code_end = (uintptr_t)text + size;
-    return true;
-}
-
 bool dd_mono_forwarding_capture_previous_handlers(void) {
     if (forwarding_installed()) {
         return true;
@@ -177,26 +145,14 @@ bool dd_mono_forwarding_capture_previous_handlers(void) {
     }
     dd_mono_find_managed_code_fn find = NULL;
     dd_mono_get_current_domain_fn get_domain = NULL;
-    bool has_mono_api = !mono_api_ignored;
-    for (size_t i = 0; i < FORWARDED_SIGNALS_COUNT && has_mono_api; i++) {
-        has_mono_api = find_mono_api(&previous[i], &find, &get_domain);
-    }
-    uintptr_t code_start = 0;
-    uintptr_t code_end = 0;
-    if (!has_mono_api) {
-        find = NULL;
-        get_domain = NULL;
-        for (size_t i = 0; i < FORWARDED_SIGNALS_COUNT; i++) {
-            if (!find_dotnet_executable(&previous[i], &code_start, &code_end)) {
-                return false;
-            }
+    for (size_t i = 0; i < FORWARDED_SIGNALS_COUNT; i++) {
+        if (!find_mono_api(&previous[i], &find, &get_domain)) {
+            return false;
         }
     }
     memcpy(mono_actions, previous, sizeof(mono_actions));
     atomic_store_explicit(&find_managed_code, find, memory_order_relaxed);
     atomic_store_explicit(&get_current_domain, get_domain, memory_order_relaxed);
-    atomic_store_explicit(&executable_code_start, code_start, memory_order_relaxed);
-    atomic_store_explicit(&executable_code_end, code_end, memory_order_relaxed);
     return true;
 }
 
@@ -204,8 +160,7 @@ bool dd_mono_forwarding_install(void) {
     if (forwarding_installed()) {
         return true;
     }
-    if (atomic_load_explicit(&find_managed_code, memory_order_relaxed) == NULL &&
-        atomic_load_explicit(&executable_code_end, memory_order_relaxed) == 0) {
+    if (atomic_load_explicit(&find_managed_code, memory_order_relaxed) == NULL) {
         return false;
     }
     struct sigaction current[FORWARDED_SIGNALS_COUNT];
@@ -251,15 +206,12 @@ static bool mono_may_recover(const siginfo_t *info, void *context) {
     }
     const dd_mono_find_managed_code_fn find = atomic_load_explicit(&find_managed_code, memory_order_relaxed);
     const dd_mono_get_current_domain_fn get_domain = atomic_load_explicit(&get_current_domain, memory_order_relaxed);
-    if (find != NULL && get_domain != NULL) {
-        // As in Mono's handler: a thread without a current domain isn't running managed code.
-        void *domain = get_domain();
-        return domain != NULL && find(domain, (void *)pc) != NULL;
+    if (find == NULL || get_domain == NULL) {
+        return false;
     }
-    // Without Mono's API: managed code is AOT-compiled into the app executable.
-    const uintptr_t code_start = atomic_load_explicit(&executable_code_start, memory_order_relaxed);
-    const uintptr_t code_end = atomic_load_explicit(&executable_code_end, memory_order_relaxed);
-    return pc >= code_start && pc < code_end;
+    // As in Mono's handler: a thread without a current domain isn't running managed code.
+    void *domain = get_domain();
+    return domain != NULL && find(domain, (void *)pc) != NULL;
 }
 
 static void call_action(const struct sigaction *action, int signum, siginfo_t *info, void *context) {
@@ -308,31 +260,7 @@ void dd_mono_forwarding_set_for_testing(int signum,
     kscrash_actions[i] = *kscrash;
     atomic_store_explicit(&find_managed_code, find, memory_order_relaxed);
     atomic_store_explicit(&get_current_domain, get_domain, memory_order_relaxed);
-    atomic_store_explicit(&executable_code_start, 0, memory_order_relaxed);
-    atomic_store_explicit(&executable_code_end, 0, memory_order_relaxed);
     atomic_store_explicit(&forwarding_enabled[i], true, memory_order_release);
-}
-
-void dd_mono_forwarding_set_executable_range_for_testing(int signum,
-                                                         const struct sigaction *mono,
-                                                         const struct sigaction *kscrash,
-                                                         uintptr_t code_start,
-                                                         uintptr_t code_end) {
-    const int i = signal_index(signum);
-    if (i < 0) {
-        return;
-    }
-    mono_actions[i] = *mono;
-    kscrash_actions[i] = *kscrash;
-    atomic_store_explicit(&find_managed_code, NULL, memory_order_relaxed);
-    atomic_store_explicit(&get_current_domain, NULL, memory_order_relaxed);
-    atomic_store_explicit(&executable_code_start, code_start, memory_order_relaxed);
-    atomic_store_explicit(&executable_code_end, code_end, memory_order_relaxed);
-    atomic_store_explicit(&forwarding_enabled[i], true, memory_order_release);
-}
-
-void dd_mono_forwarding_ignore_mono_api_for_testing(bool ignore) {
-    mono_api_ignored = ignore;
 }
 
 void dd_mono_forwarding_reset_for_testing(void) {
@@ -343,8 +271,6 @@ void dd_mono_forwarding_reset_for_testing(void) {
     memset(kscrash_actions, 0, sizeof(kscrash_actions));
     atomic_store_explicit(&find_managed_code, NULL, memory_order_relaxed);
     atomic_store_explicit(&get_current_domain, NULL, memory_order_relaxed);
-    atomic_store_explicit(&executable_code_start, 0, memory_order_relaxed);
-    atomic_store_explicit(&executable_code_end, 0, memory_order_relaxed);
 }
 
 typedef struct {
