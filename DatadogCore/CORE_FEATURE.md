@@ -1,7 +1,7 @@
 ---
-last_updated: 2026-11-23
-sdk_version: 3.22.0
-verified_against_commit: dd806d0fe
+last_updated: 2026-12-09
+sdk_version: 3.23.0
+verified_against_commit: 6f27d3abe
 tracked_files:
   - DatadogCore/Sources/Datadog.swift
   - DatadogCore/Sources/DatadogConfiguration.swift
@@ -37,7 +37,7 @@ import Foundation
 import DatadogCore
 
 // Optional: print SDK internal messages at this level or above. Default: nil (a few warnings and errors still print, such as a failed initialize).
-Datadog.verbosityLevel = .debug
+Datadog.verbosity = .debug
 
 Datadog.initialize(
     with: Datadog.Configuration(
@@ -59,8 +59,8 @@ Datadog.initialize(
         uploadFrequency: .average,
         // URLSession connectionProxyDictionary for all uploads. Default: nil.
         proxyConfiguration: nil,
-        // On-disk encryption, conforming to `DataEncryption`. Default: nil (stored unencrypted).
-        encryption: MyDataEncryption(),
+        // On-disk encryption, conforming to `Encryption`. Default: nil (stored unencrypted).
+        encryption: MyEncryption(),
         // Custom NTP clock, conforming to `ServerDateProvider`. Default: nil (Datadog NTP pools via Kronos).
         serverDateProvider: nil,
         // Max batches uploaded back to back per cycle: .low (5), .medium (20), .high (100). Default: .medium.
@@ -106,7 +106,7 @@ Datadog.setUserInfo(id: "user-123", in: secondary)
 
 // Look up and stop instances by name.
 let isRunning = Datadog.isInitialized(instanceName: "secondary")
-let sameInstance = Datadog.sdkInstance(named: "secondary")
+let sameInstance = Datadog.instance(named: "secondary")
 Datadog.stopInstance(named: "secondary")
 ```
 
@@ -140,14 +140,14 @@ flowchart LR
 ### Public API
 - `DatadogCore/Sources/Datadog+objc.swift` — Objective-C `DDDatadog`, `DDTrackingConsent`.
 - `DatadogCore/Sources/DatadogConfiguration+objc.swift` — Objective-C `DDConfiguration`, `DDSite`, `DDBatchSize`, `DDUploadFrequency`, `DDBatchProcessingLevel`, `DDDataEncryption`, `DDServerDateProvider`, `DDRemoteConfiguration`.
-- `DatadogCore/Sources/Core/Storage/DataEncryption.swift` — `DataEncryption` protocol.
+- `DatadogCore/Sources/Core/Storage/DataEncryption.swift` — `Encryption` protocol and the deprecated `DataEncryption` typealias.
 - `DatadogCore/Sources/Core/Context/ServerOffsetPublisher.swift` — `ServerDateProvider` protocol and the default NTP provider.
 - `DatadogCore/Sources/NetworkInstrumentation/URLSessionInstrumentation+objc.swift` — Objective-C `URLSessionInstrumentation` (duration breakdown).
 - `DatadogCore/Sources/Extensions/CrossPlatformExtension.swift`, `DatadogCore/Sources/Extensions/ContextSharing/SharedContext.swift` — `@_spi(Internal)` shared context for cross-platform SDKs.
 - `DatadogInternal/Sources/Context/TrackingConsent.swift` — `TrackingConsent`.
 - `DatadogInternal/Sources/Context/DatadogSite.swift` — `DatadogSite`, intake hosts and the remote configuration CDN host.
 - `DatadogInternal/Sources/CoreRegistry.swift` — `CoreRegistry`, the registry of named instances (`defaultInstanceName`).
-- `DatadogInternal/Sources/Telemetry/CoreLogger.swift` — `CoreLoggerLevel`, the values of `Datadog.verbosityLevel`.
+- `DatadogInternal/Sources/Telemetry/CoreLogger.swift` — `CoreLoggerLevel`, the values of `Datadog.verbosity`.
 - `DatadogCore/Sources/Datadog+Internal.swift` — APIs used by cross-platform SDKs.
 
 ### Implementation
@@ -204,7 +204,7 @@ By default the SDK computes a server time offset with Datadog NTP pools (`0-3.da
 - RUM reads the `rum` and `trace` namespaces (tracking flags, thresholds, traced hosts and the trace sample rate), Trace reads the trace sample rate, Session Replay reads its sample rate and privacy levels, and Profiling reads the `profiling` namespace (app launch and continuous sample rates).
 
 ### Debugging
-- `Datadog.verbosityLevel` (`.debug`, `.warn`, `.error`, `.critical`) prints SDK messages to the console. Errors such as a failed `initialize` always print.
+- `Datadog.verbosity` (`.debug`, `.warn`, `.error`, `.critical`) prints SDK messages to the console. Errors such as a failed `initialize` always print.
 - The `DD_DEBUG` launch argument sets verbosity to `.debug`, forces `.small` batches and `.frequent` uploads, and overrides product sample rates. Remove it from release schemes.
 
 ## Lifecycle and Storage
@@ -227,7 +227,7 @@ By default the SDK computes a server time offset with Datadog NTP pools (`0-3.da
 - `<feature>` is the feature name, for example `rum`, `logging`, `tracing`, `session-replay`, `session-replay-resources`.
 - Batch file names are their creation time in milliseconds since the reference date (2001-01-01). Files are TLV-encoded, and encrypted per event when `encryption` is set.
 - On macOS the path starts with the app's own folder: `Library/Caches/<bundle id>/com.datadoghq/...`.
-- Debugging: download the app container from Xcode (Devices and Simulators) or open the simulator's data folder. Files in `intermediate-v2` mean consent is still pending; files piling up in `v2` mean uploads are blocked or failing. An empty folder is normal once uploads succeed, since uploaded batches are deleted; to check that events are written, look while the device is offline, or set `Datadog.verbosityLevel = .debug` and watch for "Uploading batches..." in the console.
+- Debugging: download the app container from Xcode (Devices and Simulators) or open the simulator's data folder. Files in `intermediate-v2` mean consent is still pending; files piling up in `v2` mean uploads are blocked or failing. An empty folder is normal once uploads succeed, since uploaded batches are deleted; to check that events are written, look while the device is offline, or set `Datadog.verbosity = .debug` and watch for "Uploading batches..." in the console.
 - Changing the instance name or site changes `<hash>`. Data in the old folder is not uploaded.
 
 ### Multiple Instances
@@ -246,7 +246,7 @@ By default the SDK computes a server time offset with Datadog NTP pools (`0-3.da
 - Products enabled before `initialize`, or in a different instance.
 - Uploads blocked by Low Power Mode, low battery or no network.
 
-**Solutions:** Set `Datadog.verbosityLevel = .debug`, check for SDK errors, confirm consent is `.granted`, and check the site matches the Datadog URL the org uses.
+**Solutions:** Set `Datadog.verbosity = .debug`, check for SDK errors, confirm consent is `.granted`, and check the site matches the Datadog URL the org uses.
 
 ### "Data arrives late or in bursts"
 **Causes:** Batches upload only after they mature (`batchSize`) and on the upload schedule (`uploadFrequency`). When the app is suspended, uploads stop until the next launch or foreground unless `backgroundTasksEnabled` is set.
@@ -291,6 +291,7 @@ By default the SDK computes a server time offset with Datadog NTP pools (`0-3.da
 
 - **Objective-C**: `DDDatadog` mirrors the Swift API. `DDConfiguration(clientToken:env:)` exposes options as properties, with `setEncryption`, `setServerDateProvider` and `setRemoteConfiguration` setters. `additionalConfiguration` is public there for cross-platform SDKs and is not a supported customer API.
 - **Deprecated**: Objective-C `DDURLSessionInstrumentation` `enable(configuration:)` and `enable(configuration:instanceName:)`. Use `enableDurationBreakdown(with:)` and `enableDurationBreakdown(with:instanceName:)`.
+- **Deprecated**: `Datadog.verbosityLevel`, `Datadog.sdkInstance(named:)` and `DataEncryption`. Use `Datadog.verbosity`, `Datadog.instance(named:)` and `Encryption`. Objective-C keeps `setVerbosityLevel`, `verbosityLevel()` and `DDDataEncryption`.
 - `Datadog.flushAndDeinitialize()` exists only in test builds (`DD_SDK_COMPILED_FOR_TESTING`). `Datadog.flush()` is `@_spi(Internal)`.
 - `stopInstance` stops every feature in the instance and unregisters it; a new `initialize` with the same name is then allowed. `clearAllData` deletes unsent data of the products currently enabled in the instance and keeps it running. Batches of a product not yet enabled in this launch stay on disk; once it is enabled, granted batches upload and pending batches (`intermediate-v2`) are deleted.
 - App extensions use shorter batches (1 s) and faster first uploads, since extensions are short-lived.

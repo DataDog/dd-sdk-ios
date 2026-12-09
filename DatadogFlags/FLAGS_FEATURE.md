@@ -253,7 +253,7 @@ See [the README](README.md#subject-authorization-for-assignment-downloads) for t
 `gracefulModeEnabled` controls what happens on API misuse: creating a client before `Flags.enable()`, creating an existing client name, or calling `shared(named:)` for a name never created. Misuse returns the existing client or a no-op `FallbackFlagsClient`.
 - Debug build of the SDK, `true`: console message `🔥 Datadog SDK usage error: ...`.
 - Debug build of the SDK, `false`: `fatalError`. Misuse before `Flags.enable()` always behaves as `true`, because the configuration isn't known yet.
-- Release build of the SDK: `DD.logger.error`, visible only with `Datadog.verbosityLevel` set.
+- Release build of the SDK: `DD.logger.error`, visible only with `Datadog.verbosity` set.
 
 "Debug build" refers to how the SDK module itself was compiled (`DEBUG` flag), not the app.
 
