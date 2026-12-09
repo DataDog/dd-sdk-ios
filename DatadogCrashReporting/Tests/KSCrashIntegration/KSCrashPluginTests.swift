@@ -53,6 +53,9 @@ final class KSCrashPluginTests: XCTestCase {
     // MARK: - Mono Signal Forwarding Tests
 
     func testInit_withoutMono_keepsKSCrashSignalHandler() throws {
+        #if os(watchOS)
+        throw XCTSkip("KSCrash has no signal monitor on watchOS")
+        #else
         // When
         _ = try KSCrashPlugin()
 
@@ -64,6 +67,7 @@ final class KSCrashPluginTests: XCTestCase {
         XCTAssertNotEqual(current.sa_flags & SA_SIGINFO, 0, "KSCrash's signal handler should be installed")
         XCTAssertNotNil(handler, "KSCrash's signal handler should be installed")
         XCTAssertNotEqual(handler, unsafeBitCast(forwardingHandler, to: UnsafeRawPointer?.self))
+        #endif
     }
 
     func testCStringFromContextAppendsTrailingNullTerminator() {
