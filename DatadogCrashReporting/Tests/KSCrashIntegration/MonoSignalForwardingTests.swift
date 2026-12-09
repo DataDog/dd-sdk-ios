@@ -278,6 +278,31 @@ class MonoSignalForwardingTests: XCTestCase {
         XCTAssertEqual(FakeHandlers.kscrashCalls, 1)
     }
 
+    func testEnablingTwice_keepsForwardingToMono() {
+        // Given: forwarding installed in an app whose executable holds the runtime's `XamarinGCHandle` class, Mono's
+        // handlers and, when the SDK is linked statically, the forwarding handler itself
+        let originals = saveActions()
+        defer { restore(originals) }
+        dd_mono_forwarding_ignore_mono_api_for_testing(true)
+        defer { dd_mono_forwarding_ignore_mono_api_for_testing(false) }
+        setAction(FakeHandlers.mono, for: SIGSEGV)
+        setAction(FakeHandlers.mono, for: SIGBUS)
+        XCTAssertTrue(dd_mono_forwarding_capture_previous_handlers())
+        setAction(FakeHandlers.kscrash, for: SIGSEGV)
+        setAction(FakeHandlers.kscrash, for: SIGBUS)
+        XCTAssertTrue(dd_mono_forwarding_install())
+
+        // When: Crash Reporting is enabled again (KSCrash is already installed, so only capture runs)
+        XCTAssertTrue(dd_mono_forwarding_capture_previous_handlers())
+
+        // Then: a managed null check still goes to Mono, not back to the forwarding handler
+        FakeHandlers.monoRecovers = true
+        dd_mono_test_context_set_pc(context, UInt(bitPattern: handlerAddress(FakeHandlers.mono)))
+        handle(SIGSEGV, faultAddress: 0x8)
+        XCTAssertEqual(FakeHandlers.monoCalls, 1)
+        XCTAssertEqual(FakeHandlers.kscrashCalls, 0)
+    }
+
     func testInstall_whenKSCrashDidNotInstall_installsNothing() {
         // Given
         let originals = saveActions()
