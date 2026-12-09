@@ -1,7 +1,7 @@
 ---
 last_updated: 2026-12-09
 sdk_version: 3.23.0
-verified_against_commit: a9805b775
+verified_against_commit: f569f9814
 tracked_files:
   - DatadogTrace/Sources/Trace.swift
   - DatadogTrace/Sources/TraceConfiguration.swift
@@ -109,7 +109,7 @@ Trace.enable(
             // e.g. tag GraphQL requests with the operation name from the request body.
             // Keep it fast and do not make any assumptions on the thread used to run it.
             // Default: nil
-            spanCustomization: { request, span, response, error in
+            networkTracedRequestListener: { request, span, response, error in
                 if let body = request.httpBody,
                    let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
                    let operationName = json["operationName"] as? String {
@@ -215,11 +215,11 @@ requestSpan.finish()
 ### Configuration
 - **`DatadogTrace/Sources/TraceConfiguration.swift`** — All configuration options available to customers.
   - Sampling rate, service override, global tags
-  - Automatic `URLSession` instrumentation and distributed tracing (`urlSessionTracking`), including span customization (`spanCustomization`)
+  - Automatic `URLSession` instrumentation and distributed tracing (`urlSessionTracking`), including span customization (`networkTracedRequestListener`)
   - RUM and network-info enrichment
   - Span event mapper, custom endpoint
   - Client-side APM stats (`statsComputationEnabled`, `customStatsEndpoint`)
-- **`DatadogTrace/Sources/InterceptedRequest.swift`** — `Trace.Configuration.InterceptedRequest`, the immutable snapshot of a network request (`url`, `httpMethod`, `httpBody`) passed to `spanCustomization`.
+- **`DatadogTrace/Sources/InterceptedRequest.swift`** — `Trace.Configuration.InterceptedRequest`, the immutable snapshot of a network request (`url`, `httpMethod`, `httpBody`) passed to `networkTracedRequestListener`.
 - **`DatadogTrace/Sources/TraceConfiguration+RemoteConfiguration.swift`** — Applies Datadog Remote Configuration on top of the in-code `Trace.Configuration`, once, at `Trace.enable(with:)` time (see [Remote Configuration](#remote-configuration))
 
 ### Public API — Manual Instrumentation
@@ -236,7 +236,7 @@ requestSpan.finish()
 - **`DatadogTrace/Sources/Objc/Tracing/Trace+objc.swift`** — Objective-C Trace entry point and configuration bridge (`DDTrace`, `DDTraceConfiguration`, `DDTraceURLSessionTracking`, `DDTracer`).
   - `+[DDTrace enableWith:instanceName:]` — enables Trace in a named SDK instance (mirrors Swift `Trace.enable(with:in:)`).
   - `+[DDTracer sharedWithInstanceName:]` — retrieves the tracer from a named SDK instance (mirrors Swift `Tracer.shared(in:)`).
-  - `-[DDTraceURLSessionTracking setSpanCustomization:]` — mirrors Swift `URLSessionTracking.spanCustomization`. The block receives a `DDTraceInterceptedRequest` (`url`, `httpMethod`, `httpBody`), the span as `OTSpan`, the response, and the error.
+  - `-[DDTraceURLSessionTracking setSpanCustomization:]` — mirrors Swift `URLSessionTracking.networkTracedRequestListener`. The block receives a `DDTraceInterceptedRequest` (`url`, `httpMethod`, `httpBody`), the span as `OTSpan`, the response, and the error.
 - **`DatadogTrace/Sources/Objc/OpenTracing/OTTracer+objc.swift`**, **`OTSpan+objc.swift`**, **`OTSpanContext+objc.swift`** — Objective-C OpenTracing protocols and constants.
 - **`DatadogTrace/Sources/Objc/Tracing/DDSpan+objc.swift`**, **`DDSpanContext+objc.swift`** — Objective-C wrappers around Datadog span and span context implementations.
 - **`DatadogTrace/Sources/Objc/Tracing/Propagation/*+objc.swift`** — Objective-C wrappers for Datadog, W3C, B3 header writers and trace context injection.
@@ -271,7 +271,8 @@ Set `urlSessionTracking` to connect Trace to the shared automatic `URLSession` n
 - **Injection strategy**: `contextInjection` — `.sampled` (default) only injects context on sampled first-party requests; `.all` injects context, including drop decisions, on every matching first-party request.
 - **Deprecated**: the `traceControlInjection:` label of `.trace` and `.traceWithHeaders` remains available as static factories; use `contextInjection:`. Patterns that bind the case with labels must use `contextInjection:`; positional patterns keep working.
 - **Status-code redaction**: `redactedStatusCodes` (default `[404]`) replaces the `resource.name` tag with the status code string for matching responses. Pass an empty set to disable.
-- **Span customization**: `spanCustomization` (default: `nil`) is called for each URLSession span Trace creates, after the default tags are set and before the span is finished. Use the span's `setTag(key:value:)` or `setOperationName(_:)` to customize it based on the request, response, or error. The callback receives an `InterceptedRequest` (`url`, `httpMethod`, `httpBody`) captured when the request is intercepted, not the original `URLRequest`. It is not called for requests Trace does not create a span for, such as third-party requests or requests tracked by RUM (use RUM `resourceAttributesProvider` for those). `httpBody` is `nil` if the body is provided through `httpBodyStream` or if the task was created with `uploadTask(with:from:)` or `uploadTask(with:fromFile:)`. Keep the implementation fast and do not make any assumptions on the thread used to run it.
+- **Span customization**: `networkTracedRequestListener` (default: `nil`) is called for each URLSession span Trace creates, after the default tags are set and before the span is finished. Use the span's `setTag(key:value:)` or `setOperationName(_:)` to customize it based on the request, response, or error. The callback receives an `InterceptedRequest` (`url`, `httpMethod`, `httpBody`) captured when the request is intercepted, not the original `URLRequest`. It is not called for requests Trace does not create a span for, such as third-party requests or requests tracked by RUM (use RUM `resourceAttributesProvider` for those). `httpBody` is `nil` if the body is provided through `httpBodyStream` or if the task was created with `uploadTask(with:from:)` or `uploadTask(with:fromFile:)`. Keep the implementation fast and do not make any assumptions on the thread used to run it.
+- **Deprecated**: `spanCustomization` (property and `init` label) and the `SpanCustomization` typealias remain available; use `networkTracedRequestListener` and `NetworkTracedRequestListener`.
 - **Duration breakdown**: For DNS / SSL / TTFB timing, also call `URLSessionInstrumentation.enableDurationBreakdown(with: .init(delegateClass: YourURLSessionDelegate.self))` after `Trace.enable()`.
 - **Duration sanitation**: automatic URLSession spans clamp their finish time so it is never earlier than their start time before computing foreground/background tags or finishing the span.
 - **Application-state timing**: `foreground_duration` measures time in states where the process cannot be suspended. On iOS, background intervals are excluded. On macOS, sleep intervals are excluded and `is_background` is `false`. Other platforms retain start/end background-state classification.
