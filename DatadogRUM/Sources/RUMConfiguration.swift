@@ -46,7 +46,7 @@ extension RUM {
     public typealias LongTaskEventMapper = (RUMLongTaskEvent) -> RUMLongTaskEvent?
 
     /// RUM session listener.
-    /// - See: `RUM.Configuration.onSessionStart`.
+    /// - See: `RUM.Configuration.sessionListener`.
     public typealias SessionListener = @Sendable (String, Bool) -> Void
 
     /// RUM resource attributes provider.
@@ -338,7 +338,17 @@ extension RUM {
         /// Keep the implementation fast and do not make any assumptions on the thread that runs this callback.
         ///
         /// Default: `nil`.
-        public var onSessionStart: RUM.SessionListener?
+        public var sessionListener: RUM.SessionListener?
+
+        /// RUM session start callback.
+        ///
+        /// Default: `nil`.
+        // TODO: RUM-20325 Remove in v4.
+        @available(*, deprecated, renamed: "sessionListener", message: "Use sessionListener instead.")
+        public var onSessionStart: RUM.SessionListener? {
+            get { sessionListener }
+            set { sessionListener = newValue }
+        }
 
         /// Custom server url for sending RUM data.
         ///
@@ -550,7 +560,7 @@ extension RUM {
 
     /// Used by `RUMApplicationScope` to notify when a session changes.
     ///
-    /// In normal conditions the implementation should call the configuration's `onSessionStart`
+    /// In normal conditions the implementation should call the configuration's `sessionListener`
     /// if session scope is not `nil`, and do any additional work required. Check `RUMFeature.init`
     /// where a `SessionUpdater` is created.
     internal typealias SessionUpdater = (RUMSessionScope?) -> Void
@@ -714,7 +724,7 @@ extension RUM.Configuration {
     ///   - actionEventMapper: Custom mapper for RUM action events. Default: `nil`.
     ///   - errorEventMapper: Custom mapper for RUM error events. Default: `nil`.
     ///   - longTaskEventMapper: Custom mapper for RUM long task events. Default: `nil`.
-    ///   - onSessionStart: RUM session start callback receiving a session ID matching emitted RUM event `session.id`. Default: `nil`.
+    ///   - sessionListener: RUM session start callback receiving a session ID matching emitted RUM event `session.id`. Default: `nil`.
     ///   - customEndpoint: Custom server url for sending RUM data. Default: `nil`.
     ///   - trackAnonymousUser: Enables the collection of anonymous user id across sessions. Default: `true`.
     ///   - trackSlowFrames: Enables the collection of slow frames (view hitches). Default: `true`.
@@ -742,7 +752,7 @@ extension RUM.Configuration {
         actionEventMapper: RUM.ActionEventMapper? = nil,
         errorEventMapper: RUM.ErrorEventMapper? = nil,
         longTaskEventMapper: RUM.LongTaskEventMapper? = nil,
-        onSessionStart: RUM.SessionListener? = nil,
+        sessionListener: RUM.SessionListener? = nil,
         customEndpoint: URL? = nil,
         trackAnonymousUser: Bool = true,
         trackSlowFrames: Bool = true,
@@ -765,7 +775,7 @@ extension RUM.Configuration {
         self.actionEventMapper = actionEventMapper
         self.errorEventMapper = errorEventMapper
         self.longTaskEventMapper = longTaskEventMapper
-        self.onSessionStart = onSessionStart
+        self.sessionListener = sessionListener
         self.customEndpoint = customEndpoint
         self.trackAnonymousUser = trackAnonymousUser
         self.trackWatchdogTerminations = trackWatchdogTerminations
@@ -775,6 +785,93 @@ extension RUM.Configuration {
         self.timeseries = nil
         self.featureFlags = featureFlags
     }
+
+    // swiftlint:disable function_default_parameter_at_end
+    /// Creates RUM configuration.
+    /// - Parameters:
+    ///   - applicationID: The RUM application identifier.
+    ///   - sessionSampleRate: The sampling rate for RUM sessions. Must be a value between `0` and `100`. Default: `100`.
+    ///   - urlSessionTracking: The configuration for automatic RUM resources tracking. Default: `nil`.
+    ///   - trackFrustrations: Determines whether automatic tracking of user frustrations should be enabled. Default: `true`.
+    ///   - trackBackgroundEvents: Determines whether RUM events should be tracked when no view is active. Default: `false`.
+    ///   - longTaskThreshold: The threshold for RUM long tasks tracking (in seconds). Default: `0.1`.
+    ///   - appHangThreshold: The threshold for App Hangs monitoring (in seconds). Default: `nil`.
+    ///   - trackWatchdogTerminations: Determines whether the SDK should track application termination by the watchdog. Default: `false`.
+    ///   - vitalsUpdateFrequency: The preferred frequency for collecting RUM vitals. Default: `.average`.
+    ///   - networkSettledResourcePredicate: Predicate used to classify resources for the Time-to-Network-Settled (TNS) metric calculation.
+    ///     Default: `TimeBasedTNSResourcePredicate()`.
+    ///   - nextViewActionPredicate: The predicate used to classify which action in the previous view is considered the "last interaction"
+    ///     for the Interaction-to-Next-View (INV) metric. Default: `TimeBasedINVActionPredicate()`.
+    ///   - viewEventMapper: Custom mapper for RUM view events. Default: `nil`.
+    ///   - resourceEventMapper: Custom mapper for RUM resource events. Default: `nil`.
+    ///   - actionEventMapper: Custom mapper for RUM action events. Default: `nil`.
+    ///   - errorEventMapper: Custom mapper for RUM error events. Default: `nil`.
+    ///   - longTaskEventMapper: Custom mapper for RUM long task events. Default: `nil`.
+    ///   - onSessionStart: RUM session start callback receiving a session ID matching emitted RUM event `session.id`.
+    ///   - customEndpoint: Custom server url for sending RUM data. Default: `nil`.
+    ///   - trackAnonymousUser: Enables the collection of anonymous user id across sessions. Default: `true`.
+    ///   - trackSlowFrames: Enables the collection of slow frames (view hitches). Default: `true`.
+    ///   - telemetrySampleRate: The sampling rate for SDK internal telemetry utilized by Datadog. Must be a value between `0` and `100`. Default: `20`.
+    ///   - collectAccessibility: Determines whether accessibility data should be collected and included in RUM view events. Default: `false`.
+    ///   - featureFlags: Experimental feature flags.
+    ///
+    /// - Note: On watchOS, automatic view and action tracking is unavailable. Use manual tracking APIs instead:
+    ///   - `RUMMonitor.shared().startView(key:name:attributes:)` for view tracking
+    ///   - `RUMMonitor.shared().addAction(type:name:attributes:)` for action tracking
+    // TODO: RUM-20325 Remove in v4.
+    @available(*, deprecated, renamed: "init(applicationID:sessionSampleRate:urlSessionTracking:trackFrustrations:trackBackgroundEvents:longTaskThreshold:appHangThreshold:trackWatchdogTerminations:vitalsUpdateFrequency:networkSettledResourcePredicate:nextViewActionPredicate:viewEventMapper:resourceEventMapper:actionEventMapper:errorEventMapper:longTaskEventMapper:sessionListener:customEndpoint:trackAnonymousUser:trackSlowFrames:telemetrySampleRate:collectAccessibility:featureFlags:)", message: "Use init(applicationID:sessionSampleRate:urlSessionTracking:trackFrustrations:trackBackgroundEvents:longTaskThreshold:appHangThreshold:trackWatchdogTerminations:vitalsUpdateFrequency:networkSettledResourcePredicate:nextViewActionPredicate:viewEventMapper:resourceEventMapper:actionEventMapper:errorEventMapper:longTaskEventMapper:sessionListener:customEndpoint:trackAnonymousUser:trackSlowFrames:telemetrySampleRate:collectAccessibility:featureFlags:) instead.")
+    public init(
+        applicationID: String,
+        sessionSampleRate: SampleRate = .maxSampleRate,
+        urlSessionTracking: URLSessionTracking? = nil,
+        trackFrustrations: Bool = true,
+        trackBackgroundEvents: Bool = false,
+        longTaskThreshold: TimeInterval? = 0.1,
+        appHangThreshold: TimeInterval? = nil,
+        trackWatchdogTerminations: Bool = false,
+        vitalsUpdateFrequency: VitalsFrequency? = .average,
+        networkSettledResourcePredicate: NetworkSettledResourcePredicate = TimeBasedTNSResourcePredicate(),
+        nextViewActionPredicate: NextViewActionPredicate? = TimeBasedINVActionPredicate(),
+        viewEventMapper: RUM.ViewEventMapper? = nil,
+        resourceEventMapper: RUM.ResourceEventMapper? = nil,
+        actionEventMapper: RUM.ActionEventMapper? = nil,
+        errorEventMapper: RUM.ErrorEventMapper? = nil,
+        longTaskEventMapper: RUM.LongTaskEventMapper? = nil,
+        onSessionStart: RUM.SessionListener?,
+        customEndpoint: URL? = nil,
+        trackAnonymousUser: Bool = true,
+        trackSlowFrames: Bool = true,
+        telemetrySampleRate: SampleRate = 20,
+        collectAccessibility: Bool = false,
+        featureFlags: FeatureFlags = .defaults
+    ) {
+        self.init(
+            applicationID: applicationID,
+            sessionSampleRate: sessionSampleRate,
+            urlSessionTracking: urlSessionTracking,
+            trackFrustrations: trackFrustrations,
+            trackBackgroundEvents: trackBackgroundEvents,
+            longTaskThreshold: longTaskThreshold,
+            appHangThreshold: appHangThreshold,
+            trackWatchdogTerminations: trackWatchdogTerminations,
+            vitalsUpdateFrequency: vitalsUpdateFrequency,
+            networkSettledResourcePredicate: networkSettledResourcePredicate,
+            nextViewActionPredicate: nextViewActionPredicate,
+            viewEventMapper: viewEventMapper,
+            resourceEventMapper: resourceEventMapper,
+            actionEventMapper: actionEventMapper,
+            errorEventMapper: errorEventMapper,
+            longTaskEventMapper: longTaskEventMapper,
+            sessionListener: onSessionStart,
+            customEndpoint: customEndpoint,
+            trackAnonymousUser: trackAnonymousUser,
+            trackSlowFrames: trackSlowFrames,
+            telemetrySampleRate: telemetrySampleRate,
+            collectAccessibility: collectAccessibility,
+            featureFlags: featureFlags
+        )
+    }
+    // swiftlint:enable function_default_parameter_at_end
     #elseif os(macOS)
     /// Creates RUM configuration.
     /// - Parameters:
@@ -797,7 +894,7 @@ extension RUM.Configuration {
     ///   - actionEventMapper: Custom mapper for RUM action events. Default: `nil`.
     ///   - errorEventMapper: Custom mapper for RUM error events. Default: `nil`.
     ///   - longTaskEventMapper: Custom mapper for RUM long task events. Default: `nil`.
-    ///   - onSessionStart: RUM session start callback receiving a session ID matching emitted RUM event `session.id`. Default: `nil`.
+    ///   - sessionListener: RUM session start callback receiving a session ID matching emitted RUM event `session.id`. Default: `nil`.
     ///   - customEndpoint: Custom server url for sending RUM data. Default: `nil`.
     ///   - trackAnonymousUser: Enables the collection of anonymous user id across sessions. Default: `true`.
     ///   - telemetrySampleRate: The sampling rate for SDK internal telemetry utilized by Datadog. Must be a value between `0` and `100`. Default: `20`.
@@ -821,7 +918,7 @@ extension RUM.Configuration {
         actionEventMapper: RUM.ActionEventMapper? = nil,
         errorEventMapper: RUM.ErrorEventMapper? = nil,
         longTaskEventMapper: RUM.LongTaskEventMapper? = nil,
-        onSessionStart: RUM.SessionListener? = nil,
+        sessionListener: RUM.SessionListener? = nil,
         customEndpoint: URL? = nil,
         trackAnonymousUser: Bool = true,
         telemetrySampleRate: SampleRate = 20,
@@ -845,7 +942,7 @@ extension RUM.Configuration {
         self.actionEventMapper = actionEventMapper
         self.errorEventMapper = errorEventMapper
         self.longTaskEventMapper = longTaskEventMapper
-        self.onSessionStart = onSessionStart
+        self.sessionListener = sessionListener
         self.customEndpoint = customEndpoint
         self.trackAnonymousUser = trackAnonymousUser
         self.telemetrySampleRate = telemetrySampleRate
@@ -853,6 +950,89 @@ extension RUM.Configuration {
         self.timeseries = nil
         self.featureFlags = featureFlags
     }
+
+    // swiftlint:disable function_default_parameter_at_end
+    /// Creates RUM configuration.
+    /// - Parameters:
+    ///   - applicationID: The RUM application identifier.
+    ///   - sessionSampleRate: The sampling rate for RUM sessions. Must be a value between `0` and `100`. Default: `100`.
+    ///   - appKitViewsPredicate: The predicate for automatically tracking `NSViewControllers` in `AppKit` as RUM views. Default: `nil`.
+    ///   - macOSActionsPredicate: The predicate for automatically tracking user interactions in `AppKit` as RUM actions. Default: `nil`.
+    ///   - swiftUIViewsPredicate: The predicate for automatically tracking `SwiftUI` views as RUM views. Default: `nil`.
+    ///   - urlSessionTracking: The configuration for automatic RUM resources tracking. Default: `nil`.
+    ///   - trackFrustrations: Determines whether automatic tracking of user frustrations should be enabled. Default: `true`.
+    ///   - longTaskThreshold: The threshold for RUM long tasks tracking (in seconds). Default: `0.1`.
+    ///   - appHangThreshold: The threshold for App Hangs monitoring (in seconds). Default: `nil`.
+    ///   - vitalsUpdateFrequency: The preferred frequency for collecting RUM vitals. Default: `.average`.
+    ///   - networkSettledResourcePredicate: Predicate used to classify resources for the Time-to-Network-Settled (TNS) metric calculation.
+    ///     Default: `TimeBasedTNSResourcePredicate()`.
+    ///   - nextViewActionPredicate: The predicate used to classify which action in the previous view is considered the "last interaction"
+    ///     for the Interaction-to-Next-View (INV) metric. Default: `TimeBasedINVActionPredicate()`.
+    ///   - viewEventMapper: Custom mapper for RUM view events. Default: `nil`.
+    ///   - resourceEventMapper: Custom mapper for RUM resource events. Default: `nil`.
+    ///   - actionEventMapper: Custom mapper for RUM action events. Default: `nil`.
+    ///   - errorEventMapper: Custom mapper for RUM error events. Default: `nil`.
+    ///   - longTaskEventMapper: Custom mapper for RUM long task events. Default: `nil`.
+    ///   - onSessionStart: RUM session start callback receiving a session ID matching emitted RUM event `session.id`.
+    ///   - customEndpoint: Custom server url for sending RUM data. Default: `nil`.
+    ///   - trackAnonymousUser: Enables the collection of anonymous user id across sessions. Default: `true`.
+    ///   - telemetrySampleRate: The sampling rate for SDK internal telemetry utilized by Datadog. Must be a value between `0` and `100`. Default: `20`.
+    ///   - collectAccessibility: Determines whether accessibility data should be collected and included in RUM view events. Default: `false`.
+    ///   - featureFlags: Experimental feature flags.
+    // TODO: RUM-20325 Remove in v4.
+    @available(*, deprecated, renamed: "init(applicationID:sessionSampleRate:appKitViewsPredicate:macOSActionsPredicate:swiftUIViewsPredicate:urlSessionTracking:trackFrustrations:longTaskThreshold:appHangThreshold:vitalsUpdateFrequency:networkSettledResourcePredicate:nextViewActionPredicate:viewEventMapper:resourceEventMapper:actionEventMapper:errorEventMapper:longTaskEventMapper:sessionListener:customEndpoint:trackAnonymousUser:telemetrySampleRate:collectAccessibility:featureFlags:)", message: "Use init(applicationID:sessionSampleRate:appKitViewsPredicate:macOSActionsPredicate:swiftUIViewsPredicate:urlSessionTracking:trackFrustrations:longTaskThreshold:appHangThreshold:vitalsUpdateFrequency:networkSettledResourcePredicate:nextViewActionPredicate:viewEventMapper:resourceEventMapper:actionEventMapper:errorEventMapper:longTaskEventMapper:sessionListener:customEndpoint:trackAnonymousUser:telemetrySampleRate:collectAccessibility:featureFlags:) instead.")
+    public init(
+        applicationID: String,
+        sessionSampleRate: SampleRate = .maxSampleRate,
+        appKitViewsPredicate: AppKitRUMViewsPredicate? = nil,
+        macOSActionsPredicate: MacOSRUMActionsPredicate? = nil,
+        swiftUIViewsPredicate: SwiftUIRUMViewsPredicate? = nil,
+        urlSessionTracking: URLSessionTracking? = nil,
+        trackFrustrations: Bool = true,
+        longTaskThreshold: TimeInterval? = 0.1,
+        appHangThreshold: TimeInterval? = nil,
+        vitalsUpdateFrequency: VitalsFrequency? = .average,
+        networkSettledResourcePredicate: NetworkSettledResourcePredicate = TimeBasedTNSResourcePredicate(),
+        nextViewActionPredicate: NextViewActionPredicate? = TimeBasedINVActionPredicate(),
+        viewEventMapper: RUM.ViewEventMapper? = nil,
+        resourceEventMapper: RUM.ResourceEventMapper? = nil,
+        actionEventMapper: RUM.ActionEventMapper? = nil,
+        errorEventMapper: RUM.ErrorEventMapper? = nil,
+        longTaskEventMapper: RUM.LongTaskEventMapper? = nil,
+        onSessionStart: RUM.SessionListener?,
+        customEndpoint: URL? = nil,
+        trackAnonymousUser: Bool = true,
+        telemetrySampleRate: SampleRate = 20,
+        collectAccessibility: Bool = false,
+        featureFlags: FeatureFlags = .defaults
+    ) {
+        self.init(
+            applicationID: applicationID,
+            sessionSampleRate: sessionSampleRate,
+            appKitViewsPredicate: appKitViewsPredicate,
+            macOSActionsPredicate: macOSActionsPredicate,
+            swiftUIViewsPredicate: swiftUIViewsPredicate,
+            urlSessionTracking: urlSessionTracking,
+            trackFrustrations: trackFrustrations,
+            longTaskThreshold: longTaskThreshold,
+            appHangThreshold: appHangThreshold,
+            vitalsUpdateFrequency: vitalsUpdateFrequency,
+            networkSettledResourcePredicate: networkSettledResourcePredicate,
+            nextViewActionPredicate: nextViewActionPredicate,
+            viewEventMapper: viewEventMapper,
+            resourceEventMapper: resourceEventMapper,
+            actionEventMapper: actionEventMapper,
+            errorEventMapper: errorEventMapper,
+            longTaskEventMapper: longTaskEventMapper,
+            sessionListener: onSessionStart,
+            customEndpoint: customEndpoint,
+            trackAnonymousUser: trackAnonymousUser,
+            telemetrySampleRate: telemetrySampleRate,
+            collectAccessibility: collectAccessibility,
+            featureFlags: featureFlags
+        )
+    }
+    // swiftlint:enable function_default_parameter_at_end
     #else // iOS, everything else
     /// Creates RUM configuration.
     /// - Parameters:
@@ -878,7 +1058,7 @@ extension RUM.Configuration {
     ///   - actionEventMapper: Custom mapper for RUM action events. Default: `nil`.
     ///   - errorEventMapper: Custom mapper for RUM error events. Default: `nil`.
     ///   - longTaskEventMapper: Custom mapper for RUM long task events. Default: `nil`.
-    ///   - onSessionStart: RUM session start callback receiving a session ID matching emitted RUM event `session.id`. Default: `nil`.
+    ///   - sessionListener: RUM session start callback receiving a session ID matching emitted RUM event `session.id`. Default: `nil`.
     ///   - customEndpoint: Custom server url for sending RUM data. Default: `nil`.
     ///   - trackAnonymousUser: Enables the collection of anonymous user id across sessions. Default: `true`.
     ///   - trackMemoryWarnings: Enables the collection of memory warnings. Default: `true`.
@@ -907,7 +1087,7 @@ extension RUM.Configuration {
         actionEventMapper: RUM.ActionEventMapper? = nil,
         errorEventMapper: RUM.ErrorEventMapper? = nil,
         longTaskEventMapper: RUM.LongTaskEventMapper? = nil,
-        onSessionStart: RUM.SessionListener? = nil,
+        sessionListener: RUM.SessionListener? = nil,
         customEndpoint: URL? = nil,
         trackAnonymousUser: Bool = true,
         trackMemoryWarnings: Bool = true,
@@ -935,7 +1115,7 @@ extension RUM.Configuration {
         self.actionEventMapper = actionEventMapper
         self.errorEventMapper = errorEventMapper
         self.longTaskEventMapper = longTaskEventMapper
-        self.onSessionStart = onSessionStart
+        self.sessionListener = sessionListener
         self.customEndpoint = customEndpoint
         self.trackAnonymousUser = trackAnonymousUser
         self.trackWatchdogTerminations = trackWatchdogTerminations
@@ -946,6 +1126,104 @@ extension RUM.Configuration {
         self.timeseries = nil
         self.featureFlags = featureFlags
     }
+
+    // swiftlint:disable function_default_parameter_at_end
+    /// Creates RUM configuration.
+    /// - Parameters:
+    ///   - applicationID: The RUM application identifier.
+    ///   - sessionSampleRate: The sampling rate for RUM sessions. Must be a value between `0` and `100`. Default: `100`.
+    ///   - uiKitViewsPredicate: The predicate for automatically tracking `UIViewControllers` in `UIKit` as RUM views. Default: `nil`.
+    ///   - uiKitActionsPredicate: The UIKit predicate for automatically tracking `UITouch` events as RUM actions. Default: `nil`.
+    ///   - swiftUIViewsPredicate: The predicate for automatically tracking `UIViewControllers` in `SwiftUI` as RUM views. Default: `nil`.
+    ///   - swiftUIActionsPredicate: The SwiftUI predicate for automatically tracking `UITouch` events as RUM actions. Default: `nil`.
+    ///   - urlSessionTracking: The configuration for automatic RUM resources tracking. Default: `nil`.
+    ///   - trackFrustrations: Determines whether automatic tracking of user frustrations should be enabled. Default: `true`.
+    ///   - trackBackgroundEvents: Determines whether RUM events should be tracked when no view is active. Default: `false`.
+    ///   - longTaskThreshold: The threshold for RUM long tasks tracking (in seconds). Default: `0.1`.
+    ///   - appHangThreshold: The threshold for App Hangs monitoring (in seconds). Default: `nil`.
+    ///   - trackWatchdogTerminations: Determines whether the SDK should track application termination by the watchdog. Default: `false`.
+    ///   - vitalsUpdateFrequency: The preferred frequency for collecting RUM vitals. Default: `.average`.
+    ///   - networkSettledResourcePredicate: Predicate used to classify resources for the Time-to-Network-Settled (TNS) metric calculation.
+    ///     Default: `TimeBasedTNSResourcePredicate()`.
+    ///   - nextViewActionPredicate: The predicate used to classify which action in the previous view is considered the "last interaction"
+    ///     for the Interaction-to-Next-View (INV) metric. Default: `TimeBasedINVActionPredicate()`.
+    ///   - viewEventMapper: Custom mapper for RUM view events. Default: `nil`.
+    ///   - resourceEventMapper: Custom mapper for RUM resource events. Default: `nil`.
+    ///   - actionEventMapper: Custom mapper for RUM action events. Default: `nil`.
+    ///   - errorEventMapper: Custom mapper for RUM error events. Default: `nil`.
+    ///   - longTaskEventMapper: Custom mapper for RUM long task events. Default: `nil`.
+    ///   - onSessionStart: RUM session start callback receiving a session ID matching emitted RUM event `session.id`.
+    ///   - customEndpoint: Custom server url for sending RUM data. Default: `nil`.
+    ///   - trackAnonymousUser: Enables the collection of anonymous user id across sessions. Default: `true`.
+    ///   - trackMemoryWarnings: Enables the collection of memory warnings. Default: `true`.
+    ///   - trackSlowFrames: Enables the collection of slow frames (view hitches). Default: `true`.
+    ///   - telemetrySampleRate: The sampling rate for SDK internal telemetry utilized by Datadog. Must be a value between `0` and `100`. Default: `20`.
+    ///   - collectAccessibility: Determines whether accessibility data should be collected and included in RUM view events. Default: `false`.
+    ///   - featureFlags: Experimental feature flags.
+    // TODO: RUM-20325 Remove in v4.
+    @available(*, deprecated, renamed: "init(applicationID:sessionSampleRate:uiKitViewsPredicate:uiKitActionsPredicate:swiftUIViewsPredicate:swiftUIActionsPredicate:urlSessionTracking:trackFrustrations:trackBackgroundEvents:longTaskThreshold:appHangThreshold:trackWatchdogTerminations:vitalsUpdateFrequency:networkSettledResourcePredicate:nextViewActionPredicate:viewEventMapper:resourceEventMapper:actionEventMapper:errorEventMapper:longTaskEventMapper:sessionListener:customEndpoint:trackAnonymousUser:trackMemoryWarnings:trackSlowFrames:telemetrySampleRate:collectAccessibility:featureFlags:)", message: "Use init(applicationID:sessionSampleRate:uiKitViewsPredicate:uiKitActionsPredicate:swiftUIViewsPredicate:swiftUIActionsPredicate:urlSessionTracking:trackFrustrations:trackBackgroundEvents:longTaskThreshold:appHangThreshold:trackWatchdogTerminations:vitalsUpdateFrequency:networkSettledResourcePredicate:nextViewActionPredicate:viewEventMapper:resourceEventMapper:actionEventMapper:errorEventMapper:longTaskEventMapper:sessionListener:customEndpoint:trackAnonymousUser:trackMemoryWarnings:trackSlowFrames:telemetrySampleRate:collectAccessibility:featureFlags:) instead.")
+    public init(
+        applicationID: String,
+        sessionSampleRate: SampleRate = .maxSampleRate,
+        uiKitViewsPredicate: UIKitRUMViewsPredicate? = nil,
+        uiKitActionsPredicate: UIKitRUMActionsPredicate? = nil,
+        swiftUIViewsPredicate: SwiftUIRUMViewsPredicate? = nil,
+        swiftUIActionsPredicate: SwiftUIRUMActionsPredicate? = nil,
+        urlSessionTracking: URLSessionTracking? = nil,
+        trackFrustrations: Bool = true,
+        trackBackgroundEvents: Bool = false,
+        longTaskThreshold: TimeInterval? = 0.1,
+        appHangThreshold: TimeInterval? = nil,
+        trackWatchdogTerminations: Bool = false,
+        vitalsUpdateFrequency: VitalsFrequency? = .average,
+        networkSettledResourcePredicate: NetworkSettledResourcePredicate = TimeBasedTNSResourcePredicate(),
+        nextViewActionPredicate: NextViewActionPredicate? = TimeBasedINVActionPredicate(),
+        viewEventMapper: RUM.ViewEventMapper? = nil,
+        resourceEventMapper: RUM.ResourceEventMapper? = nil,
+        actionEventMapper: RUM.ActionEventMapper? = nil,
+        errorEventMapper: RUM.ErrorEventMapper? = nil,
+        longTaskEventMapper: RUM.LongTaskEventMapper? = nil,
+        onSessionStart: RUM.SessionListener?,
+        customEndpoint: URL? = nil,
+        trackAnonymousUser: Bool = true,
+        trackMemoryWarnings: Bool = true,
+        trackSlowFrames: Bool = true,
+        telemetrySampleRate: SampleRate = 20,
+        collectAccessibility: Bool = false,
+        featureFlags: FeatureFlags = .defaults
+    ) {
+        self.init(
+            applicationID: applicationID,
+            sessionSampleRate: sessionSampleRate,
+            uiKitViewsPredicate: uiKitViewsPredicate,
+            uiKitActionsPredicate: uiKitActionsPredicate,
+            swiftUIViewsPredicate: swiftUIViewsPredicate,
+            swiftUIActionsPredicate: swiftUIActionsPredicate,
+            urlSessionTracking: urlSessionTracking,
+            trackFrustrations: trackFrustrations,
+            trackBackgroundEvents: trackBackgroundEvents,
+            longTaskThreshold: longTaskThreshold,
+            appHangThreshold: appHangThreshold,
+            trackWatchdogTerminations: trackWatchdogTerminations,
+            vitalsUpdateFrequency: vitalsUpdateFrequency,
+            networkSettledResourcePredicate: networkSettledResourcePredicate,
+            nextViewActionPredicate: nextViewActionPredicate,
+            viewEventMapper: viewEventMapper,
+            resourceEventMapper: resourceEventMapper,
+            actionEventMapper: actionEventMapper,
+            errorEventMapper: errorEventMapper,
+            longTaskEventMapper: longTaskEventMapper,
+            sessionListener: onSessionStart,
+            customEndpoint: customEndpoint,
+            trackAnonymousUser: trackAnonymousUser,
+            trackMemoryWarnings: trackMemoryWarnings,
+            trackSlowFrames: trackSlowFrames,
+            telemetrySampleRate: telemetrySampleRate,
+            collectAccessibility: collectAccessibility,
+            featureFlags: featureFlags
+        )
+    }
+    // swiftlint:enable function_default_parameter_at_end
     #endif
 }
 

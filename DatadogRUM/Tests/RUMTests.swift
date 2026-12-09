@@ -748,7 +748,7 @@ class RUMTests: XCTestCase {
 
         // Given
         let expectation = self.expectation(description: "notify initial session")
-        config.onSessionStart = { sessionID, isDiscarded in
+        config.sessionListener = { sessionID, isDiscarded in
             // Then
             XCTAssertTrue(sessionID.matches(regex: .uuidRegex))
             XCTAssertEqual(sessionID, sessionID.lowercased())

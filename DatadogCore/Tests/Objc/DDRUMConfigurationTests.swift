@@ -302,7 +302,7 @@ class DDRUMConfigurationTests: XCTestCase {
 
     func testOnSessionStart() {
         objc.onSessionStart = { _, _ in }
-        XCTAssertNotNil(swift.onSessionStart)
+        XCTAssertNotNil(swift.sessionListener)
     }
 
     func testCustomEndpoint() {

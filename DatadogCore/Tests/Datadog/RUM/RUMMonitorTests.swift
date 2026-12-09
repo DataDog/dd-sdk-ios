@@ -40,7 +40,7 @@ class RUMMonitorTests: XCTestCase {
         var capturedSession: String?
         config.dateProvider = RelativeDateProvider(startingFrom: Date(), advancingBySeconds: 1)
         config.sessionSampleRate = .maxSampleRate
-        config.onSessionStart = { session, sampled in
+        config.sessionListener = { session, sampled in
             capturedSession = session
         }
         RUM.enable(with: config, in: core)
@@ -877,7 +877,7 @@ class RUMMonitorTests: XCTestCase {
         let expectation = self.expectation(description: "onSessionStart is called")
 
         config.sessionSampleRate = keepAllSessions ? 100 : 0
-        config.onSessionStart = { sessionID, isDiscarded in
+        config.sessionListener = { sessionID, isDiscarded in
             XCTAssertTrue(sessionID.matches(regex: .uuidRegex))
             XCTAssertEqual(sessionID, sessionID.lowercased())
             XCTAssertEqual(isDiscarded, !keepAllSessions)
