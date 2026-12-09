@@ -1,7 +1,7 @@
 ---
 last_updated: 2026-12-09
 sdk_version: 3.23.0
-verified_against_commit: 6de55b515
+verified_against_commit: a9805b775
 tracked_files:
   - DatadogRUM/Sources/RUM.swift
   - DatadogRUM/Sources/RUMConfiguration.swift
@@ -263,7 +263,8 @@ Requires configuration to be set, otherwise disabled by default:
 - **View tracking**: `uiKitViewsPredicate`, `swiftUIViewsPredicate` *(SwiftUI: experimental)*
 - **Action tracking**: `uiKitActionsPredicate`, `swiftUIActionsPredicate` *(SwiftUI: experimental, behavior differs on iOS 17 vs iOS 18+)*
 - **Resource tracking**: `urlSessionTracking` (automatic), optionally call `URLSessionInstrumentation.enableDurationBreakdown(with: .init(delegateClass: YourSessionDelegate.self))` for detailed timing
-- **Distributed tracing**: `urlSessionTracking.firstPartyHostsTracing` accepts `.trace(hosts:sampleRate:traceControlInjection:)` for Datadog and W3C headers, or `.traceWithHeaders(hostsWithHeaders:sampleRate:traceControlInjection:)` to select header types per host. Both default to a 100% trace sample rate and `.sampled` injection.
+- **Distributed tracing**: `urlSessionTracking.firstPartyHostsTracing` accepts `.trace(hosts:sampleRate:contextInjection:)` for Datadog and W3C headers, or `.traceWithHeaders(hostsWithHeaders:sampleRate:contextInjection:)` to select header types per host. Both default to a 100% trace sample rate and `.sampled` injection.
+- **Deprecated**: the `traceControlInjection:` label of `.trace` and `.traceWithHeaders` remains available as static factories; use `contextInjection:`. Patterns that bind the case with labels must use `contextInjection:`; positional patterns keep working.
 - **Header capture**: `urlSessionTracking.trackResourceHeaders` — `.disabled` (default), `.defaults` (common headers), or `.custom([rules])`. Each `HeaderCaptureRule` is `.defaults` or `.matchHeaders([String])` (exact, case-insensitive header names).
 - **Resource disallow list**: `urlSessionTracking.disallowList` — URL patterns excluded from RUM resource tracking (`*` wildcards)
 
