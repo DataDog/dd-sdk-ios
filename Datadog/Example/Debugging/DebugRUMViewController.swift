@@ -120,12 +120,12 @@ class DebugRUMViewController: UIViewController {
     private func sendManualResource(completeAfter time: TimeInterval) {
         let request = URLRequest(url: URL(string: self.resourceURL)!)
         rumMonitor.startResource(
-            resourceKey: "/resource/1",
+            key: "/resource/1",
             request: request
         )
         DispatchQueue.main.asyncAfter(deadline: .now() + time) {
             rumMonitor.stopResource(
-                resourceKey: "/resource/1",
+                key: "/resource/1",
                 response: HTTPURLResponse(
                     url: request.url!,
                     statusCode: 200,

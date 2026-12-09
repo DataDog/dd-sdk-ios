@@ -49,18 +49,18 @@ internal class SendRUMFixture1ViewController: UIViewController {
         )
 
         rumMonitor.startResource(
-            resourceKey: simulatedResourceKey1,
+            key: simulatedResourceKey1,
             request: simulatedResourceRequest1
         )
 
         rumMonitor.startResource(
-            resourceKey: simulatedResourceKey2,
+            key: simulatedResourceKey2,
             request: simulatedResourceRequest2
         )
 
         DispatchQueue.main.asyncAfter(deadline: .now() + simulatedResourceLoadingTime) {
             rumMonitor.stopResource(
-                resourceKey: simulatedResourceKey1,
+                key: simulatedResourceKey1,
                 response: HTTPURLResponse(
                     url: simulatedResourceRequest1.url!,
                     statusCode: 200,
@@ -70,7 +70,7 @@ internal class SendRUMFixture1ViewController: UIViewController {
             )
 
             rumMonitor.stopResourceWithError(
-                resourceKey: simulatedResourceKey2,
+                key: simulatedResourceKey2,
                 error: NSError(
                     domain: NSURLErrorDomain,
                     code: NSURLErrorBadServerResponse,

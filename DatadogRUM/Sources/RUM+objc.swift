@@ -1022,7 +1022,7 @@ public class objc_RUMMonitor: NSObject {
         request: URLRequest,
         attributes: [String: Any]
     ) {
-        swiftRUMMonitor.startResource(resourceKey: resourceKey, request: request, attributes: attributes.dd.swiftAttributes)
+        swiftRUMMonitor.startResource(key: resourceKey, request: request, attributes: attributes.dd.swiftAttributes)
     }
 
     public func startResource(
@@ -1030,7 +1030,7 @@ public class objc_RUMMonitor: NSObject {
         url: URL,
         attributes: [String: Any]
     ) {
-        swiftRUMMonitor.startResource(resourceKey: resourceKey, url: url, attributes: attributes.dd.swiftAttributes)
+        swiftRUMMonitor.startResource(key: resourceKey, url: url, attributes: attributes.dd.swiftAttributes)
     }
 
     public func startResource(
@@ -1039,7 +1039,7 @@ public class objc_RUMMonitor: NSObject {
         urlString: String,
         attributes: [String: Any]
     ) {
-        swiftRUMMonitor.startResource(resourceKey: resourceKey, httpMethod: httpMethod.swiftType, urlString: urlString, attributes: attributes.dd.swiftAttributes)
+        swiftRUMMonitor.startResource(key: resourceKey, httpMethod: httpMethod.swiftType, urlString: urlString, attributes: attributes.dd.swiftAttributes)
     }
 
     public func addResourceMetrics(
@@ -1047,7 +1047,7 @@ public class objc_RUMMonitor: NSObject {
         metrics: URLSessionTaskMetrics,
         attributes: [String: Any]
     ) {
-        swiftRUMMonitor.addResourceMetrics(resourceKey: resourceKey, metrics: metrics, attributes: attributes.dd.swiftAttributes)
+        swiftRUMMonitor.addResourceMetrics(key: resourceKey, metrics: metrics, attributes: attributes.dd.swiftAttributes)
     }
 
     public func stopResource(
@@ -1056,7 +1056,7 @@ public class objc_RUMMonitor: NSObject {
         size: NSNumber?,
         attributes: [String: Any]
     ) {
-        swiftRUMMonitor.stopResource(resourceKey: resourceKey, response: response, size: size?.int64Value, attributes: attributes.dd.swiftAttributes)
+        swiftRUMMonitor.stopResource(key: resourceKey, response: response, size: size?.int64Value, attributes: attributes.dd.swiftAttributes)
     }
 
     public func stopResource(
@@ -1067,7 +1067,7 @@ public class objc_RUMMonitor: NSObject {
         attributes: [String: Any]
     ) {
         swiftRUMMonitor.stopResource(
-            resourceKey: resourceKey,
+            key: resourceKey,
             statusCode: statusCode?.intValue,
             kind: kind.swiftType,
             size: size?.int64Value,
@@ -1081,7 +1081,7 @@ public class objc_RUMMonitor: NSObject {
         response: URLResponse?,
         attributes: [String: Any]
     ) {
-        swiftRUMMonitor.stopResourceWithError(resourceKey: resourceKey, error: error, response: response, attributes: attributes.dd.swiftAttributes)
+        swiftRUMMonitor.stopResourceWithError(key: resourceKey, error: error, response: response, attributes: attributes.dd.swiftAttributes)
     }
 
     public func stopResourceWithError(
@@ -1090,7 +1090,7 @@ public class objc_RUMMonitor: NSObject {
         response: URLResponse?,
         attributes: [String: Any]
     ) {
-        swiftRUMMonitor.stopResourceWithError(resourceKey: resourceKey, message: message, response: response, attributes: attributes.dd.swiftAttributes)
+        swiftRUMMonitor.stopResourceWithError(key: resourceKey, message: message, response: response, attributes: attributes.dd.swiftAttributes)
     }
 
     public func stopResourceWithError(
@@ -1102,7 +1102,7 @@ public class objc_RUMMonitor: NSObject {
         attributes: [String: Any]
     ) {
         swiftRUMMonitor.stopResourceWithError(
-            resourceKey: resourceKey,
+            key: resourceKey,
             message: message,
             type: type,
             stack: stack,

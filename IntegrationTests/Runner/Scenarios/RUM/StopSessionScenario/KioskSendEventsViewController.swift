@@ -39,13 +39,13 @@ internal class KioskSendEventsViewController: UIViewController {
         let simulatedResourceLoadingTime: TimeInterval = 0.5
 
         rumMonitor.startResource(
-            resourceKey: simulatedResourceKey,
+            key: simulatedResourceKey,
             request: simulatedResourceRequest
         )
 
         DispatchQueue.main.asyncAfter(deadline: .now() + simulatedResourceLoadingTime) {
             rumMonitor.stopResource(
-                resourceKey: simulatedResourceKey,
+                key: simulatedResourceKey,
                 response: HTTPURLResponse(
                     url: simulatedResourceRequest.url!,
                     statusCode: 200,

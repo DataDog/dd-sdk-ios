@@ -30,19 +30,60 @@ class RUMMonitorProtocol_ConvenienceTests: XCTestCase {
         monitor.stopView(key: "view-key")
         monitor.addError(message: .mockAny())
         monitor.addError(error: ProgrammerError(description: .mockAny()))
-        monitor.startResource(resourceKey: .mockAny(), request: .mockAny())
-        monitor.startResource(resourceKey: .mockAny(), url: .mockRandom())
-        monitor.startResource(resourceKey: .mockAny(), httpMethod: .mockAny(), urlString: .mockAny())
-        monitor.addResourceMetrics(resourceKey: .mockAny(), metrics: .mockAny())
-        monitor.stopResource(resourceKey: .mockAny(), response: .mockAny())
-        monitor.stopResource(resourceKey: .mockAny(), kind: .mockAny())
-        monitor.stopResourceWithError(resourceKey: .mockAny(), error: ProgrammerError(description: .mockAny()))
-        monitor.stopResourceWithError(resourceKey: .mockAny(), message: .mockAny())
+        monitor.startResource(key: .mockAny(), request: .mockAny())
+        monitor.startResource(key: .mockAny(), url: .mockRandom())
+        monitor.startResource(key: .mockAny(), httpMethod: .mockAny(), urlString: .mockAny())
+        monitor.addResourceMetrics(key: .mockAny(), metrics: .mockAny())
+        monitor.stopResource(key: .mockAny(), response: .mockAny())
+        monitor.stopResource(key: .mockAny(), kind: .mockAny())
+        monitor.stopResourceWithError(key: .mockAny(), error: ProgrammerError(description: .mockAny()))
+        monitor.stopResourceWithError(key: .mockAny(), message: .mockAny())
         monitor.addAction(type: .click, name: .mockAny())
         monitor.startAction(type: .click, name: .mockAny())
         monitor.stopAction(type: .click)
         monitor.startOperation(name: .mockAny())
         monitor.succeedOperation(name: .mockAny())
         monitor.failOperation(name: .mockAny(), reason: .mockAny())
+    }
+
+    func testStartResourceWithKeyAndDefaults() {
+        let monitor = RUMMonitorCommandSpy()
+
+        monitor.startResource(key: "k", url: .mockRandom())
+
+        XCTAssertEqual(monitor.resourceCommands, ["RUMStartResourceCommand k"])
+    }
+
+    func testAddErrorMessageOnly() {
+        let monitor = RUMMonitorCommandSpy()
+
+        monitor.addError(message: "m")
+
+        XCTAssertEqual((monitor.commands.last as? RUMAddCurrentViewErrorCommand)?.message, "m")
+    }
+
+    @available(*, deprecated)
+    func testResourceKeyExtensionMethodsForwardToKey() {
+        let monitor = RUMMonitorCommandSpy()
+
+        monitor.startResource(resourceKey: "k1", request: .mockAny())
+        monitor.startResource(resourceKey: "k2", url: .mockRandom())
+        monitor.startResource(resourceKey: "k3", httpMethod: .mockAny(), urlString: .mockAny())
+        monitor.addResourceMetrics(resourceKey: "k4", metrics: .mockAny())
+        monitor.stopResource(resourceKey: "k5", response: .mockAny())
+        monitor.stopResource(resourceKey: "k6", kind: .mockAny())
+        monitor.stopResourceWithError(resourceKey: "k7", error: ProgrammerError(description: .mockAny()))
+        monitor.stopResourceWithError(resourceKey: "k8", message: .mockAny())
+
+        XCTAssertEqual(monitor.resourceCommands, [
+            "RUMStartResourceCommand k1",
+            "RUMStartResourceCommand k2",
+            "RUMStartResourceCommand k3",
+            "RUMAddResourceMetricsCommand k4",
+            "RUMStopResourceCommand k5",
+            "RUMStopResourceCommand k6",
+            "RUMStopResourceWithErrorCommand k7",
+            "RUMStopResourceWithErrorCommand k8",
+        ])
     }
 }

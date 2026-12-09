@@ -347,10 +347,10 @@ extension Monitor: RUMMonitorProtocol {
 
     // MARK: - resources
 
-    func startResource(resourceKey: String, request: URLRequest, attributes: [AttributeKey: AttributeValue]) {
+    func startResource(key: String, request: URLRequest, attributes: [AttributeKey: AttributeValue]) {
         process(
             command: RUMStartResourceCommand(
-                resourceKey: resourceKey,
+                resourceKey: key,
                 time: dateProvider.now,
                 globalAttributes: self.attributes,
                 attributes: attributes,
@@ -362,10 +362,10 @@ extension Monitor: RUMMonitorProtocol {
         )
     }
 
-    func startResource(resourceKey: String, url: URL, attributes: [AttributeKey: AttributeValue]) {
+    func startResource(key: String, url: URL, attributes: [AttributeKey: AttributeValue]) {
         process(
             command: RUMStartResourceCommand(
-                resourceKey: resourceKey,
+                resourceKey: key,
                 time: dateProvider.now,
                 globalAttributes: self.attributes,
                 attributes: attributes,
@@ -377,10 +377,10 @@ extension Monitor: RUMMonitorProtocol {
         )
     }
 
-    func startResource(resourceKey: String, httpMethod: RUMMethod, urlString: String, attributes: [AttributeKey: AttributeValue]) {
+    func startResource(key: String, httpMethod: RUMMethod, urlString: String, attributes: [AttributeKey: AttributeValue]) {
         process(
             command: RUMStartResourceCommand(
-                resourceKey: resourceKey,
+                resourceKey: key,
                 time: dateProvider.now,
                 globalAttributes: self.attributes,
                 attributes: attributes,
@@ -392,10 +392,10 @@ extension Monitor: RUMMonitorProtocol {
         )
     }
 
-    func addResourceMetrics(resourceKey: String, metrics: URLSessionTaskMetrics, attributes: [AttributeKey: AttributeValue]) {
+    func addResourceMetrics(key: String, metrics: URLSessionTaskMetrics, attributes: [AttributeKey: AttributeValue]) {
         process(
             command: RUMAddResourceMetricsCommand(
-                resourceKey: resourceKey,
+                resourceKey: key,
                 time: dateProvider.now,
                 globalAttributes: self.attributes,
                 attributes: attributes,
@@ -404,7 +404,7 @@ extension Monitor: RUMMonitorProtocol {
         )
     }
 
-    func stopResource(resourceKey: String, response: URLResponse, size: Int64?, attributes: [AttributeKey: AttributeValue]) {
+    func stopResource(key: String, response: URLResponse, size: Int64?, attributes: [AttributeKey: AttributeValue]) {
         let resourceKind: RUMResourceType
         var statusCode: Int?
 
@@ -417,7 +417,7 @@ extension Monitor: RUMMonitorProtocol {
 
         process(
             command: RUMStopResourceCommand(
-                resourceKey: resourceKey,
+                resourceKey: key,
                 time: dateProvider.now,
                 globalAttributes: self.attributes,
                 attributes: attributes,
@@ -428,10 +428,10 @@ extension Monitor: RUMMonitorProtocol {
         )
     }
 
-    func stopResource(resourceKey: String, statusCode: Int?, kind: RUMResourceType, size: Int64?, attributes: [AttributeKey: AttributeValue]) {
+    func stopResource(key: String, statusCode: Int?, kind: RUMResourceType, size: Int64?, attributes: [AttributeKey: AttributeValue]) {
         process(
             command: RUMStopResourceCommand(
-                resourceKey: resourceKey,
+                resourceKey: key,
                 time: dateProvider.now,
                 globalAttributes: self.attributes,
                 attributes: attributes,
@@ -442,10 +442,10 @@ extension Monitor: RUMMonitorProtocol {
         )
     }
 
-    func stopResourceWithError(resourceKey: String, error: Error, response: URLResponse?, attributes: [AttributeKey: AttributeValue]) {
+    func stopResourceWithError(key: String, error: Error, response: URLResponse?, attributes: [AttributeKey: AttributeValue]) {
         process(
             command: RUMStopResourceWithErrorCommand(
-                resourceKey: resourceKey,
+                resourceKey: key,
                 time: dateProvider.now,
                 error: error,
                 source: .network,
@@ -456,14 +456,14 @@ extension Monitor: RUMMonitorProtocol {
         )
     }
 
-    func stopResourceWithError(resourceKey: String, message: String, type: String?, response: URLResponse?, attributes: [AttributeKey: AttributeValue]) {
-        stopResourceWithError(resourceKey: resourceKey, message: message, type: type, stack: nil, response: response, attributes: attributes)
+    func stopResourceWithError(key: String, message: String, type: String?, response: URLResponse?, attributes: [AttributeKey: AttributeValue]) {
+        stopResourceWithError(key: key, message: message, type: type, stack: nil, response: response, attributes: attributes)
     }
 
-    func stopResourceWithError(resourceKey: String, message: String, type: String?, stack: String?, response: URLResponse?, attributes: [AttributeKey: AttributeValue]) {
+    func stopResourceWithError(key: String, message: String, type: String?, stack: String?, response: URLResponse?, attributes: [AttributeKey: AttributeValue]) {
         process(
             command: RUMStopResourceWithErrorCommand(
-                resourceKey: resourceKey,
+                resourceKey: key,
                 time: dateProvider.now,
                 message: message,
                 type: type,
@@ -474,6 +474,42 @@ extension Monitor: RUMMonitorProtocol {
                 attributes: attributes
             )
         )
+    }
+
+    func startResource(resourceKey: String, request: URLRequest, attributes: [AttributeKey: AttributeValue]) {
+        startResource(key: resourceKey, request: request, attributes: attributes)
+    }
+
+    func startResource(resourceKey: String, url: URL, attributes: [AttributeKey: AttributeValue]) {
+        startResource(key: resourceKey, url: url, attributes: attributes)
+    }
+
+    func startResource(resourceKey: String, httpMethod: RUMMethod, urlString: String, attributes: [AttributeKey: AttributeValue]) {
+        startResource(key: resourceKey, httpMethod: httpMethod, urlString: urlString, attributes: attributes)
+    }
+
+    func addResourceMetrics(resourceKey: String, metrics: URLSessionTaskMetrics, attributes: [AttributeKey: AttributeValue]) {
+        addResourceMetrics(key: resourceKey, metrics: metrics, attributes: attributes)
+    }
+
+    func stopResource(resourceKey: String, response: URLResponse, size: Int64?, attributes: [AttributeKey: AttributeValue]) {
+        stopResource(key: resourceKey, response: response, size: size, attributes: attributes)
+    }
+
+    func stopResource(resourceKey: String, statusCode: Int?, kind: RUMResourceType, size: Int64?, attributes: [AttributeKey: AttributeValue]) {
+        stopResource(key: resourceKey, statusCode: statusCode, kind: kind, size: size, attributes: attributes)
+    }
+
+    func stopResourceWithError(resourceKey: String, error: Error, response: URLResponse?, attributes: [AttributeKey: AttributeValue]) {
+        stopResourceWithError(key: resourceKey, error: error, response: response, attributes: attributes)
+    }
+
+    func stopResourceWithError(resourceKey: String, message: String, type: String?, response: URLResponse?, attributes: [AttributeKey: AttributeValue]) {
+        stopResourceWithError(key: resourceKey, message: message, type: type, response: response, attributes: attributes)
+    }
+
+    func stopResourceWithError(resourceKey: String, message: String, type: String?, stack: String?, response: URLResponse?, attributes: [AttributeKey: AttributeValue]) {
+        stopResourceWithError(key: resourceKey, message: message, type: type, stack: stack, response: response, attributes: attributes)
     }
 
     // MARK: - actions

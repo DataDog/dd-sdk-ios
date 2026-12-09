@@ -217,13 +217,13 @@ struct RUMManualContentView: View {
         }
         let request = URLRequest(url: url)
         rumMonitor.startResource(
-            resourceKey: "/resource/1",
+            key: "/resource/1",
             request: request
         )
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
             rumMonitor.stopResource(
-                resourceKey: "/resource/1",
+                key: "/resource/1",
                 response: HTTPURLResponse(
                     url: request.url!,
                     statusCode: 200,

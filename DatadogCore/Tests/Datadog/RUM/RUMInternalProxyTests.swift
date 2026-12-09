@@ -87,7 +87,7 @@ class RUMInternalProxyTests: XCTestCase {
 
         // When
         monitor.startView(key: .mockAny())
-        monitor.startResource(resourceKey: "/resource/1", request: .mockWith(httpMethod: "POST"))
+        monitor.startResource(key: "/resource/1", request: .mockWith(httpMethod: "POST"))
 
         let fetch = (start: date, end: date.addingTimeInterval(12))
         let redirection = (start: date.addingTimeInterval(1), end: date.addingTimeInterval(2))
@@ -110,7 +110,7 @@ class RUMInternalProxyTests: XCTestCase {
             responseBodySize: (encoded: 30, decoded: 42)
         )
 
-        monitor.stopResource(resourceKey: "/resource/1", response: .mockWith(statusCode: 200, mimeType: "image/png"))
+        monitor.stopResource(key: "/resource/1", response: .mockWith(statusCode: 200, mimeType: "image/png"))
 
         // Then
         let rumEventMatchers = try core.waitAndReturnRUMEventMatchers()

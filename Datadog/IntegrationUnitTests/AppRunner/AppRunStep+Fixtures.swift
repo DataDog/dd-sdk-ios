@@ -118,9 +118,9 @@ extension AppRunStep {
     static func trackResource(after dt: TimeInterval, duration: TimeInterval) -> AppRunStep {
         return AppRunStep({ app in
             app.advanceTime(by: dt)
-            app.rum.startResource(resourceKey: "resource", url: URL(string: "https://resource.url")!)
+            app.rum.startResource(key: "resource", url: URL(string: "https://resource.url")!)
             app.advanceTime(by: duration)
-            app.rum.stopResource(resourceKey: "resource", response: .mockAny())
+            app.rum.stopResource(key: "resource", response: .mockAny())
         })
     }
 
@@ -136,14 +136,14 @@ extension AppRunStep {
     static func startResource(after dt: TimeInterval, key: String, url: URL) -> AppRunStep {
         return AppRunStep({ app in
             app.advanceTime(by: dt)
-            app.rum.startResource(resourceKey: key, url: url)
+            app.rum.startResource(key: key, url: url)
         })
     }
 
     static func stopResource(after dt: TimeInterval, key: String) -> AppRunStep {
         return AppRunStep({ app in
             app.advanceTime(by: dt)
-            app.rum.stopResource(resourceKey: key, response: .mockAny())
+            app.rum.stopResource(key: key, response: .mockAny())
         })
     }
 }

@@ -412,12 +412,12 @@ class Monitor_GlobalAttributesTests: XCTestCase {
         // Given
         monitor.notifySDKInit()
         monitor.startView(key: "InactiveView")
-        monitor.startResource(resourceKey: "pending resource", url: .mockAny())
+        monitor.startResource(key: "pending resource", url: .mockAny())
         monitor.startView(key: "ActiveView")
 
         // When
         monitor.addAttribute(forKey: "attribute", value: "value")
-        monitor.stopResource(resourceKey: "pending resource", response: .mockAny())
+        monitor.stopResource(key: "pending resource", response: .mockAny())
 
         // Then
         let viewEvents = featureScope.eventsWritten(ofType: RUMViewEvent.self)
@@ -433,14 +433,14 @@ class Monitor_GlobalAttributesTests: XCTestCase {
         // Given
         monitor.notifySDKInit()
         monitor.startView(key: "InactiveView")
-        monitor.startResource(resourceKey: "pending resource", url: .mockAny())
+        monitor.startResource(key: "pending resource", url: .mockAny())
         monitor.startView(key: "ActiveView")
 
         // When
         monitor.addAttribute(forKey: "attribute1", value: "value1")
         monitor.addAttribute(forKey: "attribute2", value: "value2")
         monitor.removeAttribute(forKey: "attribute1")
-        monitor.stopResource(resourceKey: "pending resource", response: .mockAny())
+        monitor.stopResource(key: "pending resource", response: .mockAny())
 
         // Then
         let viewEvents = featureScope.eventsWritten(ofType: RUMViewEvent.self)
@@ -458,14 +458,14 @@ class Monitor_GlobalAttributesTests: XCTestCase {
         // Given
         monitor.notifySDKInit()
         monitor.startView(key: "InactiveView")
-        monitor.startResource(resourceKey: "pending resource", url: .mockAny())
+        monitor.startResource(key: "pending resource", url: .mockAny())
         monitor.startView(key: "ActiveView")
 
         // When
         monitor.addAttribute(forKey: "attribute1", value: "value1")
         monitor.addAttribute(forKey: "attribute2", value: "value2")
         monitor.removeAttribute(forKey: "attribute1")
-        monitor.stopResource(resourceKey: "pending resource", response: .mockAny())
+        monitor.stopResource(key: "pending resource", response: .mockAny())
         monitor.stopView(key: "ActiveView")
 
         // Then
@@ -491,8 +491,8 @@ class Monitor_GlobalAttributesTests: XCTestCase {
         // When
         monitor.addError(message: "error event")
         monitor.addAction(type: .custom, name: "custom action event")
-        monitor.startResource(resourceKey: "resource", url: .mockAny())
-        monitor.stopResource(resourceKey: "resource", response: .mockAny())
+        monitor.startResource(key: "resource", url: .mockAny())
+        monitor.stopResource(key: "resource", response: .mockAny())
 
         // Then
         let lastView = try XCTUnwrap(featureScope.eventsWritten(ofType: RUMViewEvent.self).last)
@@ -520,8 +520,8 @@ class Monitor_GlobalAttributesTests: XCTestCase {
         monitor.removeAttribute(forKey: "attribute1")
         monitor.addError(message: "error event")
         monitor.addAction(type: .custom, name: "custom action event")
-        monitor.startResource(resourceKey: "resource", url: .mockAny())
-        monitor.stopResource(resourceKey: "resource", response: .mockAny())
+        monitor.startResource(key: "resource", url: .mockAny())
+        monitor.stopResource(key: "resource", response: .mockAny())
 
         // Then
         let lastView = try XCTUnwrap(featureScope.eventsWritten(ofType: RUMViewEvent.self).last) // "ActiveView" event triggered by RUM resource
@@ -552,8 +552,8 @@ class Monitor_GlobalAttributesTests: XCTestCase {
         // When
         monitor.addError(message: "error event")
         monitor.addAction(type: .custom, name: "custom action event")
-        monitor.startResource(resourceKey: "resource", url: .mockAny())
-        monitor.stopResource(resourceKey: "resource", response: .mockAny())
+        monitor.startResource(key: "resource", url: .mockAny())
+        monitor.stopResource(key: "resource", response: .mockAny())
 
         // Then
         let lastView = try XCTUnwrap(featureScope.eventsWritten(ofType: RUMViewEvent.self).last) // "ActiveView" event triggered by RUM resource

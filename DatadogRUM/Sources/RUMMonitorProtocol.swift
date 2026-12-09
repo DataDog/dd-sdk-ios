@@ -130,9 +130,22 @@ public protocol RUMMonitorProtocol: RUMMonitorViewProtocol, AnyObject {
 
     /// Starts RUM resource.
     /// - Parameters:
+    ///   - key: the key representing the resource. It must be unique among all resources being currently tracked.
+    ///   - request: the `URLRequest` of this resource.
+    ///   - attributes: custom attributes to attach to this resource.
+    func startResource(
+        key: String,
+        request: URLRequest,
+        attributes: [AttributeKey: AttributeValue]
+    )
+
+    /// Starts RUM resource.
+    /// - Parameters:
     ///   - resourceKey: the key representing the resource. It must be unique among all resources being currently tracked.
     ///   - request: the `URLRequest` of this resource.
     ///   - attributes: custom attributes to attach to this resource.
+    // TODO: RUM-20325 Remove in v4.
+    @available(*, deprecated, renamed: "startResource(key:request:attributes:)", message: "Use startResource(key:request:attributes:) instead.")
     func startResource(
         resourceKey: String,
         request: URLRequest,
@@ -141,12 +154,38 @@ public protocol RUMMonitorProtocol: RUMMonitorViewProtocol, AnyObject {
 
     /// Starts RUM resource.
     /// - Parameters:
-    ///   - resourceKey: the key representing the resource. It must be unique among all resources being currently tracked.
+    ///   - key: the key representing the resource. It must be unique among all resources being currently tracked.
     ///   - url: the `URL` of this resource.
     ///   - attributes: custom attributes to attach to this resource.
     func startResource(
+        key: String,
+        url: URL,
+        attributes: [AttributeKey: AttributeValue]
+    )
+
+    /// Starts RUM resource.
+    /// - Parameters:
+    ///   - resourceKey: the key representing the resource. It must be unique among all resources being currently tracked.
+    ///   - url: the `URL` of this resource.
+    ///   - attributes: custom attributes to attach to this resource.
+    // TODO: RUM-20325 Remove in v4.
+    @available(*, deprecated, renamed: "startResource(key:url:attributes:)", message: "Use startResource(key:url:attributes:) instead.")
+    func startResource(
         resourceKey: String,
         url: URL,
+        attributes: [AttributeKey: AttributeValue]
+    )
+
+    /// Starts RUM resource
+    /// - Parameters:
+    ///   - key: the key representing the resource. It must be unique among all resources being currently loaded.
+    ///   - httpMethod: HTTP method of this resource
+    ///   - urlString: the url string of this resource.
+    ///   - attributes: custom attributes to attach to this resource.
+    func startResource(
+        key: String,
+        httpMethod: RUMMethod,
+        urlString: String,
         attributes: [AttributeKey: AttributeValue]
     )
 
@@ -156,6 +195,8 @@ public protocol RUMMonitorProtocol: RUMMonitorViewProtocol, AnyObject {
     ///   - httpMethod: HTTP method of this resource
     ///   - urlString: the url string of this resource.
     ///   - attributes: custom attributes to attach to this resource.
+    // TODO: RUM-20325 Remove in v4.
+    @available(*, deprecated, renamed: "startResource(key:httpMethod:urlString:attributes:)", message: "Use startResource(key:httpMethod:urlString:attributes:) instead.")
     func startResource(
         resourceKey: String,
         httpMethod: RUMMethod,
@@ -167,12 +208,40 @@ public protocol RUMMonitorProtocol: RUMMonitorViewProtocol, AnyObject {
     ///
     /// It must be called before the resource is stopped.
     /// - Parameters:
-    ///   - resourceKey: the key representing the resource. It must match the one used to start the resource.
+    ///   - key: the key representing the resource. It must match the one used to start the resource.
     ///   - metrics: the `URLSessionTaskMetrics` for this resource.
     ///   - attributes: custom attributes to attach to this resource.
     func addResourceMetrics(
+        key: String,
+        metrics: URLSessionTaskMetrics,
+        attributes: [AttributeKey: AttributeValue]
+    )
+
+    /// Adds temporal metrics to given RUM resource.
+    ///
+    /// It must be called before the resource is stopped.
+    /// - Parameters:
+    ///   - resourceKey: the key representing the resource. It must match the one used to start the resource.
+    ///   - metrics: the `URLSessionTaskMetrics` for this resource.
+    ///   - attributes: custom attributes to attach to this resource.
+    // TODO: RUM-20325 Remove in v4.
+    @available(*, deprecated, renamed: "addResourceMetrics(key:metrics:attributes:)", message: "Use addResourceMetrics(key:metrics:attributes:) instead.")
+    func addResourceMetrics(
         resourceKey: String,
         metrics: URLSessionTaskMetrics,
+        attributes: [AttributeKey: AttributeValue]
+    )
+
+    /// Stops RUM resource.
+    /// - Parameters:
+    ///   - key: the key representing the resource. It must match the one used to start the resource.
+    ///   - response: the `URLResepone` received for the resource.
+    ///   - size: an optional size of the data received for the resource (in bytes). If not provided, it will be inferred from the "Content-Length" header of the `response`.
+    ///   - attributes: custom attributes to attach to this resource.
+    func stopResource(
+        key: String,
+        response: URLResponse,
+        size: Int64?,
         attributes: [AttributeKey: AttributeValue]
     )
 
@@ -182,9 +251,26 @@ public protocol RUMMonitorProtocol: RUMMonitorViewProtocol, AnyObject {
     ///   - response: the `URLResepone` received for the resource.
     ///   - size: an optional size of the data received for the resource (in bytes). If not provided, it will be inferred from the "Content-Length" header of the `response`.
     ///   - attributes: custom attributes to attach to this resource.
+    // TODO: RUM-20325 Remove in v4.
+    @available(*, deprecated, renamed: "stopResource(key:response:size:attributes:)", message: "Use stopResource(key:response:size:attributes:) instead.")
     func stopResource(
         resourceKey: String,
         response: URLResponse,
+        size: Int64?,
+        attributes: [AttributeKey: AttributeValue]
+    )
+
+    /// Stops RUM resource.
+    /// - Parameters:
+    ///   - key: the key representing the resource. It must match the one used to start the resource.
+    ///   - statusCode: HTTP code of the response.
+    ///   - kind: type of the resource.
+    ///   - size: an optional size of the data received for the resource (in bytes).
+    ///   - attributes: custom attributes to attach to this resource.
+    func stopResource(
+        key: String,
+        statusCode: Int?,
+        kind: RUMResourceType,
         size: Int64?,
         attributes: [AttributeKey: AttributeValue]
     )
@@ -196,6 +282,8 @@ public protocol RUMMonitorProtocol: RUMMonitorViewProtocol, AnyObject {
     ///   - kind: type of the resource.
     ///   - size: an optional size of the data received for the resource (in bytes).
     ///   - attributes: custom attributes to attach to this resource.
+    // TODO: RUM-20325 Remove in v4.
+    @available(*, deprecated, renamed: "stopResource(key:statusCode:kind:size:attributes:)", message: "Use stopResource(key:statusCode:kind:size:attributes:) instead.")
     func stopResource(
         resourceKey: String,
         statusCode: Int?,
@@ -206,13 +294,43 @@ public protocol RUMMonitorProtocol: RUMMonitorViewProtocol, AnyObject {
 
     /// Stops RUM resource with reporting an error.
     /// - Parameters:
-    ///   - resourceKey: the key representing the resource. It must match the one used to start the resource.
+    ///   - key: the key representing the resource. It must match the one used to start the resource.
     ///   - error: the `Error` object received when loading the resource.
     ///   - response: an optional `URLResponse` received for the resource.
     ///   - attributes: custom attributes to attach to this resource.
     func stopResourceWithError(
+        key: String,
+        error: Error,
+        response: URLResponse?,
+        attributes: [AttributeKey: AttributeValue]
+    )
+
+    /// Stops RUM resource with reporting an error.
+    /// - Parameters:
+    ///   - resourceKey: the key representing the resource. It must match the one used to start the resource.
+    ///   - error: the `Error` object received when loading the resource.
+    ///   - response: an optional `URLResponse` received for the resource.
+    ///   - attributes: custom attributes to attach to this resource.
+    // TODO: RUM-20325 Remove in v4.
+    @available(*, deprecated, renamed: "stopResourceWithError(key:error:response:attributes:)", message: "Use stopResourceWithError(key:error:response:attributes:) instead.")
+    func stopResourceWithError(
         resourceKey: String,
         error: Error,
+        response: URLResponse?,
+        attributes: [AttributeKey: AttributeValue]
+    )
+
+    /// Stops RUM resource with reporting an error.
+    /// - Parameters:
+    ///   - key: the key representing the resource. It must match the one used to start the resource.
+    ///   - message: the message explaining the Resource failure.
+    ///   - type: the type of the error.
+    ///   - response: an optional `URLResponse` received for the resource.
+    ///   - attributes: custom attributes to attach to this resource.
+    func stopResourceWithError(
+        key: String,
+        message: String,
+        type: String?,
         response: URLResponse?,
         attributes: [AttributeKey: AttributeValue]
     )
@@ -224,10 +342,29 @@ public protocol RUMMonitorProtocol: RUMMonitorViewProtocol, AnyObject {
     ///   - type: the type of the error.
     ///   - response: an optional `URLResponse` received for the resource.
     ///   - attributes: custom attributes to attach to this resource.
+    // TODO: RUM-20325 Remove in v4.
+    @available(*, deprecated, renamed: "stopResourceWithError(key:message:type:response:attributes:)", message: "Use stopResourceWithError(key:message:type:response:attributes:) instead.")
     func stopResourceWithError(
         resourceKey: String,
         message: String,
         type: String?,
+        response: URLResponse?,
+        attributes: [AttributeKey: AttributeValue]
+    )
+
+    /// Stops RUM resource with reporting an error.
+    /// - Parameters:
+    ///   - key: the key representing the resource. It must match the one used to start the resource.
+    ///   - message: the message explaining the Resource failure.
+    ///   - type: the type of the error.
+    ///   - stack: stack trace of the error. No specific format is required.
+    ///   - response: an optional `URLResponse` received for the resource.
+    ///   - attributes: custom attributes to attach to this resource.
+    func stopResourceWithError(
+        key: String,
+        message: String,
+        type: String?,
+        stack: String?,
         response: URLResponse?,
         attributes: [AttributeKey: AttributeValue]
     )
@@ -240,6 +377,8 @@ public protocol RUMMonitorProtocol: RUMMonitorViewProtocol, AnyObject {
     ///   - stack: stack trace of the error. No specific format is required.
     ///   - response: an optional `URLResponse` received for the resource.
     ///   - attributes: custom attributes to attach to this resource.
+    // TODO: RUM-20325 Remove in v4.
+    @available(*, deprecated, renamed: "stopResourceWithError(key:message:type:stack:response:attributes:)", message: "Use stopResourceWithError(key:message:type:stack:response:attributes:) instead.")
     func stopResourceWithError(
         resourceKey: String,
         message: String,
@@ -551,15 +690,24 @@ internal class NOPMonitor: RUMMonitorProtocol {
     func reportAppFullyDisplayed() { warn() }
     func addError(message: String, type: String?, stack: String?, source: RUMErrorSource, attributes: [AttributeKey: AttributeValue], file: StaticString?, line: UInt?) { warn() }
     func addError(error: Error, source: RUMErrorSource, attributes: [AttributeKey: AttributeValue]) { warn() }
-    func startResource(resourceKey: String, request: URLRequest, attributes: [AttributeKey: AttributeValue]) { warn() }
-    func startResource(resourceKey: String, url: URL, attributes: [AttributeKey: AttributeValue]) { warn() }
-    func startResource(resourceKey: String, httpMethod: RUMMethod, urlString: String, attributes: [AttributeKey: AttributeValue]) { warn() }
-    func addResourceMetrics(resourceKey: String, metrics: URLSessionTaskMetrics, attributes: [AttributeKey: AttributeValue]) { warn() }
-    func stopResource(resourceKey: String, response: URLResponse, size: Int64?, attributes: [AttributeKey: AttributeValue]) { warn() }
-    func stopResource(resourceKey: String, statusCode: Int?, kind: RUMResourceType, size: Int64?, attributes: [AttributeKey: AttributeValue]) { warn() }
-    func stopResourceWithError(resourceKey: String, error: Error, response: URLResponse?, attributes: [AttributeKey: AttributeValue]) { warn() }
-    func stopResourceWithError(resourceKey: String, message: String, type: String?, response: URLResponse?, attributes: [AttributeKey: AttributeValue]) { warn() }
-    func stopResourceWithError(resourceKey: String, message: String, type: String?, stack: String?, response: URLResponse?, attributes: [AttributeKey: AttributeValue]) { warn() }
+    func startResource(key: String, request: URLRequest, attributes: [AttributeKey: AttributeValue]) { warn() }
+    func startResource(key: String, url: URL, attributes: [AttributeKey: AttributeValue]) { warn() }
+    func startResource(key: String, httpMethod: RUMMethod, urlString: String, attributes: [AttributeKey: AttributeValue]) { warn() }
+    func addResourceMetrics(key: String, metrics: URLSessionTaskMetrics, attributes: [AttributeKey: AttributeValue]) { warn() }
+    func stopResource(key: String, response: URLResponse, size: Int64?, attributes: [AttributeKey: AttributeValue]) { warn() }
+    func stopResource(key: String, statusCode: Int?, kind: RUMResourceType, size: Int64?, attributes: [AttributeKey: AttributeValue]) { warn() }
+    func stopResourceWithError(key: String, error: Error, response: URLResponse?, attributes: [AttributeKey: AttributeValue]) { warn() }
+    func stopResourceWithError(key: String, message: String, type: String?, response: URLResponse?, attributes: [AttributeKey: AttributeValue]) { warn() }
+    func stopResourceWithError(key: String, message: String, type: String?, stack: String?, response: URLResponse?, attributes: [AttributeKey: AttributeValue]) { warn() }
+    func startResource(resourceKey: String, request: URLRequest, attributes: [AttributeKey: AttributeValue]) { startResource(key: resourceKey, request: request, attributes: attributes) }
+    func startResource(resourceKey: String, url: URL, attributes: [AttributeKey: AttributeValue]) { startResource(key: resourceKey, url: url, attributes: attributes) }
+    func startResource(resourceKey: String, httpMethod: RUMMethod, urlString: String, attributes: [AttributeKey: AttributeValue]) { startResource(key: resourceKey, httpMethod: httpMethod, urlString: urlString, attributes: attributes) }
+    func addResourceMetrics(resourceKey: String, metrics: URLSessionTaskMetrics, attributes: [AttributeKey: AttributeValue]) { addResourceMetrics(key: resourceKey, metrics: metrics, attributes: attributes) }
+    func stopResource(resourceKey: String, response: URLResponse, size: Int64?, attributes: [AttributeKey: AttributeValue]) { stopResource(key: resourceKey, response: response, size: size, attributes: attributes) }
+    func stopResource(resourceKey: String, statusCode: Int?, kind: RUMResourceType, size: Int64?, attributes: [AttributeKey: AttributeValue]) { stopResource(key: resourceKey, statusCode: statusCode, kind: kind, size: size, attributes: attributes) }
+    func stopResourceWithError(resourceKey: String, error: Error, response: URLResponse?, attributes: [AttributeKey: AttributeValue]) { stopResourceWithError(key: resourceKey, error: error, response: response, attributes: attributes) }
+    func stopResourceWithError(resourceKey: String, message: String, type: String?, response: URLResponse?, attributes: [AttributeKey: AttributeValue]) { stopResourceWithError(key: resourceKey, message: message, type: type, response: response, attributes: attributes) }
+    func stopResourceWithError(resourceKey: String, message: String, type: String?, stack: String?, response: URLResponse?, attributes: [AttributeKey: AttributeValue]) { stopResourceWithError(key: resourceKey, message: message, type: type, stack: stack, response: response, attributes: attributes) }
     func addAction(type: RUMActionType, name: String, attributes: [AttributeKey: AttributeValue]) { warn() }
     func startAction(type: RUMActionType, name: String, attributes: [AttributeKey: AttributeValue]) { warn() }
     func stopAction(type: RUMActionType, name: String?, attributes: [AttributeKey: AttributeValue]) { warn() }

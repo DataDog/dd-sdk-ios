@@ -121,9 +121,9 @@ class RUMViewEndedMetricIntegrationTests: XCTestCase {
         // When (view with TNS)
         monitor.startView(key: "key", name: "View1")
         dateProvider.now += 1 // less than threshold: 2s
-        monitor.startResource(resourceKey: "resource", url: .mockAny())
+        monitor.startResource(key: "resource", url: .mockAny())
         dateProvider.now += 4.2
-        monitor.stopResource(resourceKey: "resource", response: .mockAny())
+        monitor.stopResource(key: "resource", response: .mockAny())
         dateProvider.now += 1
         monitor.stopView(key: "key")
 
