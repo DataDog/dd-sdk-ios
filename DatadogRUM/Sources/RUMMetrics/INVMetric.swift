@@ -111,7 +111,9 @@ internal final class INVMetric: INVMetricTracking {
         }
         defer { viewsByID[viewID] = view } // Update the stored view after modifications.
 
-        guard startTime >= view.startTime else {
+        // Compare `timeIntervalSinceReferenceDate` rather than using `Date >=`. Xcode 27.2 back-deploys that operator,
+        // and early iOS 27.2 betas don't export it, so the call crashes the app (RUMS-6601).
+        guard startTime.timeIntervalSinceReferenceDate >= view.startTime.timeIntervalSinceReferenceDate else {
             view.invalidActionsCount += 1
             return // Ignore actions that occurred before the view started.
         }

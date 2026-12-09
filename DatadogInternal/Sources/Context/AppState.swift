@@ -159,7 +159,11 @@ public struct AppStateHistory: Codable, Equatable {
     ///   is earlier than the date of initial state.
     public func state(at date: Date) -> AppState? {
         // Iterate in reverse order, as recent states are more likely to match.
-        let snapshot = snapshots.reversed().first { $0.date <= date }
+        // Compare `timeIntervalSinceReferenceDate` rather than using `Date <=`. Xcode 27.2 back-deploys that operator,
+        // and early iOS 27.2 betas don't export it, so the call crashes the app (RUMS-6601).
+        let snapshot = snapshots.reversed().first {
+            $0.date.timeIntervalSinceReferenceDate <= date.timeIntervalSinceReferenceDate
+        }
         return snapshot?.state
     }
 

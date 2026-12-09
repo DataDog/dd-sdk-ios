@@ -1006,9 +1006,11 @@ extension RUMViewScope {
     }
 
     private func calculateRenderingRates(at endTime: Date, using appStateHistory: AppStateHistory) {
+        // Compare `timeIntervalSinceReferenceDate` rather than using `Date >=`. Xcode 27.2 back-deploys that operator,
+        // and early iOS 27.2 betas don't export it, so the call crashes the app (RUMS-6601).
         guard viewPath != RUMOffViewEventsHandlingRule.Constants.backgroundViewURL,
               viewPath != RUMOffViewEventsHandlingRule.Constants.applicationLaunchViewURL,
-              endTime >= viewStartTime else {
+              endTime.timeIntervalSinceReferenceDate >= viewStartTime.timeIntervalSinceReferenceDate else {
             return
         }
 
