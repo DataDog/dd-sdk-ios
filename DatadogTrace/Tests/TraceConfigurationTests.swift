@@ -5,6 +5,7 @@
  */
 
 import XCTest
+import DatadogInternal
 import DatadogTrace
 
 class TraceConfigurationTests: XCTestCase {
@@ -65,5 +66,62 @@ class TraceConfigurationTests: XCTestCase {
 
         // Then
         XCTAssertEqual(tracking.redactedStatusCodes, [404])
+    }
+
+    // MARK: - FirstPartyHostsTracing
+
+    typealias FirstPartyHostsTracing = Trace.Configuration.URLSessionTracking.FirstPartyHostsTracing
+
+    func testTraceCaseWithContextInjection() {
+        let trace: FirstPartyHostsTracing = .trace(hosts: ["a"], contextInjection: .all)
+        let traceWithHeaders: FirstPartyHostsTracing = .traceWithHeaders(hostsWithHeaders: ["a": [.datadog]], contextInjection: .all)
+
+        XCTAssertEqual(injection(of: trace), .all)
+        XCTAssertEqual(injection(of: traceWithHeaders), .all)
+    }
+
+    func testTraceCaseWithOnlyHosts() {
+        let trace: FirstPartyHostsTracing = .trace(hosts: ["a"])
+        let traceWithHeaders: FirstPartyHostsTracing = .traceWithHeaders(hostsWithHeaders: ["a": [.datadog]])
+
+        XCTAssertEqual(injection(of: trace), .sampled)
+        XCTAssertEqual(injection(of: traceWithHeaders), .sampled)
+    }
+
+    func testPositionalPatternStillMatches() {
+        let tracing: FirstPartyHostsTracing = .trace(hosts: ["a"], sampleRate: 20, contextInjection: .all)
+
+        guard case let .trace(hosts, rate, injection) = tracing else {
+            return XCTFail("Expected `.trace`")
+        }
+        XCTAssertEqual(hosts, ["a"])
+        XCTAssertEqual(rate, 20)
+        XCTAssertEqual(injection, .all)
+    }
+
+    @available(*, deprecated)
+    func testTraceControlInjectionFactoriesBuildTheSameValue() {
+        let trace: FirstPartyHostsTracing = .trace(hosts: ["a"], traceControlInjection: .all)
+        let traceWithHeaders: FirstPartyHostsTracing = .traceWithHeaders(hostsWithHeaders: ["a": [.datadog]], sampleRate: 20, traceControlInjection: .all)
+
+        guard case let .trace(hosts, rate, injection) = trace else {
+            return XCTFail("Expected `.trace`")
+        }
+        XCTAssertEqual(hosts, ["a"])
+        XCTAssertEqual(rate, 100)
+        XCTAssertEqual(injection, .all)
+        guard case let .traceWithHeaders(hostsWithHeaders, headersRate, headersInjection) = traceWithHeaders else {
+            return XCTFail("Expected `.traceWithHeaders`")
+        }
+        XCTAssertEqual(hostsWithHeaders, ["a": [.datadog]])
+        XCTAssertEqual(headersRate, 20)
+        XCTAssertEqual(headersInjection, .all)
+    }
+
+    private func injection(of tracing: FirstPartyHostsTracing) -> TraceContextInjection {
+        switch tracing {
+        case let .trace(_, _, injection), let .traceWithHeaders(_, _, injection):
+            return injection
+        }
     }
 }

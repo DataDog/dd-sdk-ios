@@ -213,7 +213,7 @@ class DeterministicSamplingIntegrationTests: XCTestCase {
             firstPartyHostsTracing: .trace(
                 hosts: ["www.example.com"],
                 sampleRate: tracingRate,
-                traceControlInjection: .all
+                contextInjection: .all
             )
         )
         RUM.enable(with: rumConfig, in: core)
@@ -306,7 +306,7 @@ class DeterministicSamplingIntegrationTests: XCTestCase {
                 firstPartyHostsTracing: .trace(
                     hosts: ["www.example.com"],
                     sampleRate: tracingRate,
-                    traceControlInjection: .all
+                    contextInjection: .all
                 )
             )
         )
@@ -372,7 +372,7 @@ class DeterministicSamplingIntegrationTests: XCTestCase {
                 firstPartyHostsTracing: .trace(
                     hosts: ["www.example.com"],
                     sampleRate: rate,
-                    traceControlInjection: .all
+                    contextInjection: .all
                 )
             )
         )
