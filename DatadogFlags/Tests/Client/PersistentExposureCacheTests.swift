@@ -341,7 +341,7 @@ final class PersistentExposureCacheTests: XCTestCase {
         let dataStore = ExposureCacheDataStoreMock()
         dataStore.storage[storageKey] = .value(Data([1, 2, 3]), storageVersion)
         let featureScope = FeatureScopeMock(context: .mockAny(), dataStore: dataStore)
-        let cache = PersistentExposureCache(featureScope: featureScope, exposureEndpoint: nil, saveDelay: 3_600)
+        let cache = PersistentExposureCache(featureScope: featureScope, exposureEndpoint: nil, trackingConsent: .granted, saveDelay: 3_600)
 
         XCTAssertTrue(cache.admit(entry("a")))
         XCTAssertEqual(featureScope.telemetryMock.messages.compactMap { $0.asError?.message }, ["Failed to decode the Flags exposure cache"])
@@ -402,6 +402,57 @@ final class PersistentExposureCacheTests: XCTestCase {
         cache.flush()
 
         XCTAssertEqual(dataStore.writeCount, 1, "The order did not change")
+    }
+
+    // MARK: - Tracking consent
+
+    func testSavesOnlyUnderGrantedConsent() {
+        let dataStore = ExposureCacheDataStoreMock()
+        let cache = makeCache(dataStore: dataStore, trackingConsent: .pending)
+        XCTAssertTrue(cache.admit(entry("a")))
+        cache.flush()
+        XCTAssertEqual(dataStore.writeCount, 0, "The core can still delete the events of pending consent")
+
+        cache.update(trackingConsent: .granted)
+        XCTAssertTrue(cache.admit(entry("b")))
+        cache.update(trackingConsent: .pending)
+        cache.flush()
+        XCTAssertEqual(dataStore.writeCount, 0, "A save waits for granted consent")
+
+        cache.update(trackingConsent: .granted)
+        cache.flush()
+        XCTAssertEqual(dataStore.savedEntries(forKey: storageKey), [entry("a"), entry("b")])
+    }
+
+    func testLeavingDenialDropsTheEntries() {
+        for nextConsent in [TrackingConsent.granted, .pending] {
+            let cache = makeCache()
+            XCTAssertTrue(cache.admit(entry("a")))
+
+            cache.update(trackingConsent: .notGranted)
+            XCTAssertFalse(cache.admit(entry("a")), "It keeps deduplicating under denial")
+            XCTAssertTrue(cache.admit(entry("b")))
+            cache.update(trackingConsent: nextConsent)
+
+            XCTAssertTrue(cache.admit(entry("a")))
+            XCTAssertTrue(cache.admit(entry("b")), "The core dropped its exposure")
+            XCTAssertFalse(cache.admit(entry("b")))
+        }
+    }
+
+    func testARestartForgetsTheExposuresOfADenial() {
+        let dataStore = ExposureCacheDataStoreMock()
+        let beforeRestart = makeCache(dataStore: dataStore)
+        XCTAssertTrue(beforeRestart.admit(entry("a")))
+        beforeRestart.flush()
+        beforeRestart.update(trackingConsent: .notGranted)
+        XCTAssertTrue(beforeRestart.admit(entry("b")))
+        beforeRestart.flush()
+
+        let afterRestart = makeCache(dataStore: dataStore)
+
+        XCTAssertFalse(afterRestart.admit(entry("a")), "Its exposure was sent before the denial")
+        XCTAssertTrue(afterRestart.admit(entry("b")), "The core dropped its exposure")
     }
 
     // MARK: - Clearing
@@ -492,6 +543,7 @@ final class PersistentExposureCacheTests: XCTestCase {
         dataStore: DataStore = ExposureCacheDataStoreMock(),
         context: DatadogContext = .mockAny(),
         exposureEndpoint: URL? = nil,
+        trackingConsent: TrackingConsent = .granted,
         capacity: Int = 50_000,
         saveDelay: TimeInterval = 3_600,
         readTimeout: TimeInterval = 1
@@ -499,6 +551,7 @@ final class PersistentExposureCacheTests: XCTestCase {
         PersistentExposureCache(
             featureScope: FeatureScopeMock(context: context, dataStore: dataStore),
             exposureEndpoint: exposureEndpoint,
+            trackingConsent: trackingConsent,
             capacity: capacity,
             saveDelay: saveDelay,
             readTimeout: readTimeout

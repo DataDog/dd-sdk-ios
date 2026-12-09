@@ -312,6 +312,59 @@ final class FlagsEvaluationLocalIntakeTests: XCTestCase {
         try assertUploadedExposure(initialConsent: .pending, changes: [.granted], expectedPhase: "before")
     }
 
+    func testDeniedTrackerExposureIsDeliveredOnceAfterGrant() throws {
+        try assertUploadedTrackerExposure(initialConsent: .notGranted, changes: [.granted])
+    }
+
+    func testPendingTrackerExposureIsDeliveredOnceAfterDenialAndGrant() throws {
+        try assertUploadedTrackerExposure(initialConsent: .pending, changes: [.notGranted, .granted])
+    }
+
+    func testPendingTrackerExposureIsPromotedOnceOnGrant() throws {
+        try assertUploadedTrackerExposure(initialConsent: .pending, changes: [.granted])
+    }
+
+    /// `FlagsTracker` keys exposures by attributes too, so every evaluation has the same context and the test counts the uploads.
+    private func assertUploadedTrackerExposure(initialConsent: TrackingConsent, changes: [TrackingConsent]) throws {
+        let ready = expectation(description: "exposure intake ready")
+        let server = try FlagsLocalIntake(ready: ready)
+        server.start()
+        wait(for: [ready], timeout: 5)
+        defer { server.stop() }
+
+        let instanceName = "flags-tracker-consent-\(UUID().uuidString)"
+        let core = Datadog.initialize(with: .init(clientToken: "local-intake-token", env: "local-test"), trackingConsent: initialConsent, instanceName: instanceName)
+        defer { Datadog.internalFlushAndDeinitialize(instanceName: instanceName) }
+        let nativeCore = try XCTUnwrap(core as? DatadogCore)
+        Flags.enable(with: .init(customExposureEndpoint: try server.url("exposures"), trackEvaluations: false), in: core)
+        nativeCore.flush()
+        let tracker = try XCTUnwrap(Flags.tracker(in: core))
+        let loaded = expectation(description: "exposure cache loaded")
+        tracker.loadExposureCache { loaded.fulfill() }
+        wait(for: [loaded], timeout: 5)
+        let evaluation = FlagsTracker.Evaluation(
+            key: "flag",
+            assignment: FlagAssignment(allocationKey: "allocation", variationKey: "on", variation: .boolean(true), reason: "STATIC", doLog: true),
+            context: .init(targetingKey: "subject", attributes: [:]),
+            configurationID: "configuration",
+            observeFullEvaluationData: false,
+            errorCode: nil,
+            evaluatedAt: Date()
+        )
+
+        tracker.sendFlagExposure(evaluation)
+        nativeCore.flush()
+        for change in changes {
+            Datadog.set(trackingConsent: change, in: core)
+            nativeCore.flush()
+        }
+        tracker.sendFlagExposure(evaluation)
+        tracker.sendFlagExposure(evaluation)
+        nativeCore.flushAndUpload()
+
+        XCTAssertEqual(try server.events(at: "exposures").count, 1)
+    }
+
     private func assertUploadedExposure(initialConsent: TrackingConsent, changes: [TrackingConsent], expectedPhase: String) throws {
         let ready = expectation(description: "exposure intake ready")
         let server = try FlagsLocalIntake(ready: ready)

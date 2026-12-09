@@ -313,6 +313,7 @@ final class FlagsTrackerTests: XCTestCase {
                 featureScope: featureScope,
                 core: core
             )
+            XCTAssertTrue(feature.messageReceiver.receive(message: .context(.mockWith(trackingConsent: .granted)), from: core))
 
             let decision = feature.tracker.sendFlagEvaluation(evaluation())
             feature.flush()
@@ -359,6 +360,7 @@ final class FlagsTrackerTests: XCTestCase {
         let core = DatadogCoreProxy(context: .mockWith(trackingConsent: .granted))
         defer { XCTAssertNoThrow(try core.flushAndTearDown()) }
         Flags.enable(with: .init(trackEvaluations: false), in: core)
+        core.flush() // Delivers the tracking consent to the exposure cache.
         let tracker = try XCTUnwrap(Flags.tracker(in: core))
         let loaded = expectation(description: "loaded")
         tracker.loadExposureCache { loaded.fulfill() }
@@ -380,6 +382,7 @@ final class FlagsTrackerTests: XCTestCase {
         let core = DatadogCoreProxy(context: .mockWith(trackingConsent: .granted))
         defer { XCTAssertNoThrow(try core.flushAndTearDown()) }
         Flags.enable(with: .init(trackEvaluations: false), in: core)
+        core.flush() // Delivers the tracking consent to the exposure cache.
         let clientName = PersistentExposureCache.Constants.storageKey
         let flagsDataStore = core.scope(for: FlagsFeature.self).flagsDataStore
         flagsDataStore.setFlagsData(FlagsData(flags: ["flag": assignment()], context: subject, date: .mockAny()), forClientNamed: clientName)
@@ -442,7 +445,7 @@ final class FlagsTrackerTests: XCTestCase {
         let featureScope = featureScope ?? self.featureScope
         return FlagsTracker(
             featureScope: featureScope,
-            exposureCache: PersistentExposureCache(featureScope: featureScope, exposureEndpoint: nil, saveDelay: 3_600),
+            exposureCache: PersistentExposureCache(featureScope: featureScope, exposureEndpoint: nil, trackingConsent: .granted, saveDelay: 3_600),
             sendsExposures: sendsExposures,
             evaluationAggregator: evaluationAggregator,
             rumFlagEvaluationReporter: rumFlagEvaluationReporter ?? RUMFlagEvaluationReporter(featureScope: featureScope)

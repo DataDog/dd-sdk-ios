@@ -13,6 +13,10 @@ import DatadogInternal
 /// - It survives restarts in the data store of `FlagsExposureCacheFeature`. It saves `saveDelay` after a new entry,
 ///   and on flush.
 ///   A repeat that changes the order of use does not start a save: the next save keeps the new order.
+/// - It saves only under `.granted` tracking consent. Under `.pending`, the core can still delete the exposure events,
+///   and under `.notGranted` it drops them. So a restart never keeps an exposure that the SDK did not send.
+/// - It follows the consent rule of the `FlagsClient` caches: it deduplicates under every consent, and it drops its
+///   entries when consent changes from `.notGranted` to `.pending` or `.granted`.
 /// - `Datadog.clearAllData()` clears it, in memory and in the data store.
 /// - It is scoped like the browser's cache, by site, client token, exposure endpoint, env, service and source.
 ///   Entries saved under another scope are not loaded.
@@ -37,6 +41,7 @@ internal final class PersistentExposureCache {
     private struct State {
         var entries: ExposureLRU
         var phase: Phase = .notLoaded
+        var trackingConsent: TrackingConsent
         var hasUnsavedChanges = false
         var isSaveScheduled = false
         var stopsWaitingForLoad = false
@@ -60,10 +65,13 @@ internal final class PersistentExposureCache {
     @ReadWriteLock
     private var state: State
 
-    /// - Parameter exposureEndpoint: The custom exposure endpoint, part of the scope as the browser's proxy is.
+    /// - Parameters:
+    ///   - exposureEndpoint: The custom exposure endpoint, part of the scope as the browser's proxy is.
+    ///   - trackingConsent: The consent until the first `update(trackingConsent:)`.
     init(
         featureScope: any FeatureScope,
         exposureEndpoint: URL?,
+        trackingConsent: TrackingConsent = .pending,
         capacity: Int = Constants.capacity,
         saveDelay: TimeInterval = Constants.saveDelay,
         readTimeout: TimeInterval = Constants.readTimeout
@@ -73,7 +81,7 @@ internal final class PersistentExposureCache {
         self.capacity = capacity
         self.saveDelay = saveDelay
         self.readTimeout = readTimeout
-        self.state = State(entries: ExposureLRU(capacity: capacity))
+        self.state = State(entries: ExposureLRU(capacity: capacity), trackingConsent: trackingConsent)
     }
 
     /// Starts reading the saved entries, once. `completion` runs on a background queue after the read.
@@ -142,6 +150,22 @@ internal final class PersistentExposureCache {
     func flush() {
         saveQueue.sync {
             save()
+        }
+    }
+
+    /// Applies the tracking consent of the core.
+    ///
+    /// A change from `.notGranted` drops the entries, so the next evaluation sends each exposure again. Without it, an
+    /// exposure evaluated under `.notGranted`, whose event the core dropped, would stay a repeat after consent is granted.
+    /// Saved entries that are still loading are kept: the cache saved them under `.granted`, so their exposures were sent.
+    func update(trackingConsent: TrackingConsent) {
+        _state.mutate { state in
+            if state.trackingConsent == .notGranted, trackingConsent != .notGranted {
+                state.entries.removeAll()
+                state.hasUnsavedChanges = true
+            }
+            state.trackingConsent = trackingConsent
+            scheduleSave(&state)
         }
     }
 
@@ -231,7 +255,7 @@ internal final class PersistentExposureCache {
 
     private func scheduleSave(_ state: inout State) {
         // A save before the read finishes would replace the saved entries.
-        guard case .loaded = state.phase, state.hasUnsavedChanges, !state.isSaveScheduled else {
+        guard case .loaded = state.phase, state.trackingConsent == .granted, state.hasUnsavedChanges, !state.isSaveScheduled else {
             return
         }
         state.isSaveScheduled = true
@@ -245,7 +269,8 @@ internal final class PersistentExposureCache {
         var data: Data?
         _state.mutate { state in
             state.isSaveScheduled = false
-            guard state.hasUnsavedChanges, case .loaded(let scope) = state.phase else {
+            // Without `.granted` consent, the changes stay unsaved until consent is granted.
+            guard state.hasUnsavedChanges, state.trackingConsent == .granted, case .loaded(let scope) = state.phase else {
                 return
             }
             state.hasUnsavedChanges = false
