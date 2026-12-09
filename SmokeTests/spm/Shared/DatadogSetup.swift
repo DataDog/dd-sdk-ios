@@ -56,7 +56,7 @@ enum DatadogSetup {
 	RUM.enable(
             with: .init(
                 applicationID: "app-id",
-                onSessionStart: { sessionID, _ in
+                sessionListener: { sessionID, _ in
                     print("Session ID is \(sessionID)")
                 }
             )

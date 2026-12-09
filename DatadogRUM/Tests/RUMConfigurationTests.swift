@@ -45,7 +45,7 @@ class RUMConfigurationTests: XCTestCase {
         XCTAssertNil(config.actionEventMapper)
         XCTAssertNil(config.errorEventMapper)
         XCTAssertNil(config.longTaskEventMapper)
-        XCTAssertNil(config.onSessionStart)
+        XCTAssertNil(config.sessionListener)
         XCTAssertNil(config.customEndpoint)
         XCTAssertTrue(config.trackAnonymousUser)
         XCTAssertTrue(config.featureFlags[.trackScrollAndSwipeActions])
@@ -94,6 +94,43 @@ class RUMConfigurationTests: XCTestCase {
             tracking.disallowList,
             ["https://foo.com/", "https://bar.com/*", "https://*.baz.com/"]
         )
+    }
+
+    // MARK: - SessionListener
+
+    func testSessionListenerInInit() {
+        let config = RUM.Configuration(applicationID: "a", sessionListener: { _, _ in })
+
+        XCTAssertNotNil(config.sessionListener)
+    }
+
+    func testDefaultInitHasNoSessionListener() {
+        let config = RUM.Configuration(applicationID: "a")
+
+        XCTAssertNil(config.sessionListener)
+    }
+
+    @available(*, deprecated)
+    func testOnSessionStartPropertyRoundTrip() {
+        var config = RUM.Configuration(applicationID: "a")
+
+        config.onSessionStart = { _, _ in }
+        XCTAssertNotNil(config.sessionListener)
+        config.sessionListener = nil
+        XCTAssertNil(config.sessionListener)
+        config.sessionListener = { _, _ in }
+        XCTAssertNotNil(config.onSessionStart)
+        config.onSessionStart = nil
+        XCTAssertNil(config.sessionListener)
+    }
+
+    @available(*, deprecated)
+    func testOnSessionStartInitLabelForwards() {
+        let config = RUM.Configuration(applicationID: "a", sessionSampleRate: 50, onSessionStart: { _, _ in }, telemetrySampleRate: 10)
+
+        XCTAssertNotNil(config.sessionListener)
+        XCTAssertEqual(config.sessionSampleRate, 50)
+        XCTAssertEqual(config.telemetrySampleRate, 10)
     }
 
     // MARK: - FirstPartyHostsTracing

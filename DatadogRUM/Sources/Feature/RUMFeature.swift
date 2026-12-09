@@ -160,12 +160,12 @@ internal final class RUMFeature: DatadogRemoteFeature, SessionSampler {
             }
         }()
 
-        let onSessionUpdate: RUM.SessionUpdater = { [onSessionStart = configuration.onSessionStart, sessionSamplingStore] sessionScope in
+        let onSessionUpdate: RUM.SessionUpdater = { [sessionListener = configuration.sessionListener, sessionSamplingStore] sessionScope in
             if let sessionScope {
                 let sessionID = sessionScope.sessionUUID.toRUMDataFormat
                 sessionSamplingStore.setSession(id: sessionID, sampler: sessionScope.sampler)
                 let isDiscarded = !sessionScope.sampler.isSampled
-                onSessionStart?(sessionID, isDiscarded)
+                sessionListener?(sessionID, isDiscarded)
             } else {
                 sessionSamplingStore.clearSession()
             }
