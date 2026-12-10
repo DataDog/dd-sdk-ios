@@ -620,8 +620,31 @@ internal final class StatsConcentrator: @unchecked Sendable {
     /// Keeps sudden termination disabled while buckets hold stats, so they are written when the app terminates.
     /// Confined to `queue`, like `buckets`.
     private let suddenTerminationHold: SuddenTerminationHold
-    /// What a write is checked against. Kept under a lock rather than on `queue`, so that neither the
-    /// write check nor `clearAllData()` waits for an export.
+    /// What a write is checked against, so that stats collected before `clearAllData()` or a consent
+    /// revocation never reach storage after it.
+    ///
+    /// It is kept under a lock rather than on `queue`, so that neither `clearAllData()` nor the write
+    /// check waits for an export running on `queue`.
+    ///
+    /// When data is cleared, stats can be in three places, and each is dropped in its own way:
+    /// 1. A span passed to `add(_:now:)` and not yet aggregated. `add` reads `clearCount` before it
+    ///    dispatches, and the queued block drops the span if `clearAllData()` ran in between.
+    /// 2. Buckets on `queue`. A clear or a revocation increments `clearGeneration`, and
+    ///    `applyPendingClear()` drops the buckets before the next span is aggregated or the next flush
+    ///    exports. `appliedClearGeneration` is the generation the current `buckets` belong to.
+    /// 3. Buckets exported but not yet written. `flushForStorage(now:force:)` returns the generation
+    ///    they were exported in, and `performUnlessCleared(since:consentRevision:_:)` writes them only
+    ///    if `clearGeneration` has not changed since and the write context's consent revision is
+    ///    `receivedConsentRevision`.
+    ///
+    /// `clearAllData()` and `performUnlessCleared(since:consentRevision:_:)` take the same lock. So a
+    /// clear either comes before a write's check, and the write is skipped, or waits until the write is
+    /// queued, and the core queues the storage deletion after it.
+    ///
+    /// A revocation does not increment `clearCount`, because it runs on `queue`, in order with the
+    /// spans. Spans queued before it are aggregated, then dropped with the buckets in step 2, and spans
+    /// queued after it are dropped by the consent check in `add`. Counting it would also drop a span
+    /// recorded after consent is granted again while the revocation is still queued.
     private struct WriteState {
         /// Incremented by `clearAllData()` and by consent revocation, so buckets exported before either
         /// can be told apart.
