@@ -123,10 +123,14 @@ extension CALayerSnapshot {
         let absoluteFrame = layer.convert(layer.bounds, to: rootLayer)
         let isFrameVisible = absoluteFrame.intersects(visibleBounds)
 
-        // A clipping layer hides everything outside its frame. A layer that doesn't
-        // clip is kept or dropped further down, once its sublayers are known.
+        // A clipping layer hides everything outside its frame, and a mask usually does too.
+        // Other layers are kept or dropped further down, once their sublayers are known.
         if layer.masksToBounds {
             guard !absoluteFrame.isEmpty, isFrameVisible else {
+                return nil
+            }
+        } else if layer.mask != nil {
+            guard isFrameVisible else {
                 return nil
             }
         }
@@ -254,6 +258,11 @@ extension CALayerSnapshot.ContentGeometry {
         let renderBounds = layer.masksToBounds
             ? layer.bounds
             : dependencies.reduce(into: layer.bounds) { bounds, dependency in
+                // An offscreen dependency is only there for its visible sublayers.
+                guard dependency.convert(dependency.bounds, to: rootLayer).intersects(visibleBounds) else {
+                    return
+                }
+
                 bounds = bounds.union(dependency.convert(dependency.bounds, to: layer))
             }
 
@@ -331,6 +340,10 @@ extension CALayer {
 
         if masksToBounds {
             guard !absoluteFrame.isEmpty, isFrameVisible else {
+                return []
+            }
+        } else if mask != nil {
+            guard isFrameVisible else {
                 return []
             }
         }

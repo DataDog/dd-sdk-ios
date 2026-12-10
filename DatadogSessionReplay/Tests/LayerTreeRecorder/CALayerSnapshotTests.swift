@@ -306,6 +306,35 @@ struct CALayerSnapshotTests {
         // Then
         #expect(imageSnapshot.dependencies.count == 2)
         #expect(imageSnapshot.dependencies.last?.matches(child) == true)
+        #expect(imageSnapshot.contentGeometry.renderBounds == imageView.bounds)
+    }
+
+    @Test("Prunes offscreen masked layers")
+    func prunesOffscreenMaskedLayers() throws {
+        // Given
+        let root = CALayer()
+        root.bounds = CGRect(x: 0, y: 0, width: 100, height: 100)
+
+        let visibleChild = CALayer()
+        visibleChild.frame = CGRect(x: 10, y: 10, width: 20, height: 20)
+        root.addSublayer(visibleChild)
+
+        let maskedLayer = CALayer()
+        maskedLayer.frame = CGRect(x: 0, y: -80, width: 100, height: 50)
+        maskedLayer.mask = CALayer()
+        maskedLayer.mask?.frame = maskedLayer.bounds
+        root.addSublayer(maskedLayer)
+
+        let child = CALayer()
+        child.frame = CGRect(x: 0, y: 100, width: 100, height: 30)
+        maskedLayer.addSublayer(child)
+
+        // When
+        let snapshot = try #require(CALayerSnapshot(from: root, in: .mockAny()))
+
+        // Then
+        #expect(snapshot.sublayers.count == 1)
+        #expect(snapshot.sublayers.first?.layer.matches(visibleChild) == true)
     }
 
     @Test("Prunes sublayers outside clipping parent bounds")
