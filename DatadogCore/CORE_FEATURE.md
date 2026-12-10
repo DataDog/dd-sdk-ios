@@ -199,7 +199,7 @@ flowchart LR
 By default the SDK computes a server time offset with Datadog NTP pools (`0-3.datadog.pool.ntp.org`, via Kronos) and applies it to event dates. If a sync fails, the SDK keeps the offset from earlier samples or the one stored by a previous session, as long as the device hasn't rebooted since. A custom `serverDateProvider` replaces this; a no-op provider leaves device time uncorrected, which can shift RUM sessions and traces.
 
 ### Remote Configuration
-- With `remoteConfiguration`, Core loads the cached document from `Library/Application Support` at init, then fetches it from `https://sdk-configuration.<site host>/v1/<id>.json` (or `customURL`) in the background. On UIKit platforms it fetches again when the app returns to the foreground, at most once every 5 minutes (an earlier foreground is ignored). Unchanged documents return 304 via ETag.
+- With `remoteConfiguration`, Core loads the cached document from `Library/Application Support` (`Library/Caches` on tvOS) at init, then fetches it from `https://sdk-configuration.<site host>/v1/<id>.json` (or `customURL`) in the background. On UIKit platforms it fetches again when the app returns to the foreground, at most once every 5 minutes (an earlier foreground is ignored). Unchanged documents return 304 via ETag.
 - RUM, Trace, Session Replay and Profiling apply the document once, at their `enable` call, on top of the in-code configuration. Values fetched after `enable` apply on the next launch.
 - RUM reads the `rum` and `trace` namespaces (tracking flags, thresholds, traced hosts and the trace sample rate), Trace reads the trace sample rate, Session Replay reads its sample rate and privacy levels, and Profiling reads the `profiling` namespace (app launch and continuous sample rates).
 
@@ -222,7 +222,7 @@ By default the SDK computes a server time offset with Datadog NTP pools (`0-3.da
 | `Library/Caches/com.datadoghq/v2/<hash>/` | Instance folder. `<hash>` is the SHA-256 of the instance name and site. |
 | `.../<hash>/<feature>/v2/` | Batches ready for upload (consent `.granted`). |
 | `.../<hash>/<feature>/intermediate-v2/` | Batches waiting for consent (`.pending`). |
-| `Library/Application Support/com.datadoghq/v2/<hash>/<id>.json` | Cached remote configuration document. Stored outside Caches so purges don't remove it. |
+| `Library/Application Support/com.datadoghq/v2/<hash>/<id>.json` | Cached remote configuration document. Stored outside Caches so purges don't remove it, except on tvOS, where apps can't write to Application Support. If the folder can't be created, the document goes in the core directory under Caches. |
 
 - `<feature>` is the feature name, for example `rum`, `logging`, `tracing`, `session-replay`, `session-replay-resources`.
 - Batch file names are their creation time in milliseconds since the reference date (2001-01-01). Files are TLV-encoded, and encrypted per event when `encryption` is set.

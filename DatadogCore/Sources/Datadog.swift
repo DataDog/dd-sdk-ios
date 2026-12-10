@@ -422,18 +422,26 @@ extension DatadogCore {
         )
 
         let httpClient = configuration.httpClientFactory(configuration.proxyConfiguration)
-        let remoteConfigurationProvider = try configuration.remoteConfiguration.map { remoteConfiguration in
+        let remoteConfigurationProvider = configuration.remoteConfiguration.map { remoteConfiguration in
             // Remote configuration must survive `/Library/Caches` purges, so it is stored under
-            // `/Library/Application Support` instead of the (purgeable) core directory.
-            let persistentDirectory = try CoreDirectory(
-                in: configuration.persistentDirectory(),
-                instanceName: instanceName,
-                site: configuration.site
-            )
+            // `/Library/Application Support` (`/Library/Caches` on tvOS) instead of the (purgeable) core directory.
+            let remoteConfigurationDirectory: Directory
+            do {
+                remoteConfigurationDirectory = try CoreDirectory(
+                    in: configuration.persistentDirectory(),
+                    instanceName: instanceName,
+                    site: configuration.site
+                ).coreDirectory
+            } catch {
+                // Failing to create the persistent directory must not fail SDK initialization,
+                // so fall back to the core directory.
+                DD.logger.error("Failed to create the remote configuration directory, using the core directory instead", error: error)
+                remoteConfigurationDirectory = directory.coreDirectory
+            }
             return RemoteConfigurationProvider(
                 id: remoteConfiguration.id,
                 site: configuration.site,
-                directory: persistentDirectory.coreDirectory,
+                directory: remoteConfigurationDirectory,
                 httpClient: httpClient,
                 notificationCenterProvider: configuration.notificationCenterProvider,
                 customURL: remoteConfiguration.customURL,
