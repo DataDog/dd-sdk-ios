@@ -160,6 +160,10 @@ internal final class FlagsRepository {
     private let initializationTimeout: TimeInterval?
     private let scheduleInitializationTimeout: FlagsInitializationTimeoutScheduler
     private let experimentationOptOutMode: FlagsClient.ExperimentationOptOutMode
+    /// Seconds. Positive: reuse stored flags for the same context until they reach this age.
+    private let refetchAfter: TimeInterval
+    /// Monotonic seconds, so setting the device clock back does not make flags fetched in this process look younger.
+    private let uptime: () -> TimeInterval
 
     @ReadWriteLock
     private var repositoryState = RepositoryState()
@@ -243,6 +247,8 @@ internal final class FlagsRepository {
             }
         }
         var cachedFlagsData: FlagsData?
+        /// The fetch time and monotonic time of the last assignments received from the network in this process.
+        var lastNetworkFetch: (date: Date, uptime: TimeInterval)?
         // A missing or delayed context must not expose encoded assignments to legacy bridges.
         var supportsFlagKeyObfuscation = false
 
@@ -348,6 +354,8 @@ internal final class FlagsRepository {
         readTimeout: TimeInterval = 0.1,
         initializationTimeout: TimeInterval? = Flags.Configuration.defaultInitializationTimeout,
         scheduleInitializationTimeout: FlagsInitializationTimeoutScheduler? = nil,
+        refetchAfter: TimeInterval = 0,
+        uptime: @escaping () -> TimeInterval = { TimeInterval(DispatchTime.now().uptimeNanoseconds) / TimeInterval(NSEC_PER_SEC) },
         experimentationOptOutMode: FlagsClient.ExperimentationOptOutMode = .disabled
     ) {
         self.clientName = clientName
@@ -358,6 +366,8 @@ internal final class FlagsRepository {
         self.readTimeout = readTimeout
         self.initializationTimeout = initializationTimeout
         self.experimentationOptOutMode = experimentationOptOutMode
+        self.refetchAfter = refetchAfter > 0 ? refetchAfter : 0
+        self.uptime = uptime
         self.repositoryState = RepositoryState(experimentationOptOutMode: experimentationOptOutMode)
         self.scheduleInitializationTimeout = scheduleInitializationTimeout ?? Self.scheduleInitializationTimeout
         featureScope.context { [weak self] context in
@@ -523,6 +533,61 @@ internal final class FlagsRepository {
         }
     }
 
+    /// Calls back once: with `true` when the initial disk read finishes or is superseded,
+    /// or with `false` when it takes longer than `timeout`.
+    private func whenInitialReadFinishes(within timeout: TimeInterval, _ callback: @escaping (Bool) -> Void) {
+        let isCalled = ReadWriteLock(wrappedValue: false)
+        let callOnce = { (didRead: Bool) in
+            var shouldCall = false
+            isCalled.mutate { value in
+                shouldCall = !value
+                value = true
+            }
+            if shouldCall {
+                callback(didRead)
+            }
+        }
+        whenCacheReady(PendingCacheReadCallback(takeCompletion: { nil }) { _ in callOnce(true) })
+        guard !isCalled.wrappedValue else {
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + timeout) {
+            callOnce(false)
+        }
+    }
+
+    private func freshFlagsData(for context: FlagsEvaluationContext, contextUpdateID: UInt64) -> FlagsData? {
+        freshFlagsData(in: repositoryState, for: context, contextUpdateID: contextUpdateID)
+    }
+
+    /// Stored assignments that `refetchAfter` lets the latest request use instead of a network request.
+    private func freshFlagsData(
+        in state: RepositoryState,
+        for context: FlagsEvaluationContext,
+        contextUpdateID: UInt64
+    ) -> FlagsData? {
+        // After a token request or a rejection, assignments must come from the server.
+        guard refetchAfter > 0,
+              contextUpdateID == state.contextUpdateID,
+              !state.hasInvalidContext,
+              !state.assignmentSubjectIsolationRequired,
+              let data = state.flagsData(matching: context),
+              data.obfuscation == nil || state.supportsFlagKeyObfuscation,
+              // Snapshots written before the marker may hold assignments downloaded with a token.
+              data.assignmentAuthorized == false else {
+            return nil
+        }
+        var age = dateProvider.now.timeIntervalSince(data.date)
+        // A fetch time in the future (a clock change) does not prove the assignments are young.
+        guard age >= 0 else {
+            return nil
+        }
+        if let fetch = state.lastNetworkFetch, fetch.date == data.date {
+            age = max(age, uptime() - fetch.uptime)
+        }
+        return age < refetchAfter ? data : nil
+    }
+
     private func writeState(_ flagsData: FlagsData, version: UInt64) {
         let flagsDataStore = featureScope.flagsDataStore
         let clientName = clientName
@@ -580,6 +645,15 @@ internal final class FlagsRepository {
                 allowingSameSubject: state.assignmentSubjectIsolationRequired
             ),
                matchingFlagsData.obfuscation == nil || state.supportsFlagKeyObfuscation {
+                var matchingFlagsData = matchingFlagsData
+                if case .assignmentAuthorizationFailed = error {
+                    // `refetchAfter` must not turn a fallback kept after a rejection into ready assignments.
+                    // Only the in-memory copy is marked: a later read from disk can reuse the same flags.
+                    if state.cachedFlagsData == matchingFlagsData {
+                        state.cachedFlagsData?.assignmentAuthorized = true
+                    }
+                    matchingFlagsData.assignmentAuthorized = true
+                }
                 state.flagsData = matchingFlagsData
                 // An eligible fallback re-establishes a usable assignment set.
                 state.assignmentSubjectIsolationRequired = false
@@ -778,108 +852,153 @@ extension FlagsRepository: FlagsRepositoryProtocol {
             }
         }
 
-        flagAssignmentsFetcher.flagAssignments(
-            for: context,
-            experimentationOptOut: policy,
-            diagnostics: diagnostics,
-            assignmentToken: authorization.token
-        ) { [weak self] result in
-            guard let self else {
-                complete(.failure(.clientNotInitialized), notifyListeners: nil, completion: takeCompletion())
-                return
-            }
-
-            // A public initialization timeout does not terminate this request.
-            defer {
-                self._repositoryState.mutate { state in
-                    state.telemetry.finish(context.targetingKey, installed: state.flagsData?.context)
-                }
-            }
-
-            let validated = result.flatMap { response -> Result<FlagAssignmentsResponse, FlagsError> in
-                ExperimentationOptOut.accepts(response, for: policy) ? .success(response) : .failure(.invalidResponse)
-            }
-            switch validated {
-            case .success(let response):
-                // Claim success before processing assignments or publishing ready can race the timeout.
-                let operationCompletion = takeCompletion()
-                let flagsData = FlagsData(
-                    flags: response.flags,
-                    context: context,
-                    date: self.dateProvider.now,
-                    obfuscation: response.obfuscation,
-                    flagSelection: self.flagSelection,
-                    experimentationOptOutPolicy: policy,
-                    observeFullEvaluationData: response.observeFullEvaluationData,
-                    keySpellings: response.keySpellings,
-                    unparsedFlagKeys: response.unparsedFlagKeys
-                )
-                var versionAfterSuccess: UInt64?
-                var isServingRequestedContext = false
-                var callbacks: [PendingCacheReadCallback] = []
-                var notifyListeners: (() -> Void)?
-                var publish: (() -> Void)?
-                self._repositoryState.mutate { state in
-                    // Accept an older success for the current context only if no success or reset
-                    // superseded its starting version. The latest request's success always applies.
-                    let isLatestRequest = contextUpdateID == state.contextUpdateID
-                    let isFreshForLatestContext = state.latestRequestedContext == context
-                        && state.flagsDataVersion == versionAtStart
-                    guard isLatestRequest || (!state.hasObservedAssignmentAuthorization && isFreshForLatestContext) else {
-                        // A newer success for the same context and policy still satisfies this request.
-                        isServingRequestedContext = state.readableFlagsData?.context == context
-                        return
-                    }
-                    state.flagsData = flagsData
-                    state.assignmentSubjectIsolationRequired = false
-                    publish = state.readableFlagsData.flatMap { self.firstFlags.reserve(keys: $0.allFlagKeys) }
-                    state.cachedFlagsData = flagsData
-                    state.flagsDataVersion += 1
-                    versionAfterSuccess = state.flagsDataVersion
-                    callbacks = state.finishWaitingForInitialFlagsData()
-                    notifyListeners = self.stateManager.updateStateWithoutNotifying(.ready)
-                }
-                guard let versionAfterSuccess else {
-                    let result: Result<Void, FlagsError> = self.experimentationOptOutMode == .disabled || isServingRequestedContext
-                        ? .success(()) : .failure(.invalidResponse)
-                    complete(result, notifyListeners: nil, completion: operationCompletion)
+        let assignmentToken = authorization.token
+        let flagAssignmentsFetcher = flagAssignmentsFetcher
+        func requestFlagAssignments(takeCompletion: @escaping () -> InitializationCompletion.Completion?) {
+            flagAssignmentsFetcher.flagAssignments(
+                for: context,
+                experimentationOptOut: policy,
+                diagnostics: diagnostics,
+                assignmentToken: assignmentToken
+            ) { [weak self] result in
+                guard let self else {
+                    complete(.failure(.clientNotInitialized), notifyListeners: nil, completion: takeCompletion())
                     return
                 }
-                let pendingCompletions = callbacks.map { $0.prepare() }
-                Self.publishFirstFlags(publish)
-                self.writeState(flagsData, version: versionAfterSuccess)
-                complete(
-                    .success(()),
-                    notifyListeners: notifyListeners,
-                    completion: operationCompletion,
-                    pendingCompletions: pendingCompletions
-                )
-            case .failure(let error):
-                if case .assignmentAuthorizationFailed = error {
-                    // Establish the subject boundary as soon as the rejection is known, even if
-                    // fallback selection is waiting for the initial disk read to complete.
+
+                // A public initialization timeout does not terminate this request.
+                defer {
                     self._repositoryState.mutate { state in
-                        guard contextUpdateID == state.contextUpdateID else {
-                            return
-                        }
-                        state.assignmentSubjectIsolationRequired = true
-                        state.hasObservedAssignmentAuthorization = true
+                        state.telemetry.finish(context.targetingKey, installed: state.flagsData?.context)
                     }
                 }
-                self.whenCacheReady(PendingCacheReadCallback(takeCompletion: takeCompletion) { [weak self] operationCompletion in
-                    guard let self else {
-                        complete(.failure(.clientNotInitialized), notifyListeners: nil, completion: operationCompletion)
+
+                let validated = result.flatMap { response -> Result<FlagAssignmentsResponse, FlagsError> in
+                    ExperimentationOptOut.accepts(response, for: policy) ? .success(response) : .failure(.invalidResponse)
+                }
+                switch validated {
+                case .success(let response):
+                    // Claim success before processing assignments or publishing ready can race the timeout.
+                    let operationCompletion = takeCompletion()
+                    let flagsData = FlagsData(
+                        flags: response.flags,
+                        context: context,
+                        date: self.dateProvider.now,
+                        obfuscation: response.obfuscation,
+                        flagSelection: self.flagSelection,
+                        experimentationOptOutPolicy: policy,
+                        observeFullEvaluationData: response.observeFullEvaluationData,
+                        keySpellings: response.keySpellings,
+                        unparsedFlagKeys: response.unparsedFlagKeys,
+                        assignmentAuthorized: assignmentToken != nil
+                    )
+                    let receivedUptime = self.uptime()
+                    var versionAfterSuccess: UInt64?
+                    var isServingRequestedContext = false
+                    var callbacks: [PendingCacheReadCallback] = []
+                    var notifyListeners: (() -> Void)?
+                    var publish: (() -> Void)?
+                    self._repositoryState.mutate { state in
+                        // Accept an older success for the current context only if no success or reset
+                        // superseded its starting version. The latest request's success always applies.
+                        let isLatestRequest = contextUpdateID == state.contextUpdateID
+                        let isFreshForLatestContext = state.latestRequestedContext == context
+                            && state.flagsDataVersion == versionAtStart
+                        guard isLatestRequest || (!state.hasObservedAssignmentAuthorization && isFreshForLatestContext) else {
+                            // A newer success for the same context and policy still satisfies this request.
+                            isServingRequestedContext = state.readableFlagsData?.context == context
+                            return
+                        }
+                        state.flagsData = flagsData
+                        state.assignmentSubjectIsolationRequired = false
+                        publish = state.readableFlagsData.flatMap { self.firstFlags.reserve(keys: $0.allFlagKeys) }
+                        state.cachedFlagsData = flagsData
+                        state.lastNetworkFetch = (flagsData.date, receivedUptime)
+                        state.flagsDataVersion += 1
+                        versionAfterSuccess = state.flagsDataVersion
+                        callbacks = state.finishWaitingForInitialFlagsData()
+                        notifyListeners = self.stateManager.updateStateWithoutNotifying(.ready)
+                    }
+                    guard let versionAfterSuccess else {
+                        let result: Result<Void, FlagsError> = self.experimentationOptOutMode == .disabled || isServingRequestedContext
+                            ? .success(()) : .failure(.invalidResponse)
+                        complete(result, notifyListeners: nil, completion: operationCompletion)
                         return
                     }
-
-                    let notifyListeners = self.applyFailedContextUpdate(
-                        for: context,
-                        error: error,
-                        contextUpdateID: contextUpdateID,
-                        versionAtStart: versionAtStart
+                    let pendingCompletions = callbacks.map { $0.prepare() }
+                    Self.publishFirstFlags(publish)
+                    self.writeState(flagsData, version: versionAfterSuccess)
+                    complete(
+                        .success(()),
+                        notifyListeners: notifyListeners,
+                        completion: operationCompletion,
+                        pendingCompletions: pendingCompletions
                     )
-                    complete(.failure(error), notifyListeners: notifyListeners, completion: operationCompletion)
-                })
+                case .failure(let error):
+                    if case .assignmentAuthorizationFailed = error {
+                        // Establish the subject boundary as soon as the rejection is known, even if
+                        // fallback selection is waiting for the initial disk read to complete.
+                        self._repositoryState.mutate { state in
+                            guard contextUpdateID == state.contextUpdateID else {
+                                return
+                            }
+                            state.assignmentSubjectIsolationRequired = true
+                            state.hasObservedAssignmentAuthorization = true
+                        }
+                    }
+                    self.whenCacheReady(PendingCacheReadCallback(takeCompletion: takeCompletion) { [weak self] operationCompletion in
+                        guard let self else {
+                            complete(.failure(.clientNotInitialized), notifyListeners: nil, completion: operationCompletion)
+                            return
+                        }
+
+                        let notifyListeners = self.applyFailedContextUpdate(
+                            for: context,
+                            error: error,
+                            contextUpdateID: contextUpdateID,
+                            versionAtStart: versionAtStart
+                        )
+                        complete(.failure(error), notifyListeners: notifyListeners, completion: operationCompletion)
+                    })
+                }
+            }
+        }
+
+        // A request with an assignment token always goes to the server.
+        guard refetchAfter > 0, assignmentToken == nil else {
+            requestFlagAssignments(takeCompletion: takeCompletion)
+            return
+        }
+        // A slow disk cache must not hold back the request.
+        whenInitialReadFinishes(within: readTimeout) { [weak self] didRead in
+            guard let self, didRead, self.freshFlagsData(for: context, contextUpdateID: contextUpdateID) != nil else {
+                requestFlagAssignments(takeCompletion: takeCompletion)
+                return
+            }
+            // Claim the completion before publishing ready can race the initialization timeout.
+            let operationCompletion = takeCompletion()
+            var installed = false
+            var notifyListeners: (() -> Void)?
+            var publish: (() -> Void)?
+            self._repositoryState.mutate { state in
+                // A newer request or reset can supersede this one between the check and the claim.
+                guard let data = self.freshFlagsData(in: state, for: context, contextUpdateID: contextUpdateID) else {
+                    return
+                }
+                installed = true
+                state.flagsData = data
+                state.telemetry.finish(context.targetingKey, installed: data.context)
+                publish = state.readableFlagsData.flatMap { self.firstFlags.reserve(keys: $0.allFlagKeys) }
+                notifyListeners = self.stateManager.updateStateWithoutNotifying(.ready)
+            }
+            guard installed else {
+                requestFlagAssignments(takeCompletion: { operationCompletion })
+                return
+            }
+            Self.publishFirstFlags(publish)
+            // The cache can be ready on the caller's stack. Keep completions off it, consistent with fetch completions.
+            DispatchQueue.global(qos: .utility).async {
+                complete(.success(()), notifyListeners: notifyListeners, completion: operationCompletion)
             }
         }
     }
@@ -893,6 +1012,7 @@ extension FlagsRepository: FlagsRepositoryProtocol {
         _repositoryState.mutate { state in
             state.flagsData = nil
             state.cachedFlagsData = nil
+            state.lastNetworkFetch = nil
             state.flagsDataVersion += 1
             state.contextUpdateID += 1
             state.latestRequestedContext = nil
