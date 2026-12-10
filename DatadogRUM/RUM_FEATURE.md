@@ -1,7 +1,7 @@
 ---
-last_updated: 2026-11-25
+last_updated: 2026-12-10
 sdk_version: 3.23.0
-verified_against_commit: 2a7395791
+verified_against_commit: 05e42ac1d
 tracked_files:
   - DatadogRUM/Sources/RUM.swift
   - DatadogRUM/Sources/RUMConfiguration.swift

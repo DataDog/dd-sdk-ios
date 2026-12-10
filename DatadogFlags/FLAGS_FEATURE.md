@@ -1,7 +1,7 @@
 ---
-last_updated: 2026-11-20
-sdk_version: 3.22.0
-verified_against_commit: 015b4aa9b
+last_updated: 2026-12-10
+sdk_version: 3.23.0
+verified_against_commit: 05e42ac1d
 tracked_files:
   - DatadogFlags/Sources/Flags.swift
   - DatadogFlags/Sources/Client/FlagsClient.swift
@@ -118,7 +118,7 @@ All methods are on `FlagsClientProtocol`:
 
 Object flags use `AnyValue` (`.string`, `.bool`, `.int`, `.double`, `.dictionary`, `.array`, `.null`). Context attributes use the same type.
 
-Numeric flags convert between `Int` and `Double` only when the conversion is exact. A whole value such as `5` can be read as either type. A fractional value such as `1.2` can be read only as `Double`. A failed conversion returns the default with `.typeMismatch`.
+Numeric getters validate the original JSON number. A whole value such as `5` can be read as either type, if it fits in `Int` and `Double` represents it exactly. A fractional value such as `1.2` can be read only as `Double`, rounded to the nearest finite value. Overflow, nonzero underflow and other failed reads return the default with `.typeMismatch`.
 
 ## Architecture Overview
 
@@ -235,11 +235,11 @@ See [the README](README.md#subject-authorization-for-assignment-downloads) for t
 ### Exposures and Evaluation Telemetry
 - **Exposures** are written only for allocations whose assignment has `doLog` set (experiments). They are deduplicated in memory per client by targeting key and flag key, and logged again when the allocation, variant or serial ID changes. They include the targeting key and context attributes after removal of `dd_assignment_token`.
 - **Evaluations** are aggregated and flushed every `evaluationFlushInterval` seconds, or when 1,000 aggregations accumulate. Failed evaluations are also counted, with an error code.
-- Evaluation telemetry is protected by default: the targeting key is sent as `sha256_` plus its lowercase SHA-256 digest, and context attributes are omitted. An empty targeting key remains empty; an evaluation made without a context omits the key. A key that fails strict UTF-8 encoding is omitted in both modes.
+- Evaluation telemetry is protected by default: the targeting key is sent as `sha256_` plus its lowercase SHA-256 digest, and context attributes are omitted. An empty targeting key remains empty. With the `.disabled` experimentation opt-out mode, an evaluation made before assignments are available omits the key; with another mode, it sends the requested context's key in protected form. A key that fails strict UTF-8 encoding is omitted in both modes.
 - A flags response can enable full evaluation data for its configuration. Only then does telemetry send the raw targeting key and evaluation context. The SDK captures this consent with the assignments, including disk-restored assignments and bridge snapshots, so a later refresh does not change telemetry that was already recorded. The consent splits evaluation buckets.
 - Evaluation errors are limited to stable OpenFeature codes. Any other string becomes `GENERAL`, so customer data from an error cannot enter telemetry.
 - Both are written through the SDK's storage, so they follow tracking consent like other events.
-- **Split features:** each assignment can carry `features` with `HOOK`, `EXPOSURE` or `EVALUATION` destinations. `HOOK` features appear in `FlagDetails.flagMetadata` and reach the OpenFeature provider's exposure hook, `EXPOSURE` features in a `features` object on exposure events, and `EVALUATION` features in the evaluation bucket key and rows.
+- **Split features:** each assignment can carry `features` with `HOOK`, `EXPOSURE` or `EVALUATION` destinations. `HOOK` features appear in `FlagDetails.flagMetadata` and reach the OpenFeature provider's exposure hook, `EXPOSURE` features in a `features` object on exposure events, and `EVALUATION` features in the evaluation bucket key and rows. Unknown destinations are ignored, with one SDK warning per name.
 - **Exposure decisions:** the SDK makes one decision per evaluation and gives it to the Datadog OpenFeature provider through `@_spi(Internal)` `getDetailsWithExposure(key:defaultValue:)`. The provider's `ExposureHook` passes it to customer code. With `trackExposures` set to `false`, the SDK stops sending exposures and keeps deduplicating them. The per-client `FlagsClient.Configuration.trackExposures` differs; see below.
 - With `enableEvaluationTelemetryOptOutParameter`, a context attribute `dd_evaluation_telemetry_opt_out: .bool(true)` suppresses evaluation events and RUM annotations for that subject, but not exposures. See `DatadogFlags/README.md`.
 - `FlagsClient.Configuration.trackExposures` and `trackEvaluations` turn tracking off for one client, for example to read a flag without recording it and record the exposure later through another client. They only narrow the SDK-wide `Flags.Configuration` settings. A client with `trackExposures: false` treats its evaluations as not exposures: it sends none, gives the OpenFeature provider's `ExposureHook` none, and records nothing in its exposure cache. Unlike the SDK-wide setting, it does not keep exposures for the hook. Another client still logs its exposure for the same subject and flag. A client with `trackEvaluations: false` sends no evaluation events and no RUM flag evaluations. Flag values are unchanged.
@@ -330,5 +330,6 @@ See [the README](README.md#subject-authorization-for-assignment-downloads) for t
 - `FlagsSnapshot`, `FlagSnapshot` and `snapshot()` are marked as preview and may change.
 - `FlagsClientState` documentation mentions `reset()`, but reset is internal and not available to apps.
 - `onFirstFlags` listeners run on a background queue, or on the calling thread if the first configuration was already published. `flagsChanged` lists configuration keys, which may be obfuscated rather than plaintext names. The no-op fallback client calls the listener immediately with an empty list.
+- Flag keys match by exact UTF-8 bytes, so canonically equivalent Unicode spellings of a key are different flags.
 - Exposure deduplication is in memory, per client, for up to 5,000 subject and flag pairs, so a new process logs exposures again.
 - Disk caches that need original numeric tokens use cache version 4. Otherwise, caches filtered by flag selection or an opt-out policy use cache version 3. SDK versions skip cache versions they do not support.
