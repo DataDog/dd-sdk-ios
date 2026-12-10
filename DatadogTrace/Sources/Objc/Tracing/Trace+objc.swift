@@ -52,9 +52,9 @@ public final class objc_TraceConfiguration: NSObject {
         get { swiftConfig.customEndpoint }
     }
 
-    public var statsComputationEnabled: Bool {
-        set { swiftConfig.statsComputationEnabled = newValue }
-        get { swiftConfig.statsComputationEnabled }
+    public var computeClientSideStats: Bool {
+        set { swiftConfig.computeClientSideStats = newValue }
+        get { swiftConfig.computeClientSideStats }
     }
 
     public var customStatsEndpoint: URL? {
@@ -65,8 +65,8 @@ public final class objc_TraceConfiguration: NSObject {
     /// Experimental feature flags, keyed by flag name. Unknown names are ignored.
     ///
     /// Available flags:
-    /// - `client_side_stats`: deprecated, use `statsComputationEnabled` instead.
-    @available(*, deprecated, message: "Use statsComputationEnabled instead.")
+    /// - `client_side_stats`: deprecated, use `computeClientSideStats` instead.
+    @available(*, deprecated, message: "Use computeClientSideStats instead.")
     public var featureFlags: [String: Bool] {
         set { swiftConfig.featureFlags = newValue.dd.featureFlags }
         get { swiftConfig.featureFlags.dd.featureFlags }
@@ -302,30 +302,19 @@ public final class objc_Tracer: NSObject, objc_OTTracer {
     public func extractWithFormat(_ format: String, carrier: Any) throws {
         // TODO: RUMM-385 - we don't need to support it now
     }
+}
 
-    // MARK: - Private
+/// Converts Objective-C tags to Swift, dropping tags whose key is not a `String`.
+internal func castTagsToSwift(_ tags: NSDictionary) -> [String: Encodable] {
+    var validTags: [String: Encodable] = [:]
 
-    private func castTagsToSwift(_ tags: NSDictionary) -> [String: Encodable] {
-        var validTags: [String: Encodable] = [:]
-
-        tags.forEach { tagKey, tagValue in
-            if let stringKey = tagKey as? String {
-                let encodableValue: Encodable = {
-                    if let stringValue = tagValue as? String {
-                        return stringValue
-                    } else if let urlValue = tagValue as? URL {
-                        return urlValue
-                    } else {
-                        return AnyEncodable(tagValue)
-                    }
-                }()
-
-                validTags[stringKey] = encodableValue
-            }
+    tags.forEach { tagKey, tagValue in
+        if let stringKey = tagKey as? String {
+            validTags[stringKey] = castTagValueToSwift(tagValue)
         }
-
-        return validTags
     }
+
+    return validTags
 }
 
 private extension DatadogExtension where ExtendedType == [String: Bool] {

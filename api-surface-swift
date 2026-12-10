@@ -266,6 +266,7 @@ public protocol OTSpan: Sendable
 public extension OTSpan
     func log(fields: [String: Encodable & Sendable])
     func finish()
+    func setTag(key: String, value: [String: OTTagValue])
 public extension OTSpan
     func setError(_ error: Error,file: StaticString = #fileID,line: UInt = #line)
     func setError(kind: String,message: String,stack: String = "",file: StaticString = #fileID,line: UInt = #line)
@@ -325,7 +326,7 @@ public enum Trace
         public var networkInfoEnabled: Bool
         public var eventMapper: EventMapper?
         public var customEndpoint: URL?
-        public var statsComputationEnabled: Bool
+        public var computeClientSideStats: Bool
         public var customStatsEndpoint: URL?
         public var featureFlags: FeatureFlags
         public struct URLSessionTracking: Sendable
@@ -337,7 +338,7 @@ public enum Trace
             public static let defaultRedactedStatusCodes: Set<Int> = [404]
             public var redactedStatusCodes: Set<Int>
             public init(firstPartyHostsTracing: FirstPartyHostsTracing,redactedStatusCodes: Set<Int> = defaultRedactedStatusCodes,spanCustomization: SpanCustomization? = nil)
-        public init(sampleRate: SampleRate = .maxSampleRate,service: String? = nil,tags: [String: OTTagValue]? = nil,urlSessionTracking: URLSessionTracking? = nil,bundleWithRumEnabled: Bool = true,networkInfoEnabled: Bool = false,eventMapper: EventMapper? = nil,customEndpoint: URL? = nil,statsComputationEnabled: Bool = false,customStatsEndpoint: URL? = nil,featureFlags: FeatureFlags = .defaults)
+        public init(sampleRate: SampleRate = .maxSampleRate,service: String? = nil,tags: [String: OTTagValue]? = nil,urlSessionTracking: URLSessionTracking? = nil,bundleWithRumEnabled: Bool = true,networkInfoEnabled: Bool = false,eventMapper: EventMapper? = nil,customEndpoint: URL? = nil,computeClientSideStats: Bool = false,customStatsEndpoint: URL? = nil,featureFlags: FeatureFlags = .defaults)
 [?] extension Trace.Configuration
     public typealias FeatureFlags = [FeatureFlag: Bool]
     public enum FeatureFlag: String, Sendable
