@@ -36,7 +36,7 @@ public struct InternalLogger: CoreLogger {
 
     public func log(_ level: CoreLoggerLevel, message: @autoclosure () -> String, error: Error?) {
         guard let verbosityLevel = currentVerbosityLevel(), level >= verbosityLevel else {
-            return // if no `Datadog.verbosityLevel` is set or it is set above this level
+            return // if no `Datadog.verbosity` is set or it is set above this level
         }
 
         print(message: message(), error: error, level: level)

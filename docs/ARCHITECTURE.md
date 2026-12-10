@@ -75,7 +75,7 @@ DataUploadWorker (periodic) → DataReader → RequestBuilder → HTTPClient →
 - File-based storage in Application Support sandbox — no database
 - Directory structure: `[AppSupport]/Datadog/[site]/[feature]/`
 - Format: JSON for events, binary TLV encoding for compact storage
-- Optional encryption via `DataEncryption` protocol
+- Optional encryption via `Encryption` protocol
 - Caching explicitly disabled at URLSession level (ephemeral config, `urlCache = nil`)
 - Key-value storage: `FeatureDataStore` for feature-specific persistent data
 
@@ -113,7 +113,7 @@ DataUploadWorker (periodic) → DataReader → RequestBuilder → HTTPClient →
 | `FeatureScope` | Provides features with event writing, context, and storage | `DatadogInternal/Sources/DatadogCoreProtocol.swift` |
 | `FeatureMessageReceiver` | Receives inter-feature messages via the bus | `DatadogInternal/Sources/MessageBus/` |
 | `ContextValuePublisher` | Publishes context value changes | `DatadogCore/Sources/Core/Context/ContextValuePublisher.swift` |
-| `DataEncryption` | Optional encryption for on-disk data | `DatadogCore/Sources/Core/Storage/DataEncryption.swift` |
+| `Encryption` | Optional encryption for on-disk data | `DatadogCore/Sources/Core/Storage/DataEncryption.swift` |
 
 ## Message Bus
 

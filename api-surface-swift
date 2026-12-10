@@ -5,9 +5,10 @@
 public let DatadogNTPServers = ["0.datadog.pool.ntp.org","1.datadog.pool.ntp.org","2.datadog.pool.ntp.org","3.datadog.pool.ntp.org"]
 public protocol ServerDateProvider
     func synchronize(update: @escaping (TimeInterval) -> Void)
-public protocol DataEncryption
+public protocol Encryption
     func encrypt(data: Data) throws -> Data
     func decrypt(data: Data) throws -> Data
+public typealias DataEncryption = Encryption
 [?] extension InternalExtension where ExtendedType == Datadog
     public static var telemetry: _TelemetryProxy
     public static func set(customVersion: String)
@@ -17,8 +18,10 @@ public struct _TelemetryProxy
 [?] extension InternalExtension where ExtendedType == Datadog.Configuration
     public var additionalConfiguration: [String: Any]
 public enum Datadog
+    public static var verbosity: CoreLoggerLevel?
     public static var verbosityLevel: CoreLoggerLevel?
     public static func isInitialized(instanceName name: String = CoreRegistry.defaultInstanceName) -> Bool
+    public static func instance(named name: String) -> DatadogCoreProtocol
     public static func sdkInstance(named name: String) -> DatadogCoreProtocol
     public static func setUserInfo(id: String,name: String? = nil,email: String? = nil,extraInfo: [AttributeKey: AttributeValue] = [:],in core: DatadogCoreProtocol = CoreRegistry.default)
     public static func addUserExtraInfo(_ extraInfo: [AttributeKey: AttributeValue?],in core: DatadogCoreProtocol = CoreRegistry.default)
@@ -54,7 +57,7 @@ public extension Datadog
         public var batchSize: BatchSize
         public var uploadFrequency: UploadFrequency
         public var proxyConfiguration: [AnyHashable: Any]?
-        public var encryption: DataEncryption?
+        public var encryption: Encryption?
         public var serverDateProvider: ServerDateProvider
         public var bundle: Bundle
         public var batchProcessingLevel: BatchProcessingLevel
@@ -64,7 +67,7 @@ public extension Datadog
             public var customURL: URL?
             public init(id: String, customURL: URL? = nil)
         public var remoteConfiguration: RemoteConfiguration? = nil
-        public init(clientToken: String,env: String,site: DatadogSite = .us1,service: String? = nil,version: String? = nil,bundle: Bundle = .main,batchSize: BatchSize = .medium,uploadFrequency: UploadFrequency = .average,proxyConfiguration: [AnyHashable: Any]? = nil,encryption: DataEncryption? = nil,serverDateProvider: ServerDateProvider? = nil,batchProcessingLevel: BatchProcessingLevel = .medium,backgroundTasksEnabled: Bool = false,remoteConfiguration: RemoteConfiguration? = nil)
+        public init(clientToken: String,env: String,site: DatadogSite = .us1,service: String? = nil,version: String? = nil,bundle: Bundle = .main,batchSize: BatchSize = .medium,uploadFrequency: UploadFrequency = .average,proxyConfiguration: [AnyHashable: Any]? = nil,encryption: Encryption? = nil,serverDateProvider: ServerDateProvider? = nil,batchProcessingLevel: BatchProcessingLevel = .medium,backgroundTasksEnabled: Bool = false,remoteConfiguration: RemoteConfiguration? = nil)
 public class SharedContext: NSObject
     public let userId: String?
     public let accountId: String?

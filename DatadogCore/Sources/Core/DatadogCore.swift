@@ -39,7 +39,7 @@ internal final class DatadogCore {
     let httpClient: HTTPClient
 
     /// The on-disk data encryption.
-    let encryption: DataEncryption?
+    let encryption: Encryption?
 
     /// The user info publisher that publishes value to the
     /// `contextProvider`
@@ -109,7 +109,7 @@ internal final class DatadogCore {
         initialConsent: TrackingConsent,
         performance: PerformancePreset,
         httpClient: HTTPClient,
-        encryption: DataEncryption?,
+        encryption: Encryption?,
         contextProvider: DatadogContextProvider,
         applicationVersion: String,
         maxBatchesPerUpload: Int,

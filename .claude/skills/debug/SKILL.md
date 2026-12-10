@@ -56,7 +56,7 @@ If the agent isn't approved yet, this call makes Xcode prompt the user. Pass `wo
    GetConsoleOutput(workspaceIdentifier: <id>, pattern: "DATADOG SDK", contextLines: 2)
    GetConsoleOutput(workspaceIdentifier: <id>, outputType: "oslog", oslogSeverity: ["error", "fault"])
    ```
-   Default is the last 500 lines of the current launch; narrow with `pattern`, `outputType`, `tailLimit`. SDK debug logs appear only if the app sets `Datadog.verbosityLevel`.
+   Default is the last 500 lines of the current launch; narrow with `pattern`, `outputType`, `tailLimit`. SDK debug logs appear only if the app sets `Datadog.verbosity`.
 7. **Stop and restore.**
    ```
    StopProject(workspaceIdentifier: <id>)

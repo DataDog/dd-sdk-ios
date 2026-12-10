@@ -57,16 +57,16 @@ public final class objc_Datadog: NSObject {
 
     public static func setVerbosityLevel(_ verbosityLevel: objc_CoreLoggerLevel) {
         switch verbosityLevel {
-        case .debug: Datadog.verbosityLevel = .debug
-        case .warn: Datadog.verbosityLevel = .warn
-        case .error: Datadog.verbosityLevel = .error
-        case .critical: Datadog.verbosityLevel = .critical
-        case .none: Datadog.verbosityLevel = nil
+        case .debug: Datadog.verbosity = .debug
+        case .warn: Datadog.verbosity = .warn
+        case .error: Datadog.verbosity = .error
+        case .critical: Datadog.verbosity = .critical
+        case .none: Datadog.verbosity = nil
         }
     }
 
     public static func verbosityLevel() -> objc_CoreLoggerLevel {
-        switch Datadog.verbosityLevel {
+        switch Datadog.verbosity {
         case .debug: return .debug
         case .warn: return .warn
         case .error: return .error

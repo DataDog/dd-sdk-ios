@@ -19,7 +19,7 @@ internal struct FeatureStorage {
     /// Orchestrates files collected in `.pending` consent.
     let unauthorizedFilesOrchestrator: FilesOrchestratorType
     /// Encryption algorithm applied to persisted data.
-    let encryption: DataEncryption?
+    let encryption: Encryption?
     /// JSON encoder reused by writers executing on this storage queue.
     private let jsonEncoder: JSONEncoder = .dd.default()
     /// Telemetry interface.
@@ -123,7 +123,7 @@ extension FeatureStorage {
         directories: FeatureDirectories,
         dateProvider: DateProvider,
         performance: PerformancePreset,
-        encryption: DataEncryption?,
+        encryption: Encryption?,
         backgroundTasksEnabled: Bool,
         telemetry: Telemetry,
         suddenTermination: SuddenTerminationControl = ProcessSuddenTerminationControl()

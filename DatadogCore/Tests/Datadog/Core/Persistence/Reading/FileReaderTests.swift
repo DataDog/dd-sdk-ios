@@ -279,7 +279,7 @@ class FileReaderTests: XCTestCase {
 
     private func makeReader(
         performance: StoragePerformancePreset = StoragePerformanceMock.readAllFiles,
-        encryption: DataEncryption? = nil,
+        encryption: Encryption? = nil,
         telemetry: Telemetry = NOPTelemetry()
     ) -> FileReader {
         FileReader(

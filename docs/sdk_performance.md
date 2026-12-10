@@ -192,7 +192,7 @@ Datadog.initialize(
     .build()
 )
 
-Datadog.verbosityLevel = .debug
+Datadog.verbosity = .debug
 
 DatadogTracer.initialize(
     configuration: .init(customIntakeURL: URL(string: "http://172.16.10.112:8000/span")!)

@@ -37,7 +37,7 @@ class RUMFeatureTests: XCTestCase {
         let randomDeviceName: String = .mockRandom()
         let randomDeviceOSName: String = .mockRandom()
         let randomDeviceOSVersion: String = .mockRandom()
-        let randomEncryption: DataEncryption? = Bool.random() ? DataEncryptionMock() : nil
+        let randomEncryption: Encryption? = Bool.random() ? DataEncryptionMock() : nil
         let randomBackgroundTasksEnabled: Bool = .mockRandom()
 
         let httpClient = HTTPClientMock(responseCode: 200)

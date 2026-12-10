@@ -13,7 +13,7 @@ internal struct FileWriter: Writer {
     /// Orchestrator producing reference to writable file.
     let orchestrator: FilesOrchestratorType
     /// Algorithm to encrypt written data.
-    let encryption: DataEncryption?
+    let encryption: Encryption?
     /// JSON encoder used to encode data.
     private let jsonEncoder: JSONEncoder
     /// Telemetry interface.
@@ -21,7 +21,7 @@ internal struct FileWriter: Writer {
 
     init(
         orchestrator: FilesOrchestratorType,
-        encryption: DataEncryption?,
+        encryption: Encryption?,
         telemetry: Telemetry,
         jsonEncoder: JSONEncoder = .dd.default()
     ) {

@@ -11,7 +11,7 @@ import DatadogInternal
 internal final class FileReader: Reader {
     /// Orchestrator producing reference to readable file.
     private let orchestrator: FilesOrchestratorType
-    private let encryption: DataEncryption?
+    private let encryption: Encryption?
     /// Telemetry interface.
     private let telemetry: Telemetry
 
@@ -20,7 +20,7 @@ internal final class FileReader: Reader {
 
     init(
         orchestrator: FilesOrchestratorType,
-        encryption: DataEncryption?,
+        encryption: Encryption?,
         telemetry: Telemetry
     ) {
         self.orchestrator = orchestrator

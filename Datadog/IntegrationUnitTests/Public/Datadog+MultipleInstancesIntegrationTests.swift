@@ -46,10 +46,10 @@ class Datadog_MultipleInstancesIntegrationTests: XCTestCase {
         Datadog.initialize(with: customInstanceConfig, trackingConsent: .granted, instanceName: customInstanceName)
 
         Logs.enable(with: .init())
-        Logs.enable(with: .init(), in: Datadog.sdkInstance(named: customInstanceName))
+        Logs.enable(with: .init(), in: Datadog.instance(named: customInstanceName))
 
         let defaultLogger = Logger.create()
-        let customLogger = Logger.create(in: Datadog.sdkInstance(named: customInstanceName))
+        let customLogger = Logger.create(in: Datadog.instance(named: customInstanceName))
 
         // When
         for _ in 0..<numberOfLogs {
