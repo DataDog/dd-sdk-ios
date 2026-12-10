@@ -104,11 +104,11 @@ class DDTraceConfigurationTests: XCTestCase {
         XCTAssertEqual(swift.customEndpoint, random)
     }
 
-    func testStatsComputationEnabled() {
+    func testComputeClientSideStats() {
         let random: Bool = .mockRandom()
-        objc.statsComputationEnabled = random
-        XCTAssertEqual(objc.statsComputationEnabled, random)
-        XCTAssertEqual(swift.statsComputationEnabled, random)
+        objc.computeClientSideStats = random
+        XCTAssertEqual(objc.computeClientSideStats, random)
+        XCTAssertEqual(swift.computeClientSideStats, random)
     }
 
     @available(*, deprecated)
