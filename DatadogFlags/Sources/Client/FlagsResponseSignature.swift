@@ -163,93 +163,148 @@ internal enum FlagsResponseSignature {
 
     /// Step 1: checks the SDK's own request copy. Every failure is `unsupported-request`.
     static func signedRequest(_ request: URLRequest) throws -> SignedRequest {
-        func fail(_ rule: String) -> Failure { Failure(.unsupportedRequest, rule) }
+        try checkRequestShape(request)
+        let (nonce, required) = try acceptSignature(request)
+        // The body hash right after the digest syntax, so a changed body is `request-digest` before a header rule.
+        try checkRequestDigest(request)
+        let sentHeaders = try sentRequestHeaders(request)
+        return SignedRequest(nonce: nonce, required: required, sentHeaders: sentHeaders)
+    }
+
+    /// A `POST` to an `https` URL with a host, no user info and no fragment, and a body of at most 1 MiB.
+    private static func checkRequestShape(_ request: URLRequest) throws {
         guard request.httpMethod == "POST", let url = request.url,
             let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
             parts.scheme?.lowercased() == "https", parts.user == nil, parts.password == nil, parts.fragment == nil,
             parts.host.map({ !$0.isEmpty }) == true,
             (request.httpBody?.count ?? 0) <= 1_024 * 1_024
         else {
-            throw fail("request-shape")
+            throw Failure(.unsupportedRequest, "request-shape")
         }
+    }
+
+    /// The `feature-flags` member of `Accept-Signature`: its nonce and its components.
+    private static func acceptSignature(_ request: URLRequest) throws -> (nonce: String, required: [Component]) {
+        let fail = Failure(.unsupportedRequest, "accept-signature")
         guard let accept = request.value(forHTTPHeaderField: acceptSignatureHeader),
             let dictionary = try? StructuredFields.parseDictionary(accept),
             dictionary.count == 1, dictionary[0].key == signatureLabel,
-            case let .innerList(items, parameters) = dictionary[0].member,
-            // Rule 1: the profile fixes the required set. The SDK sends exactly that set, each component once.
-            let required = try? components(items), required.count == requiredComponents.count,
-            Set(required) == Set(requiredComponents),
-            hasUniqueKeys(parameters), parameters.count == 3,
+            case let .innerList(items, parameters) = dictionary[0].member
+        else {
+            throw fail
+        }
+        // Rule 1: the profile fixes the required set. The SDK sends exactly that set, each component once.
+        guard let required = try? components(items), required.count == requiredComponents.count,
+            Set(required) == Set(requiredComponents)
+        else {
+            throw fail
+        }
+        guard hasUniqueKeys(parameters), parameters.count == 3,
             case .string(let nonce)? = parameter("nonce", parameters), isLowercaseHex(nonce, count: 32),
             parameter("tag", parameters) == .string(signatureTag), parameter("alg", parameters) == .string(signatureAlgorithm)
         else {
-            throw fail("accept-signature")
+            throw fail
         }
-        // The body hash right after the digest syntax, so a changed body is `request-digest` before a header rule.
+        return (nonce, required)
+    }
+
+    /// The request `content-digest` is one `sha-256` member that matches the request body.
+    private static func checkRequestDigest(_ request: URLRequest) throws {
         guard let digestValue = request.value(forHTTPHeaderField: requestDigestHeader),
             let sent = try? sha256Digest(digestValue), sent == digest(request.httpBody ?? Data())
         else {
-            throw fail("request-digest")
+            throw Failure(.unsupportedRequest, "request-digest")
         }
-        // Rule 5 for the request: `URLRequest` joins repeated lines with ",", so a comma is a repeated line.
+    }
+
+    /// The request headers of the allowed set that the SDK sent, after rule 5 for the request.
+    private static func sentRequestHeaders(_ request: URLRequest) throws -> [String] {
+        // `URLRequest` joins repeated lines with ",", so a comma is a repeated line.
         var sentHeaders = [requestDigestHeader]
         for name in requestHeaders where name != requestDigestHeader {
             guard let value = request.value(forHTTPHeaderField: name) else {
                 continue
             }
             guard isPrintableASCII(value) else {
-                throw fail("request-header-not-ascii")
+                throw Failure(.unsupportedRequest, "request-header-not-ascii")
             }
             guard name == "x-dd-feature-flags-capabilities" || !value.contains(",") else {
-                throw fail("combined-semantic-header")
+                throw Failure(.unsupportedRequest, "combined-semantic-header")
             }
             sentHeaders.append(name)
         }
-        return SignedRequest(nonce: nonce, required: required, sentHeaders: sentHeaders)
+        return sentHeaders
     }
 
     // MARK: - Response
 
+    /// The `feature-flags` member of `Signature-Input`: the covered components and the signature parameters.
+    typealias SignatureInput = (items: [StructuredFields.Item], parameters: StructuredFields.Parameters)
+
+    /// The proof headers of step 3, one of each.
+    private struct ProofHeaders {
+        let input: SignatureInput
+        let signature: Data
+        let certificate: String
+        let chain: String
+        let digest: String
+    }
+
+    /// The signature parameters of step 5.
+    private struct SignatureParameters {
+        let keyID: String
+        let created: UInt64
+        let expires: UInt64
+    }
+
+    /// The signature base of step 7, and the act-on response headers that it covers.
+    private struct SignatureBase {
+        let base: String
+        let verifiedResponseHeaders: [(name: String, value: String)]
+        let minimumNotBefore: UInt64?
+    }
+
     /// Steps 2 to 7: everything that the verifier reads from the response, and the signature base.
-    // swiftlint:disable:next function_body_length cyclomatic_complexity
+    /// Each step uses only what the steps before it returned, so the first failing rule is the corpus rule.
     static func signedProof(request: URLRequest, sent: SignedRequest, response: HTTPURLResponse) throws -> Proof {
-        func fail(_ rule: String, _ reason: Reason = .invalidProof) -> Failure {
-            Failure(reason, rule)
+        try checkStatus(response)
+        let headers = try proofHeaders(response)
+        let covered = try coveredComponents(headers.input.items, sent: sent)
+        let parameters = try checkedParameters(headers.input.parameters, nonce: sent.nonce)
+        let leafDER = try certificate(headers.certificate)
+        let intermediateDERs = try signingChain(headers.chain)
+        guard parameters.keyID == hex(digest(leafDER)) else {
+            throw Failure(.invalidProof, "parameter-keyid")
         }
-        // Step 2.
+        let base = try signatureBase(covered, input: headers.input, request: request, response: response)
+        return Proof(
+            created: parameters.created,
+            expires: parameters.expires,
+            keyID: parameters.keyID,
+            leafDER: leafDER,
+            intermediateDERs: intermediateDERs,
+            signature: headers.signature,
+            responseDigest: headers.digest,
+            signatureBase: base.base,
+            verifiedResponseHeaders: base.verifiedResponseHeaders,
+            minimumNotBefore: base.minimumNotBefore
+        )
+    }
+
+    /// Step 2.
+    private static func checkStatus(_ response: HTTPURLResponse) throws {
         guard response.statusCode == 200 else {
-            throw fail("response-status")
+            throw Failure(.invalidProof, "response-status")
         }
-        // Step 3: the proof headers. Other labels are ignored (rule 7), but a syntax error in any line rejects.
-        let inputMembers: [StructuredFields.Member]
-        let signatureMembers: [StructuredFields.Member]
-        do {
-            inputMembers = try labelMembers(response, "signature-input")
-        } catch {
-            throw fail("signature-input-syntax")
-        }
-        do {
-            signatureMembers = try labelMembers(response, "signature")
-        } catch {
-            throw fail("signature-syntax")
-        }
-        var inputs: [(items: [StructuredFields.Item], parameters: StructuredFields.Parameters)] = []
-        for member in inputMembers {
-            guard case let .innerList(items, parameters) = member,
-                items.allSatisfy(isStringItem),
-                hasUniqueKeys(parameters), items.allSatisfy({ hasUniqueKeys($0.parameters) })
-            else {
-                throw fail("signature-input-syntax")
-            }
-            inputs.append((items, parameters))
-        }
-        var signatures: [Data] = []
-        for member in signatureMembers {
-            guard case let .item(item) = member, case let .bytes(bytes) = item.value, item.parameters.isEmpty else {
-                throw fail("signature-syntax")
-            }
-            signatures.append(bytes)
-        }
+    }
+
+    /// Step 3: the proof headers. Other labels are ignored (rule 7), but a syntax error in any line rejects.
+    private static func proofHeaders(_ response: HTTPURLResponse) throws -> ProofHeaders {
+        // Both headers parse before either shape check, so a syntax error in `Signature` wins over a bad input shape.
+        let inputMembers = try labelMembers(response, "signature-input", syntaxRule: "signature-input-syntax")
+        let signatureMembers = try labelMembers(response, "signature", syntaxRule: "signature-syntax")
+        let inputs = try parseSignatureInputs(inputMembers)
+        let signatures = try parseSignatures(signatureMembers)
         let certificateValues = headerValues(response, certificateHeader)
         let chainValues = headerValues(response, chainHeader)
         let digestValues = headerValues(response, responseDigestHeader)
@@ -259,69 +314,112 @@ internal enum FlagsResponseSignature {
             let chainValue = chainValues.first, !trimmed(chainValue).isEmpty,
             let digestValue = digestValues.first, !trimmed(digestValue).isEmpty
         else {
-            throw fail("missing-proof", .missingProof)
+            throw Failure(.missingProof, "missing-proof")
         }
         // `HTTPURLResponse` joins repeated lines with ", ", so a repeated proof header usually arrives as one value.
         // Then a later step rejects it: `certificate-base64`, `chain-encoding` or `combined-response-header`.
         guard inputs.count == 1, signatures.count == 1,
             [certificateValues, chainValues, digestValues].allSatisfy({ $0.count == 1 })
         else {
-            throw fail("duplicate-proof")
+            throw Failure(.invalidProof, "duplicate-proof")
         }
-        // Step 4: the covered components (rules 1, 2 and 3).
-        var covered: [Component] = []
-        for item in input.items {
+        return ProofHeaders(
+            input: input,
+            signature: signature,
+            certificate: trimmed(certificateValue),
+            chain: trimmed(chainValue),
+            digest: trimmed(digestValue)
+        )
+    }
+
+    /// Every `feature-flags` member of `Signature-Input`: an inner list of strings with unique parameter keys.
+    private static func parseSignatureInputs(_ members: [StructuredFields.Member]) throws -> [SignatureInput] {
+        let fail = Failure(.invalidProof, "signature-input-syntax")
+        return try members.map { member in
+            guard case let .innerList(items, parameters) = member,
+                items.allSatisfy(isStringItem),
+                hasUniqueKeys(parameters), items.allSatisfy({ hasUniqueKeys($0.parameters) })
+            else {
+                throw fail
+            }
+            return (items, parameters)
+        }
+    }
+
+    /// Every `feature-flags` member of `Signature`: a byte sequence with no parameters.
+    private static func parseSignatures(_ members: [StructuredFields.Member]) throws -> [Data] {
+        let fail = Failure(.invalidProof, "signature-syntax")
+        return try members.map { member in
+            guard case let .item(item) = member, case let .bytes(bytes) = item.value, item.parameters.isEmpty else {
+                throw fail
+            }
+            return bytes
+        }
+    }
+
+    /// Step 4: the covered components (rules 1, 2 and 3).
+    private static func coveredComponents(_ items: [StructuredFields.Item], sent: SignedRequest) throws -> [Component] {
+        let covered = try items.map { item -> Component in
             guard case let .string(name) = item.value,
                 item.parameters.allSatisfy({ $0.key == "req" && $0.value == .boolean(true) })
             else {
-                throw fail("component-not-allowed")
+                throw Failure(.invalidProof, "component-not-allowed")
             }
             let component = Component(name, request: !item.parameters.isEmpty)
             guard isAllowed(component) else {
-                throw fail("component-not-allowed")
+                throw Failure(.invalidProof, "component-not-allowed")
             }
-            covered.append(component)
+            return component
         }
         guard Set(covered).count == covered.count else {
-            throw fail("component-duplicate")
+            throw Failure(.invalidProof, "component-duplicate")
         }
         // Rule 1: check against the profile list, not only against the list that the SDK sent.
         guard requiredComponents.allSatisfy(covered.contains), sent.required.allSatisfy(covered.contains) else {
-            throw fail("required-component-missing")
+            throw Failure(.invalidProof, "required-component-missing")
         }
         guard sent.sentHeaders.allSatisfy({ covered.contains(Component($0, request: true)) }) else {
-            throw fail("request-header-not-covered")
+            throw Failure(.invalidProof, "request-header-not-covered")
         }
-        // Step 5: rule 6.
-        let parameters = input.parameters
+        return covered
+    }
+
+    /// Step 5: the signature parameters (rule 6).
+    private static func checkedParameters(
+        _ parameters: StructuredFields.Parameters,
+        nonce: String
+    ) throws -> SignatureParameters {
         guard parameter("alg", parameters) == .string(signatureAlgorithm) else {
-            throw fail("parameter-alg")
+            throw Failure(.invalidProof, "parameter-alg")
         }
         guard parameter("tag", parameters) == .string(signatureTag) else {
-            throw fail("parameter-tag")
+            throw Failure(.invalidProof, "parameter-tag")
         }
-        guard parameter("nonce", parameters) == .string(sent.nonce) else {
-            throw fail("parameter-nonce")
+        guard parameter("nonce", parameters) == .string(nonce) else {
+            throw Failure(.invalidProof, "parameter-nonce")
         }
         guard case .string(let keyID)? = parameter("keyid", parameters), isLowercaseHex(keyID, count: 64) else {
-            throw fail("parameter-keyid")
+            throw Failure(.invalidProof, "parameter-keyid")
         }
         guard case .integer(let created)? = parameter("created", parameters), created >= 0 else {
-            throw fail("parameter-created")
+            throw Failure(.invalidProof, "parameter-created")
         }
         guard case .integer(let expires)? = parameter("expires", parameters), expires >= 0 else {
-            throw fail("parameter-expires")
+            throw Failure(.invalidProof, "parameter-expires")
         }
         guard parameters.allSatisfy({ signatureParameters.contains($0.key) }) else {
-            throw fail("parameter-unknown")
+            throw Failure(.invalidProof, "parameter-unknown")
         }
-        // Step 6: the certificate headers. Only their encoding: the caller verifies the certificates.
-        let leafDER = try certificate(trimmed(certificateValue))
-        let intermediateDERs = try signingChain(trimmed(chainValue))
-        guard keyID == hex(digest(leafDER)) else {
-            throw fail("parameter-keyid")
-        }
-        // Step 7: the component values (rule 5) and the signature base (RFC 9421 section 2.5).
+        return SignatureParameters(keyID: keyID, created: UInt64(created), expires: UInt64(expires))
+    }
+
+    /// Step 7: the component values (rule 5) and the signature base (RFC 9421 section 2.5).
+    private static func signatureBase(
+        _ covered: [Component],
+        input: SignatureInput,
+        request: URLRequest,
+        response: HTTPURLResponse
+    ) throws -> SignatureBase {
         var lines: [String] = []
         var verifiedResponseHeaders: [(name: String, value: String)] = []
         var minimumNotBefore: UInt64?
@@ -329,27 +427,13 @@ internal enum FlagsResponseSignature {
             let value: String
             if component.request {
                 guard let requestValue = try requestComponentValue(component.name, request) else {
-                    throw fail("covered-component-absent")
+                    throw Failure(.invalidProof, "covered-component-absent")
                 }
                 value = requestValue
             } else if component.name == "@status" {
                 value = String(response.statusCode)
             } else {
-                let values = headerValues(response, component.name)
-                guard let first = values.first else {
-                    throw fail("covered-component-absent")
-                }
-                guard values.count == 1 else {
-                    throw fail("multiple-field-lines")
-                }
-                // `HTTPURLResponse` joins repeated lines with ", ", so two field lines also fail here.
-                guard component.name == chainHeader || !first.contains(",") else {
-                    throw fail("combined-response-header")
-                }
-                value = trimmed(first)
-                guard isPrintableASCII(value) else {
-                    throw fail("header-value-not-ascii")
-                }
+                value = try responseComponentValue(component.name, response)
                 if component.name == flagSelectionIgnoredHeader {
                     verifiedResponseHeaders.append((component.name, value))
                 } else if component.name == minimumNotBeforeHeader {
@@ -360,20 +444,33 @@ internal enum FlagsResponseSignature {
             lines.append(component.identifier + ": " + value)
         }
         lines.append(
-            "\"@signature-params\": " + StructuredFields.serialize(innerList: input.items, parameters: parameters)
+            "\"@signature-params\": " + StructuredFields.serialize(innerList: input.items, parameters: input.parameters)
         )
-        return Proof(
-            created: UInt64(created),
-            expires: UInt64(expires),
-            keyID: keyID,
-            leafDER: leafDER,
-            intermediateDERs: intermediateDERs,
-            signature: signature,
-            responseDigest: trimmed(digestValue),
-            signatureBase: lines.joined(separator: "\n"),
+        return SignatureBase(
+            base: lines.joined(separator: "\n"),
             verifiedResponseHeaders: verifiedResponseHeaders,
             minimumNotBefore: minimumNotBefore
         )
+    }
+
+    /// The value of a covered response header: one field line, no combined lines, printable ASCII (rule 5).
+    private static func responseComponentValue(_ name: String, _ response: HTTPURLResponse) throws -> String {
+        let values = headerValues(response, name)
+        guard let first = values.first else {
+            throw Failure(.invalidProof, "covered-component-absent")
+        }
+        guard values.count == 1 else {
+            throw Failure(.invalidProof, "multiple-field-lines")
+        }
+        // `HTTPURLResponse` joins repeated lines with ", ", so two field lines also fail here.
+        guard name == chainHeader || !first.contains(",") else {
+            throw Failure(.invalidProof, "combined-response-header")
+        }
+        let value = trimmed(first)
+        guard isPrintableASCII(value) else {
+            throw Failure(.invalidProof, "header-value-not-ascii")
+        }
+        return value
     }
 
     /// Step 8, rule 9: `created` is at most 30 s after `seconds`, `expires` is after `seconds`, and the proof is valid
@@ -464,10 +561,19 @@ internal enum FlagsResponseSignature {
         }
     }
 
-    /// The members with the label `feature-flags` of every line of a dictionary header. Throws a syntax error.
-    private static func labelMembers(_ response: HTTPURLResponse, _ name: String) throws -> [StructuredFields.Member] {
-        try headerValues(response, name).flatMap { value in
-            try StructuredFields.parseDictionary(value).filter { $0.key == signatureLabel }.map(\.member)
+    /// The members with the label `feature-flags` of every line of a dictionary header.
+    /// A syntax error in any line throws `syntaxRule`.
+    private static func labelMembers(
+        _ response: HTTPURLResponse,
+        _ name: String,
+        syntaxRule: String
+    ) throws -> [StructuredFields.Member] {
+        do {
+            return try headerValues(response, name).flatMap { value in
+                try StructuredFields.parseDictionary(value).filter { $0.key == signatureLabel }.map(\.member)
+            }
+        } catch {
+            throw Failure(.invalidProof, syntaxRule)
         }
     }
 
