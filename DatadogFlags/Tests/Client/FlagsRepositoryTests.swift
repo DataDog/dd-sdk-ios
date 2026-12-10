@@ -2034,7 +2034,8 @@ final class FlagsRepositoryTests: XCTestCase {
             FlagsData(
                 flags: flags,
                 context: evaluationContext,
-                date: dateProvider.now
+                date: dateProvider.now,
+                assignmentAuthorized: false
             )
         )
     }
@@ -4769,6 +4770,382 @@ extension FlagsRepositoryTests {
                 XCTAssertEqual(event.targetingKey, "sha256_a9491f4c1bf7b0cffbadcba2db8f028e4b3f2867cb59e1f3a0bc1968f3c51242", "\(code) \(mode)")
                 XCTAssertNil(event.context, "\(code) \(mode)")
             }
+        }
+    }
+}
+
+// MARK: - refetchAfter
+
+extension FlagsRepositoryTests {
+    private static let refetchContext = FlagsEvaluationContext(targetingKey: "user-1", attributes: ["plan": .string("pro")])
+
+    private static func refetchContext(token: String?) -> FlagsEvaluationContext {
+        var attributes = refetchContext.attributes
+        attributes[AssignmentAuthorization.contextAttribute] = token.map { .string($0) }
+        return FlagsEvaluationContext(targetingKey: refetchContext.targetingKey, attributes: attributes)
+    }
+
+    private func storedFlagsData(
+        age: TimeInterval,
+        now: Date,
+        context: FlagsEvaluationContext = refetchContext,
+        assignmentAuthorized: Bool? = false
+    ) -> FlagsData {
+        FlagsData(
+            flags: ["flag": .mockAnyBoolean()],
+            context: context,
+            date: now.addingTimeInterval(-age),
+            assignmentAuthorized: assignmentAuthorized
+        )
+    }
+
+    private func makeRefetchRepository(
+        fetcher: FlagAssignmentsFetcherMock,
+        dateProvider: DateProviderMock,
+        refetchAfter: TimeInterval,
+        stored: FlagsData? = nil,
+        scope: FeatureScopeMock = FeatureScopeMock(),
+        uptime: @escaping () -> TimeInterval = { 0 }
+    ) throws -> FlagsRepository {
+        if let stored {
+            scope.dataStoreMock.setValue(try JSONEncoder().encode(stored), forKey: "client")
+        }
+        let repository = FlagsRepository(
+            clientName: "client",
+            flagAssignmentsFetcher: fetcher,
+            dateProvider: dateProvider,
+            featureScope: scope,
+            flagSelection: nil,
+            initializationTimeout: nil,
+            refetchAfter: refetchAfter,
+            uptime: uptime
+        )
+        scope.dataStore.flush()
+        return repository
+    }
+
+    private func setContextAndWait(
+        _ repository: FlagsRepository,
+        _ context: FlagsEvaluationContext = refetchContext
+    ) -> Result<Void, FlagsError>? {
+        let done = expectation(description: "context set")
+        var result: Result<Void, FlagsError>?
+        repository.setEvaluationContext(context) {
+            result = $0
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 2)
+        return result
+    }
+
+    private func successFetcher() -> FlagAssignmentsFetcherMock {
+        FlagAssignmentsFetcherMock { _, complete in complete(.success(.init(flags: ["flag": .mockAnyBoolean()]))) }
+    }
+
+    func testRefetchAfterReusesYoungDiskFlagsWithoutRequest() throws {
+        let now = Date()
+        let fetcher = successFetcher()
+        let repository = try makeRefetchRepository(
+            fetcher: fetcher,
+            dateProvider: DateProviderMock(now: now),
+            refetchAfter: 60,
+            stored: storedFlagsData(age: 10, now: now)
+        )
+        defer { repository.flush() }
+
+        guard case .success? = setContextAndWait(repository) else {
+            return XCTFail("Expected success")
+        }
+        XCTAssertEqual(fetcher.assignmentTokens.count, 0)
+        XCTAssertEqual(repository.state.currentState, .ready)
+        XCTAssertNotNil(repository.flagAssignment(for: "flag"))
+        XCTAssertEqual(repository.context, Self.refetchContext)
+    }
+
+    func testRefetchAfterReportsReconcilingThenReadyOnReuse() throws {
+        let now = Date()
+        let repository = try makeRefetchRepository(
+            fetcher: successFetcher(),
+            dateProvider: DateProviderMock(now: now),
+            refetchAfter: 60,
+            stored: storedFlagsData(age: 10, now: now)
+        )
+        defer { repository.flush() }
+        var states: [FlagsClientState] = []
+        let listener = ClosureFlagsStateListener { states.append($0) }
+        repository.state.addListener(listener)
+
+        _ = setContextAndWait(repository)
+
+        XCTAssertEqual(states.suffix(2), [.reconciling, .ready])
+        withExtendedLifetime(listener) {}
+    }
+
+    func testRefetchAfterReusesFlagsInMemoryForTheSameContext() throws {
+        let now = Date()
+        let fetcher = successFetcher()
+        let repository = try makeRefetchRepository(fetcher: fetcher, dateProvider: DateProviderMock(now: now), refetchAfter: 60)
+        defer { repository.flush() }
+
+        _ = setContextAndWait(repository)
+        guard case .success? = setContextAndWait(repository) else {
+            return XCTFail("Expected success")
+        }
+
+        XCTAssertEqual(fetcher.assignmentTokens.count, 1)
+        XCTAssertEqual(repository.state.currentState, .ready)
+    }
+
+    func testRefetchAfterFetchesWhenStoredFlagsAreNotEligible() throws {
+        let now = Date()
+        let other = FlagsEvaluationContext(targetingKey: "user-2")
+        let cases: [(String, FlagsData)] = [
+            ("too old", storedFlagsData(age: 120, now: now)),
+            ("same age as refetchAfter", storedFlagsData(age: 60, now: now)),
+            ("fetch time in the future", storedFlagsData(age: -10, now: now)),
+            ("different context", storedFlagsData(age: 10, now: now, context: other)),
+            ("downloaded with a token", storedFlagsData(age: 10, now: now, assignmentAuthorized: true)),
+            ("written before the marker", storedFlagsData(age: 10, now: now, assignmentAuthorized: nil)),
+        ]
+        for (name, stored) in cases {
+            let fetcher = successFetcher()
+            let repository = try makeRefetchRepository(
+                fetcher: fetcher,
+                dateProvider: DateProviderMock(now: now),
+                refetchAfter: 60,
+                stored: stored
+            )
+            _ = setContextAndWait(repository)
+            XCTAssertEqual(fetcher.assignmentTokens.count, 1, name)
+            XCTAssertEqual(repository.state.currentState, .ready, name)
+            repository.flush()
+        }
+    }
+
+    func testRefetchAfterDisabledValuesAlwaysFetch() throws {
+        let now = Date()
+        for refetchAfter in [0, -1, TimeInterval.nan] {
+            let fetcher = successFetcher()
+            let repository = try makeRefetchRepository(
+                fetcher: fetcher,
+                dateProvider: DateProviderMock(now: now),
+                refetchAfter: refetchAfter,
+                stored: storedFlagsData(age: 10, now: now)
+            )
+            _ = setContextAndWait(repository)
+            _ = setContextAndWait(repository)
+            XCTAssertEqual(fetcher.assignmentTokens.count, 2, "refetchAfter: \(refetchAfter)")
+            repository.flush()
+        }
+    }
+
+    func testRefetchAfterInfinityReusesFlagsOfAnyAge() throws {
+        let now = Date()
+        let fetcher = successFetcher()
+        let repository = try makeRefetchRepository(
+            fetcher: fetcher,
+            dateProvider: DateProviderMock(now: now),
+            refetchAfter: .infinity,
+            stored: storedFlagsData(age: 365 * 24 * 3_600, now: now)
+        )
+        defer { repository.flush() }
+
+        _ = setContextAndWait(repository)
+
+        XCTAssertEqual(fetcher.assignmentTokens.count, 0)
+        XCTAssertEqual(repository.state.currentState, .ready)
+    }
+
+    func testRefetchAfterAlwaysFetchesForAContextWithAnAssignmentToken() throws {
+        let now = Date()
+        let fetcher = successFetcher()
+        let repository = try makeRefetchRepository(
+            fetcher: fetcher,
+            dateProvider: DateProviderMock(now: now),
+            refetchAfter: 60,
+            stored: storedFlagsData(age: 10, now: now)
+        )
+        defer { repository.flush() }
+        let withToken = Self.refetchContext(token: "opaque-token")
+
+        _ = setContextAndWait(repository, withToken)
+        _ = setContextAndWait(repository, withToken)
+
+        XCTAssertEqual(fetcher.assignmentTokens, ["opaque-token", "opaque-token"])
+    }
+
+    func testRefetchAfterDoesNotReuseFlagsDownloadedWithATokenForARequestWithoutOne() throws {
+        let now = Date()
+        let fetcher = successFetcher()
+        let repository = try makeRefetchRepository(fetcher: fetcher, dateProvider: DateProviderMock(now: now), refetchAfter: 60)
+        let withToken = Self.refetchContext(token: "opaque-token")
+
+        _ = setContextAndWait(repository, withToken)
+        _ = setContextAndWait(repository)
+        XCTAssertEqual(fetcher.assignmentTokens, ["opaque-token", nil])
+        repository.flush()
+    }
+
+    func testRefetchAfterReusesPersistedFlagsAfterAReloadOnlyWhenNoTokenWasUsed() throws {
+        let now = Date()
+        for token in [nil, "opaque-token"] as [String?] {
+            let scope = FeatureScopeMock()
+            let context = Self.refetchContext(token: token)
+            let first = try makeRefetchRepository(fetcher: successFetcher(), dateProvider: DateProviderMock(now: now), refetchAfter: 60, scope: scope)
+            _ = setContextAndWait(first, context)
+            first.flush()
+
+            let fetcher = successFetcher()
+            let reloaded = try makeRefetchRepository(fetcher: fetcher, dateProvider: DateProviderMock(now: now.addingTimeInterval(10)), refetchAfter: 60, scope: scope)
+            _ = setContextAndWait(reloaded)
+            XCTAssertEqual(fetcher.assignmentTokens.count, token == nil ? 0 : 1, "token: \(String(describing: token))")
+            reloaded.flush()
+        }
+    }
+
+    func testRefetchAfterDoesNotReuseAFallbackKeptAfterAnAuthorizationRejection() throws {
+        let now = Date()
+        var rejects = true
+        let fetcher = FlagAssignmentsFetcherMock { _, complete in
+            if rejects {
+                complete(.failure(.assignmentAuthorizationFailed))
+            } else {
+                complete(.success(.init(flags: ["flag": .mockAnyBoolean()])))
+            }
+        }
+        let repository = try makeRefetchRepository(
+            fetcher: fetcher,
+            dateProvider: DateProviderMock(now: now),
+            refetchAfter: 300,
+            stored: storedFlagsData(age: 120, now: now)
+        )
+        defer { repository.flush() }
+        let withToken = Self.refetchContext(token: "opaque-token")
+
+        _ = setContextAndWait(repository, withToken)
+        XCTAssertEqual(repository.state.currentState, .stale)
+        rejects = false
+        _ = setContextAndWait(repository)
+
+        XCTAssertEqual(fetcher.assignmentTokens, ["opaque-token", nil])
+        XCTAssertEqual(repository.state.currentState, .ready)
+    }
+
+    func testRefetchAfterSendsTheRequestWhenTheDiskReadIsSlow() throws {
+        let now = Date()
+        let store = DelayedReadDataStore(storage: [
+            "client": .value(try JSONEncoder().encode(storedFlagsData(age: 10, now: now)), dataStoreDefaultKeyVersion)
+        ])
+        let fetcher = successFetcher()
+        let repository = FlagsRepository(
+            clientName: "client",
+            flagAssignmentsFetcher: fetcher,
+            dateProvider: DateProviderMock(now: now),
+            featureScope: FeatureScopeMock(dataStore: store),
+            flagSelection: nil,
+            readTimeout: 0.05,
+            initializationTimeout: nil,
+            refetchAfter: 60
+        )
+        defer { store.resumeRead(); store.flush(); repository.flush() }
+        wait(for: [store.readStarted], timeout: 1)
+
+        _ = setContextAndWait(repository)
+
+        XCTAssertEqual(fetcher.assignmentTokens.count, 1)
+        XCTAssertEqual(repository.state.currentState, .ready)
+    }
+
+    func testRefetchAfterWaitsForADiskReadThatFinishesInTime() throws {
+        let now = Date()
+        let store = DelayedReadDataStore(storage: [
+            "client": .value(try JSONEncoder().encode(storedFlagsData(age: 10, now: now)), dataStoreDefaultKeyVersion)
+        ])
+        let fetcher = successFetcher()
+        let repository = FlagsRepository(
+            clientName: "client",
+            flagAssignmentsFetcher: fetcher,
+            dateProvider: DateProviderMock(now: now),
+            featureScope: FeatureScopeMock(dataStore: store),
+            flagSelection: nil,
+            readTimeout: 5,
+            initializationTimeout: nil,
+            refetchAfter: 60
+        )
+        defer { store.flush(); repository.flush() }
+        wait(for: [store.readStarted], timeout: 1)
+        let done = expectation(description: "context set")
+        repository.setEvaluationContext(Self.refetchContext) { _ in done.fulfill() }
+        store.resumeRead()
+        wait(for: [done], timeout: 2)
+
+        XCTAssertEqual(fetcher.assignmentTokens.count, 0)
+        XCTAssertEqual(repository.state.currentState, .ready)
+    }
+
+    func testRefetchAfterSettingTheClockBackDoesNotMakeFlagsInMemoryYoung() throws {
+        let now = Date()
+        var uptime: TimeInterval = 1_000
+        let dateProvider = DateProviderMock(now: now)
+        let fetcher = successFetcher()
+        let repository = try makeRefetchRepository(
+            fetcher: fetcher,
+            dateProvider: dateProvider,
+            refetchAfter: 60,
+            uptime: { uptime }
+        )
+        defer { repository.flush() }
+
+        _ = setContextAndWait(repository)
+        // 120 s pass on the monotonic clock, but the device clock is set back to the fetch time.
+        uptime += 120
+        _ = setContextAndWait(repository)
+        XCTAssertEqual(fetcher.assignmentTokens.count, 2)
+
+        // Within refetchAfter on both clocks, the flags are reused.
+        uptime += 10
+        dateProvider.now = now.addingTimeInterval(10)
+        _ = setContextAndWait(repository)
+        XCTAssertEqual(fetcher.assignmentTokens.count, 2)
+    }
+
+    func testRefetchAfterPersistsTheAssignmentTokenMarker() throws {
+        for token in [nil, "opaque-token"] as [String?] {
+            let scope = FeatureScopeMock()
+            let repository = try makeRefetchRepository(fetcher: successFetcher(), dateProvider: DateProviderMock(), refetchAfter: 60, scope: scope)
+            let context = Self.refetchContext(token: token)
+            _ = setContextAndWait(repository, context)
+            repository.flush()
+            guard case .value(let data, _)? = scope.dataStoreMock.value(forKey: "client") else {
+                return XCTFail("Expected persisted flags")
+            }
+            let stored = try JSONDecoder().decode(FlagsData.self, from: data)
+            XCTAssertEqual(stored.assignmentAuthorized, token != nil)
+        }
+    }
+
+    func testRefetchAfterInfinityLogsAWarning() {
+        let dd = DD.mockWith(logger: CoreLoggerMock())
+        defer { dd.reset() }
+        var configuration = Flags.Configuration(trackEvaluations: false)
+
+        configuration.refetchAfter = 60
+        _ = FlagsFeature(configuration: configuration, featureScope: FeatureScopeMock(), core: FeatureRegistrationCoreMock())
+        XCTAssertEqual(dd.logger.warnMessages.count, 0)
+
+        configuration.refetchAfter = .infinity
+        let feature = FlagsFeature(configuration: configuration, featureScope: FeatureScopeMock(), core: FeatureRegistrationCoreMock())
+        XCTAssertEqual(feature.refetchAfter, .infinity)
+        XCTAssertEqual(dd.logger.warnMessages.count, 1)
+        XCTAssertTrue(dd.logger.warnMessages[0].contains("refetchAfter"))
+    }
+
+    func testRefetchAfterNormalizesInvalidValuesToZero() {
+        for value in [-1, TimeInterval.nan] {
+            var configuration = Flags.Configuration(trackEvaluations: false)
+            configuration.refetchAfter = value
+            let feature = FlagsFeature(configuration: configuration, featureScope: FeatureScopeMock(), core: FeatureRegistrationCoreMock())
+            XCTAssertEqual(feature.refetchAfter, 0)
         }
     }
 }

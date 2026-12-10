@@ -18,6 +18,8 @@ internal struct FlagsFeature: DatadogRemoteFeature {
     let flagAssignmentsFetcher: any FlagAssignmentsFetching
     let flagSelection: CanonicalFlagSelection?
     let initializationTimeout: TimeInterval?
+    /// Seconds, at least 0. 0: always fetch.
+    let refetchAfter: TimeInterval
     let requestBuilder: any FeatureRequestBuilder
     let messageReceiver: any FeatureMessageReceiver
     let clientRegistry: FlagsClientRegistry
@@ -42,6 +44,10 @@ internal struct FlagsFeature: DatadogRemoteFeature {
             featureScope: featureScope
         )
         initializationTimeout = configuration.initializationTimeout
+        refetchAfter = configuration.refetchAfter > 0 ? configuration.refetchAfter : 0
+        if refetchAfter == .infinity {
+            DD.logger.warn("`Flags.Configuration.refetchAfter` is infinite, so stored flags are never fetched again for the same context.")
+        }
         requestBuilder = ExposureRequestBuilder(
             customIntakeURL: configuration.customExposureEndpoint,
             telemetry: featureScope.telemetry

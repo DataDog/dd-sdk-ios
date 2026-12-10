@@ -130,6 +130,29 @@ public enum Flags {
         /// Default: `nil` (every flag is loaded).
         public var flagSelection: FlagSelection?
 
+        /// The age in seconds at which stored flags are fetched again.
+        ///
+        /// By default, every ``FlagsClientProtocol/setEvaluationContext(_:completion:)`` call sends a flag request.
+        /// With a positive value, the client first checks the flags it already has for the exact same context:
+        /// flags in memory, otherwise the flags cached on disk. If they were fetched less than `refetchAfter` ago,
+        /// the client uses them, moves to ``FlagsClientState/ready``, and sends no request. Otherwise it fetches as usual.
+        ///
+        /// - The client checks the age only when the evaluation context is set. It does not refetch on a timer.
+        ///   Flag changes made on the server reach the application at the first context update after the stored flags
+        ///   reach this age. Until then, setting the same context again does not refresh the flags.
+        /// - The age counts from the time the flags were received. Flags with no fetch time, or a fetch time
+        ///   in the future, are fetched again.
+        /// - The client waits at most 100 ms for the disk cache before it sends the request.
+        /// - A context with a usable assignment token always fetches. Flags downloaded with an assignment token,
+        ///   or kept after an authorization rejection, are not reused this way.
+        /// - `.infinity` reuses stored flags of any age, so they are never fetched again while the context stays the same.
+        ///   The SDK logs a warning for this value.
+        ///
+        /// Zero, negative, and NaN values disable the check.
+        ///
+        /// Default: `0` (always fetch).
+        public var refetchAfter: TimeInterval = 0
+
         /// Creates a configuration for the Datadog Flags feature.
         ///
         /// - Parameters:

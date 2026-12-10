@@ -69,6 +69,9 @@ Flags.enable(
         flagSelection: Flags.FlagSelection(tags: ["checkout"], keyPatterns: ["checkout-*"])
     )
 )
+// Optional: reuse stored flags for the same context until they are this many seconds old. Default: 0 (always fetch).
+// Set as a property; it is not an initializer parameter.
+// configuration.refetchAfter = 5 * 60
 
 // Create a client. Clients are retained by name; no need to keep a reference.
 let client = FlagsClient.create(
@@ -136,7 +139,7 @@ flowchart LR
 ```
 
 - `Flags.enable()` registers `FlagsFeature` and, when `trackEvaluations` is `true`, a separate `FlagsEvaluationFeature` for evaluation uploads. Both run on the main thread synchronously.
-- `setEvaluationContext` sends one request with the targeting key, attributes, `env`, SDK version, the optional flag selection, and the opt-out policy. When RUM is enabled, the RUM application ID is sent as the `dd-application-id` header. The service is sent as the `dd-service` header: the same value RUM reports, which is `Datadog.Configuration.service` or else the bundle identifier (or `ios`).
+- `setEvaluationContext` sends one request (unless `refetchAfter` reuses stored flags, see Startup and Caching) with the targeting key, attributes, `env`, SDK version, the optional flag selection, and the opt-out policy. When RUM is enabled, the RUM application ID is sent as the `dd-application-id` header. The service is sent as the `dd-service` header: the same value RUM reports, which is `Datadog.Configuration.service` or else the bundle identifier (or `ios`).
 - The reserved `dd_assignment_token` attribute is removed before the context enters targeting, storage, or telemetry. A usable token is sent only in the `DD-Assignment-Token` request header.
 - `getDetails` reads the in-memory assignment for the key. Until the initial disk cache read finishes, each call waits up to 100 ms for it.
 
@@ -185,6 +188,13 @@ flowchart LR
 - Assignments are saved per client name after each successful fetch. On the next launch, the cached assignments load at client creation and can be evaluated **before** `setEvaluationContext` is called. Their `reason` is `"CACHED"`. With an experimentation opt-out mode enabled, cached assignments are served only after `setEvaluationContext` with the same context.
 - Startup cache selection and failed-refresh fallback normally require an identical context (same targeting key and attributes). An active subject-authorization boundary permits eligible assignments for the same targeting key when other attributes differ. Experimentation opt-out modes still require the full context and policy to match.
 - When a later context replaces a context that already has fresh assignments, the previous assignments stay readable while the new fetch is in flight (state `.reconciling`). An experimentation opt-out mode or an active subject-authorization boundary can make them ineligible.
+- `refetchAfter` (seconds, default `0`) lets `setEvaluationContext` skip the request. The client checks the in-memory assignments, then the disk cache, for the exact same context and opt-out policy. If they were received less than `refetchAfter` ago, it installs them, moves to `.ready`, and sends no request. It waits at most 100 ms for the initial disk read; after that it sends the request. Rules:
+  - The age counts from `FlagsData.date`, the time the response was received. A date in the future means fetch. For assignments received in this process, the age also counts on the monotonic clock, so setting the device clock back does not make them younger.
+  - A context with a usable `dd_assignment_token` always fetches. An active subject-authorization boundary also always fetches.
+  - `FlagsData.assignmentAuthorized` marks assignments downloaded with a token (persisted) or kept after an authorization rejection (in memory only). Marked assignments and snapshots without the marker (written by earlier versions) are not reused.
+  - No refetch timer and no background refresh. Until the stored assignments reach the age, setting the same context again does not refresh them.
+  - `.infinity` logs a warning: the assignments are never fetched again for the same context. Zero, negative and NaN disable the option.
+  - Reused disk assignments keep the `"CACHED"` reason.
 - `initializationTimeout` applies only to the first `setEvaluationContext` call. On timeout, the completion receives `.initializationTimedOut`. If that request is still current, the state becomes `.stale` (eligible retained assignments) or `.error`. The request continues and can still move the client to `.ready`.
 
 ### Client State
