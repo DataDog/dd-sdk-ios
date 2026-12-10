@@ -492,7 +492,8 @@ final class FlagsResponseSignatureTests: XCTestCase {
         XCTAssertTrue(uncovered.verifiedResponseHeaders.isEmpty)
         XCTAssertNil(uncovered.minimumNotBefore)
 
-        for value in ["0123", "-1", "9007199254740992", ""] {
+        // `UInt64(_:)` accepts "+1" and "-0", so these check the first-byte rule.
+        for value in ["0123", "-1", "-0", "+1", "+0", "9007199254740992", "12345678901234567", ""] {
             assertRejects("minimum-leaf-not-before-syntax", .invalidProof) {
                 try verify(try makeRequest(), self.signer { $0.responseHeaders["x-datadog-feature-flags-minimum-leaf-not-before"] = value })
             }

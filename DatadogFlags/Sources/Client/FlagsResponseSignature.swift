@@ -633,9 +633,10 @@ internal enum FlagsResponseSignature {
     }
 
     /// Unix seconds: 1 to 16 digits, no leading zero, at most 2^53 - 1.
+    /// `UInt64(_:)` checks the digits, but it also accepts a leading "+" or "-". So the first byte must be a digit.
     private static func seconds(_ string: String) throws -> UInt64 {
-        guard !string.isEmpty, string.utf8.count <= 16, string.utf8.allSatisfy({ (48...57).contains($0) }),
-            string == "0" || !string.hasPrefix("0"), let value = UInt64(string), value <= 9_007_199_254_740_991
+        guard let first = string.utf8.first, (48...57).contains(first), string.utf8.count <= 16,
+            string == "0" || first != 48, let value = UInt64(string), value <= 9_007_199_254_740_991
         else {
             throw Failure(.invalidProof, "minimum-leaf-not-before-syntax")
         }
