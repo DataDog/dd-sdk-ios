@@ -316,6 +316,8 @@ internal class RUMSessionScope: RUMScope, RUMContextProvider {
 
         var deactivating = false
         if isActive {
+            invalidateSuspendedManualViewIfNeeded(on: command)
+
             switch command {
             case _ as RUMStopSessionCommand:
                 dependencies.sessionEndedMetric.trackWasStopped(sessionID: self.context.sessionID)
@@ -571,6 +573,27 @@ internal class RUMSessionScope: RUMScope, RUMContextProvider {
         // As for an explicit start, the new view applies its attributes and sends its first update, and any other
         // active view (e.g. one restarted by `RUMViewsHandler`) is deactivated.
         viewScopes = viewScopes.scopes(byPropagating: startCommand, context: context, writer: writer)
+    }
+
+    /// Drops the manually-tracked view suspended on `.didEnterBackground` if the app explicitly stops it, stops the
+    /// active view, or starts another manual view before returning to foreground.
+    ///
+    /// Automatic starts (e.g. `RUMViewsHandler` restarting its view on `.willEnterForeground`) don't drop it.
+    private func invalidateSuspendedManualViewIfNeeded(on command: RUMCommand) {
+        guard let suspendedManualView = suspendedManualView else {
+            return
+        }
+
+        switch command {
+        case let command as RUMStopViewCommand where command.identity == suspendedManualView.identity:
+            self.suspendedManualView = nil
+        case is RUMStopActiveViewCommand:
+            self.suspendedManualView = nil
+        case let command as RUMStartViewCommand where command.instrumentationType == .manual:
+            self.suspendedManualView = nil
+        default:
+            break
+        }
     }
 
     private func handleOffViewCommand(command: RUMCommand, context: DatadogContext, writer: Writer) {

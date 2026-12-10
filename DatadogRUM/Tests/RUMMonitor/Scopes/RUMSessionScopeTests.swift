@@ -632,6 +632,53 @@ class RUMSessionScopeTests: XCTestCase {
         XCTAssertTrue(scope.viewScopes.isEmpty, "No new view scope should be created")
     }
 
+    func testGivenManualViewSuspendedOnBackground_whenAppStopsOrReplacesItInBackground_itIsNotRestartedOnForeground() {
+        let suspendedViewIdentity = ViewIdentifier("suspended-view")
+        let otherViewIdentity = ViewIdentifier("other-view")
+        let commandsSentInBackground: [(Date) -> [RUMCommand]] = [
+            { [RUMStopViewCommand.mockWith(time: $0, identity: suspendedViewIdentity)] },
+            { [RUMStopActiveViewCommand(time: $0, attributes: [:])] },
+            {
+                [
+                    RUMStartViewCommand.mockWith(time: $0, identity: otherViewIdentity, instrumentationType: .manual),
+                    RUMStopViewCommand.mockWith(time: $0, identity: otherViewIdentity),
+                ]
+            },
+        ]
+
+        for makeCommands in commandsSentInBackground {
+            // Given
+            let sessionStartTime = Date()
+            let scope: RUMSessionScope = .mockWith(parent: parent, startTime: sessionStartTime)
+
+            let startCommandTime = sessionStartTime.addingTimeInterval(1)
+            _ = scope.process(
+                command: RUMStartViewCommand.mockWith(time: startCommandTime, identity: suspendedViewIdentity, instrumentationType: .manual),
+                context: context,
+                writer: writer
+            )
+            let backgroundCommandTime = startCommandTime.addingTimeInterval(1)
+            _ = scope.process(
+                command: RUMHandleAppLifecycleEventCommand(time: backgroundCommandTime, event: .didEnterBackground),
+                context: context,
+                writer: writer
+            )
+
+            // When
+            makeCommands(backgroundCommandTime.addingTimeInterval(1)).forEach {
+                _ = scope.process(command: $0, context: context, writer: writer)
+            }
+            _ = scope.process(
+                command: RUMHandleAppLifecycleEventCommand(time: backgroundCommandTime.addingTimeInterval(2), event: .willEnterForeground),
+                context: context,
+                writer: writer
+            )
+
+            // Then
+            XCTAssertTrue(scope.viewScopes.isEmpty, "The view stopped or replaced in background should not be restarted")
+        }
+    }
+
     func testGivenAutomaticViewRestartedOnForeground_whenManualViewIsRestored_itIsTheOnlyActiveView() throws {
         // Given
         let sessionStartTime = Date()
