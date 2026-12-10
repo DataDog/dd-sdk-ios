@@ -79,13 +79,14 @@ internal enum FlagsStructuredFields {
 
     private struct Parser {
         private let bytes: [UInt8]
-        private var index = 0
+        private var index: Int
 
         init(_ value: String) {
             bytes = Array(value.utf8)
+            index = bytes.startIndex
         }
 
-        private var current: UInt8? { index < bytes.count ? bytes[index] : nil }
+        private var current: UInt8? { index < bytes.endIndex ? bytes[index] : nil }
 
         private static func isDigit(_ byte: UInt8) -> Bool { (0x30...0x39).contains(byte) }
         private static func isLowercaseAlpha(_ byte: UInt8) -> Bool { (0x61...0x7A).contains(byte) }
