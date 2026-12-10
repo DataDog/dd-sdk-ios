@@ -604,6 +604,15 @@ internal final class FlagsRepository {
         return uptime() >= deadline
     }
 
+    /// Reserves the first-flags notification for flags that a context update installs. Flags past `expireAfter`
+    /// whose age timer has not run yet do not use up the one-time notification.
+    private func reserveFirstFlags(for data: FlagsData?) -> (() -> Void)? {
+        guard let data, canServe(data), !isPastExpirationDeadline(data) else {
+            return nil
+        }
+        return firstFlags.reserve(keys: data.allFlagKeys)
+    }
+
     /// Drops the served flags past `expireAfter`, so no later context can select them, and moves the client to `error`.
     /// Call it under the repository lock: a fresh install under the same lock replaces `flagsData`, so this never
     /// retires fresh flags. Returns the listener notification and whether to log the warning.
@@ -1209,14 +1218,14 @@ extension FlagsRepository: FlagsRepositoryProtocol {
             // keeping another subject's assignments unreadable.
             if state.assignmentSubjectIsolationRequired {
                 state.flagsData = state.flagsData(matching: context, allowingSameSubject: true)
-                publish = state.readableFlagsData.flatMap { firstFlags.reserve(keys: $0.allFlagKeys) }
+                publish = reserveFirstFlags(for: state.readableFlagsData)
             } else if state.flagsDataVersion == 0 {
                 // Apply the same context check whether the initial disk read wins or loses the race.
                 state.flagsData = state.flagsData(
                     matching: context,
                     allowingSameSubject: false
                 )
-                publish = state.readableFlagsData.flatMap { firstFlags.reserve(keys: $0.allFlagKeys) }
+                publish = reserveFirstFlags(for: state.readableFlagsData)
             }
             notifyReconciling = stateManager.updateStateWithoutNotifying(.reconciling)
         }

@@ -4994,6 +4994,57 @@ final class FlagsExpireAfterTests: XCTestCase {
         repository.flush()
     }
 
+    /// With `experimentationOptOutMode: .immediate`, the first context update installs the startup cache. A cache that
+    /// is past the limit, with its age timer still pending, must not announce the first flags.
+    func testAnExpiredStartupCacheDoesNotAnnounceTheFirstFlagsAtTheFirstContextUpdate() throws {
+        let policy = try context.experimentationOptOut(mode: .immediate)
+        let cached = FlagsData(
+            flags: ["cached": .mockAnyBoolean()],
+            context: context,
+            date: Date(timeIntervalSince1970: 990),
+            experimentationOptOutPolicy: policy
+        )
+        let dataStore = DataStoreMock(
+            storage: ["client": .value(try JSONEncoder().encode(cached), dataStoreDefaultKeyVersion)]
+        )
+        let clock = DateProviderMock(now: Date(timeIntervalSince1970: 1_000))
+        let scheduler = ExpiryScheduler()
+        var uptime: TimeInterval = 0
+        let repository = FlagsRepository(
+            clientName: "client",
+            flagAssignmentsFetcher: FlagAssignmentsFetcherMock { [unowned self] _, completion in
+                self.pendingFetches.append(completion)
+            },
+            dateProvider: clock,
+            featureScope: FeatureScopeMock(dataStore: dataStore),
+            flagSelection: nil,
+            initializationTimeout: nil,
+            expireAfter: 60,
+            uptime: { uptime },
+            experimentationOptOutMode: .immediate,
+            scheduleExpirationCheck: scheduler.schedule
+        )
+        // The cache is 10 s old at launch, so its age timer is due at 50 s.
+        XCTAssertEqual(scheduler.delays, [50])
+
+        // Both clocks pass the limit, and the age timer has not run yet.
+        uptime = 100
+        clock.now = Date(timeIntervalSince1970: 1_100)
+        let announced = expectation(description: "first flags")
+        let events = ReadWriteLock<[[String]]>(wrappedValue: [])
+        let subscription = repository.onFirstFlags { event in
+            events.mutate { $0.append(event.flagsChanged) }
+            announced.fulfill()
+        }
+        repository.setEvaluationContext(context) { _ in }
+        XCTAssertNil(repository.flagAssignment(for: "cached"))
+        pendingFetches.removeFirst()(.success(FlagAssignmentsResponse(flags: ["fresh": .mockAnyBoolean()])))
+        wait(for: [announced], timeout: 2)
+        XCTAssertEqual(events.wrappedValue, [["fresh"]])
+        withExtendedLifetime(subscription) {}
+        repository.flush()
+    }
+
     /// A cache of another context that was already past the limit at launch was never served, so neither the reads nor
     /// the failure of the first request report its expiration.
     func testAnExpiredCacheOfAnotherContextAtLaunchDoesNotReportTheExpiration() throws {
