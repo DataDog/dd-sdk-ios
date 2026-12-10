@@ -475,6 +475,319 @@ class RUMSessionScopeTests: XCTestCase {
         XCTAssertTrue(scope.viewScopes.isEmpty, "It should not start any view scope")
     }
 
+    // MARK: - Manual Views Auto-Stop on Background
+
+    func testGivenActiveManualView_whenAppEntersBackground_itStopsTheView() throws {
+        // Given
+        let sessionStartTime = Date()
+        let scope: RUMSessionScope = .mockWith(parent: parent, startTime: sessionStartTime)
+
+        let viewIdentity = ViewIdentifier("manual-view")
+        let startCommandTime = sessionStartTime.addingTimeInterval(1)
+        _ = scope.process(
+            command: RUMStartViewCommand.mockWith(
+                time: startCommandTime,
+                identity: viewIdentity,
+                name: "ManualView",
+                path: "ManualViewPath",
+                instrumentationType: .manual
+            ),
+            context: context,
+            writer: writer
+        )
+        XCTAssertEqual(scope.viewScopes.count, 1)
+        let startedView = scope.viewScopes[0]
+        XCTAssertTrue(startedView.isActiveView)
+
+        // When
+        let backgroundCommandTime = startCommandTime.addingTimeInterval(1)
+        _ = scope.process(
+            command: RUMHandleAppLifecycleEventCommand(time: backgroundCommandTime, event: .didEnterBackground),
+            context: context,
+            writer: writer
+        )
+
+        // Then
+        XCTAssertFalse(startedView.isActiveView, "The manual view should be stopped")
+        XCTAssertTrue(startedView.identity == viewIdentity)
+        // The stopped view has no pending resources, so it completes and is removed from the session's view scopes:
+        XCTAssertTrue(scope.viewScopes.isEmpty, "No new view scope should be created")
+    }
+
+    func testGivenManualViewStoppedOnBackground_whenAppEntersForeground_itRestartsTheViewWithSameIdentity() throws {
+        // Given
+        let sessionStartTime = Date()
+        let scope: RUMSessionScope = .mockWith(parent: parent, startTime: sessionStartTime)
+
+        let viewIdentity = ViewIdentifier("manual-view")
+        let startCommandTime = sessionStartTime.addingTimeInterval(1)
+        _ = scope.process(
+            command: RUMStartViewCommand.mockWith(
+                time: startCommandTime,
+                attributes: ["foo": "bar"],
+                identity: viewIdentity,
+                name: "ManualView",
+                path: "ManualViewPath",
+                instrumentationType: .manual
+            ),
+            context: context,
+            writer: writer
+        )
+
+        let backgroundCommandTime = startCommandTime.addingTimeInterval(1)
+        _ = scope.process(
+            command: RUMHandleAppLifecycleEventCommand(time: backgroundCommandTime, event: .didEnterBackground),
+            context: context,
+            writer: writer
+        )
+        XCTAssertTrue(scope.viewScopes.isEmpty, "Precondition: the manual view is stopped and completed")
+
+        // When
+        let foregroundCommandTime = backgroundCommandTime.addingTimeInterval(1)
+        _ = scope.process(
+            command: RUMHandleAppLifecycleEventCommand(time: foregroundCommandTime, event: .willEnterForeground),
+            context: context,
+            writer: writer
+        )
+
+        // Then
+        XCTAssertEqual(scope.viewScopes.count, 1, "A new view scope should be started, restoring the manual view")
+        let restartedView = try XCTUnwrap(scope.viewScopes.last)
+        XCTAssertTrue(restartedView.isActiveView)
+        XCTAssertTrue(restartedView.identity == viewIdentity)
+        XCTAssertEqual(restartedView.viewName, "ManualView")
+        XCTAssertEqual(restartedView.viewPath, "ManualViewPath")
+        XCTAssertEqual(restartedView.viewStartTime, foregroundCommandTime)
+        XCTAssertEqual(restartedView.attributes["foo"] as? String, "bar", "The view attributes should be restored")
+        let lastViewEvent = try XCTUnwrap(writer.events(ofType: RUMViewEvent.self).last)
+        XCTAssertEqual(lastViewEvent.view.id, restartedView.viewUUID.toRUMDataFormat, "The restored view should send its first update")
+    }
+
+    func testGivenNoActiveView_whenAppEntersBackgroundAndForeground_itDoesNotSendSpuriousViewCommands() {
+        // Given
+        let sessionStartTime = Date()
+        let scope: RUMSessionScope = .mockWith(parent: parent, startTime: sessionStartTime)
+        XCTAssertTrue(scope.viewScopes.isEmpty, "Precondition: there is no active view")
+
+        // When
+        let backgroundCommandTime = sessionStartTime.addingTimeInterval(1)
+        _ = scope.process(
+            command: RUMHandleAppLifecycleEventCommand(time: backgroundCommandTime, event: .didEnterBackground),
+            context: context,
+            writer: writer
+        )
+        let foregroundCommandTime = backgroundCommandTime.addingTimeInterval(1)
+        _ = scope.process(
+            command: RUMHandleAppLifecycleEventCommand(time: foregroundCommandTime, event: .willEnterForeground),
+            context: context,
+            writer: writer
+        )
+
+        // Then
+        XCTAssertTrue(scope.viewScopes.isEmpty, "No view scope should be created")
+    }
+
+    func testGivenManualViewAlreadyStoppedBeforeBackgrounding_whenAppEntersBackgroundAndForeground_itDoesNotRestartIt() {
+        // Given
+        let sessionStartTime = Date()
+        let scope: RUMSessionScope = .mockWith(parent: parent, startTime: sessionStartTime)
+
+        let viewIdentity = ViewIdentifier("manual-view")
+        let startCommandTime = sessionStartTime.addingTimeInterval(1)
+        _ = scope.process(
+            command: RUMStartViewCommand.mockWith(
+                time: startCommandTime,
+                identity: viewIdentity,
+                name: "ManualView",
+                path: "ManualViewPath",
+                instrumentationType: .manual
+            ),
+            context: context,
+            writer: writer
+        )
+        let stopCommandTime = startCommandTime.addingTimeInterval(1)
+        _ = scope.process(
+            command: RUMStopViewCommand.mockWith(time: stopCommandTime, identity: viewIdentity),
+            context: context,
+            writer: writer
+        )
+        // The manually-stopped view has no pending resources, so it already completed and got removed:
+        XCTAssertTrue(scope.viewScopes.isEmpty, "Precondition: the manual view is already stopped")
+
+        // When
+        let backgroundCommandTime = stopCommandTime.addingTimeInterval(1)
+        _ = scope.process(
+            command: RUMHandleAppLifecycleEventCommand(time: backgroundCommandTime, event: .didEnterBackground),
+            context: context,
+            writer: writer
+        )
+        let foregroundCommandTime = backgroundCommandTime.addingTimeInterval(1)
+        _ = scope.process(
+            command: RUMHandleAppLifecycleEventCommand(time: foregroundCommandTime, event: .willEnterForeground),
+            context: context,
+            writer: writer
+        )
+
+        // Then
+        XCTAssertTrue(scope.viewScopes.isEmpty, "No new view scope should be created")
+    }
+
+    func testGivenManualViewSuspendedOnBackground_whenAppStopsOrReplacesItInBackground_itIsNotRestartedOnForeground() {
+        let suspendedViewIdentity = ViewIdentifier("suspended-view")
+        let otherViewIdentity = ViewIdentifier("other-view")
+        let commandsSentInBackground: [(Date) -> [RUMCommand]] = [
+            { [RUMStopViewCommand.mockWith(time: $0, identity: suspendedViewIdentity)] },
+            { [RUMStopActiveViewCommand(time: $0, attributes: [:])] },
+            {
+                [
+                    RUMStartViewCommand.mockWith(time: $0, identity: otherViewIdentity, instrumentationType: .manual),
+                    RUMStopViewCommand.mockWith(time: $0, identity: otherViewIdentity),
+                ]
+            },
+        ]
+
+        for makeCommands in commandsSentInBackground {
+            // Given
+            let sessionStartTime = Date()
+            let scope: RUMSessionScope = .mockWith(parent: parent, startTime: sessionStartTime)
+
+            let startCommandTime = sessionStartTime.addingTimeInterval(1)
+            _ = scope.process(
+                command: RUMStartViewCommand.mockWith(time: startCommandTime, identity: suspendedViewIdentity, instrumentationType: .manual),
+                context: context,
+                writer: writer
+            )
+            let backgroundCommandTime = startCommandTime.addingTimeInterval(1)
+            _ = scope.process(
+                command: RUMHandleAppLifecycleEventCommand(time: backgroundCommandTime, event: .didEnterBackground),
+                context: context,
+                writer: writer
+            )
+
+            // When
+            makeCommands(backgroundCommandTime.addingTimeInterval(1)).forEach {
+                _ = scope.process(command: $0, context: context, writer: writer)
+            }
+            _ = scope.process(
+                command: RUMHandleAppLifecycleEventCommand(time: backgroundCommandTime.addingTimeInterval(2), event: .willEnterForeground),
+                context: context,
+                writer: writer
+            )
+
+            // Then
+            XCTAssertTrue(scope.viewScopes.isEmpty, "The view stopped or replaced in background should not be restarted")
+        }
+    }
+
+    func testGivenAutomaticViewRestartedOnForeground_whenManualViewIsRestored_itIsTheOnlyActiveView() throws {
+        // Given
+        let sessionStartTime = Date()
+        let scope: RUMSessionScope = .mockWith(parent: parent, startTime: sessionStartTime)
+
+        let automaticViewIdentity = ViewIdentifier("automatic-view")
+        let manualViewIdentity = ViewIdentifier("manual-view")
+        let automaticViewStart: (Date) -> RUMStartViewCommand = {
+            .mockWith(time: $0, identity: automaticViewIdentity, instrumentationType: .swiftuiAutomatic)
+        }
+        let startCommandTime = sessionStartTime.addingTimeInterval(1)
+        _ = scope.process(command: automaticViewStart(startCommandTime), context: context, writer: writer)
+        _ = scope.process(
+            command: RUMStartViewCommand.mockWith(time: startCommandTime.addingTimeInterval(1), identity: manualViewIdentity, instrumentationType: .manual),
+            context: context,
+            writer: writer
+        )
+        let backgroundCommandTime = startCommandTime.addingTimeInterval(2)
+        _ = scope.process(
+            command: RUMHandleAppLifecycleEventCommand(time: backgroundCommandTime, event: .didEnterBackground),
+            context: context,
+            writer: writer
+        )
+
+        // When
+        // On foreground, `RUMViewsHandler` restarts its automatic view before sending the lifecycle event
+        let foregroundCommandTime = backgroundCommandTime.addingTimeInterval(1)
+        _ = scope.process(command: automaticViewStart(foregroundCommandTime), context: context, writer: writer)
+        _ = scope.process(
+            command: RUMHandleAppLifecycleEventCommand(time: foregroundCommandTime, event: .willEnterForeground),
+            context: context,
+            writer: writer
+        )
+
+        // Then
+        let activeViews = scope.viewScopes.filter { $0.isActiveView }
+        XCTAssertEqual(activeViews.count, 1, "Only the restored manual view should be active")
+        XCTAssertTrue(activeViews.first?.identity == manualViewIdentity)
+    }
+
+    func testGivenActiveViewNotEligibleForAutoStop_whenAppEntersBackgroundAndForeground_itKeepsTheViewRunning() throws {
+        let cases: [(instrumentationType: InstrumentationType, trackViewsAutomaticStopOnBackground: Bool)] = [
+            (.manual, false), // auto-stop disabled in configuration
+            (.swiftuiAutomatic, true), // automatic views are stopped by `RUMViewsHandler`, not by the session scope
+        ]
+
+        for (instrumentationType, trackViewsAutomaticStopOnBackground) in cases {
+            // Given
+            let sessionStartTime = Date()
+            let scope: RUMSessionScope = .mockWith(
+                parent: parent,
+                startTime: sessionStartTime,
+                dependencies: .mockWith(trackViewsAutomaticStopOnBackground: trackViewsAutomaticStopOnBackground)
+            )
+
+            let viewIdentity = ViewIdentifier("view")
+            let startCommandTime = sessionStartTime.addingTimeInterval(1)
+            _ = scope.process(
+                command: RUMStartViewCommand.mockWith(time: startCommandTime, identity: viewIdentity, instrumentationType: instrumentationType),
+                context: context,
+                writer: writer
+            )
+            let startedView = try XCTUnwrap(scope.viewScopes.first)
+
+            // When
+            let backgroundCommandTime = startCommandTime.addingTimeInterval(1)
+            _ = scope.process(
+                command: RUMHandleAppLifecycleEventCommand(time: backgroundCommandTime, event: .didEnterBackground),
+                context: context,
+                writer: writer
+            )
+            _ = scope.process(
+                command: RUMHandleAppLifecycleEventCommand(time: backgroundCommandTime.addingTimeInterval(1), event: .willEnterForeground),
+                context: context,
+                writer: writer
+            )
+
+            // Then
+            XCTAssertTrue(startedView.isActiveView, "The \(instrumentationType) view should keep running")
+            XCTAssertEqual(scope.viewScopes.count, 1, "No view should be restarted")
+            XCTAssertTrue(scope.viewScopes.first === startedView)
+        }
+    }
+
+    func testGivenActiveView_whenStopActiveViewCommandIsProcessed_itStopsTheView() throws {
+        // Given
+        let sessionStartTime = Date()
+        let scope: RUMSessionScope = .mockWith(parent: parent, startTime: sessionStartTime)
+
+        let startCommandTime = sessionStartTime.addingTimeInterval(1)
+        _ = scope.process(
+            command: RUMStartViewCommand.mockWith(time: startCommandTime, identity: ViewIdentifier("view"), instrumentationType: .swiftuiAutomatic),
+            context: context,
+            writer: writer
+        )
+        let startedView = try XCTUnwrap(scope.viewScopes.first)
+
+        // When
+        _ = scope.process(
+            command: RUMStopActiveViewCommand(time: startCommandTime.addingTimeInterval(1), attributes: [:]),
+            context: context,
+            writer: writer
+        )
+
+        // Then
+        XCTAssertFalse(startedView.isActiveView, "The active view should be stopped, whatever its instrumentation type")
+        XCTAssertTrue(scope.viewScopes.isEmpty)
+    }
+
     // MARK: - Sampling
 
     func testWhenSessionIsRejectedBySampler_itDoesNotCreateViewScopes() {
