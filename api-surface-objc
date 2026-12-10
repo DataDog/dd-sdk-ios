@@ -683,6 +683,7 @@ public class objc_RUMErrorEventDD: NSObject
     public var browserSdkVersion: String?
     public var configuration: objc_RUMErrorEventDDConfiguration?
     public var debugIds: [objc_RUMErrorEventDDDebugIds]?
+    public var exceptionReplay: objc_RUMErrorEventDDExceptionReplay?
     public var formatVersion: NSNumber
     public var parentSpanId: String?
     public var profiling: objc_RUMErrorEventDDProfiling?
@@ -700,10 +701,20 @@ public class objc_RUMErrorEventDDConfiguration: NSObject
 public class objc_RUMErrorEventDDDebugIds: NSObject
     public var id: String
     public var url: String
+public class objc_RUMErrorEventDDExceptionReplay: NSObject
+    public var exceptionId: String
+    public var frames: [objc_RUMErrorEventDDExceptionReplayFrames]
+public class objc_RUMErrorEventDDExceptionReplayFrames: NSObject
+    public var index: NSNumber
+    public var snapshotId: String
 public class objc_RUMErrorEventDDProfiling: NSObject
+    public var collectionType: objc_RUMErrorEventDDProfilingCollectionType
     public var errorReason: objc_RUMErrorEventDDProfilingErrorReason
     public var quotaReason: objc_RUMErrorEventDDProfilingQuotaReason
     public var status: objc_RUMErrorEventDDProfilingStatus
+public enum objc_RUMErrorEventDDProfilingCollectionType: Int
+    case none
+    case early
 public enum objc_RUMErrorEventDDProfilingErrorReason: Int
     case none
     case notSupportedByBrowser
@@ -838,6 +849,7 @@ public class objc_RUMErrorEventError: NSObject
     public var category: objc_RUMErrorEventErrorCategory
     public var causes: [objc_RUMErrorEventErrorCauses]?
     public var csp: objc_RUMErrorEventErrorCSP?
+    public var debugInfoCaptured: objc_RUMErrorEventErrorDebugInfoCaptured
     public var fingerprint: String?
     public var handling: objc_RUMErrorEventErrorHandling
     public var handlingStack: String?
@@ -889,6 +901,9 @@ public enum objc_RUMErrorEventErrorCSPDisposition: Int
     case none
     case enforce
     case report
+public enum objc_RUMErrorEventErrorDebugInfoCaptured: Int
+    case none
+    case `true`
 public enum objc_RUMErrorEventErrorHandling: Int
     case none
     case handled
@@ -1113,9 +1128,13 @@ public class objc_RUMLongTaskEventDDDebugIds: NSObject
     public var id: String
     public var url: String
 public class objc_RUMLongTaskEventDDProfiling: NSObject
+    public var collectionType: objc_RUMLongTaskEventDDProfilingCollectionType
     public var errorReason: objc_RUMLongTaskEventDDProfilingErrorReason
     public var quotaReason: objc_RUMLongTaskEventDDProfilingQuotaReason
     public var status: objc_RUMLongTaskEventDDProfilingStatus
+public enum objc_RUMLongTaskEventDDProfilingCollectionType: Int
+    case none
+    case early
 public enum objc_RUMLongTaskEventDDProfilingErrorReason: Int
     case none
     case notSupportedByBrowser
@@ -2151,9 +2170,13 @@ public enum objc_RUMViewEventDDPageStatesState: Int
     case frozen
     case terminated
 public class objc_RUMViewEventDDProfiling: NSObject
+    public var collectionType: objc_RUMViewEventDDProfilingCollectionType
     public var errorReason: objc_RUMViewEventDDProfilingErrorReason
     public var quotaReason: objc_RUMViewEventDDProfilingQuotaReason
     public var status: objc_RUMViewEventDDProfilingStatus
+public enum objc_RUMViewEventDDProfilingCollectionType: Int
+    case none
+    case early
 public enum objc_RUMViewEventDDProfilingErrorReason: Int
     case none
     case notSupportedByBrowser
@@ -2593,9 +2616,13 @@ public enum objc_RUMViewUpdateEventDDPageStatesState: Int
     case frozen
     case terminated
 public class objc_RUMViewUpdateEventDDProfiling: NSObject
+    public var collectionType: objc_RUMViewUpdateEventDDProfilingCollectionType
     public var errorReason: objc_RUMViewUpdateEventDDProfilingErrorReason
     public var quotaReason: objc_RUMViewUpdateEventDDProfilingQuotaReason
     public var status: objc_RUMViewUpdateEventDDProfilingStatus
+public enum objc_RUMViewUpdateEventDDProfilingCollectionType: Int
+    case none
+    case early
 public enum objc_RUMViewUpdateEventDDProfilingErrorReason: Int
     case none
     case notSupportedByBrowser
@@ -3017,9 +3044,13 @@ public class objc_RUMVitalAppLaunchEventDDConfiguration: NSObject
     public var sessionSampleRate: NSNumber
     public var traceSampleRate: NSNumber?
 public class objc_RUMVitalAppLaunchEventDDProfiling: NSObject
+    public var collectionType: objc_RUMVitalAppLaunchEventDDProfilingCollectionType
     public var errorReason: objc_RUMVitalAppLaunchEventDDProfilingErrorReason
     public var quotaReason: objc_RUMVitalAppLaunchEventDDProfilingQuotaReason
     public var status: objc_RUMVitalAppLaunchEventDDProfilingStatus
+public enum objc_RUMVitalAppLaunchEventDDProfilingCollectionType: Int
+    case none
+    case early
 public enum objc_RUMVitalAppLaunchEventDDProfilingErrorReason: Int
     case none
     case notSupportedByBrowser
@@ -3262,9 +3293,13 @@ public class objc_RUMVitalDurationEventDDConfiguration: NSObject
     public var sessionSampleRate: NSNumber
     public var traceSampleRate: NSNumber?
 public class objc_RUMVitalDurationEventDDProfiling: NSObject
+    public var collectionType: objc_RUMVitalDurationEventDDProfilingCollectionType
     public var errorReason: objc_RUMVitalDurationEventDDProfilingErrorReason
     public var quotaReason: objc_RUMVitalDurationEventDDProfilingQuotaReason
     public var status: objc_RUMVitalDurationEventDDProfilingStatus
+public enum objc_RUMVitalDurationEventDDProfilingCollectionType: Int
+    case none
+    case early
 public enum objc_RUMVitalDurationEventDDProfilingErrorReason: Int
     case none
     case notSupportedByBrowser
@@ -3496,9 +3531,13 @@ public class objc_RUMVitalOperationStepEventDDConfiguration: NSObject
     public var sessionSampleRate: NSNumber
     public var traceSampleRate: NSNumber?
 public class objc_RUMVitalOperationStepEventDDProfiling: NSObject
+    public var collectionType: objc_RUMVitalOperationStepEventDDProfilingCollectionType
     public var errorReason: objc_RUMVitalOperationStepEventDDProfilingErrorReason
     public var quotaReason: objc_RUMVitalOperationStepEventDDProfilingQuotaReason
     public var status: objc_RUMVitalOperationStepEventDDProfilingStatus
+public enum objc_RUMVitalOperationStepEventDDProfilingCollectionType: Int
+    case none
+    case early
 public enum objc_RUMVitalOperationStepEventDDProfilingErrorReason: Int
     case none
     case notSupportedByBrowser
@@ -3840,6 +3879,7 @@ public class objc_TelemetryConfigurationEventTelemetryConfiguration: NSObject
     public var useBeforeSend: NSNumber?
     public var useClientSideStats: NSNumber?
     public var useCrossSiteSessionCookie: NSNumber?
+    public var useDisallowList: NSNumber?
     public var useExcludedActivityUrls: NSNumber?
     public var useFirstPartyHosts: NSNumber?
     public var useLocalEncryption: NSNumber?
