@@ -483,6 +483,7 @@ private extension TelemetryConfigurationEvent.Telemetry.Configuration {
             useBeforeSend: nil,
             useClientSideStats: configuration.useClientSideStats,
             useCrossSiteSessionCookie: nil,
+            useDisallowList: configuration.useDisallowList,
             useExcludedActivityUrls: nil,
             useFirstPartyHosts: configuration.useFirstPartyHosts,
             useLocalEncryption: configuration.useLocalEncryption,
