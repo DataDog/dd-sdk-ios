@@ -524,6 +524,7 @@ class RUMSessionScopeTests: XCTestCase {
         _ = scope.process(
             command: RUMStartViewCommand.mockWith(
                 time: startCommandTime,
+                attributes: ["foo": "bar"],
                 identity: viewIdentity,
                 name: "ManualView",
                 path: "ManualViewPath",
@@ -557,6 +558,9 @@ class RUMSessionScopeTests: XCTestCase {
         XCTAssertEqual(restartedView.viewName, "ManualView")
         XCTAssertEqual(restartedView.viewPath, "ManualViewPath")
         XCTAssertEqual(restartedView.viewStartTime, foregroundCommandTime)
+        XCTAssertEqual(restartedView.attributes["foo"] as? String, "bar", "The view attributes should be restored")
+        let lastViewEvent = try XCTUnwrap(writer.events(ofType: RUMViewEvent.self).last)
+        XCTAssertEqual(lastViewEvent.view.id, restartedView.viewUUID.toRUMDataFormat, "The restored view should send its first update")
     }
 
     func testGivenNoActiveView_whenAppEntersBackgroundAndForeground_itDoesNotSendSpuriousViewCommands() {
@@ -626,6 +630,46 @@ class RUMSessionScopeTests: XCTestCase {
 
         // Then
         XCTAssertTrue(scope.viewScopes.isEmpty, "No new view scope should be created")
+    }
+
+    func testGivenAutomaticViewRestartedOnForeground_whenManualViewIsRestored_itIsTheOnlyActiveView() throws {
+        // Given
+        let sessionStartTime = Date()
+        let scope: RUMSessionScope = .mockWith(parent: parent, startTime: sessionStartTime)
+
+        let automaticViewIdentity = ViewIdentifier("automatic-view")
+        let manualViewIdentity = ViewIdentifier("manual-view")
+        let automaticViewStart: (Date) -> RUMStartViewCommand = {
+            .mockWith(time: $0, identity: automaticViewIdentity, instrumentationType: .swiftuiAutomatic)
+        }
+        let startCommandTime = sessionStartTime.addingTimeInterval(1)
+        _ = scope.process(command: automaticViewStart(startCommandTime), context: context, writer: writer)
+        _ = scope.process(
+            command: RUMStartViewCommand.mockWith(time: startCommandTime.addingTimeInterval(1), identity: manualViewIdentity, instrumentationType: .manual),
+            context: context,
+            writer: writer
+        )
+        let backgroundCommandTime = startCommandTime.addingTimeInterval(2)
+        _ = scope.process(
+            command: RUMHandleAppLifecycleEventCommand(time: backgroundCommandTime, event: .didEnterBackground),
+            context: context,
+            writer: writer
+        )
+
+        // When
+        // On foreground, `RUMViewsHandler` restarts its automatic view before sending the lifecycle event
+        let foregroundCommandTime = backgroundCommandTime.addingTimeInterval(1)
+        _ = scope.process(command: automaticViewStart(foregroundCommandTime), context: context, writer: writer)
+        _ = scope.process(
+            command: RUMHandleAppLifecycleEventCommand(time: foregroundCommandTime, event: .willEnterForeground),
+            context: context,
+            writer: writer
+        )
+
+        // Then
+        let activeViews = scope.viewScopes.filter { $0.isActiveView }
+        XCTAssertEqual(activeViews.count, 1, "Only the restored manual view should be active")
+        XCTAssertTrue(activeViews.first?.identity == manualViewIdentity)
     }
 
     func testGivenActiveViewNotEligibleForAutoStop_whenAppEntersBackgroundAndForeground_itKeepsTheViewRunning() throws {

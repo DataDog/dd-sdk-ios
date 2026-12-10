@@ -344,7 +344,7 @@ internal class RUMSessionScope: RUMScope, RUMContextProvider {
                 }
                 hadApplicationLaunchViewWhenEnteringBackground = nil
                 dependencies.timeseriesCollector?.resume(sessionID: sessionUUID.toRUMDataFormat)
-                restartSuspendedManualViewIfNeeded(on: appLifecycleCommand, context: context)
+                restartSuspendedManualViewIfNeeded(on: appLifecycleCommand, context: context, writer: writer)
 
             case let operationStepVitalCommand as RUMOperationStepVitalCommand:
                 // Forward command to the feature operation manager
@@ -551,25 +551,26 @@ internal class RUMSessionScope: RUMScope, RUMContextProvider {
 
     /// Restarts (with the same identity/name/path/attributes) a manually-tracked view that was previously auto-stopped
     /// by `stopActiveManualViewIfNeeded` when the app entered background. No-op if there is no such view.
-    private func restartSuspendedManualViewIfNeeded(on command: RUMHandleAppLifecycleEventCommand, context: DatadogContext) {
+    private func restartSuspendedManualViewIfNeeded(on command: RUMHandleAppLifecycleEventCommand, context: DatadogContext, writer: Writer) {
         guard let suspendedManualView = suspendedManualView else {
             return
         }
 
         self.suspendedManualView = nil
 
-        startView(
-            on: RUMStartViewCommand(
-                time: command.time,
-                identity: suspendedManualView.identity,
-                name: suspendedManualView.name,
-                path: suspendedManualView.path,
-                globalAttributes: command.globalAttributes,
-                attributes: suspendedManualView.attributes,
-                instrumentationType: .manual
-            ),
-            context: context
+        let startCommand = RUMStartViewCommand(
+            time: command.time,
+            identity: suspendedManualView.identity,
+            name: suspendedManualView.name,
+            path: suspendedManualView.path,
+            globalAttributes: command.globalAttributes,
+            attributes: suspendedManualView.attributes,
+            instrumentationType: .manual
         )
+        startView(on: startCommand, context: context)
+        // As for an explicit start, the new view applies its attributes and sends its first update, and any other
+        // active view (e.g. one restarted by `RUMViewsHandler`) is deactivated.
+        viewScopes = viewScopes.scopes(byPropagating: startCommand, context: context, writer: writer)
     }
 
     private func handleOffViewCommand(command: RUMCommand, context: DatadogContext, writer: Writer) {
