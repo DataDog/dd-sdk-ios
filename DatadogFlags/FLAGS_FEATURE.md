@@ -41,37 +41,36 @@ Datadog.initialize(
 )
 
 // Enable the feature once, before creating any client.
-Flags.enable(
-    with: Flags.Configuration(
-        // `true` (default): API misuse logs a console warning in Debug builds; `false` crashes with `fatalError` in Debug builds.
-        // Release builds always log the issue via the SDK logger.
-        gracefulModeEnabled: true,
-        // Custom URL for fetching assignments, e.g. a proxy. Default: nil (Datadog endpoint for the configured site).
-        customFlagsEndpoint: URL(string: "https://flags-proxy.example.com/precompute-assignments"),
-        // Extra headers for requests to `customFlagsEndpoint`; ignored on the Datadog endpoint. Default: nil.
-        customFlagsHeaders: ["Authorization": "Bearer <token>"],
-        // Max seconds the first `setEvaluationContext` waits before failing with `.initializationTimedOut`. Default: 5.
-        // nil, zero, negative or non-finite disables it.
-        initializationTimeout: 5,
-        // Custom URL for exposure events. Default: nil (`<site intake>/api/v2/exposures`).
-        customExposureEndpoint: nil,
-        // Log exposures for allocations that request it. Default: true.
-        trackExposures: true,
-        // Custom URL for aggregated evaluation events. Default: nil (`<site intake>/api/v2/flagevaluation`).
-        customEvaluationEndpoint: nil,
-        // Aggregate and send flag evaluation counts. Default: true.
-        trackEvaluations: true,
-        // Seconds between evaluation flushes, clamped to 1...60. Default: 10.
-        evaluationFlushInterval: 10.0,
-        // Add evaluated flags to the active RUM view. Default: true.
-        rumIntegrationEnabled: true,
-        // Load only flags matching these tags or whole-key patterns (`*` wildcard). Default: nil (all flags).
-        flagSelection: Flags.FlagSelection(tags: ["checkout"], keyPatterns: ["checkout-*"])
-    )
+var configuration = Flags.Configuration(
+    // `true` (default): API misuse logs a console warning in Debug builds; `false` crashes with `fatalError` in Debug builds.
+    // Release builds always log the issue via the SDK logger.
+    gracefulModeEnabled: true,
+    // Custom URL for fetching assignments, e.g. a proxy. Default: nil (Datadog endpoint for the configured site).
+    customFlagsEndpoint: URL(string: "https://flags-proxy.example.com/precompute-assignments"),
+    // Extra headers for requests to `customFlagsEndpoint`; ignored on the Datadog endpoint. Default: nil.
+    customFlagsHeaders: ["Authorization": "Bearer <token>"],
+    // Max seconds the first `setEvaluationContext` waits before failing with `.initializationTimedOut`. Default: 5.
+    // nil, zero, negative or non-finite disables it.
+    initializationTimeout: 5,
+    // Custom URL for exposure events. Default: nil (`<site intake>/api/v2/exposures`).
+    customExposureEndpoint: nil,
+    // Log exposures for allocations that request it. Default: true.
+    trackExposures: true,
+    // Custom URL for aggregated evaluation events. Default: nil (`<site intake>/api/v2/flagevaluation`).
+    customEvaluationEndpoint: nil,
+    // Aggregate and send flag evaluation counts. Default: true.
+    trackEvaluations: true,
+    // Seconds between evaluation flushes, clamped to 1...60. Default: 10.
+    evaluationFlushInterval: 10.0,
+    // Add evaluated flags to the active RUM view. Default: true.
+    rumIntegrationEnabled: true,
+    // Load only flags matching these tags or whole-key patterns (`*` wildcard). Default: nil (all flags).
+    flagSelection: Flags.FlagSelection(tags: ["checkout"], keyPatterns: ["checkout-*"])
 )
-// Optional: reuse stored flags for the same context until they are this many seconds old. Default: 0 (always fetch).
+// Reuse stored flags for the same context until they are this many seconds old. Default: 0 (always fetch).
 // Set as a property; it is not an initializer parameter.
-// configuration.refetchAfter = 5 * 60
+configuration.refetchAfter = 5 * 60
+Flags.enable(with: configuration)
 
 // Create a client. Clients are retained by name; no need to keep a reference.
 let client = FlagsClient.create(

@@ -140,11 +140,14 @@ public enum Flags {
         /// - The client checks the age only when the evaluation context is set. It does not refetch on a timer.
         ///   Flag changes made on the server reach the application at the first context update after the stored flags
         ///   reach this age. Until then, setting the same context again does not refresh the flags.
-        /// - The age counts from the time the flags were received. Flags with no fetch time, or a fetch time
-        ///   in the future, are fetched again.
+        /// - The age counts from the time the flags were received. Flags with a fetch time in the future
+        ///   are fetched again.
         /// - The client waits at most 100 ms for the disk cache before it sends the request.
-        /// - A context with a usable assignment token always fetches. Flags downloaded with an assignment token,
-        ///   or kept after an authorization rejection, are not reused this way.
+        /// - A context with a usable assignment token always fetches. After an authorization rejection, the client
+        ///   always fetches until a fallback or a response re-establishes usable assignments.
+        /// - Flags downloaded with an assignment token are not reused this way.
+        /// - Flags kept in memory after an authorization rejection are not reused this way. After a restart,
+        ///   the same flags read from disk can be reused.
         /// - `.infinity` reuses stored flags of any age, so they are never fetched again while the context stays the same.
         ///   The SDK logs a warning for this value.
         ///

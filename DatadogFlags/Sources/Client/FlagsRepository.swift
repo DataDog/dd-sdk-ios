@@ -115,18 +115,24 @@ private final class InitializationCompletion {
     }
 
     func take() -> Completion? {
+        let (completion, cancelTimeout) = claim()
+        cancelTimeout()
+        return completion
+    }
+
+    /// Claims the completion. The caller cancels the timeout after it releases its own locks.
+    func claim() -> (Completion?, cancelTimeout: () -> Void) {
         lock.lock()
         guard let completion else {
             lock.unlock()
-            return nil
+            return (nil, {})
         }
         self.completion = nil
         let cancelTimeout = self.cancelTimeout
         self.cancelTimeout = nil
         lock.unlock()
 
-        cancelTimeout?()
-        return completion
+        return (completion, { cancelTimeout?() })
     }
 }
 
@@ -556,10 +562,6 @@ internal final class FlagsRepository {
         }
     }
 
-    private func freshFlagsData(for context: FlagsEvaluationContext, contextUpdateID: UInt64) -> FlagsData? {
-        freshFlagsData(in: repositoryState, for: context, contextUpdateID: contextUpdateID)
-    }
-
     /// Stored assignments that `refetchAfter` lets the latest request use instead of a network request.
     private func freshFlagsData(
         in state: RepositoryState,
@@ -572,6 +574,8 @@ internal final class FlagsRepository {
               !state.hasInvalidContext,
               !state.assignmentSubjectIsolationRequired,
               let data = state.flagsData(matching: context),
+              // Swift `==` merges canonically equivalent targeting keys. The assignment service compares their bytes.
+              data.context.targetingKey.utf8.elementsEqual(context.targetingKey.utf8),
               data.obfuscation == nil || state.supportsFlagKeyObfuscation,
               // Snapshots written before the marker may hold assignments downloaded with a token.
               data.assignmentAuthorized == false else {
@@ -828,6 +832,9 @@ extension FlagsRepository: FlagsRepositoryProtocol {
             initializationCompletion?.take()
                 ?? (initializationCompletion == nil ? completion : nil)
         }
+        let claimCompletion = { () -> (InitializationCompletion.Completion?, cancelTimeout: () -> Void) in
+            initializationCompletion?.claim() ?? (completion, {})
+        }
         func complete(
             _ result: Result<Void, FlagsError>,
             notifyListeners: (() -> Void)?,
@@ -964,37 +971,57 @@ extension FlagsRepository: FlagsRepositoryProtocol {
             }
         }
 
-        // A request with an assignment token always goes to the server.
-        guard refetchAfter > 0, assignmentToken == nil else {
+        // A request with an assignment token, or an active subject boundary, always goes to the server.
+        guard refetchAfter > 0, assignmentToken == nil, !repositoryState.assignmentSubjectIsolationRequired else {
             requestFlagAssignments(takeCompletion: takeCompletion)
             return
         }
         // A slow disk cache must not hold back the request.
         whenInitialReadFinishes(within: readTimeout) { [weak self] didRead in
-            guard let self, didRead, self.freshFlagsData(for: context, contextUpdateID: contextUpdateID) != nil else {
-                requestFlagAssignments(takeCompletion: takeCompletion)
+            guard let self else {
+                complete(.failure(.clientNotInitialized), notifyListeners: nil, completion: takeCompletion())
                 return
             }
-            // Claim the completion before publishing ready can race the initialization timeout.
-            let operationCompletion = takeCompletion()
-            var installed = false
+            var isSuperseded = false
+            var isServingRequestedContext = false
+            var operationCompletion: InitializationCompletion.Completion?
+            var cancelTimeout: () -> Void = {}
             var notifyListeners: (() -> Void)?
             var publish: (() -> Void)?
             self._repositoryState.mutate { state in
-                // A newer request or reset can supersede this one between the check and the claim.
-                guard let data = self.freshFlagsData(in: state, for: context, contextUpdateID: contextUpdateID) else {
+                // A newer request or a reset replaced this one while it waited: like a superseded response,
+                // it sends no request.
+                // With an opt-out mode, a newer call for the same context may still need this response.
+                if contextUpdateID != state.contextUpdateID,
+                   self.experimentationOptOutMode == .disabled || state.latestRequestedContext != context {
+                    isSuperseded = true
+                    isServingRequestedContext = state.readableFlagsData?.context == context
+                    state.telemetry.finish(context.targetingKey, installed: state.flagsData?.context)
                     return
                 }
-                installed = true
+                guard didRead, let data = self.freshFlagsData(in: state, for: context, contextUpdateID: contextUpdateID) else {
+                    return
+                }
+                // Claim the completion only for a hit, so a miss keeps the initialization timeout armed.
+                (operationCompletion, cancelTimeout) = claimCompletion()
                 state.flagsData = data
                 state.telemetry.finish(context.targetingKey, installed: data.context)
                 publish = state.readableFlagsData.flatMap { self.firstFlags.reserve(keys: $0.allFlagKeys) }
                 notifyListeners = self.stateManager.updateStateWithoutNotifying(.ready)
             }
-            guard installed else {
-                requestFlagAssignments(takeCompletion: { operationCompletion })
+            if isSuperseded {
+                let result: Result<Void, FlagsError> = self.experimentationOptOutMode == .disabled || isServingRequestedContext
+                    ? .success(()) : .failure(.invalidResponse)
+                DispatchQueue.global(qos: .utility).async {
+                    complete(result, notifyListeners: nil, completion: takeCompletion())
+                }
                 return
             }
+            guard let notifyListeners else {
+                requestFlagAssignments(takeCompletion: takeCompletion)
+                return
+            }
+            cancelTimeout()
             Self.publishFirstFlags(publish)
             // The cache can be ready on the caller's stack. Keep completions off it, consistent with fetch completions.
             DispatchQueue.global(qos: .utility).async {
