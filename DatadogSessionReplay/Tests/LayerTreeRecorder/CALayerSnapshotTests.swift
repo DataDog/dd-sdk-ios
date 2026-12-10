@@ -256,6 +256,58 @@ struct CALayerSnapshotTests {
         #expect(snapshot.sublayers.first?.layer.matches(visibleChild) == true)
     }
 
+    @Test("Keeps visible sublayers of an offscreen layer that doesn't clip")
+    func keepsVisibleSublayersOfOffscreenNonClippingLayer() throws {
+        // Given
+        let root = CALayer()
+        root.bounds = CGRect(x: 0, y: 0, width: 100, height: 100)
+
+        let wrapper = CALayer()
+        wrapper.frame = CGRect(x: 0, y: -80, width: 100, height: 50)
+        root.addSublayer(wrapper)
+
+        let child = CALayer()
+        child.frame = CGRect(x: 0, y: 100, width: 100, height: 30)
+        wrapper.addSublayer(child)
+
+        // When
+        let snapshot = try #require(CALayerSnapshot(from: root, in: .mockAny()))
+
+        // Then
+        let wrapperSnapshot = try #require(snapshot.sublayers.first)
+        let childSnapshot = try #require(wrapperSnapshot.sublayers.first)
+
+        #expect(wrapperSnapshot.layer.matches(wrapper))
+        #expect(childSnapshot.layer.matches(child))
+        #expect(childSnapshot.absoluteFrame == CGRect(x: 0, y: 20, width: 100, height: 30))
+    }
+
+    @Test("Keeps visible ignored sublayers of an offscreen layer that doesn't clip")
+    func keepsVisibleDependenciesOfOffscreenNonClippingLayer() throws {
+        // Given
+        let root = CALayer()
+        root.bounds = CGRect(x: 0, y: 0, width: 200, height: 200)
+
+        let imageView = UIImageView(frame: CGRect(x: 50, y: 60, width: 30, height: 30))
+        root.addSublayer(imageView.layer)
+
+        let wrapper = CALayer()
+        wrapper.frame = CGRect(x: 0, y: -100, width: 30, height: 30)
+        imageView.layer.addSublayer(wrapper)
+
+        let child = CALayer()
+        child.frame = CGRect(x: 0, y: 100, width: 30, height: 30)
+        wrapper.addSublayer(child)
+
+        // When
+        let snapshot = try #require(CALayerSnapshot(from: root, in: .mockAny()))
+        let imageSnapshot = try #require(snapshot.sublayers.first)
+
+        // Then
+        #expect(imageSnapshot.dependencies.count == 2)
+        #expect(imageSnapshot.dependencies.last?.matches(child) == true)
+    }
+
     @Test("Prunes sublayers outside clipping parent bounds")
     func prunesSublayersOutsideClippingParentBounds() throws {
         // Given

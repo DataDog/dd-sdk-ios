@@ -121,12 +121,14 @@ extension CALayerSnapshot {
         }
 
         let absoluteFrame = layer.convert(layer.bounds, to: rootLayer)
+        let isFrameVisible = absoluteFrame.intersects(visibleBounds)
 
-        guard
-            !(absoluteFrame.isEmpty && layer.masksToBounds),
-            absoluteFrame.intersects(visibleBounds)
-        else {
-            return nil
+        // A clipping layer hides everything outside its frame. A layer that doesn't
+        // clip is kept or dropped further down, once its sublayers are known.
+        if layer.masksToBounds {
+            guard !absoluteFrame.isEmpty, isFrameVisible else {
+                return nil
+            }
         }
 
         var privacy = privacy
@@ -135,6 +137,10 @@ extension CALayerSnapshot {
         let observation = privacy.isPrivate
             ? SemanticObservation(semantics: .layer, ignoresSublayers: true)
             : SemanticObservation(layer: layer, absoluteFrame: absoluteFrame, context: context)
+
+        guard isFrameVisible || !observation.ignoresSublayers else {
+            return nil
+        }
 
         if observation.ignoresImagePrivacy, layer.privacyOverrides?.imagePrivacy == nil {
             privacy.imagePrivacyLevel = .maskNone
@@ -154,6 +160,10 @@ extension CALayerSnapshot {
                 privacy: privacy,
                 context: context
             )
+        }
+
+        guard isFrameVisible || !sublayers.isEmpty else {
+            return nil
         }
 
         let dependencies: [CALayer] = if observation.ignoresSublayers && !childVisibleBounds.isEmpty {
@@ -317,12 +327,12 @@ extension CALayer {
         }
 
         let absoluteFrame = convert(bounds, to: rootLayer)
+        let isFrameVisible = absoluteFrame.intersects(visibleBounds)
 
-        guard
-            !(absoluteFrame.isEmpty && masksToBounds),
-            absoluteFrame.intersects(visibleBounds)
-        else {
-            return []
+        if masksToBounds {
+            guard !absoluteFrame.isEmpty, isFrameVisible else {
+                return []
+            }
         }
 
         let childVisibleBounds = masksToBounds
@@ -338,6 +348,10 @@ extension CALayer {
                     visibleBounds: childVisibleBounds
                 )
             } ?? []
+        }
+
+        guard isFrameVisible || !sublayerDependencies.isEmpty else {
+            return []
         }
 
         return CollectionOfOne(self) + sublayerDependencies
