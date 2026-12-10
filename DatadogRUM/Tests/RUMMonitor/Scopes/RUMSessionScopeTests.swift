@@ -742,7 +742,7 @@ class RUMSessionScopeTests: XCTestCase {
     func testGivenActiveViewNotEligibleForAutoStop_whenAppEntersBackgroundAndForeground_itKeepsTheViewRunning() throws {
         let cases: [(instrumentationType: InstrumentationType, trackViewsAutomaticStopOnBackground: Bool)] = [
             (.manual, false), // auto-stop disabled in configuration
-            (.uikit, true), // automatic views are stopped by `RUMViewsHandler`, not by the session scope
+            (.swiftuiAutomatic, true), // automatic views are stopped by `RUMViewsHandler`, not by the session scope
         ]
 
         for (instrumentationType, trackViewsAutomaticStopOnBackground) in cases {
@@ -790,7 +790,7 @@ class RUMSessionScopeTests: XCTestCase {
 
         let startCommandTime = sessionStartTime.addingTimeInterval(1)
         _ = scope.process(
-            command: RUMStartViewCommand.mockWith(time: startCommandTime, identity: ViewIdentifier("view"), instrumentationType: .uikit),
+            command: RUMStartViewCommand.mockWith(time: startCommandTime, identity: ViewIdentifier("view"), instrumentationType: .swiftuiAutomatic),
             context: context,
             writer: writer
         )
