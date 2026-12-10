@@ -3903,7 +3903,7 @@ final class FlagsRepositoryTests: XCTestCase {
             date: .mockAny(),
             flagSelection: CanonicalFlagSelection(tags: ["mobile"], keyPatterns: [])
         )
-        try scope.dataStoreMock.setValue(JSONEncoder().encode(flagsData), forKey: "cached", version: 5)
+        try scope.dataStoreMock.setValue(JSONEncoder().encode(flagsData), forKey: "cached", version: 6)
         let completed = expectation(description: "unknown version skipped")
 
         // When

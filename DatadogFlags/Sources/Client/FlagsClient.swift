@@ -456,6 +456,39 @@ extension FlagsClient: FlagsClientProtocol {
             return withExposure(details, context: context)
         }
 
+        if snapshot.hasInvalidDependencyGraph {
+            logEvaluation(
+                enabled: trackEvaluationTelemetry,
+                for: key,
+                assignment: defaultAssignment,
+                evaluationContext: context,
+                flagError: EvaluationError.parseError
+            )
+            var details = FlagDetails(key: key, value: defaultValue, error: .general)
+            details.observeFullEvaluationData = snapshot.observeFullEvaluationData
+            return details
+        }
+
+        if let failure = snapshot.evaluationFailure {
+            trackDependencyEvaluations(
+                snapshot.dependencyEvaluations,
+                context: context,
+                trackEvaluationTelemetry: trackEvaluationTelemetry,
+                observeFullEvaluationData: snapshot.observeFullEvaluationData,
+                rootSucceeded: false
+            )
+            logEvaluation(
+                enabled: trackEvaluationTelemetry,
+                for: key,
+                assignment: defaultAssignment,
+                evaluationContext: context,
+                flagError: failure.errorCode
+            )
+            var details = FlagDetails(key: key, value: defaultValue, error: .general)
+            details.observeFullEvaluationData = snapshot.observeFullEvaluationData
+            return details
+        }
+
         guard let flagAssignment = snapshot.assignment else {
             logEvaluation(
                 enabled: trackEvaluationTelemetry,
@@ -470,6 +503,13 @@ extension FlagsClient: FlagsClientProtocol {
         }
 
         guard let value = flagAssignment.variation(as: T.self) else {
+            trackDependencyEvaluations(
+                snapshot.dependencyEvaluations,
+                context: context,
+                trackEvaluationTelemetry: trackEvaluationTelemetry,
+                observeFullEvaluationData: snapshot.observeFullEvaluationData,
+                rootSucceeded: false
+            )
             logEvaluation(
                 enabled: trackEvaluationTelemetry,
                 for: key,
@@ -492,12 +532,57 @@ extension FlagsClient: FlagsClientProtocol {
         details.flagMetadata = flagAssignment.features.hookMetadata()
 
         details.observeFullEvaluationData = snapshot.observeFullEvaluationData
+        trackDependencyEvaluations(
+            snapshot.dependencyEvaluations,
+            context: context,
+            trackEvaluationTelemetry: trackEvaluationTelemetry,
+            observeFullEvaluationData: snapshot.observeFullEvaluationData,
+            rootSucceeded: true
+        )
         let decision = trackEvaluation(key: key, assignment: flagAssignment, context: context, trackEvaluationTelemetry: trackEvaluationTelemetry)
 
         // The provider's hook counts an exposure only with an allocation and a variant, as the Android SDK does.
         // The Datadog send keeps its doLog-only rule.
         let hookDecision = flagAssignment.hasExposureKeys ? decision : .notAnExposure
         return withExposure(details, context: context, features: flagAssignment.features, decision: hookDecision)
+    }
+
+    private func trackDependencyEvaluations(
+        _ dependencies: [ResolvedDependencyEvaluation],
+        context: FlagsEvaluationContext,
+        trackEvaluationTelemetry: Bool,
+        observeFullEvaluationData: Bool,
+        rootSucceeded: Bool
+    ) {
+        for dependency in dependencies {
+            switch dependency {
+            case .success(let flagKey, let assignment, let isPresentInAssignment):
+                if trackEvaluationTelemetry {
+                    evaluationLogger.logEvaluation(
+                        for: flagKey,
+                        assignment: assignment,
+                        evaluationContext: context,
+                        flagError: nil
+                    )
+                }
+                guard rootSucceeded, isPresentInAssignment else { continue }
+                exposureLogger.logExposure(for: flagKey, assignment: assignment, evaluationContext: context)
+                if trackEvaluationTelemetry {
+                    rumFlagEvaluationReporter.sendFlagEvaluation(flagKey: flagKey, value: assignment.variationKey)
+                }
+            case .failure(let flagKey, let errorCode, _):
+                guard trackEvaluationTelemetry else { continue }
+                var dependencyAssignment = Self.defaultAssignment
+                dependencyAssignment.reason = "ERROR"
+                dependencyAssignment.observeFullEvaluationData = observeFullEvaluationData
+                evaluationLogger.logEvaluation(
+                    for: flagKey,
+                    assignment: dependencyAssignment,
+                    evaluationContext: context,
+                    flagError: errorCode
+                )
+            }
+        }
     }
 
     @discardableResult
