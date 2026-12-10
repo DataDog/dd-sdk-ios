@@ -1,7 +1,7 @@
 ---
 last_updated: 2026-11-23
 sdk_version: 3.22.0
-verified_against_commit: dd806d0fe
+verified_against_commit: 09b11caf0
 tracked_files:
   - DatadogCore/Sources/Datadog.swift
   - DatadogCore/Sources/DatadogConfiguration.swift
