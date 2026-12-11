@@ -1,0 +1,9 @@
+module DatadogCrashReportingPrivate {
+  header "MonoSignalForwarding.h"
+  export *
+
+  explicit module Testing {
+    header "MonoSignalForwarding_testing.h"
+    export *
+  }
+}
