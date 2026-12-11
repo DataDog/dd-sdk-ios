@@ -171,10 +171,10 @@ class MonoSignalForwardingTests: XCTestCase {
 
     func testInstall_withMonoPreviousHandlers_installsForwardingOnTopOfKSCrash() {
         // Given: Mono's handlers, from this test image, which exports `mono_jit_info_table_find` and `mono_domain_get`
+        // and holds them with Mono's layout
         let originals = saveActions()
         defer { restore(originals) }
-        setAction(FakeHandlers.mono, for: SIGSEGV)
-        setAction(FakeHandlers.mono, for: SIGBUS)
+        setFakeMonoHandlers()
 
         // When
         let captured = dd_mono_forwarding_capture_previous_handlers()
@@ -202,8 +202,7 @@ class MonoSignalForwardingTests: XCTestCase {
         // handler when the SDK is linked statically (SPM)
         let originals = saveActions()
         defer { restore(originals) }
-        setAction(FakeHandlers.mono, for: SIGSEGV)
-        setAction(FakeHandlers.mono, for: SIGBUS)
+        setFakeMonoHandlers()
         XCTAssertTrue(dd_mono_forwarding_capture_previous_handlers())
         setAction(FakeHandlers.kscrash, for: SIGSEGV)
         setAction(FakeHandlers.kscrash, for: SIGBUS)
@@ -220,12 +219,62 @@ class MonoSignalForwardingTests: XCTestCase {
         XCTAssertEqual(FakeHandlers.kscrashCalls, 0)
     }
 
+    func testInstall_withOneHandlerForEverySignal_installsNothing() {
+        // Given: another crash reporter linked into the same image as Mono's API (statically linked Mono on device),
+        // with one handler for every signal, unlike Mono
+        let originals = saveActions()
+        defer { restore(originals) }
+        for signum in [SIGSEGV, SIGBUS, SIGFPE, SIGABRT, SIGILL] {
+            setAction(FakeHandlers.mono, for: signum)
+        }
+
+        // When
+        let captured = dd_mono_forwarding_capture_previous_handlers()
+        setAction(FakeHandlers.kscrash, for: SIGSEGV)
+        setAction(FakeHandlers.kscrash, for: SIGBUS)
+        let installed = dd_mono_forwarding_install()
+
+        // Then
+        XCTAssertFalse(captured)
+        XCTAssertFalse(installed)
+        XCTAssertEqual(currentHandler(for: SIGSEGV), handlerAddress(FakeHandlers.kscrash))
+    }
+
+    func testInstall_whenSIGSEGVAndSIGBUSHandlersDiffer_installsNothing() {
+        // Given: Mono handles SIGSEGV and SIGBUS with the same handler
+        let originals = saveActions()
+        defer { restore(originals) }
+        setFakeMonoHandlers()
+        setAction(FakeHandlers.monoOther, for: SIGBUS)
+
+        // When
+        let captured = dd_mono_forwarding_capture_previous_handlers()
+
+        // Then
+        XCTAssertFalse(captured)
+    }
+
+    func testInstall_whenMonoHandlerIsMissingForAnotherSignal_installsNothing() {
+        // Given: Mono always installs a SIGABRT handler
+        let originals = saveActions()
+        defer { restore(originals) }
+        setFakeMonoHandlers()
+        var defaultAction = sigaction()
+        defaultAction.__sigaction_u = __sigaction_u(__sa_handler: SIG_DFL)
+        sigaction(SIGABRT, &defaultAction, nil)
+
+        // When
+        let captured = dd_mono_forwarding_capture_previous_handlers()
+
+        // Then
+        XCTAssertFalse(captured)
+    }
+
     func testInstall_whenKSCrashDidNotInstall_installsNothing() {
         // Given
         let originals = saveActions()
         defer { restore(originals) }
-        setAction(FakeHandlers.mono, for: SIGSEGV)
-        setAction(FakeHandlers.mono, for: SIGBUS)
+        setFakeMonoHandlers()
 
         // When: KSCrash fails to install, so Mono's handlers are still the current ones
         let captured = dd_mono_forwarding_capture_previous_handlers()
@@ -281,6 +330,9 @@ private enum FakeHandlers {
         }
     }
 
+    /// Mono's handlers for SIGFPE, SIGABRT and SIGILL, which differ from its SIGSEGV/SIGBUS one. Never called.
+    static let monoOther: SignalHandler = { _, _, _ in }
+
     static let kscrash: SignalHandler = { _, _, _ in
         FakeHandlers.kscrashCalls += 1
     }
@@ -329,9 +381,18 @@ private func handlerAddress(_ handler: SignalHandler) -> UnsafeRawPointer? {
     unsafeBitCast(handler, to: UnsafeRawPointer?.self)
 }
 
+/// Mono's layout: one handler for SIGSEGV and SIGBUS, other handlers for SIGFPE, SIGABRT and SIGILL.
+private func setFakeMonoHandlers() {
+    setAction(FakeHandlers.mono, for: SIGSEGV)
+    setAction(FakeHandlers.mono, for: SIGBUS)
+    for signum in [SIGFPE, SIGABRT, SIGILL] {
+        setAction(FakeHandlers.monoOther, for: signum)
+    }
+}
+
 private func saveActions() -> [Int32: sigaction] {
     var saved: [Int32: sigaction] = [:]
-    for signum in [SIGSEGV, SIGBUS] {
+    for signum in [SIGSEGV, SIGBUS, SIGFPE, SIGABRT, SIGILL] {
         var current = sigaction()
         sigaction(signum, nil, &current)
         saved[signum] = current
