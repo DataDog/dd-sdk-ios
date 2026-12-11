@@ -216,6 +216,37 @@ final class RulesRegexTests: XCTestCase {
         ])
     }
 
+    /// Rust accepts an empty pattern, and a pattern that has only flags or a comment. Each matches every string.
+    func testEmptyPatterns() {
+        assertRust([
+            ("", "abc", "match"),
+            ("", "", "match"),
+            ("(?i)", "abc", "match"),
+            ("(?x) # nothing", "abc", "match"),
+        ])
+    }
+
+    /// Rust accepts up to 250 nested classes, but ICU rejects 100 or more, so those patterns are invalid on the device.
+    /// The check must come before the translator's recursion can overflow a 512 KB thread stack, as for a secondary
+    /// thread or a dispatch queue.
+    func testDeeplyNestedClassesDoNotOverflowTheStack() {
+        func nested(_ depth: Int) -> String {
+            String(repeating: "[", count: depth) + "a" + String(repeating: "]", count: depth)
+        }
+        for (depth, expected) in [(99, "match"), (100, "invalid"), (5_000, "invalid")] {
+            let done = expectation(description: "depth \(depth)")
+            var actual: String?
+            let thread = Thread {
+                actual = self.result(nested(depth), "a")
+                done.fulfill()
+            }
+            thread.stackSize = 512 * 1_024
+            thread.start()
+            wait(for: [done], timeout: 30)
+            XCTAssertEqual(actual, expected, "depth \(depth)")
+        }
+    }
+
     /// Syntax that the Rust crate rejects, although JavaScript and ICU accept it.
     func testSyntaxThatTheServerRejects() {
         for pattern in ["(?=a)a", "(?!a)b", "(?<=a)b", "(?<!a)b", "(a)\\1", "(?<a>a)\\k<a>", "(?>a)", "(?#c)a"] {

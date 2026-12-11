@@ -18,6 +18,8 @@ import Foundation
 /// - Syntax that the Rust crate rejects is invalid: look-around, backreferences and atomic groups.
 /// - `(?-u)` (ASCII mode) and `(?R)` (CRLF mode) have no translation and are invalid.
 /// - A pattern whose `~~` operators copy too much text is invalid, although Rust accepts it. See `maximumSymmetricDifferenceCopy`.
+/// - A pattern with 100 or more nested classes is invalid, although Rust accepts up to 250. See `maximumClassNesting`.
+/// - An empty pattern matches every string, as in Rust. ICU rejects it, so it compiles as an empty group.
 ///
 /// The server's engine runs in linear time. ICU backtracks, so a pattern with nested repetitions, such as `^(a+)+$`,
 /// can take exponential time on some inputs. The browser SDK's and Android's engines also backtrack, and like them,
@@ -28,8 +30,11 @@ internal struct RulesRegex {
     /// Translates and compiles `pattern`. Returns `nil` if the pattern is invalid in the server's dialect.
     init?(pattern: String) {
         var translator = RustRegexTranslator(pattern: pattern)
-        guard let translated = translator.translate(),
-              let expression = try? NSRegularExpression(pattern: translated, options: [.useUnixLineSeparators]) else {
+        guard let translated = translator.translate() else {
+            return nil
+        }
+        // ICU rejects an empty pattern. Rust accepts it, and it matches every string, as an empty group does.
+        guard let expression = try? NSRegularExpression(pattern: translated.isEmpty ? "(?:)" : translated, options: [.useUnixLineSeparators]) else {
             return nil
         }
         self.expression = expression
@@ -60,6 +65,11 @@ private struct RustRegexTranslator {
     /// This limit is far above what a class with a few `~~` copies, and it keeps the cost of the copies near the cost of
     /// a pattern of the same size without `~~`. The shared regex cases have no `~~`.
     private static let maximumSymmetricDifferenceCopy = 4_096
+
+    /// The deepest nesting of classes that ICU accepts. Rust accepts up to 250, but ICU rejects 100 or more. The translator
+    /// rejects deeper nesting itself, because it recurses once per level, and a deep pattern could overflow the stack of
+    /// the thread that prepares the flag.
+    private static let maximumClassNesting = 99
 
     private let scalars: [Unicode.Scalar]
     private var position = 0
@@ -428,7 +438,11 @@ private struct RustRegexTranslator {
 
     /// Translates a class starting at `[`, and returns it as an ICU set.
     /// In verbose mode, whitespace can come before and after `^`, and after each leading `-`.
-    private mutating func characterClass() throws -> String {
+    /// `depth` is 1 for a class that is not inside another class.
+    private mutating func characterClass(depth: Int = 1) throws -> String {
+        guard depth <= Self.maximumClassNesting else {
+            throw InvalidPattern()
+        }
         advance()
         skipAllVerboseWhitespace()
         var isNegated = false
@@ -460,7 +474,7 @@ private struct RustRegexTranslator {
                 break
             }
             if scalar == "[" {
-                union += try asciiClass() ?? characterClass()
+                union += try asciiClass() ?? characterClass(depth: depth + 1)
                 continue
             }
             if (scalar == "&" || scalar == "-" || scalar == "~") && peek(offset: 1) == scalar {

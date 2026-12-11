@@ -88,6 +88,7 @@ final class RulesEvaluatorTests: XCTestCase {
         XCTAssertTrue(regex("@example\\.com$", .string("a@example.org"), negate: true))
         XCTAssertFalse(regex("@example\\.com$", nil, negate: true), "A missing attribute never matches")
         XCTAssertTrue(regex("^4", .int(42)), "A number matches as its string")
+        XCTAssertTrue(regex("", .string("a@example.org")), "An empty pattern matches every string, as in Rust")
     }
 
     func testStringMembershipAndNegation() {
