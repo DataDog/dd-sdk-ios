@@ -25,6 +25,7 @@ internal final class LayerSnapshotProcessor: LayerSnapshotProcessing {
     private let resourceProcessor: ResourceProcessing
     private let replayContextPublisher: SRContextPublisher
     private let heatmapIdentifierRegistry: (any HeatmapIdentifierRegistry)?
+    private let redactor: ContentSnapshotRedactor
     private let telemetry: Telemetry
     private let recordBuilder = LayerRecordBuilder()
 
@@ -38,6 +39,7 @@ internal final class LayerSnapshotProcessor: LayerSnapshotProcessing {
         resourceProcessor: ResourceProcessing,
         replayContextPublisher: SRContextPublisher,
         heatmapIdentifierRegistry: (any HeatmapIdentifierRegistry)?,
+        redactor: ContentSnapshotRedactor,
         telemetry: Telemetry
     ) {
         self.queue = queue
@@ -45,6 +47,7 @@ internal final class LayerSnapshotProcessor: LayerSnapshotProcessing {
         self.resourceProcessor = resourceProcessor
         self.replayContextPublisher = replayContextPublisher
         self.heatmapIdentifierRegistry = heatmapIdentifierRegistry
+        self.redactor = redactor
         self.telemetry = telemetry
     }
 
@@ -74,6 +77,7 @@ internal final class LayerSnapshotProcessor: LayerSnapshotProcessing {
             webViewSlotIDs: layerTreeSnapshot.webViewSlotIDs,
             embeddedContentSlots: layerTreeSnapshot.embeddedContentSlots,
             imageSnapshots: imageSnapshots,
+            redactor: redactor,
             screenName: layerTreeSnapshot.context.viewPath
         ).build()
 

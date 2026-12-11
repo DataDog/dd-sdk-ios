@@ -16,6 +16,9 @@ extension CALayerSnapshot {
     final class Context {
         let textAndInputPrivacyLevel: TextAndInputPrivacyLevel
         let imagePrivacyLevel: ImagePrivacyLevel
+
+        let customImageSemantics: CustomImageSemanticsProvider?
+
         let heatmapsEnabled: Bool
 
         /// Weak references to web views found while capturing the layer tree.
@@ -27,12 +30,14 @@ extension CALayerSnapshot {
         init(
             textAndInputPrivacyLevel: TextAndInputPrivacyLevel,
             imagePrivacyLevel: ImagePrivacyLevel,
+            customImageSemantics: CustomImageSemanticsProvider?,
             heatmapsEnabled: Bool = false,
             webViewCache: NSHashTable<WKWebView> = .weakObjects(),
             embeddedContentViewCache: NSHashTable<UIView> = .weakObjects()
         ) {
             self.textAndInputPrivacyLevel = textAndInputPrivacyLevel
             self.imagePrivacyLevel = imagePrivacyLevel
+            self.customImageSemantics = customImageSemantics
             self.heatmapsEnabled = heatmapsEnabled
             self.webViewCache = webViewCache
             self.embeddedContentViewCache = embeddedContentViewCache
