@@ -15,6 +15,8 @@ import UIKit
 
 @Suite(.datadogTesting)
 struct ContentSnapshotRedactionTests {
+    private let redactor = ContentSnapshotRedactor()
+
     @Test("Returns the original image when no redaction is needed")
     func returnsOriginalImageWhenNoRedactionIsNeeded() throws {
         // Given
@@ -25,7 +27,7 @@ struct ContentSnapshotRedactionTests {
         )
 
         // When
-        let result = try snapshot.redacted(parentTextInput: nil)
+        let result = try redactor.redact(snapshot, parentTextInput: nil)
 
         // Then
         let redactedImage = try #require(result.image)
@@ -43,7 +45,7 @@ struct ContentSnapshotRedactionTests {
         )
 
         // When
-        let result = try snapshot.redacted(parentTextInput: nil)
+        let result = try redactor.redact(snapshot, parentTextInput: nil)
 
         // Then
         let backgroundColor = try #require(result.placeholderColor)
@@ -60,7 +62,7 @@ struct ContentSnapshotRedactionTests {
         )
 
         // When
-        let action = snapshot.redactionAction(parentTextInput: nil)
+        let action = redactor.redactionAction(for: snapshot, parentTextInput: nil)
 
         // Then
         #expect(action == .none)
@@ -77,7 +79,7 @@ struct ContentSnapshotRedactionTests {
         )
 
         // When
-        let action = snapshot.redactionAction(parentTextInput: nil)
+        let action = redactor.redactionAction(for: snapshot, parentTextInput: nil)
 
         // Then
         #expect(action == .none)
@@ -97,7 +99,7 @@ struct ContentSnapshotRedactionTests {
         )
 
         // When
-        let action = snapshot.redactionAction(parentTextInput: textInput)
+        let action = redactor.redactionAction(for: snapshot, parentTextInput: textInput)
 
         // Then
         #expect(action == .redactText)
@@ -117,7 +119,7 @@ struct ContentSnapshotRedactionTests {
         )
 
         // When
-        let action = snapshot.redactionAction(parentTextInput: textInput)
+        let action = redactor.redactionAction(for: snapshot, parentTextInput: textInput)
 
         // Then
         #expect(action == .none)
@@ -137,7 +139,7 @@ struct ContentSnapshotRedactionTests {
         )
 
         // When
-        let action = snapshot.redactionAction(parentTextInput: textInput)
+        let action = redactor.redactionAction(for: snapshot, parentTextInput: textInput)
 
         // Then
         #expect(action == .redactText)
@@ -157,7 +159,7 @@ struct ContentSnapshotRedactionTests {
         )
 
         // When
-        let action = snapshot.redactionAction(parentTextInput: textInput)
+        let action = redactor.redactionAction(for: snapshot, parentTextInput: textInput)
 
         // Then
         #expect(action == .redactText)
@@ -177,7 +179,7 @@ struct ContentSnapshotRedactionTests {
         )
 
         // When
-        let action = snapshot.redactionAction(parentTextInput: textInput)
+        let action = redactor.redactionAction(for: snapshot, parentTextInput: textInput)
 
         // Then
         #expect(action == .none)
@@ -197,7 +199,7 @@ struct ContentSnapshotRedactionTests {
         )
 
         // When
-        let action = snapshot.redactionAction(parentTextInput: textInput)
+        let action = redactor.redactionAction(for: snapshot, parentTextInput: textInput)
 
         // Then
         #expect(action == .redactText)
@@ -214,7 +216,7 @@ struct ContentSnapshotRedactionTests {
         )
 
         // When
-        let action = snapshot.redactionAction(parentTextInput: textInput)
+        let action = redactor.redactionAction(for: snapshot, parentTextInput: textInput)
 
         // Then
         #expect(action == .none)
@@ -229,7 +231,7 @@ struct ContentSnapshotRedactionTests {
         )
 
         // When
-        let action = snapshot.redactionAction(parentTextInput: nil)
+        let action = redactor.redactionAction(for: snapshot, parentTextInput: nil)
 
         // Then
         #expect(action == .redactText)
@@ -244,7 +246,7 @@ struct ContentSnapshotRedactionTests {
         )
 
         // When
-        let action = snapshot.redactionAction(parentTextInput: nil)
+        let action = redactor.redactionAction(for: snapshot, parentTextInput: nil)
 
         // Then
         #expect(action == .redactText)
@@ -259,7 +261,7 @@ struct ContentSnapshotRedactionTests {
         )
 
         // When
-        let action = snapshot.redactionAction(parentTextInput: nil)
+        let action = redactor.redactionAction(for: snapshot, parentTextInput: nil)
 
         // Then
         #expect(action == .redactText)
@@ -274,7 +276,7 @@ struct ContentSnapshotRedactionTests {
         )
 
         // When
-        let action = snapshot.redactionAction(parentTextInput: nil)
+        let action = redactor.redactionAction(for: snapshot, parentTextInput: nil)
 
         // Then
         #expect(action == .redactText)
@@ -289,7 +291,7 @@ struct ContentSnapshotRedactionTests {
         )
 
         // When
-        let action = snapshot.redactionAction(parentTextInput: nil)
+        let action = redactor.redactionAction(for: snapshot, parentTextInput: nil)
 
         // Then
         #expect(action == .redactText)
@@ -304,7 +306,7 @@ struct ContentSnapshotRedactionTests {
         )
 
         // When
-        let action = snapshot.redactionAction(parentTextInput: nil)
+        let action = redactor.redactionAction(for: snapshot, parentTextInput: nil)
 
         // Then
         #expect(action == .redactText)
@@ -319,10 +321,28 @@ struct ContentSnapshotRedactionTests {
         )
 
         // When
-        let action = snapshot.redactionAction(parentTextInput: nil)
+        let action = redactor.redactionAction(for: snapshot, parentTextInput: nil)
 
         // Then
         #expect(action == .redactText)
+    }
+
+    @Test("Redacts text drawn by custom text view classes when masking all text")
+    func redactsTextDrawnByCustomTextViewClassesWhenMaskingAllText() {
+        // Given
+        let snapshot = ContentSnapshot.mockAny(
+            delegateClass: CustomTextView.self,
+            textAndInputPrivacyLevel: .maskAll
+        )
+        let customRedactor = ContentSnapshotRedactor(customTextViewClasses: [CustomTextView.self])
+
+        // When
+        let defaultAction = redactor.redactionAction(for: snapshot, parentTextInput: nil)
+        let customAction = customRedactor.redactionAction(for: snapshot, parentTextInput: nil)
+
+        // Then
+        #expect(defaultAction == .none)
+        #expect(customAction == .redactText)
     }
 
     @Test("Does not redact static text candidates when only masking inputs")
@@ -334,7 +354,7 @@ struct ContentSnapshotRedactionTests {
         )
 
         // When
-        let action = snapshot.redactionAction(parentTextInput: nil)
+        let action = redactor.redactionAction(for: snapshot, parentTextInput: nil)
 
         // Then
         #expect(action == .none)
@@ -349,7 +369,7 @@ struct ContentSnapshotRedactionTests {
         )
 
         // When
-        let action = snapshot.redactionAction(parentTextInput: nil)
+        let action = redactor.redactionAction(for: snapshot, parentTextInput: nil)
 
         // Then
         #expect(action == .placeholder)
@@ -364,7 +384,7 @@ struct ContentSnapshotRedactionTests {
         )
 
         // When
-        let action = snapshot.redactionAction(parentTextInput: nil)
+        let action = redactor.redactionAction(for: snapshot, parentTextInput: nil)
 
         // Then
         #expect(action == .none)
@@ -381,7 +401,7 @@ struct ContentSnapshotRedactionTests {
         )
 
         // When
-        let action = snapshot.redactionAction(parentTextInput: nil)
+        let action = redactor.redactionAction(for: snapshot, parentTextInput: nil)
 
         // Then
         #expect(action == .none)
@@ -398,7 +418,7 @@ struct ContentSnapshotRedactionTests {
         )
 
         // When
-        let maskNonBundledOnlyAction = maskNonBundledOnlySnapshot.redactionAction(parentTextInput: nil)
+        let maskNonBundledOnlyAction = redactor.redactionAction(for: maskNonBundledOnlySnapshot, parentTextInput: nil)
 
         // Then
         #expect(maskNonBundledOnlyAction == .placeholder)
@@ -432,6 +452,8 @@ private extension ImageRedactionResult {
         return color
     }
 }
+
+private final class CustomTextView: UIView {}
 
 private func textLayoutFragmentClass() throws -> AnyClass {
     try #require(NSClassFromString("_UITextLayoutFragmentView"))

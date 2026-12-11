@@ -281,14 +281,14 @@ class TraceTests: XCTestCase {
     func testWhenEnabledWithStatsComputation() {
         // Given
         let random: Bool = .mockRandom()
-        config.statsComputationEnabled = random
+        config.computeClientSideStats = random
 
         // When
         Trace.enable(with: config, in: core)
 
         // Then
         let tracer = Tracer.shared(in: core).dd
-        XCTAssertEqual(tracer.spanEventBuilder.statsComputationEnabled, random)
+        XCTAssertEqual(tracer.spanEventBuilder.computeClientSideStats, random)
     }
 
     @available(*, deprecated)
@@ -301,7 +301,7 @@ class TraceTests: XCTestCase {
 
         // Then
         let tracer = Tracer.shared(in: core).dd
-        XCTAssertTrue(tracer.spanEventBuilder.statsComputationEnabled)
+        XCTAssertTrue(tracer.spanEventBuilder.computeClientSideStats)
     }
 
     func testWhenEnabledWithStatsComputation_itReportsItInConfigurationTelemetry() throws {
@@ -309,7 +309,7 @@ class TraceTests: XCTestCase {
         let telemetry = TelemetryReceiverMock()
         let core = PassthroughCoreMock(messageReceiver: telemetry)
         let random: Bool = .mockRandom()
-        config.statsComputationEnabled = random
+        config.computeClientSideStats = random
 
         // When
         Trace.enable(with: config, in: core)
