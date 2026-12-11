@@ -111,6 +111,22 @@ internal struct PortableFlagsConfiguration {
             )
         }
 
+        /// The entry without `fetchedAt` and `etag`, which change with each fetch of the same assignments.
+        var withoutRetrievalMetadata: Precomputed {
+            Precomputed(copying: self)
+        }
+
+        private init(copying entry: Precomputed) {
+            response = entry.response
+            context = entry.context
+            fetchedAt = nil
+            etag = nil
+            assignments = entry.assignments
+            evaluationErrors = entry.evaluationErrors
+            invalidEvaluationErrorKeys = entry.invalidEvaluationErrorKeys
+            dependencyEvaluations = entry.dependencyEvaluations
+        }
+
         func encode(to encoder: Encoder) throws {
             var container = encoder.container(keyedBy: CodingKeys.self)
             try container.encode(response, forKey: .response)
@@ -409,6 +425,18 @@ internal struct PortableFlagsConfiguration {
             Self.base64Decode(response)
         }
 
+        /// The response without the `created_at` field of the configuration, in standard base64. The backend sets a new
+        /// `created_at` each time it builds the same rules, so the configuration ID leaves it out, as the browser's does.
+        func responseWithoutCreatedAt() throws -> String {
+            guard let body else {
+                throw Failure.undecodableRules
+            }
+            return try UFCReader.removingFields(numbered: Self.createdAtFieldNumber, from: body).base64EncodedString()
+        }
+
+        /// The field number of `FlagsConfiguration.created_at` in `ufc.proto`.
+        private static let createdAtFieldNumber = 1
+
         /// Decodes base64 as the browser's protobuf library does, so that both accept the same strings:
         /// - the standard and the URL-safe alphabets, also mixed;
         /// - `=` anywhere, which ends a group, so padding is optional;
@@ -545,6 +573,35 @@ internal struct PortableFlagsConfiguration {
         return String(decoding: try JSONEncoder().encode(envelope), as: UTF8.self)
     }
 
+    /// The string that identifies what the configuration serves, for the core's configuration ID. It is the string that
+    /// the browser's `computeConfigurationId` hashes: `toString()` without the `fetchedAt` and `etag` of each entry, which
+    /// change with each fetch, and without the `created_at` field of the rules response, which changes with each build
+    /// of the same rules. The keys are sorted, so that the same configuration gives the same string in every process.
+    func identityString() throws -> String {
+        let identity = Identity(
+            precomputed: precomputed?.withoutRetrievalMetadata,
+            rulesResponse: try rules?.responseWithoutCreatedAt()
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        return String(decoding: try encoder.encode(identity), as: UTF8.self)
+    }
+
+    /// The envelope of `identityString()`: the rules entry has only its response, without `created_at`.
+    private struct Identity: Encodable {
+        let precomputed: Precomputed?
+        let rulesResponse: String?
+
+        private enum CodingKeys: String, CodingKey { case version, precomputed, rules }
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(Envelope.version(of: precomputed), forKey: .version)
+            try container.encodeIfPresent(precomputed, forKey: .precomputed)
+            try container.encodeIfPresent(rulesResponse.map { ["response": $0] }, forKey: .rules)
+        }
+    }
+
     private struct Envelope: Codable {
         private(set) var precomputed: Precomputed?
         private(set) var precomputedError: Failure?
@@ -577,10 +634,14 @@ internal struct PortableFlagsConfiguration {
 
         func encode(to encoder: Encoder) throws {
             var container = encoder.container(keyedBy: CodingKeys.self)
-            // Older readers reject version 2 instead of reading hashed keys as plain keys. Rules do not change the version.
-            try container.encode(precomputed?.assignments.obfuscation == nil ? 1 : 2, forKey: .version)
+            try container.encode(Self.version(of: precomputed), forKey: .version)
             try container.encodeIfPresent(precomputed, forKey: .precomputed)
             try container.encodeIfPresent(rules, forKey: .rules)
+        }
+
+        /// Older readers reject version 2 instead of reading hashed keys as plain keys. Rules do not change the version.
+        static func version(of precomputed: Precomputed?) -> Int {
+            precomputed?.assignments.obfuscation == nil ? 1 : 2
         }
     }
 }
