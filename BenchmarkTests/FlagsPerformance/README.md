@@ -56,12 +56,14 @@ xcodebuild build -project FlagsPerf.xcodeproj -scheme FlagsPerf -configuration R
 ```
 
 ```bash
-BENCH_SMALL_TOKEN=... BENCH_LARGE_TOKEN=... python3 run_bench.py --udid <UDID> --inputs inputs.json --out results/raw
+BENCH_CLIENT_TOKEN_SMALL=... BENCH_CLIENT_TOKEN_LARGE=... python3 run_bench.py --udid <UDID> --inputs inputs.json --out results/raw
 ```
 
 ```bash
 python3 to_perf_results.py --raw results/raw --out <ffe-system-test-data>/performance-suites/results/2026-12-first-pass/ios
 ```
+
+`run_locked.sh` takes the Mac lock `/tmp/ffe-perf-mac.lock`, shuts down other booted simulators, erases and boots its own iPhone 17 Pro (iOS 26.5) simulator, runs the driver, and shuts the simulator down before it releases the lock. The driver waits for a 1-minute load average below 6.0 before each stage and records the load before and after.
 
 `inputs.json` holds one entry per profile: `name`, `dd_env`, `token_env` (the name of the environment variable with the client token), `probe_key`, `lookup_keys` (one flag key per type), and `workflows` (flag key, type, context, expected variant). `make_inputs.py` builds it from `ffe-system-test-data/performance-suites`.
 

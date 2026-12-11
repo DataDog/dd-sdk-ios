@@ -10,6 +10,7 @@ passes it to the app through `SIMCTL_CHILD_BENCH_CONFIG` and never writes or pri
 
 import argparse
 import base64
+import datetime
 import json
 import os
 import subprocess
@@ -39,7 +40,7 @@ def host_snapshot():
             free_pages += int(line.split(":")[1].strip().rstrip("."))
     sysctl = sh("sysctl", "-n", "machdep.cpu.brand_string", "hw.ncpu", "hw.memsize").stdout.split("\n")
     return {
-        "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "time": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
         "uptime": sh("uptime").stdout.strip(),
         "load_1m": os.getloadavg()[0],
         "cpu_brand": sysctl[0].strip(),
@@ -47,8 +48,21 @@ def host_snapshot():
         "memsize_bytes": int(sysctl[2]),
         "free_memory_bytes": free_pages * page,
         "power": sh("pmset", "-g", "batt").stdout.splitlines()[0].strip(),
+        "rtt_ms": connect_rtt_ms(),
         "booted_devices": [l.strip() for l in sh("xcrun", "simctl", "list", "devices", "booted").stdout.splitlines() if "Booted" in l],
     }
+
+
+def connect_rtt_ms(host="preview.ff-cdn.datad0g.com"):
+    """TCP connect time from the Mac to the CDN, median of 5."""
+    values = []
+    for _ in range(5):
+        r = sh("curl", "-s", "-o", "/dev/null", "-w", "%{time_connect}", f"https://{host}/", check=False, timeout=15)
+        try:
+            values.append(float(r.stdout) * 1000)
+        except ValueError:
+            pass
+    return sorted(values)[len(values) // 2] if values else None
 
 
 def wait_for_load(limit, max_wait):
@@ -106,6 +120,7 @@ def base_config(profile, token, mode, run_id, key, track_exposures=True):
         "targeting_key": key,
         "attributes": profile.get("attributes", {}),
         "probe_key": profile.get("probe_key"),
+        "cache_wait_seconds": 15,
     }
 
 
@@ -153,7 +168,7 @@ def run_lookup(sim, profile, token, iterations, out_dir):
     for exposures in (True, False):
         sim.uninstall(); sim.install()
         config = base_config(profile, token, "lookup", f"lookup-exposures-{'on' if exposures else 'off'}",
-                             f"perf-ios-lookup-{profile['name']}", track_exposures=exposures)
+                             profile.get("lookup_targeting_key", f"perf-ios-lookup-{profile['name']}"), track_exposures=exposures)
         config["lookup"] = {"iterations": iterations, "warmup": 1000, "keys": profile["lookup_keys"]}
         r = sim.launch(config, timeout=900)
         r["track_exposures"] = exposures
@@ -166,15 +181,20 @@ def run_lookup(sim, profile, token, iterations, out_dir):
 def run_workflows(sim, profile, token, iterations, out_dir):
     if not profile.get("workflows"):
         return None
-    sim.uninstall(); sim.install()
-    config = base_config(profile, token, "workflow", "workflows", f"perf-ios-wf-{profile['name']}")
-    config["lookup"] = {"iterations": iterations, "warmup": 1000, "keys": {}}
-    config["workflows"] = profile["workflows"]
-    r = sim.launch(config, timeout=1800)
-    for w in r.get("workflows", []):
-        print(f"workflow {profile['name']} {w['name']}: correct={w['correct']} variant={w.get('variant')} expected={w.get('expected_variant')} p50={w['stats']['p50']}", flush=True)
-    write_raw(out_dir, f"raw-workflows-{profile['name']}.json", r)
-    return r
+    results = []
+    for exposures in (True, False):
+        sim.uninstall(); sim.install()
+        config = base_config(profile, token, "workflow", f"workflows-exposures-{'on' if exposures else 'off'}",
+                             f"perf-ios-wf-{profile['name']}", track_exposures=exposures)
+        config["lookup"] = {"iterations": iterations, "warmup": 1000, "keys": {}}
+        config["workflows"] = profile["workflows"]
+        r = sim.launch(config, timeout=1800)
+        r["track_exposures"] = exposures
+        results.append(r)
+        for w in r.get("workflows", []):
+            print(f"workflow {profile['name']} exposures={exposures} {w['name']}: correct={w['correct']} variant={w.get('variant')} expected={w.get('expected_variant')} p50={w['stats']['p50']}", flush=True)
+    write_raw(out_dir, f"raw-workflows-{profile['name']}.json", results)
+    return results
 
 
 def main():
@@ -186,7 +206,7 @@ def main():
     p.add_argument("--runs", type=int, default=50)
     p.add_argument("--iterations", type=int, default=100_000)
     p.add_argument("--only", action="append", choices=["cold", "warm", "lookup", "workflow"])
-    p.add_argument("--load-limit", type=float, default=4.0)
+    p.add_argument("--load-limit", type=float, default=6.0)
     args = p.parse_args()
 
     with open(args.inputs) as f:
@@ -200,7 +220,7 @@ def main():
         if not token:
             sys.exit(f"missing client token in ${profile['token_env']}")
         for stage in stages:
-            wait_for_load(args.load_limit, 900)
+            load_ok = wait_for_load(args.load_limit, 1800)
             before = host_snapshot()
             started = time.time()
             if stage == "cold":
@@ -212,7 +232,8 @@ def main():
             else:
                 run_workflows(sim, profile, token, args.iterations, args.out)
             write_raw(args.out, f"host-{stage}-{profile['name']}.json",
-                      {"before": before, "after": host_snapshot(), "duration_s": time.time() - started})
+                      {"before": before, "after": host_snapshot(), "duration_s": time.time() - started,
+                       "load_limit": args.load_limit, "load_limit_met_before": load_ok})
 
 
 if __name__ == "__main__":
