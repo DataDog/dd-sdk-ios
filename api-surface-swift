@@ -1652,7 +1652,21 @@ public struct FlagExposureDecision: Equatable
 public struct FlagDetailsWithExposure<T: Equatable>
     public let details: FlagDetails<T>
     public let exposure: FlagExposureDecision
-    public init(details: FlagDetails<T>, exposure: FlagExposureDecision)
+    public let telemetry: FlagEvaluationTelemetry?
+    public init(details: FlagDetails<T>, exposure: FlagExposureDecision, telemetry: FlagEvaluationTelemetry? = nil)
+public struct FlagEvaluationTelemetry: Equatable
+    public let evaluatedAtMs: Int64
+    public let evaluationsPolicy: String
+    public let exposuresPolicy: String
+    public let observeFullEvaluationData: Bool
+    public let valueType: String?
+    public let doLog: Bool
+    public let serialID: Int64?
+    public let targetingRuleKey: String?
+    public let exposureFeatures: [String: AnyValue]
+    public let evaluationFeatures: [String: AnyValue]
+    public init(evaluatedAtMs: Int64,evaluationsPolicy: String,exposuresPolicy: String,observeFullEvaluationData: Bool,valueType: String?,doLog: Bool,serialID: Int64?,targetingRuleKey: String?,exposureFeatures: [String: AnyValue],evaluationFeatures: [String: AnyValue])
+    public var flagMetadata: [String: AnyValue]
 public protocol FlagsClientProtocol: AnyObject
     var state: FlagsStateObservable
     func onFirstFlags(_ listener: @escaping FlagsClientEventListener) -> any FlagsSubscription
