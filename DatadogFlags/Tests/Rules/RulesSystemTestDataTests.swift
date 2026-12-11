@@ -6,6 +6,7 @@
 
 import XCTest
 
+@_spi(Internal)
 @testable import DatadogFlags
 
 #if targetEnvironment(simulator) || targetEnvironment(macCatalyst) || os(macOS)

@@ -60,3 +60,25 @@ internal final class RulesConfigurationFetcher {
         }
     }
 }
+
+extension Flags {
+    /// Fetches the rules-based configuration as a detached configuration with a rules entry, like the browser's
+    /// `fetchRulesConfiguration`. The completion runs on a background queue.
+    ///
+    /// The request uses the site, environment and client token of the core, and the custom endpoint and custom headers of
+    /// `Flags.Configuration`. It fails with `.clientNotInitialized` before `Flags.enable()`. See
+    /// `RulesConfigurationFetcher.fetch(flagSelection:completion:)` for `flagSelection` and the errors.
+    /// > Warning: This is an internal method and can break in the future.
+    @_spi(Internal)
+    public static func fetchRulesConfiguration(
+        flagSelection: Flags.FlagSelection? = nil,
+        in core: DatadogCoreProtocol = CoreRegistry.default,
+        completion: @escaping (Result<PortableFlagsConfiguration, FlagsError>) -> Void
+    ) {
+        guard let fetcher = configurationFetcher(in: core) else {
+            DispatchQueue.global(qos: .utility).async { completion(.failure(.clientNotInitialized)) }
+            return
+        }
+        RulesConfigurationFetcher(fetcher: fetcher).fetch(flagSelection: flagSelection, completion: completion)
+    }
+}

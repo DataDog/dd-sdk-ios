@@ -464,6 +464,75 @@ final class PrecomputedConfigurationFetcherTests: XCTestCase {
             }
         }
     }
+
+    // MARK: - SPI
+
+    func testTheSPIFetchesWithTheFetcherOfTheFlagsFeature() throws {
+        // Given
+        let core = FeatureRegistrationCoreMock()
+        var request: URLRequest?
+        let fetcher = FlagAssignmentsFetcher(customEndpoint: nil, customHeaders: nil, flagSelection: nil, featureScope: featureScope) { sent, completion in
+            request = sent
+            // swiftlint:disable:next force_unwrapping
+            let response = HTTPURLResponse(url: .mockAny(), statusCode: 200, httpVersion: nil, headerFields: nil)!
+            completion(.success((Self.body, response)))
+        }
+        try core.register(feature: FlagsFeature(configuration: .init(), featureScope: featureScope, core: core, flagAssignmentsFetcher: fetcher))
+        let context = FlagsEvaluationContext(targetingKey: "user-1", attributes: ["dd_experimentation_opt_out_at": .string("2026-01-01T00:00:00Z")])
+
+        // When
+        let completed = expectation(description: "completed")
+        var captured: Result<PortableFlagsConfiguration, FlagsError>?
+        Flags.fetchPrecomputedConfiguration(for: context, experimentationOptOutMode: .immediate, in: core) { result in
+            captured = result
+            completed.fulfill()
+        }
+        wait(for: [completed], timeout: 5)
+
+        // Then: the request carries the opt-out mode, and the response that does not acknowledge it is rejected.
+        let body = try XCTUnwrap(request?.httpBody.map { String(decoding: $0, as: UTF8.self) })
+        XCTAssertTrue(body.contains("evaluation_options"), body)
+        guard case .failure(.invalidResponse) = captured else {
+            return XCTFail("Expected invalidResponse, got \(String(describing: captured))")
+        }
+    }
+
+    func testTheSPIReturnsAConfigurationWithThePrecomputedEntry() throws {
+        // Given
+        let core = FeatureRegistrationCoreMock()
+        let fetcher = FlagAssignmentsFetcher(customEndpoint: nil, customHeaders: nil, flagSelection: nil, featureScope: featureScope) { _, completion in
+            // swiftlint:disable:next force_unwrapping
+            let response = HTTPURLResponse(url: .mockAny(), statusCode: 200, httpVersion: nil, headerFields: nil)!
+            completion(.success((Self.body, response)))
+        }
+        try core.register(feature: FlagsFeature(configuration: .init(), featureScope: featureScope, core: core, flagAssignmentsFetcher: fetcher))
+
+        // When
+        let completed = expectation(description: "completed")
+        var captured: Result<PortableFlagsConfiguration, FlagsError>?
+        Flags.fetchPrecomputedConfiguration(for: FlagsEvaluationContext(targetingKey: "user-1"), in: core) { result in
+            captured = result
+            completed.fulfill()
+        }
+        wait(for: [completed], timeout: 5)
+
+        // Then
+        let configuration = try XCTUnwrap(captured?.get())
+        XCTAssertEqual(configuration.precomputed?.response, String(decoding: Self.body, as: UTF8.self))
+        XCTAssertEqual(configuration.precomputed?.context, ["targetingKey": .string("user-1")])
+        XCTAssertNil(configuration.rules)
+    }
+
+    func testTheSPIFailsBeforeFlagsIsEnabled() {
+        let completed = expectation(description: "completed")
+        Flags.fetchPrecomputedConfiguration(for: .mockAny(), in: FeatureRegistrationCoreMock()) { result in
+            guard case .failure(.clientNotInitialized) = result else {
+                return XCTFail("Expected clientNotInitialized, got \(result)")
+            }
+            completed.fulfill()
+        }
+        wait(for: [completed], timeout: 5)
+    }
 }
 
 /// A feature scope that delivers the SDK context only when the test calls `completeContext()`.

@@ -96,3 +96,36 @@ internal final class PrecomputedConfigurationFetcher {
         )
     }
 }
+
+extension Flags {
+    /// Fetches the precomputed assignments of `context` as a detached configuration with a precomputed entry, like the
+    /// browser's `fetchPrecomputedConfiguration`. The completion runs on a background queue.
+    ///
+    /// The request uses the site, environment and client token of the core, and the custom endpoint, custom headers and
+    /// flag selection of `Flags.Configuration`. It fails with `.clientNotInitialized` before `Flags.enable()`.
+    ///
+    /// - Parameter experimentationOptOutMode: The mode of the core that evaluates the result, so that an opted-out context
+    ///   is sent with its opt-out policy and the response must acknowledge it.
+    /// > Warning: This is an internal method and can break in the future.
+    @_spi(Internal)
+    public static func fetchPrecomputedConfiguration(
+        for context: FlagsEvaluationContext,
+        experimentationOptOutMode: FlagsClient.ExperimentationOptOutMode = .disabled,
+        in core: DatadogCoreProtocol = CoreRegistry.default,
+        completion: @escaping (Result<PortableFlagsConfiguration, FlagsError>) -> Void
+    ) {
+        guard let fetcher = configurationFetcher(in: core) else {
+            DispatchQueue.global(qos: .utility).async { completion(.failure(.clientNotInitialized)) }
+            return
+        }
+        PrecomputedConfigurationFetcher(fetcher: fetcher, experimentationOptOutMode: experimentationOptOutMode).fetch(for: context) { result in
+            completion(result.map { PortableFlagsConfiguration(precomputed: $0) })
+        }
+    }
+
+    /// The fetcher of the Flags feature, or `nil` before `Flags.enable()`. Without the feature, the core has no scope that
+    /// gives the SDK context, so a fetch would never complete.
+    static func configurationFetcher(in core: DatadogCoreProtocol) -> FlagAssignmentsFetcher? {
+        core.get(feature: FlagsFeature.self)?.flagAssignmentsFetcher as? FlagAssignmentsFetcher
+    }
+}
