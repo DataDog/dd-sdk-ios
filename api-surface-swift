@@ -1564,6 +1564,13 @@ public enum SessionReplay
         public var featureFlags: FeatureFlags
         public init(replaySampleRate: SampleRate = .maxSampleRate,textAndInputPrivacyLevel: TextAndInputPrivacyLevel = .maskAll,imagePrivacyLevel: ImagePrivacyLevel = .maskAll,touchPrivacyLevel: TouchPrivacyLevel = .hide,startRecordingImmediately: Bool = true,customEndpoint: URL? = nil,featureFlags: FeatureFlags = .defaults)
         public mutating func setAdditionalNodeRecorders(_ additionalNodeRecorders: [SessionReplayNodeRecorder])
+        public mutating func setCustomTextViewClasses(_ classes: [AnyClass])
+        public mutating func setCustomImageSemantics(_ semantics: @escaping @MainActor (UIView) -> CustomImageSemantics?)
+[?] extension SessionReplay.Configuration
+    public struct CustomImageSemantics: Sendable, Equatable
+        public let hasContent: Bool
+        public let isBundled: Bool
+        public init(hasContent: Bool, isBundled: Bool)
 [?] extension SessionReplay.Configuration
     public typealias FeatureFlags = [FeatureFlag: Bool]
     public enum FeatureFlag: String
