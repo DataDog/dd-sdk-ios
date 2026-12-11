@@ -1,5 +1,7 @@
 # Unreleased
 
+- [FEATURE] Flags: Add `Flags.Configuration.staleAfter` and `Flags.Configuration.expireAfter` to limit the age of served flags from the start of their request, until `setEvaluationContext` fetches new flags. Past `staleAfter`, the client still serves the flags with reason `STALE`, and the state becomes `.stale`. Past `expireAfter`, the client state becomes `.error` and evaluations return defaults until a new response arrives. Both are off by default. Adds `FlagsError.flagsExpired`; exhaustive switches need the new case. See [#3544][]
+
 # 3.23.0 / 24-11-2026
 
 - [FEATURE] Add the anonymous user ID to Trace spans as `meta.usr.anonymous_id`. See [#3480][]
@@ -1398,6 +1400,7 @@ Release `2.0` introduces breaking changes. Follow the [Migration Guide](MIGRATIO
 [#3489]: https://github.com/DataDog/dd-sdk-ios/pull/3489
 [#3492]: https://github.com/DataDog/dd-sdk-ios/pull/3492
 [#3463]: https://github.com/DataDog/dd-sdk-ios/pull/3463
+[#3544]: https://github.com/DataDog/dd-sdk-ios/pull/3544
 
 [@00fa9a]: https://github.com/00FA9A
 [@britton-earnin]: https://github.com/Britton-Earnin

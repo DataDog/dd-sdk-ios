@@ -22,15 +22,18 @@ internal struct LayerWireframeBuilder {
     private var pendingWebViewSlotIDs: Set<Int>
     private let embeddedContentSlots: [Int64: String]
     private var pendingEmbeddedContentSlots: [Int64: String]
+    private let redactor: ContentSnapshotRedactor
 
     init(
         contentSnapshots: [Int64: ContentSnapshotResult],
         webViewSlotIDs: Set<Int>,
+        redactor: ContentSnapshotRedactor,
         embeddedContentSlots: [Int64: String] = [:]
     ) {
         self.contentSnapshots = contentSnapshots
         self.webViewSlotIDs = webViewSlotIDs
         self.pendingWebViewSlotIDs = webViewSlotIDs
+        self.redactor = redactor
         self.embeddedContentSlots = embeddedContentSlots
         self.pendingEmbeddedContentSlots = embeddedContentSlots
     }
@@ -219,7 +222,7 @@ internal struct LayerWireframeBuilder {
         switch result {
         case .success(let imageSnapshot):
             do {
-                switch try imageSnapshot.redacted(parentTextInput: textInput) {
+                switch try redactor.redact(imageSnapshot, parentTextInput: textInput) {
                 case .image(let image):
                     let resource = ImageSnapshotResource(image: image, format: imageSnapshot.resourceFormat)
                     guard !resource.calculateIdentifier().isEmpty else {
