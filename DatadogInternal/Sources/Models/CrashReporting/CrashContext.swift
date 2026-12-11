@@ -78,7 +78,9 @@ public struct CrashContext: Codable, Equatable {
     public let applicationBundleType: BundleType
 
     /// The last RUM view in crashed app process.
-    public var lastRUMViewEvent: RUMViewEvent?
+    ///
+    /// It is type-erased because `DatadogInternal` does not define the RUM event models. `DatadogRUM` decodes it as `RUMViewEvent`.
+    public var lastRUMViewEvent: AnyCodable?
 
     /// State of the last RUM session in crashed app process.
     public var lastRUMSessionState: RUMSessionState?
@@ -111,7 +113,7 @@ public struct CrashContext: Codable, Equatable {
         carrierInfo: CarrierInfo?,
         lastIsAppInForeground: Bool,
         appLaunchDate: Date?,
-        lastRUMViewEvent: RUMViewEvent?,
+        lastRUMViewEvent: AnyCodable?,
         lastRUMSessionState: RUMSessionState?,
         lastRUMAttributes: RUMEventAttributes?,
         lastLogAttributes: LogEventAttributes?,
@@ -146,7 +148,7 @@ public struct CrashContext: Codable, Equatable {
 
     public init(
         _ context: DatadogContext,
-        lastRUMViewEvent: RUMViewEvent?,
+        lastRUMViewEvent: AnyCodable?,
         lastRUMSessionState: RUMSessionState?,
         lastRUMAttributes: RUMEventAttributes?,
         lastLogAttributes: LogEventAttributes?,
@@ -201,7 +203,7 @@ public struct CrashContext: Codable, Equatable {
         // Older, already-persisted crash contexts predate this field, so it must be decoded
         // leniently to avoid dropping crash reports captured by a prior SDK version.
         applicationBundleType = try container.decodeIfPresent(BundleType.self, forKey: .applicationBundleType) ?? .iOSApp
-        lastRUMViewEvent = try container.decodeIfPresent(RUMViewEvent.self, forKey: .lastRUMViewEvent)
+        lastRUMViewEvent = try container.decodeIfPresent(AnyCodable.self, forKey: .lastRUMViewEvent)
         lastRUMSessionState = try container.decodeIfPresent(RUMSessionState.self, forKey: .lastRUMSessionState)
         lastLogAttributes = try container.decodeIfPresent(LogEventAttributes.self, forKey: .lastLogAttributes)
         lastRUMAttributes = try container.decodeIfPresent(RUMEventAttributes.self, forKey: .lastRUMAttributes)

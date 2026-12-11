@@ -147,6 +147,17 @@ internal extension RUMViewUpdateEvent {
     }
 }
 
+internal extension RUMVitalOperationStepEvent.Vital.FailureReason {
+    /// Creates the event model value from the public `RUMFeatureOperationFailureReason`.
+    init(_ reason: RUMFeatureOperationFailureReason) {
+        switch reason {
+        case .error: self = .error
+        case .abandoned: self = .abandoned
+        case .other: self = .other
+        }
+    }
+}
+
 internal extension DDThread {
     var toRUMDataFormat: RUMErrorEvent.Error.Threads {
         return .init(

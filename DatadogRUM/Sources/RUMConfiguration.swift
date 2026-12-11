@@ -14,11 +14,6 @@ import QuartzCore
 @_exported import enum DatadogInternal.URLSessionInstrumentation
 @_exported import enum DatadogInternal.TracingHeaderType
 @_exported import enum DatadogInternal.TraceContextInjection
-@_exported import struct DatadogInternal.RUMViewEvent
-@_exported import struct DatadogInternal.RUMResourceEvent
-@_exported import struct DatadogInternal.RUMErrorEvent
-@_exported import struct DatadogInternal.RUMActionEvent
-@_exported import struct DatadogInternal.RUMLongTaskEvent
 @_exported import struct DatadogInternal.ProfilingOptions
 @_exported import protocol DatadogInternal.CACurrentMediaTimeProvider
 @_exported import struct DatadogInternal.MediaTimeProvider

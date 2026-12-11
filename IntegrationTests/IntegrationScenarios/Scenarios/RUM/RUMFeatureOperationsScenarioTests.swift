@@ -8,6 +8,7 @@ import HTTPServerMock
 import TestUtilities
 import XCTest
 import DatadogInternal
+@testable import DatadogRUM
 
 private extension ExampleApplication {
     func tapStartLoginFlow() {
@@ -205,15 +206,15 @@ class RUMFeatureOperationsScenarioTests: IntegrationTests, RUMCommonAsserts {
         XCTAssertEqual(failureEvents.count, 3, "Should have three photo upload failure events")
 
         let expectedFailures = [
-            ("photo1", RUMVitalOperationStepEvent.Vital.FailureReason.error),
-            ("photo2", RUMVitalOperationStepEvent.Vital.FailureReason.abandoned),
-            ("photo3", RUMVitalOperationStepEvent.Vital.FailureReason.other)
+            ("photo1", RUMFeatureOperationFailureReason.error),
+            ("photo2", RUMFeatureOperationFailureReason.abandoned),
+            ("photo3", RUMFeatureOperationFailureReason.other)
         ]
 
         zip(failureEvents.sorted { $0.operationKey ?? "" < $1.operationKey ?? "" }, expectedFailures)
         .forEach { event, expectedFailure in
             XCTAssertEqual(event.operationKey, expectedFailure.0)
-            XCTAssertEqual(event.failureReason, expectedFailure.1)
+            XCTAssertEqual(event.failureReason?.rawValue, expectedFailure.1.rawValue)
         }
     }
 
