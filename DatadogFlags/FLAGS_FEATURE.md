@@ -190,6 +190,8 @@ flowchart LR
 - Startup cache selection and failed-refresh fallback normally require an identical context (same targeting key and attributes). An active subject-authorization boundary permits eligible assignments for the same targeting key when other attributes differ. Experimentation opt-out modes still require the full context and policy to match.
 - When a later context replaces a context that already has fresh assignments, the previous assignments stay readable while the new fetch is in flight (state `.reconciling`). An experimentation opt-out mode or an active subject-authorization boundary can make them ineligible.
 - `initializationTimeout` applies only to the first `setEvaluationContext` call. On timeout, the completion receives `.initializationTimedOut`. If that request is still current, the state becomes `.stale` (eligible retained assignments) or `.error`. The request continues and can still move the client to `.ready`.
+- `Flags.Configuration.expireAfter` (seconds, default `nil` = no limit) limits the age of served assignments from the start of their request. Fetches happen only on `setEvaluationContext`, so apps must call it more often than the limit. In-process flags are retired by a monotonic-clock timer; reads use only the wall clock. Cached flags count from their stored request time (a future time counts as 0; a missing or undecodable time loads nothing). Past the limit, the state becomes `.error`, evaluations return defaults, and a failed refresh completes with `FlagsError.flagsExpired` until a new response arrives. Negative values and NaN become 0.
+- `Flags.Configuration.staleAfter` (seconds, default `nil` = no limit) is the soft limit, with the same clock rules. Past it, the client still serves the assignments with reason `STALE` and no error, and a `.ready` client changes to `.stale` (one event per episode). The state stays `.reconciling` during a context update. A response in the `staleAfter` window installs, caches and succeeds with state `.stale`. A newer response younger than the limit returns to `.ready`. A `staleAfter` that is not less than `expireAfter` logs a warning and is ignored.
 
 ### Client State
 
@@ -198,8 +200,8 @@ flowchart LR
 | `.notReady` | No context set yet |
 | `.reconciling` | Fetch in progress; previous assignments may still be served |
 | `.ready` | Assignments for the latest context are loaded |
-| `.stale` | A fetch failed or initialization timed out; eligible retained assignments are served |
-| `.error` | Evaluations return defaults: `.invalidContext` for invalid context, `.general` when an active subject-authorization boundary has no readable assignments, or `.providerNotReady` for other failures without eligible assignments |
+| `.stale` | A fetch failed or initialization timed out, or the served assignments reached `staleAfter`; eligible retained assignments are served |
+| `.error` | Evaluations return defaults: `.invalidContext` for invalid context, `.general` when an active subject-authorization boundary has no readable assignments or the flags reached `expireAfter`, or `.providerNotReady` for other failures without eligible assignments |
 
 Listeners are held weakly and called with the current state when added. A state can be skipped if a newer one supersedes it.
 
@@ -267,7 +269,7 @@ See [the README](README.md#subject-authorization-for-assignment-downloads) for t
 ### "Every flag returns its default value"
 **Causes:** Check `details.error` and `client.state.currentState` to find which of these applies. Every error result has `details.reason` set to `"ERROR"`:
 - `.providerNotReady`: no context set yet and no cache, or no subject-authorization boundary is active and either the fetch is still running without readable assignments or an ordinary fetch failure has no eligible fallback.
-- `.general`: an active subject-authorization boundary has no readable assignments for the requested subject.
+- `.general`: an active subject-authorization boundary has no readable assignments for the requested subject, or the flags reached `expireAfter` after a context request, also while a refresh is in flight.
 - `.flagNotFound`: the key is not in the assignments. The flag is missing in this environment, not targeted at this subject, excluded by `flagSelection`, or the key is misspelled.
 - `.typeMismatch`: the getter type differs from the flag's type, or the numeric value has no valid read for the getter. `getIntegerValue` needs a whole value within `Int` range. `getDoubleValue` needs a fractional value or a whole value that `Double` represents exactly. Values that overflow `Double`, and nonzero values that round to zero, fail both. The served `integer`, `number`, or `float` label does not change the result.
 - Known limitation: with older `JSONDecoder` implementations (seen with Swift 5.4 corelibs Foundation; expected on iOS and tvOS 15–16 and macOS 12–13, not verified there), a number outside `Double` range such as `1e400` can make the whole response invalid instead of only that flag. Newer OS versions return `.typeMismatch` for that flag only.

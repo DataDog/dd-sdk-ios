@@ -7,6 +7,7 @@
 #if os(iOS)
 import Foundation
 import DatadogInternal
+import UIKit
 
 // swiftlint:disable duplicate_imports
 @_exported import enum DatadogInternal.SessionReplayPrivacyLevel
@@ -62,6 +63,10 @@ extension SessionReplay {
 
         internal var _additionalNodeRecorders: [NodeRecorder] = []
 
+        internal var _customTextViewClasses: [AnyClass] = []
+
+        internal var _customImageSemantics: CustomImageSemanticsProvider?
+
         // swiftlint:disable function_default_parameter_at_end
 
         /// Creates Session Replay configuration
@@ -97,8 +102,35 @@ extension SessionReplay {
         public mutating func setAdditionalNodeRecorders(_ additionalNodeRecorders: [SessionReplayNodeRecorder]) {
             self._additionalNodeRecorders = additionalNodeRecorders
         }
+
+        @_spi(Internal)
+        public mutating func setCustomTextViewClasses(_ classes: [AnyClass]) {
+            self._customTextViewClasses = classes
+        }
+
+        @_spi(Internal)
+        public mutating func setCustomImageSemantics(
+            _ semantics: @escaping @MainActor (UIView) -> CustomImageSemantics?
+        ) {
+            self._customImageSemantics = semantics
+        }
     }
 }
+
+extension SessionReplay.Configuration {
+    @_spi(Internal)
+    public struct CustomImageSemantics: Sendable, Equatable {
+        public let hasContent: Bool
+        public let isBundled: Bool
+
+        public init(hasContent: Bool, isBundled: Bool) {
+            self.hasContent = hasContent
+            self.isBundled = isBundled
+        }
+    }
+}
+
+internal typealias CustomImageSemanticsProvider = @MainActor (UIView) -> SessionReplay.Configuration.CustomImageSemantics?
 
 extension SessionReplay.Configuration {
     public typealias FeatureFlags = [FeatureFlag: Bool]

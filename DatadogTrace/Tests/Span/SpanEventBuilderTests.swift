@@ -857,7 +857,7 @@ class SpanEventBuilderTests: XCTestCase {
 
     func testWhenStatsComputationIsEnabled_itStampsComputeStatsZero() throws {
         // Given
-        let builder: SpanEventBuilder = .mockWith(statsComputationEnabled: true)
+        let builder: SpanEventBuilder = .mockWith(computeClientSideStats: true)
 
         // When
         let span = builder.createSpanEvent(
@@ -883,7 +883,7 @@ class SpanEventBuilderTests: XCTestCase {
 
     func testWhenStatsComputationIsDisabled_itOmitsComputeStatsTag() throws {
         // Given
-        let builder: SpanEventBuilder = .mockWith(statsComputationEnabled: false)
+        let builder: SpanEventBuilder = .mockWith(computeClientSideStats: false)
 
         // When
         let span = builder.createSpanEvent(
@@ -909,7 +909,7 @@ class SpanEventBuilderTests: XCTestCase {
 
     func testWhenStatsComputationIsEnabled_aUserComputeStatsTagCannotOverrideTheOptOut() throws {
         // Given
-        let builder: SpanEventBuilder = .mockWith(statsComputationEnabled: true)
+        let builder: SpanEventBuilder = .mockWith(computeClientSideStats: true)
 
         // When the user tries to set the reserved `_dd.compute_stats` tag to a non-"0" value
         let span = builder.createSpanEvent(
@@ -936,7 +936,7 @@ class SpanEventBuilderTests: XCTestCase {
 
     func testWhenStatsComputationIsDisabled_aUserComputeStatsTagIsKept() throws {
         // Given
-        let builder: SpanEventBuilder = .mockWith(statsComputationEnabled: false)
+        let builder: SpanEventBuilder = .mockWith(computeClientSideStats: false)
 
         // When the user tries to set the reserved `_dd.compute_stats` tag while CSS is disabled
         let span = builder.createSpanEvent(
@@ -969,7 +969,7 @@ class SpanEventBuilderTests: XCTestCase {
         for (label, mappedValue, mapper) in mappers {
             for statsEnabled in [true, false] {
                 // Given
-                let builder: SpanEventBuilder = .mockWith(eventsMapper: mapper, statsComputationEnabled: statsEnabled)
+                let builder: SpanEventBuilder = .mockWith(eventsMapper: mapper, computeClientSideStats: statsEnabled)
 
                 // When
                 let span = builder.createSpanEvent(
