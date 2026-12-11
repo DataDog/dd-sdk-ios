@@ -26,9 +26,11 @@ public enum FlagsClientState: Sendable {
     /// Previously cached flags, if any, may still be available for evaluation during this state.
     case reconciling
 
-    /// A network request to fetch flags failed, but cached flags are still available for evaluation.
+    /// Flags are still available for evaluation, but they may be outdated.
     ///
-    /// Flag evaluations will return cached values, which may be outdated.
+    /// The client enters this state when a network request to fetch flags fails and cached flags are still available,
+    /// when a response arrives past ``Flags/Configuration/staleAfter``, or when the served flags reach
+    /// ``Flags/Configuration/staleAfter``. Past ``Flags/Configuration/staleAfter``, evaluations report reason `STALE`.
     case stale
 
     /// An unrecoverable error occurred and no flags are available for evaluation.

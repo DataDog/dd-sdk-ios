@@ -110,7 +110,7 @@ extension Trace {
         /// with `_dd.compute_stats=0` so the backend does not recompute stats for the same traffic.
         ///
         /// Default: `false`.
-        public var statsComputationEnabled: Bool
+        public var computeClientSideStats: Bool
 
         /// Custom server url for sending client-side stats.
         ///
@@ -118,7 +118,7 @@ extension Trace {
         /// so a separate override is required. Used mainly for integration tests against mock servers
         /// and for advanced setups with self-hosted collectors.
         ///
-        /// Has no effect unless client-side stats are enabled, see `statsComputationEnabled`.
+        /// Has no effect unless client-side stats are enabled, see `computeClientSideStats`.
         ///
         /// Default: `nil`.
         public var customStatsEndpoint: URL?
@@ -221,7 +221,7 @@ extension Trace {
         ///   - networkInfoEnabled: Determines if traces should be enriched with network connection information.
         ///   - eventMapper: Custom mapper for span events.
         ///   - customEndpoint: Custom server url for sending traces.
-        ///   - statsComputationEnabled: Determines if the SDK computes client-side APM stats.
+        ///   - computeClientSideStats: Determines if the SDK computes client-side APM stats.
         ///   - customStatsEndpoint: Custom server url for sending client-side stats.
         ///   - featureFlags: Feature flags to preview experimental features in Trace.
         public init(
@@ -233,7 +233,7 @@ extension Trace {
             networkInfoEnabled: Bool = false,
             eventMapper: EventMapper? = nil,
             customEndpoint: URL? = nil,
-            statsComputationEnabled: Bool = false,
+            computeClientSideStats: Bool = false,
             customStatsEndpoint: URL? = nil,
             featureFlags: FeatureFlags = .defaults
         ) {
@@ -245,7 +245,7 @@ extension Trace {
             self.networkInfoEnabled = networkInfoEnabled
             self.eventMapper = eventMapper
             self.customEndpoint = customEndpoint
-            self.statsComputationEnabled = statsComputationEnabled
+            self.computeClientSideStats = computeClientSideStats
             self.customStatsEndpoint = customStatsEndpoint
             self.featureFlags = featureFlags
         }
@@ -259,8 +259,8 @@ extension Trace.Configuration {
     public enum FeatureFlag: String, Sendable {
         /// Client-side APM stats.
         ///
-        /// Setting it to `true` enables client-side APM stats, even when `statsComputationEnabled` is `false`.
-        @available(*, deprecated, message: "Use Trace.Configuration.statsComputationEnabled instead.")
+        /// Setting it to `true` enables client-side APM stats, even when `computeClientSideStats` is `false`.
+        @available(*, deprecated, message: "Use Trace.Configuration.computeClientSideStats instead.")
         case clientSideStats = "client_side_stats"
     }
 }
@@ -280,13 +280,13 @@ extension Trace.Configuration.FeatureFlags {
 }
 
 extension Trace.Configuration {
-    /// Turns on `statsComputationEnabled` when the deprecated `clientSideStats` feature flag is set.
+    /// Turns on `computeClientSideStats` when the deprecated `clientSideStats` feature flag is set.
     ///
     /// The flag is matched by raw value so the SDK does not use the deprecated case itself.
     // TODO: RUM-20506 Remove with the `clientSideStats` feature flag in v4.
     internal mutating func applyDeprecatedFeatureFlags() {
         if featureFlags.contains(where: { $0.key.rawValue == "client_side_stats" && $0.value }) {
-            statsComputationEnabled = true
+            computeClientSideStats = true
         }
     }
 }
