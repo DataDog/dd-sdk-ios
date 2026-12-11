@@ -1,0 +1,280 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 60;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		F1000000000000000000A001 /* FlagsPerfApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1000000000000000000B001 /* FlagsPerfApp.swift */; };
+		F1000000000000000000A002 /* Benchmark.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1000000000000000000B002 /* Benchmark.swift */; };
+		F1000000000000000000A003 /* NetworkProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1000000000000000000B003 /* NetworkProbe.swift */; };
+		F1000000000000000000A011 /* DatadogCore in Frameworks */ = {isa = PBXBuildFile; productRef = F1000000000000000000C011 /* DatadogCore */; };
+		F1000000000000000000A012 /* DatadogFlags in Frameworks */ = {isa = PBXBuildFile; productRef = F1000000000000000000C012 /* DatadogFlags */; };
+		F1000000000000000000A013 /* DatadogOpenFeatureProvider in Frameworks */ = {isa = PBXBuildFile; productRef = F1000000000000000000C013 /* DatadogOpenFeatureProvider */; };
+		F1000000000000000000A014 /* OpenFeature in Frameworks */ = {isa = PBXBuildFile; productRef = F1000000000000000000C014 /* OpenFeature */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		F1000000000000000000B000 /* FlagsPerf.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = FlagsPerf.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F1000000000000000000B001 /* FlagsPerfApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlagsPerfApp.swift; sourceTree = "<group>"; };
+		F1000000000000000000B002 /* Benchmark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Benchmark.swift; sourceTree = "<group>"; };
+		F1000000000000000000B003 /* NetworkProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkProbe.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		F1000000000000000000D001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F1000000000000000000A011 /* DatadogCore in Frameworks */,
+				F1000000000000000000A012 /* DatadogFlags in Frameworks */,
+				F1000000000000000000A013 /* DatadogOpenFeatureProvider in Frameworks */,
+				F1000000000000000000A014 /* OpenFeature in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		F1000000000000000000E000 = {
+			isa = PBXGroup;
+			children = (
+				F1000000000000000000E001 /* FlagsPerf */,
+				F1000000000000000000E002 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		F1000000000000000000E001 /* FlagsPerf */ = {
+			isa = PBXGroup;
+			children = (
+				F1000000000000000000B001 /* FlagsPerfApp.swift */,
+				F1000000000000000000B002 /* Benchmark.swift */,
+				F1000000000000000000B003 /* NetworkProbe.swift */,
+			);
+			path = FlagsPerf;
+			sourceTree = "<group>";
+		};
+		F1000000000000000000E002 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				F1000000000000000000B000 /* FlagsPerf.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		F1000000000000000000F001 /* FlagsPerf */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F1000000000000000000G002 /* Build configuration list for PBXNativeTarget "FlagsPerf" */;
+			buildPhases = (
+				F1000000000000000000D002 /* Sources */,
+				F1000000000000000000D001 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = FlagsPerf;
+			packageProductDependencies = (
+				F1000000000000000000C011 /* DatadogCore */,
+				F1000000000000000000C012 /* DatadogFlags */,
+				F1000000000000000000C013 /* DatadogOpenFeatureProvider */,
+				F1000000000000000000C014 /* OpenFeature */,
+			);
+			productName = FlagsPerf;
+			productReference = F1000000000000000000B000 /* FlagsPerf.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		F1000000000000000000F000 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = F1000000000000000000G001 /* Build configuration list for PBXProject "FlagsPerf" */;
+			compatibilityVersion = "Xcode 15.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = F1000000000000000000E000;
+			packageReferences = (
+				F1000000000000000000H001 /* XCRemoteSwiftPackageReference "dd-sdk-ios" */,
+				F1000000000000000000H002 /* XCRemoteSwiftPackageReference "dd-openfeature-provider-swift" */,
+				F1000000000000000000H003 /* XCRemoteSwiftPackageReference "swift-sdk" */,
+			);
+			productRefGroup = F1000000000000000000E002 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				F1000000000000000000F001 /* FlagsPerf */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		F1000000000000000000D002 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F1000000000000000000A001 /* FlagsPerfApp.swift in Sources */,
+				F1000000000000000000A002 /* Benchmark.swift in Sources */,
+				F1000000000000000000A003 /* NetworkProbe.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		F1000000000000000000G011 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		F1000000000000000000G012 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		F1000000000000000000G021 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CODE_SIGN_IDENTITY = "-";
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.datadoghq.FlagsPerf;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		F1000000000000000000G022 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CODE_SIGN_IDENTITY = "-";
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.datadoghq.FlagsPerf;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		F1000000000000000000G001 /* Build configuration list for PBXProject "FlagsPerf" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F1000000000000000000G011 /* Debug */,
+				F1000000000000000000G012 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F1000000000000000000G002 /* Build configuration list for PBXNativeTarget "FlagsPerf" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F1000000000000000000G021 /* Debug */,
+				F1000000000000000000G022 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		F1000000000000000000H001 /* XCRemoteSwiftPackageReference "dd-sdk-ios" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/DataDog/dd-sdk-ios.git";
+			requirement = {
+				kind = exactVersion;
+				version = 3.23.0;
+			};
+		};
+		F1000000000000000000H002 /* XCRemoteSwiftPackageReference "dd-openfeature-provider-swift" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/DataDog/dd-openfeature-provider-swift.git";
+			requirement = {
+				kind = exactVersion;
+				version = 0.3.0;
+			};
+		};
+		F1000000000000000000H003 /* XCRemoteSwiftPackageReference "swift-sdk" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/open-feature/swift-sdk.git";
+			requirement = {
+				kind = upToNextMinorVersion;
+				minimumVersion = 0.3.1;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		F1000000000000000000C011 /* DatadogCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F1000000000000000000H001 /* XCRemoteSwiftPackageReference "dd-sdk-ios" */;
+			productName = DatadogCore;
+		};
+		F1000000000000000000C012 /* DatadogFlags */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F1000000000000000000H001 /* XCRemoteSwiftPackageReference "dd-sdk-ios" */;
+			productName = DatadogFlags;
+		};
+		F1000000000000000000C013 /* DatadogOpenFeatureProvider */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F1000000000000000000H002 /* XCRemoteSwiftPackageReference "dd-openfeature-provider-swift" */;
+			productName = DatadogOpenFeatureProvider;
+		};
+		F1000000000000000000C014 /* OpenFeature */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F1000000000000000000H003 /* XCRemoteSwiftPackageReference "swift-sdk" */;
+			productName = OpenFeature;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = F1000000000000000000F000 /* Project object */;
+}

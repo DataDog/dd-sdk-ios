@@ -1,0 +1,4 @@
+.build/
+results/
+*.xcodeproj/project.xcworkspace/
+*.xcodeproj/xcuserdata/
