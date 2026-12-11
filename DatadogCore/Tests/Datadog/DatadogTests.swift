@@ -578,6 +578,35 @@ class DatadogTests: XCTestCase {
         )
     }
 
+    func testGivenPersistentDirectoryCannotBeCreated_itInitializesAndStoresRemoteConfigurationInCoreDirectory() throws {
+        let dd = DD.mockWith(logger: CoreLoggerMock())
+        defer { dd.reset() }
+
+        // Given — the persistent location is a file, so the remote configuration directory can't be created in it
+        let persistentFileURL = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("com.datadoghq.ios-sdk-tests-\(UUID().uuidString)", isDirectory: false)
+        try Data().write(to: persistentFileURL)
+        defer { try? FileManager.default.removeItem(at: persistentFileURL) }
+
+        var config = defaultConfig
+        config.remoteConfiguration = .init(id: "test-id")
+        config.systemDirectory = { Directory(url: obtainUniqueTemporaryDirectory()) }
+        config.persistentDirectory = { Directory(url: persistentFileURL) }
+        config.httpClientFactory = { _ in HTTPClientMock() }
+
+        // When
+        Datadog.initialize(with: config, trackingConsent: .granted)
+        defer { Datadog.flushAndDeinitialize() }
+
+        // Then
+        let core = try XCTUnwrap(CoreRegistry.default as? DatadogCore)
+        XCTAssertEqual(core.remoteConfigurationProvider?.directory.url, core.directory.coreDirectory.url)
+        XCTAssertEqual(
+            dd.logger.errorMessages,
+            ["Failed to create the remote configuration directory, using the core directory instead"]
+        )
+    }
+
     func testCustomSDKInstance() throws {
         // When
         Datadog.initialize(
