@@ -6,7 +6,7 @@
 
 import XCTest
 import TestUtilities
-import DatadogRUM
+@testable import DatadogRUM
 
 class RUMConfigurationTests: XCTestCase {
     func testDefaultConfiguration() {
@@ -60,6 +60,16 @@ class RUMConfigurationTests: XCTestCase {
         XCTAssertFalse(overriddenFlags[.trackScrollAndSwipeActions], "should use the explicitly set value")
         XCTAssertTrue(emptyFlags[.viewUpdates], "should fall back to `.defaults` when not set")
         XCTAssertFalse(emptyFlags[.none], "should be `false` when the flag has no default")
+    }
+
+    func testFeatureFlagsTelemetryValues_reportAllFlagsWithResolvedValues() {
+        // Given
+        let defaults: RUM.Configuration.FeatureFlags = .defaults
+        let overridden: RUM.Configuration.FeatureFlags = [.trackScrollAndSwipeActions: false]
+
+        // Then
+        XCTAssertEqual(defaults.telemetryValues, ["rum.trackScrollAndSwipeActions:true", "rum.viewUpdates:true"])
+        XCTAssertEqual(overridden.telemetryValues, ["rum.trackScrollAndSwipeActions:false", "rum.viewUpdates:true"])
     }
 
     func testDefaultURLSessionTrackingConfiguration() {

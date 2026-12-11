@@ -79,8 +79,16 @@ extension CALayerSnapshot.SemanticObservationMapping {
         )
     }
 
-    static let imageView = Self { layer, _, _ in
-        guard let imageView = layer.delegate as? UIImageView else {
+    static let imageView = Self { layer, _, context in
+        guard let view = layer.delegate as? UIView else {
+            return nil
+        }
+
+        if let customImage = context.customImageSemantics?(view) {
+            return .init(semantics: .image(.init(customImage: customImage)), ignoresSublayers: true)
+        }
+
+        guard let imageView = view as? UIImageView else {
             return nil
         }
 
@@ -242,6 +250,10 @@ extension CALayerSnapshot.SemanticObservation.ImageSemantics {
             hasContent: image != nil,
             isContextual: image?.isContextual ?? false
         )
+    }
+
+    fileprivate init(customImage: SessionReplay.Configuration.CustomImageSemantics) {
+        self.init(hasContent: customImage.hasContent, isContextual: customImage.isBundled)
     }
 }
 

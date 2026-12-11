@@ -7,6 +7,7 @@
 #if os(iOS)
 import Foundation
 import DatadogInternal
+import UIKit
 
 // swiftlint:disable duplicate_imports
 @_exported import enum DatadogInternal.SessionReplayPrivacyLevel
@@ -62,6 +63,10 @@ extension SessionReplay {
 
         internal var _additionalNodeRecorders: [NodeRecorder] = []
 
+        internal var _customTextViewClasses: [AnyClass] = []
+
+        internal var _customImageSemantics: CustomImageSemanticsProvider?
+
         // swiftlint:disable function_default_parameter_at_end
 
         /// Creates Session Replay configuration
@@ -97,8 +102,35 @@ extension SessionReplay {
         public mutating func setAdditionalNodeRecorders(_ additionalNodeRecorders: [SessionReplayNodeRecorder]) {
             self._additionalNodeRecorders = additionalNodeRecorders
         }
+
+        @_spi(Internal)
+        public mutating func setCustomTextViewClasses(_ classes: [AnyClass]) {
+            self._customTextViewClasses = classes
+        }
+
+        @_spi(Internal)
+        public mutating func setCustomImageSemantics(
+            _ semantics: @escaping @MainActor (UIView) -> CustomImageSemantics?
+        ) {
+            self._customImageSemantics = semantics
+        }
     }
 }
+
+extension SessionReplay.Configuration {
+    @_spi(Internal)
+    public struct CustomImageSemantics: Sendable, Equatable {
+        public let hasContent: Bool
+        public let isBundled: Bool
+
+        public init(hasContent: Bool, isBundled: Bool) {
+            self.hasContent = hasContent
+            self.isBundled = isBundled
+        }
+    }
+}
+
+internal typealias CustomImageSemanticsProvider = @MainActor (UIView) -> SessionReplay.Configuration.CustomImageSemantics?
 
 extension SessionReplay.Configuration {
     public typealias FeatureFlags = [FeatureFlag: Bool]
@@ -126,16 +158,33 @@ extension SessionReplay.Configuration {
 
 extension SessionReplay.Configuration.FeatureFlags {
     /// The defaults Feature Flags applied to Session Replay Configuration
+    ///
+    /// **Every new flag must have an entry here**, so it is reported in configuration telemetry.
     public static var defaults: Self {
-        [
+        var defaults: Self = [
             .swiftui: false,
+            .heatmaps: false,
+            .compositionTreeRecording: false,
         ]
+        // Built from its raw value to avoid a deprecation warning. Customers can still pass it, so it is still reported.
+        if let deprecated = Key(rawValue: "screenChangeScheduling") {
+            defaults[deprecated] = false
+        }
+        return defaults
     }
 
     /// Enabled feature flag string values reported in RUM events.
     internal var stringValues: [String] {
         filter { $0.value }
             .map { $0.key.rawValue }
+            .sorted()
+    }
+
+    /// All flags with their resolved values, as `sr.<flag>:<value>` strings reported in configuration telemetry.
+    internal var telemetryValues: [String] {
+        Self.defaults
+            .merging(self) { _, custom in custom }
+            .map { "sr.\($0.key.rawValue):\($0.value)" }
             .sorted()
     }
 

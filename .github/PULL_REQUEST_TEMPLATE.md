@@ -11,6 +11,7 @@ A brief description of implementation details of this PR.
 - [ ] Make sure each commit and the PR mention the Issue number or JIRA reference
 - [ ] Add Objective-C interface for public APIs - see our [guidelines](https://datadoghq.atlassian.net/wiki/spaces/RUMP/pages/3157787243/RFC+-+Modular+Objective-C+Interface#Recommended-solution) (internal) 
 - [ ] Run `make api-surface` when adding new APIs
+- [ ] Run `make feature-docs-verify`; if a `*_FEATURE.md` is out of date, refresh it locally with the `/dd-sdk-ios:update-feature-docs` skill
 
 <details><summary>Metadata</summary>
 

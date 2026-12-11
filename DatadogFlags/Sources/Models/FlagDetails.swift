@@ -22,8 +22,12 @@ public enum FlagEvaluationError: Error {
     /// The evaluation context is invalid, for example an invalid experimentation opt-out timestamp.
     case invalidContext
 
-    /// The provider cannot evaluate the flag because the current subject has no authorized assignments.
+    /// The provider cannot evaluate the flag, for example because the current subject has no authorized assignments,
+    /// or because the flags reached ``Flags/Configuration/expireAfter``.
     case general
+
+    /// The flag's assignment cannot be parsed, for example because its variation type is not supported.
+    case parseError
 }
 
 /// Detailed information about a feature flag evaluation.
@@ -69,6 +73,7 @@ public struct FlagDetails<T>: Equatable where T: Equatable {
     ///
     /// Provides context about how the flag was evaluated, such as "TARGETING_MATCH" or "DEFAULT".
     /// Assignments restored from disk report "CACHED"; network assignments retain their response reason.
+    /// Past ``Flags/Configuration/staleAfter``, "STALE" replaces both.
     /// Returns `nil` when evaluation fails.
     public var reason: String?
 
@@ -87,6 +92,13 @@ public struct FlagDetails<T>: Equatable where T: Equatable {
     /// Internal evaluation-time consent for adapters. Never reconstructed from live configuration.
     @_spi(Internal)
     public var observeFullEvaluationData: Bool = false
+
+    /// Metadata of the split that served the value.
+    ///
+    /// Holds one `__dd_feature.<key>` entry, for example `__dd_feature.holdout.key`, for each feature that the
+    /// split sends to customer code. Values are `.string`, `.double` or `.bool`. The `__dd_feature.` prefix
+    /// is the stable contract. A failed evaluation has an empty dictionary.
+    public var flagMetadata: [String: AnyValue] = [:]
 
     /// Creates detailed flag evaluation information.
     ///
@@ -112,12 +124,24 @@ public struct FlagDetails<T>: Equatable where T: Equatable {
         self.error = error
         self.allocationKey = allocationKey
     }
+
+    /// Compares the public evaluation result: key, value, variant, reason, error, allocation key and flag metadata.
+    public static func == (lhs: FlagDetails<T>, rhs: FlagDetails<T>) -> Bool {
+        lhs.key == rhs.key
+            && lhs.value == rhs.value
+            && lhs.variant == rhs.variant
+            && lhs.reason == rhs.reason
+            && lhs.error == rhs.error
+            && lhs.allocationKey == rhs.allocationKey
+            && lhs.flagMetadata == rhs.flagMetadata
+    }
 }
 
 /// A side-effect-free snapshot of cached precomputed feature flag assignments.
 ///
 /// `FlagsSnapshot` is intended for diagnostics and export use cases. Reading a snapshot does not record
-/// evaluations, exposures, or RUM feature flag evaluations. A snapshot may include assignments that have not
+/// evaluations, exposures, or RUM feature flag evaluations. Unrepresentable numeric assignments are omitted.
+/// A snapshot may include assignments that have not
 /// been evaluated through ``FlagsClientProtocol/getValue(key:defaultValue:)`` or
 /// ``FlagsClientProtocol/getDetails(key:defaultValue:)``.
 @available(*, message: "This API is in preview and may change in future releases")
@@ -146,6 +170,7 @@ public struct FlagSnapshot: Equatable, Encodable {
     public let variant: String
 
     /// The reason why this assignment was returned. Disk-restored assignments report "CACHED".
+    /// Past ``Flags/Configuration/staleAfter``, "STALE" replaces the reason.
     public let reason: String
 
     /// Creates a feature flag assignment snapshot.
@@ -165,7 +190,7 @@ public struct FlagSnapshot: Equatable, Encodable {
     }
 
     internal init?(_ assignment: FlagAssignment) {
-        guard let value = assignment.variation.snapshotValue else {
+        guard assignment.hasRepresentableValue, let value = assignment.variation.snapshotValue else {
             return nil
         }
 

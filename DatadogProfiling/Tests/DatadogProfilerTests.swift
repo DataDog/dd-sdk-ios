@@ -37,6 +37,70 @@ final class DatadogProfilerTests: XCTestCase {
         super.tearDown()
     }
 
+    // MARK: - Teardown
+
+    func testDeinit_stopsNativeProfilerAndDiscardsItsProfile() throws {
+        for isInitiallyRunning in [true, false] {
+            try profilerQueue.sync {
+                // Given
+                var profiler: DatadogProfiler? = continuousProfiler()
+                weak var weakProfiler = profiler
+                XCTAssertEqual(dd_profiler_start(), 1)
+                addSampleToCurrentProfile()
+                if !isInitiallyRunning {
+                    dd_profiler_stop()
+                }
+
+                // When - releasing on the profiler queue must also complete without deadlocking.
+                profiler = nil
+
+                // Then
+                XCTAssertNil(weakProfiler)
+                XCTAssertEqual(dd_profiler_get_status(), DD_PROFILER_STATUS_STOPPED)
+                XCTAssertEqual(dd_pprof_sample_count(try XCTUnwrap(dd_profiler_get_profile())), 0)
+                XCTAssertTrue(core.events.isEmpty)
+                XCTAssertTrue(core.metadata.isEmpty)
+            }
+        }
+
+        // A replacement owner must not inherit samples from the previous instance.
+        let replacement = continuousProfiler()
+        XCTAssertEqual(dd_profiler_start(), 1)
+        withExtendedLifetime(replacement) {}
+    }
+
+    func testDeinit_whenNativeProfilerWasNotCreated_itDoesNotStartIt() {
+        // Given
+        var profiler: DatadogProfiler? = continuousProfiler()
+        weak var weakProfiler = profiler
+        XCTAssertEqual(dd_profiler_get_status(), DD_PROFILER_STATUS_NOT_CREATED)
+
+        // When
+        profiler = nil
+
+        // Then
+        XCTAssertNil(weakProfiler)
+        XCTAssertEqual(dd_profiler_get_status(), DD_PROFILER_STATUS_NOT_CREATED)
+    }
+
+    func testDeinit_withQueuedContext_itDoesNotRestartProfiler() {
+        // Given
+        var profiler: DatadogProfiler? = continuousProfiler(continuousProfilingSampled: true)
+        weak var weakProfiler = profiler
+        XCTAssertEqual(dd_profiler_start(), 1)
+        profilerQueue.suspend()
+        _ = profiler?.receive(message: .context(core.context), from: core)
+
+        // When
+        profiler = nil
+        profilerQueue.resume()
+        flushQueue()
+
+        // Then
+        XCTAssertNil(weakProfiler)
+        XCTAssertFalse(dd_profiler_is_running())
+    }
+
     // MARK: - receive(message:from:)
 
     func testReceiveRUMEvents() {
