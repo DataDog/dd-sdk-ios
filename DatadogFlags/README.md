@@ -271,6 +271,19 @@ The update workflow never merges or publishes an SDK release.
 `RulesConfigurationDecoderTests` also runs the shared UFC protobuf decoding vectors of [ffe-system-test-data](https://github.com/DataDog/ffe-system-test-data) (`ufc-protobuf-decoding/decoding-vectors.json`). Each vector gives protobuf bytes and whether the rules decoder must accept or reject them. The expected outcomes are those of SwiftProtobuf 1.41.0, and the Android SDK checks the same vectors.
 The `ufc-protobuf-decoding` source in `ci/feature-flags-precomputed-fixtures.json` pins them. `make feature-flags-fixtures-pull` fetches them into the git-ignored `DatadogFlags/Fixtures/ufc-protobuf-decoding` folder, with the same checks as the precomputed fixtures.
 
+## Shared rules evaluation tests
+
+`RulesSystemTestDataTests` runs the shared rules-based evaluation cases of [ffe-system-test-data](https://github.com/DataDog/ffe-system-test-data) against `RulesEvaluator`. The `rules-*` sources in `ci/feature-flags-precomputed-fixtures.json` pin them at the commit that the browser SDK uses, and `make feature-flags-fixtures-pull` fetches them into the git-ignored `DatadogFlags/Fixtures/rules` folder:
+
+| Source | Upstream path | Use |
+| --- | --- | --- |
+| `rules-core` | `evaluation-cases/` and `ufc-config.json` | The core cases, evaluated against `ufc.pb`. Their `capabilities` give the results with an experimentation opt-out. |
+| `rules-canonical-evaluator` | `rules-resources/generated/canonical-evaluator/` | `ufc.pb`, the shared `ufc-config.json` converted to protobuf by the backend converter, and `configuration-wire.json`, the same configuration as a portable string. |
+| `rules-dependent-flags` | `evaluation-suites/dependent-flags/` | The dependent-flags suite, converted from JSON with `UFCTestConverter`. |
+| `rules-regex` | `evaluation-suites/regex/` | The regex suite, converted the same way. |
+
+The tests skip the cases that do not apply, with the reason for each one: flags that the backend converter leaves out of `ufc.pb` or changes, `test-case-disabled-flag.json`, `test-case-null-shard-range-isolation.json`, and the regex suite's `backtracking.json`, which needs a linear-time regex engine. Every other case runs. The counts are not fixed, so a pin update runs the new cases without a test change.
+
 ## Evaluation telemetry privacy
 
 Evaluation telemetry is protected by default. Each event sends the targeting key as `sha256_` followed by the lowercase hex SHA-256 of its UTF-8 bytes, and omits the evaluation context. An empty targeting key is sent as an empty string. With the default experimentation opt-out mode (`.disabled`), an evaluation made before a flags configuration is available sends its event with the targeting key omitted. With `.immediate` or `.futureExperimentsOnly`, an evaluation for a requested context whose configuration is still loading sends that context's targeting key in protected form. In both consent modes, the SDK omits a targeting key that fails strict UTF-8 encoding, such as one with an unpaired UTF-16 surrogate, and still counts the evaluation.
