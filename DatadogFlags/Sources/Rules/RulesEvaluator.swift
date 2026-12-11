@@ -86,7 +86,8 @@ internal final class RulesEvaluator {
             context: context,
             nowMilliseconds: timestamp,
             experimentationOptOut: experimentationOptOut,
-            maxDependencyDepth: maxDependencyDepth
+            maxDependencyDepth: maxDependencyDepth,
+            observeFullEvaluationData: observeFullEvaluationData
         )
         let outcome: RulesEvaluationSession.Outcome?
         do {
@@ -98,14 +99,14 @@ internal final class RulesEvaluator {
         guard let outcome else {
             return result(.default, dependencies: session.dependencies(selectedKeys: []))
         }
-        guard let value = Self.value(outcome.assignment.value, as: T.self) else {
+        guard let value = outcome.assignment.variation(as: T.self) else {
             return failure(.typeMismatch, "Variation value cannot be read as \(T.self)", dependencies: session.dependencies(selectedKeys: []))
         }
         return RulesEvaluation(
             flagKey: flagKey,
             value: value,
             variant: outcome.assignment.variationKey,
-            reason: outcome.assignment.reason,
+            reason: outcome.reason,
             error: nil,
             assignment: outcome.assignment,
             evaluationTimestampMs: timestamp,
@@ -115,7 +116,7 @@ internal final class RulesEvaluator {
     }
 
     /// Whether a flag of `variationType` can be read as `T` before evaluating it. A number flag can be read as
-    /// `Int` or `Double`. Whether its value converts exactly is checked after evaluation.
+    /// `Int` or `Double`. After evaluation, `FlagAssignment.variation(as:)` reads the value, as for a precomputed flag.
     private static func accepts<T>(_ variationType: RulesVariationType, as type: T.Type) -> Bool {
         switch variationType {
         case .boolean: return T.self == Bool.self
@@ -124,29 +125,13 @@ internal final class RulesEvaluator {
         case .json: return T.self == AnyValue.self
         }
     }
-
-    /// Reads a served value as `T`. Numbers convert between `Int` and `Double` only when the conversion is exact:
-    /// `3.0` reads as `Int` 3, but `2.5` does not, and neither does an integer above 2^53 as `Double`.
-    private static func value<T>(_ value: RulesValue, as type: T.Type) -> T? {
-        switch value {
-        case .boolean(let value):
-            return value as? T
-        case .string(let value):
-            return value as? T
-        case .integer(let value):
-            return T.self == Double.self ? Double(exactly: value) as? T : Int(exactly: value) as? T
-        case .double(let value):
-            return T.self == Int.self ? Int(exactly: value) as? T : value as? T
-        case .object(let value):
-            return value as? T
-        }
-    }
 }
 
 /// The state of one evaluation, shared by the requested flag and its prerequisites: one context and one clock reading.
 private struct RulesEvaluationSession {
     struct Outcome {
-        let assignment: RulesAssignment
+        let assignment: FlagAssignment
+        let reason: RulesEvaluationReason
         /// The prerequisites of the selected rule, including theirs.
         let selectedDependencyKeys: [String]
     }
@@ -167,7 +152,7 @@ private struct RulesEvaluationSession {
     }
 
     private struct Memo {
-        let assignment: RulesAssignment
+        let assignment: FlagAssignment
         let descendantDepth: Int
         let selectedKeys: [String]
     }
@@ -183,6 +168,8 @@ private struct RulesEvaluationSession {
     let nowMilliseconds: Int64
     let experimentationOptOut: ExperimentationOptOut?
     let maxDependencyDepth: Int
+    /// The configuration's consent for full evaluation data. Every served assignment carries it.
+    let observeFullEvaluationData: Bool
 
     private var attributes: [UInt32: Resolution] = [:]
     /// The flags being evaluated, from the requested flag to the current prerequisite.
@@ -198,13 +185,15 @@ private struct RulesEvaluationSession {
         context: RulesEvaluationContext,
         nowMilliseconds: Int64,
         experimentationOptOut: ExperimentationOptOut?,
-        maxDependencyDepth: Int
+        maxDependencyDepth: Int,
+        observeFullEvaluationData: Bool
     ) {
         self.preparation = preparation
         self.context = context
         self.nowMilliseconds = nowMilliseconds
         self.experimentationOptOut = experimentationOptOut
         self.maxDependencyDepth = maxDependencyDepth
+        self.observeFullEvaluationData = observeFullEvaluationData
     }
 
     /// The prerequisites in evaluation order. Those in `selectedKeys` are present in the served assignment.
@@ -272,17 +261,18 @@ private struct RulesEvaluationSession {
                 case .failure(let invalid):
                     throw Failure(code: .parseError, message: invalid.message)
                 }
-                let assignment = RulesAssignment(
-                    value: variation.value,
-                    variationKey: variation.key,
-                    variationType: flag.variationType,
+                var assignment = FlagAssignment(
                     allocationKey: allocation.key,
-                    reason: split.reason,
+                    variationKey: variation.key,
+                    variation: variation.value,
+                    reason: split.reason.rawValue,
                     doLog: allocation.doLog,
-                    serialID: split.serialID,
-                    features: split.features
+                    serialID: split.serialID
                 )
-                return (Outcome(assignment: assignment, selectedDependencyKeys: dependencyKeys), maxReachedDepth - depth)
+                assignment.observeFullEvaluationData = observeFullEvaluationData
+                assignment.features = split.features
+                let outcome = Outcome(assignment: assignment, reason: split.reason, selectedDependencyKeys: dependencyKeys)
+                return (outcome, maxReachedDepth - depth)
             }
         }
         return (nil, maxReachedDepth - depth)
