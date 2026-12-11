@@ -133,6 +133,37 @@ static bool find_mono_api(const struct sigaction *action,
     return true;
 }
 
+/// Signals for which Mono always installs handlers other than its SIGSEGV/SIGBUS one
+/// (`mono_runtime_posix_install_handlers` in mini-posix.c).
+static const int mono_other_signals[] = { SIGFPE, SIGABRT, SIGILL };
+#define MONO_OTHER_SIGNALS_COUNT (sizeof(mono_other_signals) / sizeof(mono_other_signals[0]))
+
+/// Whether the current handlers have Mono's layout: one handler for both SIGSEGV and SIGBUS, and other handlers from
+/// the same image for SIGFPE, SIGABRT and SIGILL. With Mono linked statically, another handler in the app executable
+/// also passes the image check; a crash reporter usually installs one handler for every signal, so it doesn't match.
+static bool has_mono_handler_layout(const struct sigaction previous[FORWARDED_SIGNALS_COUNT]) {
+    _Static_assert(FORWARDED_SIGNALS_COUNT == 2, "SIGSEGV and SIGBUS");
+    void *fault_handler = handler_address(&previous[0]);
+    Dl_info fault_image;
+    if (fault_handler == NULL || handler_address(&previous[1]) != fault_handler ||
+        dladdr(fault_handler, &fault_image) == 0) {
+        return false;
+    }
+    for (size_t i = 0; i < MONO_OTHER_SIGNALS_COUNT; i++) {
+        struct sigaction other;
+        if (sigaction(mono_other_signals[i], NULL, &other) != 0) {
+            return false;
+        }
+        void *other_handler = handler_address(&other);
+        Dl_info other_image;
+        if (other_handler == NULL || other_handler == fault_handler || dladdr(other_handler, &other_image) == 0 ||
+            other_image.dli_fbase != fault_image.dli_fbase) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool dd_mono_forwarding_capture_previous_handlers(void) {
     if (forwarding_installed()) {
         return true;
@@ -142,6 +173,9 @@ bool dd_mono_forwarding_capture_previous_handlers(void) {
         if (sigaction(forwarded_signals[i], NULL, &previous[i]) != 0) {
             return false;
         }
+    }
+    if (!has_mono_handler_layout(previous)) {
+        return false;
     }
     dd_mono_find_managed_code_fn find = NULL;
     dd_mono_get_current_domain_fn get_domain = NULL;
