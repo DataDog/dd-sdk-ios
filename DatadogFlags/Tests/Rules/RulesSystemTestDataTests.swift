@@ -75,6 +75,35 @@ final class RulesSystemTestDataTests: XCTestCase {
         XCTAssertGreaterThan(skipped, 0)
     }
 
+    func testCoreCasesAgainstTheSharedPortableConfiguration() throws {
+        // The shared portable string has the same `ufc.pb` as a rules entry, in the form that the other SDKs read.
+        let wire = try String(contentsOf: fixture("rules-resources/generated/canonical-evaluator/configuration-wire.json"), encoding: .utf8)
+        let parsed = PortableFlagsConfiguration.fromString(wire)
+        XCTAssertNil(parsed.configurationError)
+        XCTAssertNil(parsed.rulesError)
+        XCTAssertNil(parsed.precomputed)
+        let rules = try XCTUnwrap(parsed.rules)
+        XCTAssertEqual(
+            PortableFlagsConfiguration.Rules.base64Decode(rules.response),
+            try Data(contentsOf: fixture("rules-resources/generated/canonical-evaluator/ufc.pb"))
+        )
+        XCTAssertEqual(
+            try JSONSerialization.jsonObject(with: Data(parsed.toString().utf8)) as? NSDictionary,
+            try JSONSerialization.jsonObject(with: Data(wire.utf8)) as? NSDictionary
+        )
+
+        var executed = 0
+        for file in try caseFiles(in: "evaluation-cases") {
+            for (index, testCase) in try cases(in: "evaluation-cases/" + file).enumerated()
+            where testCase.applies && Self.skippedFlags[testCase.flag] == nil {
+                executed += 1
+                check(testCase, evaluator: rules.evaluator, name: "wire:\(file)#\(index)")
+            }
+        }
+        // The same cases run as against `ufc.pb`: 376 at fe24ed2c.
+        XCTAssertGreaterThan(executed, 0)
+    }
+
     // MARK: - Dependent flags suite
 
     func testDependentFlagsSuite() throws {
