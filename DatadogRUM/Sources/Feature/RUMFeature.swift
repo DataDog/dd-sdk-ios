@@ -524,6 +524,7 @@ internal final class RUMFeature: DatadogRemoteFeature, SessionSampler {
             trackNetworkRequests: configuration.urlSessionTracking != nil,
             trackResourceHeaders: trackResourceHeaders,
             trackUserInteractions: trackUserInteractions,
+            useDisallowList: configuration.urlSessionTracking?.disallowList.isEmpty == false,
             useFirstPartyHosts: configuration.urlSessionTracking?.firstPartyHostsTracing != nil
         )
 

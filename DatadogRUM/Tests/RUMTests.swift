@@ -696,6 +696,24 @@ class RUMTests: XCTestCase {
         XCTAssertEqual(urlSessionHandler.distributedTracing?.firstPartyHosts.hosts, ["example.com"])
     }
 
+    func testWhenEnabled_itReportsDisallowListUsageFromMergedConfigurationInTelemetry() throws {
+        func reportedUseDisallowList(remoteDisallowList: [String]?) -> Bool? {
+            let receiver = FeatureMessageReceiverMock()
+            let core = SingleFeatureCoreMock<RUMFeature>(messageReceiver: receiver)
+            core.remoteConfiguration = RemoteConfiguration(
+                rum: .mockWith(disallowList: remoteDisallowList)
+            )
+            config.urlSessionTracking = .init(disallowList: ["https://example.com/*"])
+
+            RUM.enable(with: config, in: core)
+
+            return receiver.messages.compactMap { $0.asTelemetry }.firstConfiguration()?.useDisallowList
+        }
+
+        XCTAssertEqual(reportedUseDisallowList(remoteDisallowList: nil), true)
+        XCTAssertEqual(reportedUseDisallowList(remoteDisallowList: []), false, "An empty remote list clears the in-code list")
+    }
+
     // MARK: - Behaviour Tests
 
     func testWhenEnabledWithTimeseries_itSendsUsageTelemetryOnlyAfterFeatureIsRegistered() throws {
