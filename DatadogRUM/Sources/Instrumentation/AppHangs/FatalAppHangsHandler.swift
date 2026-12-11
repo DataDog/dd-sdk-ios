@@ -17,20 +17,27 @@ internal final class FatalAppHangsHandler {
     /// Device date provider.
     private let dateProvider: DateProvider
     private let uuidGenerator: RUMUUIDGenerator
+    /// Applies the view and error event mappers to the fatal App Hang events.
+    private let eventsMapper: RUMEventsMapper
     private let sanitizer = RUMEventSanitizer()
+    /// The App Hang saved in the data store while the main thread hangs.
+    /// It is only accessed on the context queue.
+    private var pendingHang: FatalAppHang?
 
     init(
         featureScope: FeatureScope,
         fatalErrorContext: FatalErrorContextNotifying,
         processID: UUID,
         dateProvider: DateProvider,
-        uuidGenerator: RUMUUIDGenerator
+        uuidGenerator: RUMUUIDGenerator,
+        eventsMapper: RUMEventsMapper
     ) {
         self.featureScope = featureScope
         self.fatalErrorContext = fatalErrorContext
         self.processID = processID
         self.dateProvider = dateProvider
         self.uuidGenerator = uuidGenerator
+        self.eventsMapper = eventsMapper
     }
 
     func startHang(hang: AppHang) {
@@ -39,46 +46,95 @@ internal final class FatalAppHangsHandler {
             return // TODO: RUM-3840 Track fatal App Hangs if there is no active RUM view
         }
 
-        featureScope.rumDataStoreContext { [processID] context, dataStore in
+        featureScope.rumDataStoreContext { [weak self, processID] context, dataStore in
+            guard let self = self else {
+                return
+            }
+            // `update(view:)` skips view updates that reach the context queue before this block,
+            // so the view is read again here in case it was updated since the hang started.
+            let latestRUMView = self.fatalErrorContext.view.flatMap { Self.isLaterUpdate($0, of: lastRUMView) ? $0 : nil }
             let fatalHang = FatalAppHang(
                 processID: processID,
                 hang: hang,
                 serverTimeOffset: context.serverTimeOffset,
-                lastRUMView: lastRUMView,
+                lastRUMView: latestRUMView ?? lastRUMView,
                 trackingConsent: context.trackingConsent,
                 appLaunchDate: context.launchInfo.processLaunchDate
             )
+            self.pendingHang = fatalHang
             dataStore.setValue(fatalHang, forKey: .fatalAppHangKey)
+            dataStore.removeValue(forKey: .fatalAppHangViewKey)
+        }
+    }
+
+    /// Updates the pending App Hang with the latest state of its view.
+    ///
+    /// Commands processed off the main thread keep updating the view while the main thread hangs, which increases
+    /// its document version. Saving the latest view lets the next process build the view update from the last version
+    /// that was sent, so intake doesn't discard it as outdated. The view is saved under its own key, so the backtrace
+    /// of the hang is not written again on each update.
+    ///
+    /// - Parameter view: The active view, as sent to the fatal error context.
+    func update(view: RUMViewEvent) {
+        featureScope.rumDataStoreContext { [weak self] context, dataStore in // on context queue to avoid race condition with `startHang(hang:)`
+            guard let self = self,
+                  var fatalHang = self.pendingHang,
+                  context.trackingConsent == .granted, // don't send view updates collected after the consent was revoked
+                  Self.isLaterUpdate(view, of: fatalHang.lastRUMView) else {
+                return
+            }
+            fatalHang.lastRUMView = view
+            self.pendingHang = fatalHang
+            dataStore.setValue(view, forKey: .fatalAppHangViewKey)
         }
     }
 
     func cancelHang() {
-        featureScope.rumDataStoreContext { _, dataStore in // on context queue to avoid race condition with `startHang(hang:)`
+        featureScope.rumDataStoreContext { [weak self] _, dataStore in // on context queue to avoid race condition with `startHang(hang:)`
+            self?.pendingHang = nil
             dataStore.removeValue(forKey: .fatalAppHangKey)
+            dataStore.removeValue(forKey: .fatalAppHangViewKey)
         }
     }
 
     func endHang() {
-        featureScope.rumDataStoreContext { _, dataStore in // on context queue to avoid race condition with `startHang(hang:)`
+        featureScope.rumDataStoreContext { [weak self] _, dataStore in // on context queue to avoid race condition with `startHang(hang:)`
+            self?.pendingHang = nil
             dataStore.removeValue(forKey: .fatalAppHangKey)
+            dataStore.removeValue(forKey: .fatalAppHangViewKey)
         }
     }
 
     func reportFatalAppHangIfFound() {
+        // Data store callbacks are called in order, so the latest view is read before the pending app hang.
+        let latestView = LatestRUMView()
+        featureScope.rumDataStore.value(forKey: .fatalAppHangViewKey) { (view: RUMViewEvent?) in
+            latestView.value = view
+        }
+
         // Report pending app hang
         featureScope.rumDataStore.value(forKey: .fatalAppHangKey) { [weak self] (fatalHang: FatalAppHang?) in
-            guard let fatalHang = fatalHang else {
+            guard var fatalHang = fatalHang else {
                 DD.logger.debug("No pending App Hang found")
                 return // previous process didn't end up with a hang
             }
             guard fatalHang.processID != self?.processID else {
                 return // skip as possible false-positive
             }
+            if let view = latestView.value, Self.isLaterUpdate(view, of: fatalHang.lastRUMView) {
+                fatalHang.lastRUMView = view
+            }
             self?.send(fatalHang: fatalHang)
         }
 
         // Remove pending app hang
         featureScope.rumDataStore.removeValue(forKey: .fatalAppHangKey)
+        featureScope.rumDataStore.removeValue(forKey: .fatalAppHangViewKey)
+    }
+
+    /// Returns `true` if `view` is a later update of the same view as `pendingView`.
+    private static func isLaterUpdate(_ view: RUMViewEvent, of pendingView: RUMViewEvent) -> Bool {
+        return view.view.id == pendingView.view.id && view.dd.documentVersion > pendingView.dd.documentVersion
     }
 
     private func send(fatalHang: FatalAppHang) {
@@ -118,14 +174,22 @@ internal final class FatalAppHangsHandler {
                 additionalAttributes: nil,
                 timeSinceAppStart: timeSinceAppStart
             )
-            let error = self.sanitizer.sanitize(event: builder.createRUMError(with: fatalHang.lastRUMView))
-            let view = self.sanitizer.sanitize(event: builder.updateRUMViewWithError(fatalHang.lastRUMView))
+            let rumError = builder.createRUMError(with: fatalHang.lastRUMView)
+            let error: RUMErrorEvent
+            if let mappedError = self.eventsMapper.map(event: rumError) {
+                error = self.sanitizer.sanitize(event: mappedError)
+            } else {
+                DD.logger.warn("errorEventMapper returned 'nil' for a fatal App Hang. Discarding fatal App Hangs is not supported. The unmodified event will be sent.")
+                error = self.sanitizer.sanitize(event: rumError)
+            }
 
             if realDateNow.timeIntervalSince(realErrorDate) < FatalErrorBuilder.Constants.viewEventAvailabilityThreshold {
                 DD.logger.debug("Sending fatal App hang as RUM error with issuing RUM view update")
                 // It is still OK to send RUM view to previous RUM session.
                 writer.write(value: error)
-                writer.write(value: view)
+                if let mappedView = self.eventsMapper.map(event: builder.updateRUMViewWithError(fatalHang.lastRUMView)) {
+                    writer.write(value: self.sanitizer.sanitize(event: mappedView))
+                }
             } else {
                 // We know it is too late for sending RUM view to previous RUM session as it is now stale on backend.
                 // To avoid inconsistency, we only send the RUM error.
@@ -134,4 +198,9 @@ internal final class FatalAppHangsHandler {
             }
         }
     }
+}
+
+/// Holds the latest view of the pending App Hang between two data store reads.
+private final class LatestRUMView {
+    var value: RUMViewEvent?
 }

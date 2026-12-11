@@ -29,16 +29,20 @@ internal final class WatchdogTerminationReporter: WatchdogTerminationReporting {
 
     private let dateProvider: DateProvider
     private let uuidGenerator: RUMUUIDGenerator
+    /// Applies the view and error event mappers to the Watchdog Termination events.
+    private let eventsMapper: RUMEventsMapper
     private let sanitizer = RUMEventSanitizer()
 
     init(
         featureScope: FeatureScope,
         dateProvider: DateProvider,
-        uuidGenerator: RUMUUIDGenerator
+        uuidGenerator: RUMUUIDGenerator,
+        eventsMapper: RUMEventsMapper
     ) {
         self.featureScope = featureScope
         self.dateProvider = dateProvider
         self.uuidGenerator = uuidGenerator
+        self.eventsMapper = eventsMapper
     }
 
     /// Sends the Watchdog Termination event to Datadog.
@@ -68,14 +72,22 @@ internal final class WatchdogTerminationReporter: WatchdogTerminationReporting {
                 errorMeta: nil,
                 additionalAttributes: nil
             )
-            let error = self.sanitizer.sanitize(event: builder.createRUMError(with: viewEvent))
-            let view = self.sanitizer.sanitize(event: builder.updateRUMViewWithError(viewEvent))
+            let rumError = builder.createRUMError(with: viewEvent)
+            let error: RUMErrorEvent
+            if let mappedError = self.eventsMapper.map(event: rumError) {
+                error = self.sanitizer.sanitize(event: mappedError)
+            } else {
+                DD.logger.warn("errorEventMapper returned 'nil' for a Watchdog Termination. Discarding Watchdog Terminations is not supported. The unmodified event will be sent.")
+                error = self.sanitizer.sanitize(event: rumError)
+            }
 
             if realDateNow.timeIntervalSince(errorDate) < FatalErrorBuilder.Constants.viewEventAvailabilityThreshold {
                 DD.logger.debug("Sending Watchdog Termination as RUM error with issuing RUM view update")
                 // It is still OK to send RUM view to previous RUM session.
                 writer.write(value: error)
-                writer.write(value: view)
+                if let mappedView = self.eventsMapper.map(event: builder.updateRUMViewWithError(viewEvent)) {
+                    writer.write(value: self.sanitizer.sanitize(event: mappedView))
+                }
             } else {
                 // We know it is too late for sending RUM view to previous RUM session as it is now stale on backend.
                 // To avoid inconsistency, we only send the RUM error.
