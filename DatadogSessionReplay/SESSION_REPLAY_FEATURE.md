@@ -1,7 +1,7 @@
 ---
-last_updated: 2026-10-19
-sdk_version: 3.20.0
-verified_against_commit: 56ffa64c5
+last_updated: 2026-12-10
+sdk_version: 3.23.0
+verified_against_commit: 05e42ac1d
 tracked_files:
   - DatadogSessionReplay/Sources/SessionReplay.swift
   - DatadogSessionReplay/Sources/SessionReplayConfiguration.swift
@@ -91,7 +91,7 @@ SessionReplay.enable(
         customEndpoint: nil,
         
         // Feature flags for experimental features
-        // Default: [.swiftui: false]
+        // Default: every flag false
         // Available flags:
         //   .swiftui                - Enable SwiftUI recording (experimental)
         //   .heatmaps               - Enable heatmap identifier computation (experimental)
@@ -247,7 +247,7 @@ When `Datadog.Configuration.remoteConfiguration` is set, Core fetches and caches
 2. Note: Session Replay SwiftUI is experimental, and some components are not supported
 
 ### Available feature flags
-`FeatureFlags` is a `[FeatureFlag: Bool]` dictionary with `.defaults` currently equal to `[.swiftui: false]`. An omitted flag falls back to its entry in `.defaults`, or `false` if no default is declared.
+`FeatureFlags` is a `[FeatureFlag: Bool]` dictionary with `.defaults` setting every flag below to `false`, including the deprecated `.screenChangeScheduling`. An omitted flag falls back to its entry in `.defaults`. Configuration telemetry reports every flag with its resolved value.
 
 - `.swiftui` — Enable SwiftUI recording (experimental, default: `false`)
 - `.heatmaps` — Enable heatmap identifier computation (experimental, default: `false`)
