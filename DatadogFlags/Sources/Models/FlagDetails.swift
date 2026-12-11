@@ -23,10 +23,11 @@ public enum FlagEvaluationError: Error {
     case invalidContext
 
     /// The provider cannot evaluate the flag, for example because the current subject has no authorized assignments,
-    /// or because the flags reached ``Flags/Configuration/expireAfter``.
+    /// because the server could not evaluate the flag, or because the flags reached
+    /// ``Flags/Configuration/expireAfter``.
     case general
 
-    /// The flag's assignment cannot be parsed, for example because its variation type is not supported.
+    /// The flag's assignment or configuration cannot be parsed, for example because its variation type is not supported.
     case parseError
 }
 
@@ -134,6 +135,22 @@ public struct FlagDetails<T>: Equatable where T: Equatable {
             && lhs.error == rhs.error
             && lhs.allocationKey == rhs.allocationKey
             && lhs.flagMetadata == rhs.flagMetadata
+    }
+}
+
+extension FlagDetails where T: FlagValue {
+    /// The details of a served assignment, or `nil` when its variation does not convert to `T`.
+    internal init?(key: String, assignment: FlagAssignment) {
+        guard let value = assignment.variation(as: T.self) else {
+            return nil
+        }
+        self.init(
+            key: key,
+            value: value,
+            variant: assignment.variationKey,
+            reason: assignment.reason,
+            allocationKey: assignment.allocationKey.isEmpty ? nil : assignment.allocationKey
+        )
     }
 }
 
