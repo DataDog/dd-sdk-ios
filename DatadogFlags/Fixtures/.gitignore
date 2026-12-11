@@ -2,5 +2,6 @@
 # at the commits pinned in ci/feature-flags-precomputed-fixtures.json. Kept outside every SwiftPM target path.
 precomputed/
 feature-flags-v1-chain/
+ufc-protobuf-decoding/
 # Staging folders that stay if the fetch script is interrupted
 .precompute-*/

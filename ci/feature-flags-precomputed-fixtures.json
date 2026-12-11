@@ -25,6 +25,13 @@
         "LICENSE": "LICENSE",
         "NOTICE": "NOTICE"
       }
+    },
+    {
+      "name": "ufc-protobuf-decoding",
+      "kind": "files",
+      "prefix": "ufc-protobuf-decoding/",
+      "destination": "DatadogFlags/Fixtures/ufc-protobuf-decoding",
+      "commit": "ec4c94a275d7a80fb103b495e9fc2e9032221050"
     }
   ]
 }
