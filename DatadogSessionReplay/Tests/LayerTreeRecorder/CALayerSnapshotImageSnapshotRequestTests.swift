@@ -717,6 +717,17 @@ struct CALayerSnapshotImageSnapshotRequestTests {
         let view = UIView(frame: CGRect(x: 0, y: 0, width: 100, height: 40))
         view.dd.sessionReplayPrivacyOverrides.hide = true
         view.layer.contents = NSObject()
+
+        // A blur draws outside the mask, which would otherwise request a mask snapshot
+        let blur = try NSObject.makeCAFilter(type: "gaussianBlur")
+        blur.setValue(CGFloat(12), forKey: "inputRadius")
+        view.layer.filters = [blur]
+
+        let mask = CALayer()
+        mask.frame = view.layer.bounds
+        mask.backgroundColor = UIColor.black.cgColor
+        view.layer.mask = mask
+
         let snapshot = try #require(CALayerSnapshot(from: view.layer, in: .mockAny()))
         let cache = ImageSnapshotCache()
 

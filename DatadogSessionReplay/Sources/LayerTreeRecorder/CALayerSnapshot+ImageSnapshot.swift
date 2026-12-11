@@ -90,8 +90,10 @@ extension MaskSnapshotRequest {
     ) {
         // Container masks clip the generated composition layer. Leaf masks are captured
         // by the leaf content snapshot, so they do not need a separate mask request, unless
-        // a filter applied after the snapshot draws outside the mask.
+        // a filter applied after the snapshot draws outside the mask. Private layers export
+        // no content, and a mask can carry content such as text shapes.
         guard
+            !layerSnapshot.isPrivate,
             !layerSnapshot.sublayers.isEmpty || layerSnapshot.hasFilterDrawingOutsideClip,
             let mask = layerSnapshot.mask,
             !mask.dependencies.isEmpty
