@@ -380,6 +380,9 @@ public enum Flags {
             try core.register(feature: evaluationFeature)
         }
 
+        // Registered so that the core clears the data store of the exposure cache.
+        try core.register(feature: FlagsExposureCacheFeature())
+
         let featureScope = core.scope(for: FlagsFeature.self) // safe to obtain scope before feature registration; scope is lazily evaluated
         let feature = FlagsFeature(
             configuration: configuration,

@@ -1,7 +1,7 @@
 ---
-last_updated: 2026-11-20
-sdk_version: 3.22.0
-verified_against_commit: 015b4aa9b
+last_updated: 2026-12-01
+sdk_version: 3.23.0
+verified_against_commit: 2a5f1c452
 tracked_files:
   - DatadogFlags/Sources/Flags.swift
   - DatadogFlags/Sources/Client/FlagsClient.swift
@@ -15,6 +15,7 @@ tracked_files:
   - DatadogFlags/Sources/Models/FlagValue.swift
   - DatadogFlags/Sources/Models/AnyValue.swift
   - DatadogFlags/Sources/Client/FlagsClientInternal.swift
+  - DatadogFlags/Sources/Client/FlagsTracker.swift
   - DatadogFlags/Sources/Models/FlagAssignment.swift
 ---
 
@@ -135,7 +136,7 @@ flowchart LR
     Client --> RUMRep[RUMFlagEvaluationReporter] -->|message bus| RUM[Active RUM view feature_flags]
 ```
 
-- `Flags.enable()` registers `FlagsFeature` and, when `trackEvaluations` is `true`, a separate `FlagsEvaluationFeature` for evaluation uploads. Both run on the main thread synchronously.
+- `Flags.enable()` registers `FlagsFeature`, `FlagsExposureCacheFeature` for the data store of the `FlagsTracker` exposure cache, and, when `trackEvaluations` is `true`, a separate `FlagsEvaluationFeature` for evaluation uploads. All registrations run on the main thread synchronously.
 - `setEvaluationContext` sends one request with the targeting key, attributes, `env`, SDK version, the optional flag selection, and the opt-out policy. When RUM is enabled, the RUM application ID is sent as the `dd-application-id` header. The service is sent as the `dd-service` header: the same value RUM reports, which is `Datadog.Configuration.service` or else the bundle identifier (or `ios`).
 - The reserved `dd_assignment_token` attribute is removed before the context enters targeting, storage, or telemetry. A usable token is sent only in the `DD-Assignment-Token` request header.
 - `getDetails` reads the in-memory assignment for the key. Until the initial disk cache read finishes, each call waits up to 100 ms for it.
@@ -156,6 +157,7 @@ flowchart LR
 - `DatadogFlags/Sources/Models/FlagsClientEvent.swift` — `onFirstFlags` event, listener and subscription types.
 - `DatadogFlags/Sources/Models/FlagValue.swift`, `DatadogFlags/Sources/Models/AnyValue.swift` — Supported value types.
 - `DatadogFlags/Sources/Client/FlagsClientInternal.swift` — `@_spi(Internal)` methods for cross-platform bridges.
+- `DatadogFlags/Sources/Client/FlagsTracker.swift` — `@_spi(Internal)` `FlagsTracker` and `Flags.tracker(in:)`: flag events for evaluations made without a `FlagsClient`.
 - `DatadogFlags/Sources/Models/FlagAssignment.swift` — `FlagAssignment`, the assignment type exposed by the bridge methods, and the lenient parser for split `features`.
 
 ### Implementation
@@ -165,9 +167,11 @@ flowchart LR
 - `DatadogFlags/Sources/Client/FlagsDataStore.swift` — Per-client disk cache and its versions.
 - `DatadogFlags/Sources/Client/FallbackFlagsClient.swift` — No-op client returned on misuse.
 - `DatadogFlags/Sources/Client/ExposureLogger.swift`, `DatadogFlags/Sources/Client/ExposureTracker.swift` — Exposure events and deduplication.
+- `DatadogFlags/Sources/Client/PersistentExposureCache.swift`, `DatadogFlags/Sources/Client/ExposureCacheEntry.swift` — The `FlagsTracker` exposure cache, with the browser SDK's rule for repeat exposures.
 - `DatadogFlags/Sources/Client/EvaluationAggregator.swift` — Evaluation counts and flush timer.
 - `DatadogFlags/Sources/Client/RUMFlagEvaluationReporter.swift` — Message to RUM.
 - `DatadogFlags/Sources/Feature/FlagsFeature.swift` — Feature wiring and flush interval clamping.
+- `DatadogFlags/Sources/Feature/FlagsExposureCacheFeature.swift` — The data store of the `FlagsTracker` exposure cache.
 - `DatadogFlags/Sources/Feature/IssueReporter.swift` — Graceful mode behavior.
 - `DatadogRUM/Sources/Integrations/FlagEvaluationReceiver.swift` — RUM side of the integration.
 - `DatadogFlags/README.md` — Detailed rules for subject authorization, the evaluation telemetry opt-out, experimentation opt-out, evaluation telemetry privacy, and split features and exposures.
@@ -243,6 +247,7 @@ See [the README](README.md#subject-authorization-for-assignment-downloads) for t
 - Both are written through the SDK's storage, so they follow tracking consent like other events.
 - **Split features:** each assignment can carry `features` with `HOOK`, `EXPOSURE` or `EVALUATION` destinations. `HOOK` features appear in `FlagDetails.flagMetadata` and reach the OpenFeature provider's exposure hook, `EXPOSURE` features in a `features` object on exposure events, and `EVALUATION` features in the evaluation bucket key and rows.
 - **Exposure decisions:** the SDK makes one decision per evaluation and gives it to the Datadog OpenFeature provider through `@_spi(Internal)` `getDetailsWithExposure(key:defaultValue:)`. The provider's `ExposureHook` passes it to customer code. With `trackExposures` set to `false`, the SDK stops sending exposures and keeps deduplicating them. The per-client `FlagsClient.Configuration.trackExposures` differs; see below.
+- **Evaluations without a `FlagsClient`:** `@_spi(Internal)` `Flags.tracker(in:)` returns a `FlagsTracker` for evaluations that the caller makes, such as the OpenFeature provider's `DatadogCoreProvider`. Each call takes one evaluation with its context and date, and the exposure and evaluation events take that date. It follows `trackExposures`, `trackEvaluations` and `rumIntegrationEnabled`, and applies no evaluation telemetry opt-out. Its exposures follow the browser SDK's rule: an exposure is new unless the cache holds the same flag, targeting key and attributes with the same allocation, variant, serial ID and configuration ID. The cache keeps up to 50,000 digests, evicts the least recently used, survives restarts in its own data store, apart from the per-client caches, is cleared by `Datadog.clearAllData()`, and is scoped by site, client token, exposure endpoint, env, service and source. It is separate from the `FlagsClient` caches, whose rule is unchanged.
 - With `enableEvaluationTelemetryOptOutParameter`, a context attribute `dd_evaluation_telemetry_opt_out: .bool(true)` suppresses evaluation events and RUM annotations for that subject, but not exposures. See `DatadogFlags/README.md`.
 - `FlagsClient.Configuration.trackExposures` and `trackEvaluations` turn tracking off for one client, for example to read a flag without recording it and record the exposure later through another client. They only narrow the SDK-wide `Flags.Configuration` settings. A client with `trackExposures: false` treats its evaluations as not exposures: it sends none, gives the OpenFeature provider's `ExposureHook` none, and records nothing in its exposure cache. Unlike the SDK-wide setting, it does not keep exposures for the hook. Another client still logs its exposure for the same subject and flag. A client with `trackEvaluations: false` sends no evaluation events and no RUM flag evaluations. Flag values are unchanged.
 
@@ -302,7 +307,7 @@ See [the README](README.md#subject-authorization-for-assignment-downloads) for t
 **Causes:**
 - `trackExposures` is `false` in `Flags.Configuration` or in the client's `FlagsClient.Configuration`.
 - The allocation is not an experiment (no `doLog`). Plain rollouts log no exposures.
-- The same subject already saw that variant in this process (deduplication).
+- The same subject already saw that variant in this process (deduplication). Through `FlagsTracker`, the same subject with the same attributes and configuration already saw it, also in an earlier launch.
 - Tracking consent is not `.granted`.
 
 **Solutions:** Confirm `trackExposures`, that the flag runs an experiment allocation, and the tracking consent value. The OpenFeature provider's `ExposureHook` shows the decision for each evaluation: `isExposure` and `isCacheHit`.
@@ -322,9 +327,9 @@ See [the README](README.md#subject-authorization-for-assignment-downloads) for t
 ## Feature Interactions
 
 - **RUM**: optional. With `rumIntegrationEnabled`, each successful evaluation adds `feature_flags.<key> = <variant key>` to the active view, except through a client with `FlagsClient.Configuration.trackEvaluations` set to `false`. RUM must be enabled for this; without it, messages are ignored. When RUM is enabled before the fetch, the request also carries the RUM application ID.
-- **Tracking consent**: exposures and evaluation events follow the SDK's storage and upload consent. Clients with exposure tracking enabled deduplicate in memory under every consent state. When Flags observes a change from denied to pending or granted, it clears each client's exposure cache so the next evaluation can record the exposure again. A direct change from pending to granted preserves the cache. Assignment fetching does not depend on consent.
+- **Tracking consent**: exposures and evaluation events follow the SDK's storage and upload consent. Clients with exposure tracking enabled deduplicate in memory under every consent state. When Flags observes a change from denied to pending or granted, it clears each client's exposure cache so the next evaluation can record the exposure again. A direct change from pending to granted preserves the cache. The `FlagsTracker` cache follows the same rule, and saves its entries on disk only under granted consent, so a restart never keeps an exposure that the SDK did not send. Assignment fetching does not depend on consent.
 - **Cross-platform SDKs**: React Native and other bridges use `@_spi(Internal)` methods (`getFlagAssignments`, `getFlagAssignmentsWithConsent`, `sendFlagEvaluation`, `sendFlagExposure`, `sendFlagEvaluationEvent`, `sendFlagRUMEvaluation`). Bridges that replay evaluations use the consent-aware snapshot and evaluation overload so each event keeps the privacy policy captured with its assignments. `FlagAssignment.snapshotFeatures` and the matching initializer carry split features across the bridge with the same normalization as a decoded response. Obfuscated flag keys are supported only when the SDK source is `ios`. `getFlagAssignments` and `getFlagAssignmentsWithConsent` omit numeric assignments with no valid `Int` or `Double` value.
-- **OpenFeature**: `dd-openfeature-provider-swift` wraps `FlagsClient` and reads `state` to map provider status. Exposures are recorded when the native client resolves the flag, so an OpenFeature `MultiProvider` records exposures for every evaluation of the Datadog provider. The provider's `ExposureHook` reads the decision through `getDetailsWithExposure(key:defaultValue:)`.
+- **OpenFeature**: `dd-openfeature-provider-swift` wraps `FlagsClient` and reads `state` to map provider status. Exposures are recorded when the native client resolves the flag, so an OpenFeature `MultiProvider` records exposures for every evaluation of the Datadog provider. The provider's `ExposureHook` reads the decision through `getDetailsWithExposure(key:defaultValue:)`. A provider that evaluates a configuration itself, such as `DatadogCoreProvider`, sends its events and reads its decisions through `FlagsTracker`.
 
 ## Additional Context
 
@@ -332,5 +337,5 @@ See [the README](README.md#subject-authorization-for-assignment-downloads) for t
 - `FlagsSnapshot`, `FlagSnapshot` and `snapshot()` are marked as preview and may change.
 - `FlagsClientState` documentation mentions `reset()`, but reset is internal and not available to apps.
 - `onFirstFlags` listeners run on a background queue, or on the calling thread if the first configuration was already published. `flagsChanged` lists configuration keys, which may be obfuscated rather than plaintext names. The no-op fallback client calls the listener immediately with an empty list.
-- Exposure deduplication is in memory, per client, for up to 5,000 subject and flag pairs, so a new process logs exposures again.
+- Exposure deduplication is in memory, per client, for up to 5,000 subject and flag pairs, so a new process logs exposures again. `FlagsTracker` has its own cache, which it saves on disk.
 - Disk caches that need original numeric tokens use cache version 4. Otherwise, caches filtered by flag selection or an opt-out policy use cache version 3. SDK versions skip cache versions they do not support.

@@ -28,6 +28,8 @@ internal struct FlagsFeature: DatadogRemoteFeature {
     let makeRUMFlagEvaluationReporter: (any FeatureScope) -> any RUMFlagEvaluationReporting
     let performanceOverride: PerformancePresetOverride?
     let issueReporter: IssueReporter
+    /// Sends events for evaluations made without a `FlagsClient`. Its exposure cache loads on first use.
+    let tracker: FlagsTracker
     private let evaluationAggregator: EvaluationAggregator?
 
     init(
@@ -101,12 +103,26 @@ internal struct FlagsFeature: DatadogRemoteFeature {
         performanceOverride = PerformancePresetOverride(maxObjectsInFile: 50)
 
         issueReporter = IssueReporter.default(isGracefulModeEnabled: configuration.gracefulModeEnabled)
+
+        let exposureCache = PersistentExposureCache(
+            featureScope: core.scope(for: FlagsExposureCacheFeature.self),
+            exposureEndpoint: configuration.customExposureEndpoint
+        )
+        consent.register(exposureCache)
+        tracker = FlagsTracker(
+            featureScope: featureScope,
+            exposureCache: exposureCache,
+            sendsExposures: configuration.trackExposures,
+            evaluationAggregator: evaluationAggregator,
+            rumFlagEvaluationReporter: makeRUMFlagEvaluationReporter(featureScope)
+        )
     }
 }
 
 internal final class ExposureTrackingConsent: FeatureMessageReceiver {
     private struct State {
         let trackers = NSHashTable<ExposureTracker>.weakObjects()
+        let exposureCaches = NSHashTable<PersistentExposureCache>.weakObjects()
         // Evaluations can briefly use the previous cache while the core consent update is in transit.
         var consent: TrackingConsent = .pending
     }
@@ -118,18 +134,28 @@ internal final class ExposureTrackingConsent: FeatureMessageReceiver {
         _state.mutate { $0.trackers.add(tracker) }
     }
 
+    /// The `FlagsTracker` cache receives every consent change. Register it before the core delivers a context.
+    func register(_ exposureCache: PersistentExposureCache) {
+        _state.mutate { $0.exposureCaches.add(exposureCache) }
+    }
+
     func receive(message: FeatureMessage, from core: DatadogCoreProtocol) -> Bool {
         guard case .context(let context) = message else {
             return false
         }
         var trackers: [ExposureTracker] = []
+        var exposureCaches: [PersistentExposureCache] = []
         _state.mutate { state in
             if state.consent == .notGranted, context.trackingConsent != .notGranted {
                 trackers = state.trackers.allObjects
             }
+            if state.consent != context.trackingConsent {
+                exposureCaches = state.exposureCaches.allObjects
+            }
             state.consent = context.trackingConsent
         }
         trackers.forEach { $0.clear() }
+        exposureCaches.forEach { $0.update(trackingConsent: context.trackingConsent) }
         return true
     }
 }
@@ -138,5 +164,13 @@ extension FlagsFeature: Flushable {
     func flush() {
         evaluationAggregator?.sendEvaluations()
         clientRegistry.flushClients()
+        tracker.flush()
+    }
+}
+
+extension FlagsFeature: DataClearable {
+    func clearAllData() {
+        // Otherwise the exposure cache saves its entries again after the core clears the data store.
+        tracker.clearAllData()
     }
 }

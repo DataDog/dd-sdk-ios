@@ -1697,6 +1697,23 @@ public protocol FlagsStateObservable: AnyObject
     var currentState: FlagsClientState
     func addListener(_ listener: FlagsStateListener)
     func removeListener(_ listener: FlagsStateListener)
+public final class FlagsTracker
+    public struct Evaluation
+        public var key: String
+        public var assignment: FlagAssignment?
+        public var context: FlagsEvaluationContext?
+        public var configurationID: String?
+        public var observeFullEvaluationData: Bool
+        public var errorCode: String?
+        public var evaluatedAt: Date
+        public init(key: String,assignment: FlagAssignment?,context: FlagsEvaluationContext?,configurationID: String?,observeFullEvaluationData: Bool,errorCode: String?,evaluatedAt: Date)
+    public func loadExposureCache(completion: @escaping () -> Void)
+    public func sendFlagEvaluation(_ evaluation: Evaluation) -> FlagExposureDecision
+    public func sendFlagExposure(_ evaluation: Evaluation) -> FlagExposureDecision
+    public func sendFlagEvaluationEvent(_ evaluation: Evaluation)
+    public func sendFlagRUMEvaluation(_ evaluation: Evaluation)
+[?] extension Flags
+    public static func tracker(in core: DatadogCoreProtocol = CoreRegistry.default) -> FlagsTracker?
 public enum Flags
     public struct Configuration
         public var gracefulModeEnabled: Bool

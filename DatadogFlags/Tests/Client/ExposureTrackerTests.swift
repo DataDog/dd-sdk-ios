@@ -55,6 +55,31 @@ final class ExposureTrackingConsentTests: XCTestCase {
         XCTAssertFalse(tracker.track(exposure))
     }
 
+    func testTheTrackerCacheReceivesEveryConsentChange() {
+        // Given
+        let dataStore = ExposureCacheDataStoreMock()
+        let cache = PersistentExposureCache(featureScope: FeatureScopeMock(context: .mockAny(), dataStore: dataStore), exposureEndpoint: nil, saveDelay: 3_600)
+        receiver.register(cache)
+        let assignment = FlagAssignment(allocationKey: "allocation", variationKey: "on", variation: .boolean(true), reason: "STATIC", doLog: true)
+        let entry = ExposureCacheEntry(flagKey: "flag", subject: FlagsEvaluationContext(targetingKey: "user", attributes: [:]), assignment: assignment, configurationID: nil)
+        XCTAssertTrue(cache.admit(entry))
+
+        // When
+        cache.flush()
+        let writesWhilePending = dataStore.writeCount
+        send(.granted)
+        cache.flush()
+        send(.notGranted)
+        let isNewOnDenial = cache.admit(entry)
+        send(.granted)
+
+        // Then
+        XCTAssertEqual(writesWhilePending, 0)
+        XCTAssertEqual(dataStore.writeCount, 1)
+        XCTAssertFalse(isNewOnDenial)
+        XCTAssertTrue(cache.admit(entry))
+    }
+
     private func send(_ consent: TrackingConsent) {
         let context = DatadogContext.mockWith(trackingConsent: consent)
         XCTAssertTrue(receiver.receive(message: .context(context), from: NOPDatadogCore()))
