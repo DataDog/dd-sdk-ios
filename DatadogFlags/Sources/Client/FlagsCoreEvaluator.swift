@@ -311,7 +311,7 @@ internal final class FlagsCoreEvaluator {
             experimentationOptOut: policy
         )
         // The evaluator's trace. It marks no prerequisite on the served path when it serves no value.
-        let dependencies = result.dependencies.map { Dependency($0, observeFullEvaluationData: result.observeFullEvaluationData) }
+        let dependencies = result.dependencies.map(Dependency.init)
         if let error = result.error {
             return Self.failure(
                 key: key,
@@ -321,12 +321,12 @@ internal final class FlagsCoreEvaluator {
                 dependencies: dependencies
             )
         }
-        guard let rulesAssignment = result.assignment, let variant = result.variant else {
+        // The evaluator serves the assignment in the form that `FlagsTracker` reads, with the configuration's consent.
+        guard let assignment = result.assignment, let variant = result.variant else {
             // No allocation serves the subject: the default value with the `DEFAULT` reason, as in the browser.
             let details = FlagDetails(key: key, value: defaultValue, reason: result.reason.rawValue)
             return Evaluation(details: details, assignment: nil, errorCode: nil, dependencies: dependencies)
         }
-        let assignment = FlagAssignment(rulesAssignment, observeFullEvaluationData: result.observeFullEvaluationData)
         let details = FlagDetails(
             key: key,
             value: result.value,
@@ -514,34 +514,12 @@ extension FlagEvaluationError {
     }
 }
 
-extension FlagAssignment {
-    /// The assignment that a rules evaluation served, in the form that `FlagsTracker` reads: the keys, the variation,
-    /// the reason, `doLog`, the serial ID, the split's features and the configuration's consent for full evaluation data.
-    init(_ assignment: RulesAssignment, observeFullEvaluationData: Bool) {
-        self.init(
-            allocationKey: assignment.allocationKey,
-            variationKey: assignment.variationKey,
-            variation: Variation(assignment.value),
-            reason: assignment.reason.rawValue,
-            doLog: assignment.doLog,
-            serialID: assignment.serialID
-        )
-        self.observeFullEvaluationData = observeFullEvaluationData
-        self.features = SplitFeature.features(of: assignment.features)
-    }
-}
-
 extension FlagsCoreEvaluator.Dependency {
-    /// A prerequisite of a rules evaluation, with its assignment in the form that `FlagsTracker` reads.
-    init(_ dependency: RulesDependencyEvaluation, observeFullEvaluationData: Bool) {
+    /// A prerequisite of a rules evaluation. The evaluator serves its assignment in the form that `FlagsTracker` reads.
+    init(_ dependency: RulesDependencyEvaluation) {
         switch dependency.outcome {
         case .assigned(let assignment):
-            self.init(
-                key: dependency.flagKey,
-                assignment: FlagAssignment(assignment, observeFullEvaluationData: observeFullEvaluationData),
-                errorCode: nil,
-                isPresentInAssignment: dependency.isPresentInAssignment
-            )
+            self.init(key: dependency.flagKey, assignment: assignment, errorCode: nil, isPresentInAssignment: dependency.isPresentInAssignment)
         case .failed(let error):
             self.init(key: dependency.flagKey, assignment: nil, errorCode: error.code.rawValue, isPresentInAssignment: false)
         }
@@ -550,45 +528,5 @@ extension FlagsCoreEvaluator.Dependency {
     /// The same prerequisite, off the served path.
     var offPath: Self {
         Self(key: key, assignment: assignment, errorCode: errorCode, isPresentInAssignment: false)
-    }
-}
-
-private extension FlagAssignment.Variation {
-    init(_ value: RulesValue) {
-        switch value {
-        case .boolean(let value): self = .boolean(value)
-        case .string(let value): self = .string(value)
-        // `Int` has 64 bits on every platform with a 64-bit word. On a 32-bit watch, a larger integer is a `Double`.
-        case .integer(let value): self = Int(exactly: value).map(Self.integer) ?? .double(Double(value))
-        case .double(let value): self = .double(value)
-        case .object(let value): self = .object(value)
-        }
-    }
-}
-
-private extension SplitFeature {
-    /// One feature for each key, with every destination that the evaluator kept for it.
-    static func features(of features: RulesSplitFeatures) -> [SplitFeature] {
-        let destinations: [(Destination, [String: RulesFeatureValue])] = [
-            (.hook, features.hook), (.exposure, features.exposure), (.evaluation, features.evaluation),
-        ]
-        let keys = Set(destinations.flatMap { $0.1.keys }).sorted()
-        return keys.compactMap { key in
-            let routes = destinations.filter { $0.1[key] != nil }
-            guard let value = routes.first?.1[key] else {
-                return nil
-            }
-            return SplitFeature(key: key, value: value.anyValue, destinations: routes.map { $0.0.rawValue })
-        }
-    }
-}
-
-private extension RulesFeatureValue {
-    var anyValue: AnyValue {
-        switch self {
-        case .string(let value): return .string(value)
-        case .number(let value): return .double(value)
-        case .boolean(let value): return .bool(value)
-        }
     }
 }
