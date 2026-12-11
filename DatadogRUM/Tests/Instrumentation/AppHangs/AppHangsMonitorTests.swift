@@ -21,6 +21,26 @@ private class WatchdogThreadMock: AppHangsObservingThread {
     func flush() {}
 }
 
+/// Returns the next view on each read, then keeps returning the last one.
+/// `startHang(hang:)` reads the view once when the hang starts and once when it saves the hang, so two views
+/// simulate an update that happens between these reads.
+private class FatalErrorContextSequenceMock: FatalErrorContextNotifying {
+    var sessionState: RUMSessionState?
+    var views: [RUMViewEvent?]
+    var globalAttributes: [String: Encodable] = [:]
+
+    init(views: [RUMViewEvent?]) {
+        self.views = views
+    }
+
+    var view: RUMViewEvent? {
+        get { views.count > 1 ? views.removeFirst() : views.first ?? nil }
+        set { views = [newValue] }
+    }
+
+    func sessionDidStop() {}
+}
+
 class AppHangsMonitorTests: XCTestCase {
     private let featureScope = FeatureScopeMock()
     private let watchdogThread = WatchdogThreadMock()
@@ -39,7 +59,8 @@ class AppHangsMonitorTests: XCTestCase {
             fatalErrorContext: fatalErrorContext,
             processID: currentProcessID,
             dateProvider: dateProvider,
-            uuidGenerator: uuidGenerator
+            uuidGenerator: uuidGenerator,
+            eventsMapper: .mockNoOp()
         )
     }
 
@@ -212,7 +233,8 @@ class AppHangsMonitorTests: XCTestCase {
             fatalErrorContext: fatalErrorContext,
             processID: UUID(), // different process
             dateProvider: DateProviderMock(now: currentDate),
-            uuidGenerator: RUMUUIDGeneratorMock()
+            uuidGenerator: RUMUUIDGeneratorMock(),
+            eventsMapper: .mockNoOp()
         )
         monitor.start()
         defer { monitor.stop() }
@@ -254,7 +276,8 @@ class AppHangsMonitorTests: XCTestCase {
             fatalErrorContext: fatalErrorContext,
             processID: UUID(), // different process
             dateProvider: DateProviderMock(now: currentDate),
-            uuidGenerator: RUMUUIDGeneratorMock()
+            uuidGenerator: RUMUUIDGeneratorMock(),
+            eventsMapper: .mockNoOp()
         )
         monitor.start()
         defer { monitor.stop() }
@@ -294,7 +317,8 @@ class AppHangsMonitorTests: XCTestCase {
             fatalErrorContext: fatalErrorContext,
             processID: UUID(), // different process
             dateProvider: DateProviderMock(),
-            uuidGenerator: RUMUUIDGeneratorMock()
+            uuidGenerator: RUMUUIDGeneratorMock(),
+            eventsMapper: .mockNoOp()
         )
         monitor.start()
         defer { monitor.stop() }
@@ -336,7 +360,8 @@ class AppHangsMonitorTests: XCTestCase {
             fatalErrorContext: fatalErrorContext,
             processID: UUID(), // different process
             dateProvider: DateProviderMock(now: currentDate),
-            uuidGenerator: RUMUUIDGeneratorMock()
+            uuidGenerator: RUMUUIDGeneratorMock(),
+            eventsMapper: .mockNoOp()
         )
         monitor.start()
         defer { monitor.stop() }
@@ -371,7 +396,8 @@ class AppHangsMonitorTests: XCTestCase {
             fatalErrorContext: fatalErrorContext,
             processID: UUID(), // different process
             dateProvider: DateProviderMock(now: currentDate),
-            uuidGenerator: RUMUUIDGeneratorMock()
+            uuidGenerator: RUMUUIDGeneratorMock(),
+            eventsMapper: .mockNoOp()
         )
         monitor.start()
         defer { monitor.stop() }
@@ -410,7 +436,8 @@ class AppHangsMonitorTests: XCTestCase {
             fatalErrorContext: fatalErrorContext,
             processID: UUID(), // different process
             dateProvider: DateProviderMock(now: currentDate),
-            uuidGenerator: RUMUUIDGeneratorMock()
+            uuidGenerator: RUMUUIDGeneratorMock(),
+            eventsMapper: .mockNoOp()
         )
         monitor.start()
         defer { monitor.stop() }
@@ -502,7 +529,8 @@ class AppHangsMonitorTests: XCTestCase {
             fatalErrorContext: fatalErrorContext,
             processID: UUID(), // different process
             dateProvider: DateProviderMock(now: currentDate),
-            uuidGenerator: RUMUUIDGeneratorMock()
+            uuidGenerator: RUMUUIDGeneratorMock(),
+            eventsMapper: .mockNoOp()
         )
         monitor.start()
         defer { monitor.stop() }
@@ -568,7 +596,8 @@ class AppHangsMonitorTests: XCTestCase {
             fatalErrorContext: fatalErrorContext,
             processID: UUID(), // different process
             dateProvider: DateProviderMock(now: appRestartDate),
-            uuidGenerator: RUMUUIDGeneratorMock()
+            uuidGenerator: RUMUUIDGeneratorMock(),
+            eventsMapper: .mockNoOp()
         )
         monitor.start()
         defer { monitor.stop() }
@@ -577,5 +606,257 @@ class AppHangsMonitorTests: XCTestCase {
         let errorEvent = try XCTUnwrap(featureScope.eventsWritten(ofType: RUMErrorEvent.self).first)
         XCTAssertEqual(errorEvent.error.category, .appHang)
         XCTAssertEqual(errorEvent.error.timeSinceAppStart, hangTimeSinceAppStart.dd.toInt64Milliseconds)
+    }
+
+    // MARK: - Fatal App Hangs - Testing View Updates During the Hang
+
+    func testWhenActiveViewIsUpdatedDuringPendingHang_itReportsFatalHangWithTheLatestView() throws {
+        let currentDate: Date = .mockDecember15th2019At10AMUTC()
+        let viewID: String = .mockRandom()
+        let viewAtHangStart: RUMViewEvent = .mockRandomWith(viewID: viewID, documentVersion: 3)
+        let viewDuringHang: RUMViewEvent = .mockRandomWith(viewID: viewID, documentVersion: 7)
+
+        // Given
+        featureScope.contextMock.trackingConsent = .granted
+        monitor.start()
+        fatalErrorContext.view = viewAtHangStart
+        watchdogThread.delegate?.hangStarted(.mockWith(startDate: currentDate.secondsAgo(1)))
+
+        // When
+        XCTAssertFalse(monitor.receive(message: .payload(viewDuringHang), from: NOPDatadogCore()), "It must not block the message propagation")
+        monitor.stop()
+        let nextMonitor = startMonitorInAnotherProcess(now: currentDate)
+        defer { nextMonitor.stop() }
+
+        // Then
+        let viewEvent = try XCTUnwrap(featureScope.eventsWritten(ofType: RUMViewEvent.self).first)
+        XCTAssertEqual(viewEvent.dd.documentVersion, 8, "It must update the view from the last version sent during the hang")
+        let errorEvent = try XCTUnwrap(featureScope.eventsWritten(ofType: RUMErrorEvent.self).first)
+        XCTAssertEqual(errorEvent.view.url, viewDuringHang.view.url)
+    }
+
+    func testWhenOlderUpdateOrOtherViewIsReceivedDuringPendingHang_itKeepsThePendingView() throws {
+        let currentDate: Date = .mockDecember15th2019At10AMUTC()
+        let viewID: String = .mockRandom()
+        let viewAtHangStart: RUMViewEvent = .mockRandomWith(viewID: viewID, documentVersion: 7)
+
+        // Given
+        featureScope.contextMock.trackingConsent = .granted
+        monitor.start()
+        fatalErrorContext.view = viewAtHangStart
+        watchdogThread.delegate?.hangStarted(.mockWith(startDate: currentDate.secondsAgo(1)))
+
+        // When
+        _ = monitor.receive(message: .payload(RUMViewEvent.mockRandomWith(viewID: viewID, documentVersion: 7)), from: NOPDatadogCore())
+        _ = monitor.receive(message: .payload(RUMViewEvent.mockRandomWith(viewID: viewID, documentVersion: 3)), from: NOPDatadogCore())
+        _ = monitor.receive(message: .payload(RUMViewEvent.mockRandomWith(viewID: .mockRandom(), documentVersion: 9)), from: NOPDatadogCore())
+        monitor.stop()
+        let nextMonitor = startMonitorInAnotherProcess(now: currentDate)
+        defer { nextMonitor.stop() }
+
+        // Then
+        let viewEvent = try XCTUnwrap(featureScope.eventsWritten(ofType: RUMViewEvent.self).first)
+        XCTAssertEqual(viewEvent.view.id, viewID)
+        XCTAssertEqual(viewEvent.dd.documentVersion, 8)
+        XCTAssertEqual(viewEvent.view.url, viewAtHangStart.view.url)
+    }
+
+    func testWhenActiveViewIsUpdatedBeforePendingHangIsSaved_itSavesTheLatestView() throws {
+        let currentDate: Date = .mockDecember15th2019At10AMUTC()
+        let viewID: String = .mockRandom()
+        let viewAtHangStart: RUMViewEvent = .mockRandomWith(viewID: viewID, documentVersion: 3)
+        let viewBeforeSave: RUMViewEvent = .mockRandomWith(viewID: viewID, documentVersion: 5)
+        let fatalErrorContext = FatalErrorContextSequenceMock(views: [viewAtHangStart, viewBeforeSave])
+
+        // Given
+        featureScope.contextMock.trackingConsent = .granted
+        let monitor = AppHangsMonitor(
+            featureScope: featureScope,
+            watchdogThread: watchdogThread,
+            fatalErrorContext: fatalErrorContext,
+            processID: currentProcessID,
+            dateProvider: dateProvider,
+            uuidGenerator: uuidGenerator,
+            eventsMapper: .mockNoOp()
+        )
+        monitor.start()
+
+        // When
+        watchdogThread.delegate?.hangStarted(.mockWith(startDate: currentDate.secondsAgo(1)))
+        monitor.stop()
+        let nextMonitor = startMonitorInAnotherProcess(now: currentDate)
+        defer { nextMonitor.stop() }
+
+        // Then
+        let viewEvent = try XCTUnwrap(featureScope.eventsWritten(ofType: RUMViewEvent.self).first)
+        XCTAssertEqual(viewEvent.dd.documentVersion, 6)
+    }
+
+    func testWhenActiveViewIsUpdatedWithNoPendingHang_itSavesNoHang() throws {
+        // Given
+        monitor.start()
+        defer { monitor.stop() }
+        let view: RUMViewEvent = .mockRandomWith(documentVersion: 3)
+        fatalErrorContext.view = view
+
+        // When
+        _ = monitor.receive(message: .payload(RUMViewEvent.mockRandomWith(viewID: view.view.id, documentVersion: 4)), from: NOPDatadogCore())
+        XCTAssertNil(featureScope.dataStoreMock.value(forKey: RUMDataStore.Key.fatalAppHangKey.rawValue))
+
+        // When
+        let hang: AppHang = .mockRandom()
+        watchdogThread.delegate?.hangStarted(hang)
+        watchdogThread.delegate?.hangEnded(hang, duration: .mockAny())
+        _ = monitor.receive(message: .payload(RUMViewEvent.mockRandomWith(viewID: view.view.id, documentVersion: 5)), from: NOPDatadogCore())
+
+        // Then
+        XCTAssertNil(featureScope.dataStoreMock.value(forKey: RUMDataStore.Key.fatalAppHangKey.rawValue))
+        XCTAssertNil(featureScope.dataStoreMock.value(forKey: RUMDataStore.Key.fatalAppHangViewKey.rawValue))
+    }
+
+    func testWhenActiveViewIsUpdatedAfterHangIsCancelled_itSavesNoHang() throws {
+        // Given
+        monitor.start()
+        defer { monitor.stop() }
+        let view: RUMViewEvent = .mockRandomWith(documentVersion: 3)
+        fatalErrorContext.view = view
+        let hang: AppHang = .mockRandom()
+        watchdogThread.delegate?.hangStarted(hang)
+        _ = monitor.receive(message: .payload(RUMViewEvent.mockRandomWith(viewID: view.view.id, documentVersion: 4)), from: NOPDatadogCore())
+
+        // When
+        watchdogThread.delegate?.hangCancelled(hang)
+        _ = monitor.receive(message: .payload(RUMViewEvent.mockRandomWith(viewID: view.view.id, documentVersion: 5)), from: NOPDatadogCore())
+
+        // Then
+        XCTAssertNil(featureScope.dataStoreMock.value(forKey: RUMDataStore.Key.fatalAppHangKey.rawValue))
+        XCTAssertNil(featureScope.dataStoreMock.value(forKey: RUMDataStore.Key.fatalAppHangViewKey.rawValue))
+    }
+
+    func testWhenConsentIsRevokedDuringPendingHang_itKeepsTheViewRecordedWithGrantedConsent() throws {
+        let currentDate: Date = .mockDecember15th2019At10AMUTC()
+        let viewID: String = .mockRandom()
+
+        // Given
+        featureScope.contextMock.trackingConsent = .granted
+        monitor.start()
+        fatalErrorContext.view = .mockRandomWith(viewID: viewID, documentVersion: 3)
+        watchdogThread.delegate?.hangStarted(.mockWith(startDate: currentDate.secondsAgo(1)))
+
+        // When
+        featureScope.contextMock.trackingConsent = .mockRandom(otherThan: .granted)
+        _ = monitor.receive(message: .payload(RUMViewEvent.mockRandomWith(viewID: viewID, documentVersion: 7)), from: NOPDatadogCore())
+        monitor.stop()
+        let nextMonitor = startMonitorInAnotherProcess(now: currentDate)
+        defer { nextMonitor.stop() }
+
+        // Then
+        let viewEvent = try XCTUnwrap(featureScope.eventsWritten(ofType: RUMViewEvent.self).first)
+        XCTAssertEqual(viewEvent.dd.documentVersion, 4)
+    }
+
+    // MARK: - Fatal App Hangs - Testing Event Mappers
+
+    func testWhenSendingFatalHang_itAppliesErrorAndViewEventMappers() throws {
+        let currentDate: Date = .mockDecember15th2019At10AMUTC()
+
+        // Given
+        featureScope.contextMock.trackingConsent = .granted
+        monitor.start()
+        fatalErrorContext.view = .mockRandom()
+        watchdogThread.delegate?.hangStarted(.mockWith(startDate: currentDate.secondsAgo(1)))
+        monitor.stop()
+
+        // When
+        let nextMonitor = startMonitorInAnotherProcess(
+            now: currentDate,
+            eventsMapper: .mockWith(
+                viewEventMapper: { view in
+                    var view = view
+                    view.context = RUMEventAttributes(contextInfo: ["mapped": "view"])
+                    return view
+                },
+                errorEventMapper: { error in
+                    var error = error
+                    error.context = RUMEventAttributes(contextInfo: ["mapped": "error"])
+                    return error
+                }
+            )
+        )
+        defer { nextMonitor.stop() }
+
+        // Then
+        let errorEvent = try XCTUnwrap(featureScope.eventsWritten(ofType: RUMErrorEvent.self).first)
+        XCTAssertEqual(errorEvent.context?.contextInfo["mapped"] as? String, "error")
+        let viewEvent = try XCTUnwrap(featureScope.eventsWritten(ofType: RUMViewEvent.self).first)
+        XCTAssertEqual(viewEvent.context?.contextInfo["mapped"] as? String, "view")
+    }
+
+    func testGivenPendingHangStartedMoreThan4HoursAgo_whenSendingFatalHang_itAppliesErrorEventMapper() throws {
+        let currentDate: Date = .mockDecember15th2019At10AMUTC()
+
+        // Given
+        featureScope.contextMock.trackingConsent = .granted
+        monitor.start()
+        fatalErrorContext.view = .mockRandom()
+        watchdogThread.delegate?.hangStarted(.mockWith(startDate: currentDate.secondsAgo(.random(in: 4.hours..<24.hours))))
+        monitor.stop()
+
+        // When
+        let nextMonitor = startMonitorInAnotherProcess(
+            now: currentDate,
+            eventsMapper: .mockWith(
+                errorEventMapper: { error in
+                    var error = error
+                    error.context = RUMEventAttributes(contextInfo: ["mapped": "error"])
+                    return error
+                }
+            )
+        )
+        defer { nextMonitor.stop() }
+
+        // Then
+        let errorEvent = try XCTUnwrap(featureScope.eventsWritten(ofType: RUMErrorEvent.self).first)
+        XCTAssertEqual(errorEvent.context?.contextInfo["mapped"] as? String, "error")
+        XCTAssertEqual(featureScope.eventsWritten(ofType: RUMViewEvent.self).count, 0)
+    }
+
+    func testWhenErrorEventMapperDropsFatalHang_itSendsTheUnmodifiedError() throws {
+        let currentDate: Date = .mockDecember15th2019At10AMUTC()
+
+        // Given
+        featureScope.contextMock.trackingConsent = .granted
+        monitor.start()
+        fatalErrorContext.view = .mockRandom()
+        watchdogThread.delegate?.hangStarted(.mockWith(startDate: currentDate.secondsAgo(1)))
+        monitor.stop()
+
+        // When
+        let nextMonitor = startMonitorInAnotherProcess(now: currentDate, eventsMapper: .mockWith(errorEventMapper: { _ in nil }))
+        defer { nextMonitor.stop() }
+
+        // Then
+        let errorEvent = try XCTUnwrap(featureScope.eventsWritten(ofType: RUMErrorEvent.self).first)
+        XCTAssertEqual(errorEvent.error.type, AppHangsMonitor.Constants.appHangErrorType)
+        XCTAssertEqual(featureScope.eventsWritten(ofType: RUMViewEvent.self).count, 1)
+        XCTAssertEqual(
+            dd.logger.warnLog?.message,
+            "errorEventMapper returned 'nil' for a fatal App Hang. Discarding fatal App Hangs is not supported. The unmodified event will be sent."
+        )
+    }
+
+    /// Starts a monitor in another process, which reports the fatal App Hang saved by the previous process.
+    private func startMonitorInAnotherProcess(now: Date, eventsMapper: RUMEventsMapper = .mockNoOp()) -> AppHangsMonitor {
+        let monitor = AppHangsMonitor(
+            featureScope: featureScope,
+            watchdogThread: watchdogThread,
+            fatalErrorContext: fatalErrorContext,
+            processID: UUID(), // different process
+            dateProvider: DateProviderMock(now: now),
+            uuidGenerator: RUMUUIDGeneratorMock(),
+            eventsMapper: eventsMapper
+        )
+        monitor.start()
+        return monitor
     }
 }

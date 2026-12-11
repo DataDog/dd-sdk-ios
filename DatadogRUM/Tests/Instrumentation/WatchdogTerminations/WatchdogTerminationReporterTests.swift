@@ -22,7 +22,8 @@ final class WatchdogTerminationReporterTests: XCTestCase {
         let reporter = WatchdogTerminationReporter(
             featureScope: featureScope,
             dateProvider: RelativeDateProvider(using: currentDate),
-            uuidGenerator: RUMUUIDGeneratorMock()
+            uuidGenerator: RUMUUIDGeneratorMock(),
+            eventsMapper: .mockNoOp()
         )
 
         // When
@@ -55,7 +56,8 @@ final class WatchdogTerminationReporterTests: XCTestCase {
         let reporter = WatchdogTerminationReporter(
             featureScope: featureScope,
             dateProvider: RelativeDateProvider(using: currentDate),
-            uuidGenerator: RUMUUIDGeneratorMock()
+            uuidGenerator: RUMUUIDGeneratorMock(),
+            eventsMapper: .mockNoOp()
         )
 
         // When
@@ -84,7 +86,8 @@ final class WatchdogTerminationReporterTests: XCTestCase {
         let reporter = WatchdogTerminationReporter(
             featureScope: featureScope,
             dateProvider: RelativeDateProvider(using: currentDate),
-            uuidGenerator: RUMUUIDGeneratorMock()
+            uuidGenerator: RUMUUIDGeneratorMock(),
+            eventsMapper: .mockNoOp()
         )
 
         // When
@@ -98,5 +101,93 @@ final class WatchdogTerminationReporterTests: XCTestCase {
         let sentRUMView = try XCTUnwrap(featureScope.eventsWritten(ofType: RUMViewEvent.self).first)
         let contextInfoCount = sentRUMView.context?.contextInfo.count ?? 0
         XCTAssertEqual(contextInfoCount, AttributesSanitizer.Constraints.maxNumberOfAttributes, "`contextInfo` is capped at the per-field limit")
+    }
+
+    func testSend_itAppliesErrorAndViewEventMappers() throws {
+        let currentDate: Date = .mockDecember15th2019At10AMUTC()
+
+        // Given
+        let reporter = WatchdogTerminationReporter(
+            featureScope: featureScope,
+            dateProvider: RelativeDateProvider(using: currentDate),
+            uuidGenerator: RUMUUIDGeneratorMock(),
+            eventsMapper: .mockWith(
+                viewEventMapper: { view in
+                    var view = view
+                    view.context = RUMEventAttributes(contextInfo: ["mapped": "view"])
+                    return view
+                },
+                errorEventMapper: { error in
+                    var error = error
+                    error.context = RUMEventAttributes(contextInfo: ["mapped": "error"])
+                    return error
+                }
+            )
+        )
+
+        // When
+        reporter.send(date: currentDate, state: .mockWith(trackingConsent: .granted), viewEvent: .mockRandomWith(crashCount: 0))
+
+        // Then
+        let sentRUMError = try XCTUnwrap(featureScope.eventsWritten(ofType: RUMErrorEvent.self).first)
+        XCTAssertEqual(sentRUMError.context?.contextInfo["mapped"] as? String, "error")
+        let sentRUMView = try XCTUnwrap(featureScope.eventsWritten(ofType: RUMViewEvent.self).first)
+        XCTAssertEqual(sentRUMView.context?.contextInfo["mapped"] as? String, "view")
+    }
+
+    func testSend_whenTerminationIsTooOldForViewUpdate_itAppliesErrorEventMapper() throws {
+        let currentDate: Date = .mockDecember15th2019At10AMUTC()
+
+        // Given
+        let reporter = WatchdogTerminationReporter(
+            featureScope: featureScope,
+            dateProvider: RelativeDateProvider(using: currentDate),
+            uuidGenerator: RUMUUIDGeneratorMock(),
+            eventsMapper: .mockWith(
+                errorEventMapper: { error in
+                    var error = error
+                    error.context = RUMEventAttributes(contextInfo: ["mapped": "error"])
+                    return error
+                }
+            )
+        )
+
+        // When
+        reporter.send(
+            date: currentDate.secondsAgo(.random(in: 4.hours..<24.hours)),
+            state: .mockWith(trackingConsent: .granted),
+            viewEvent: .mockRandomWith(crashCount: 0)
+        )
+
+        // Then
+        let sentRUMError = try XCTUnwrap(featureScope.eventsWritten(ofType: RUMErrorEvent.self).first)
+        XCTAssertEqual(sentRUMError.context?.contextInfo["mapped"] as? String, "error")
+        XCTAssertEqual(featureScope.eventsWritten(ofType: RUMViewEvent.self).count, 0)
+    }
+
+    func testSend_whenErrorEventMapperDropsTheError_itSendsTheUnmodifiedError() throws {
+        let dd = DD.mockWith(logger: CoreLoggerMock())
+        defer { dd.reset() }
+        let currentDate: Date = .mockDecember15th2019At10AMUTC()
+
+        // Given
+        let reporter = WatchdogTerminationReporter(
+            featureScope: featureScope,
+            dateProvider: RelativeDateProvider(using: currentDate),
+            uuidGenerator: RUMUUIDGeneratorMock(),
+            eventsMapper: .mockWith(errorEventMapper: { _ in nil })
+        )
+
+        // When
+        reporter.send(date: currentDate, state: .mockWith(trackingConsent: .granted), viewEvent: .mockRandomWith(crashCount: 0))
+
+        // Then
+        let sentRUMError = try XCTUnwrap(featureScope.eventsWritten(ofType: RUMErrorEvent.self).first)
+        XCTAssertEqual(sentRUMError.error.type, WatchdogTerminationReporter.Constants.errorType)
+        XCTAssertEqual(featureScope.eventsWritten(ofType: RUMViewEvent.self).count, 1)
+        XCTAssertEqual(
+            dd.logger.warnLog?.message,
+            "errorEventMapper returned 'nil' for a Watchdog Termination. Discarding Watchdog Terminations is not supported. The unmodified event will be sent."
+        )
     }
 }

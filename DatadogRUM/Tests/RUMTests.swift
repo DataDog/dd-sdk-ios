@@ -247,6 +247,8 @@ class RUMTests: XCTestCase {
         XCTAssertIdentical(monitor, (rum.instrumentation.actionsHandler as? RUMActionsHandler)?.subscriber)
         XCTAssertIdentical(monitor, rum.instrumentation.longTasks?.subscriber)
         XCTAssertIdentical(monitor, rum.instrumentation.appHangs?.nonFatalHangsHandler.subscriber)
+        let receivers = (rum.messageReceiver as! CombinedFeatureMessageReceiver).receivers
+        XCTAssertIdentical(rum.instrumentation.appHangs, receivers.firstElement(of: AppHangsMonitor.self), "It must receive view updates for fatal App Hangs")
         #if os(macOS)
         XCTAssertIdentical(monitor, rum.instrumentation.firstWindowReader?.subscriber)
         XCTAssertNil(monitor.applicationScope.dependencies.firstFrameReader, "macOS reads the first window instead of the first frame")

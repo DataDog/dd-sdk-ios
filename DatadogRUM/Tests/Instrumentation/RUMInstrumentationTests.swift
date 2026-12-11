@@ -74,6 +74,7 @@ class RUMInstrumentationTests: XCTestCase {
             watchdogTermination: .mockRandom(),
             memoryWarningMonitor: .mockRandom(),
             uuidGenerator: RUMUUIDGeneratorMock(),
+            eventsMapper: .mockNoOp(),
             heatmapIdentifierRegistry: HeatmapIdentifierRegistryMock()
         )
 
@@ -105,6 +106,7 @@ class RUMInstrumentationTests: XCTestCase {
             watchdogTermination: .mockRandom(),
             memoryWarningMonitor: .mockRandom(),
             uuidGenerator: RUMUUIDGeneratorMock(),
+            eventsMapper: .mockNoOp(),
             heatmapIdentifierRegistry: HeatmapIdentifierRegistryMock()
         )
 
@@ -137,6 +139,7 @@ class RUMInstrumentationTests: XCTestCase {
             watchdogTermination: .mockRandom(),
             memoryWarningMonitor: .mockRandom(),
             uuidGenerator: RUMUUIDGeneratorMock(),
+            eventsMapper: .mockNoOp(),
             heatmapIdentifierRegistry: HeatmapIdentifierRegistryMock()
         )
 
@@ -165,6 +168,7 @@ class RUMInstrumentationTests: XCTestCase {
             watchdogTermination: .mockRandom(),
             memoryWarningMonitor: .mockRandom(),
             uuidGenerator: RUMUUIDGeneratorMock(),
+            eventsMapper: .mockNoOp(),
             heatmapIdentifierRegistry: HeatmapIdentifierRegistryMock()
         )
 
@@ -197,6 +201,7 @@ class RUMInstrumentationTests: XCTestCase {
             watchdogTermination: .mockRandom(),
             memoryWarningMonitor: .mockRandom(),
             uuidGenerator: RUMUUIDGeneratorMock(),
+            eventsMapper: .mockNoOp(),
             heatmapIdentifierRegistry: HeatmapIdentifierRegistryMock()
         )
 
@@ -226,6 +231,7 @@ class RUMInstrumentationTests: XCTestCase {
             watchdogTermination: .mockRandom(),
             memoryWarningMonitor: .mockRandom(),
             uuidGenerator: RUMUUIDGeneratorMock(),
+            eventsMapper: .mockNoOp(),
             heatmapIdentifierRegistry: HeatmapIdentifierRegistryMock()
         )
 
@@ -256,6 +262,7 @@ class RUMInstrumentationTests: XCTestCase {
             watchdogTermination: .mockRandom(),
             memoryWarningMonitor: .mockRandom(),
             uuidGenerator: RUMUUIDGeneratorMock(),
+            eventsMapper: .mockNoOp(),
             heatmapIdentifierRegistry: HeatmapIdentifierRegistryMock()
         )
 
@@ -282,6 +289,7 @@ class RUMInstrumentationTests: XCTestCase {
             watchdogTermination: .mockRandom(),
             memoryWarningMonitor: .mockRandom(),
             uuidGenerator: RUMUUIDGeneratorMock(),
+            eventsMapper: .mockNoOp(),
             heatmapIdentifierRegistry: HeatmapIdentifierRegistryMock()
         )
 
@@ -308,6 +316,7 @@ class RUMInstrumentationTests: XCTestCase {
             watchdogTermination: .mockRandom(),
             memoryWarningMonitor: .mockRandom(),
             uuidGenerator: RUMUUIDGeneratorMock(),
+            eventsMapper: .mockNoOp(),
             heatmapIdentifierRegistry: HeatmapIdentifierRegistryMock()
         )
 
@@ -334,6 +343,7 @@ class RUMInstrumentationTests: XCTestCase {
             watchdogTermination: .mockRandom(),
             memoryWarningMonitor: .mockRandom(),
             uuidGenerator: RUMUUIDGeneratorMock(),
+            eventsMapper: .mockNoOp(),
             heatmapIdentifierRegistry: HeatmapIdentifierRegistryMock()
         )
 
@@ -366,6 +376,7 @@ class RUMInstrumentationTests: XCTestCase {
             watchdogTermination: .mockRandom(),
             memoryWarningMonitor: .mockRandom(),
             uuidGenerator: RUMUUIDGeneratorMock(),
+            eventsMapper: .mockNoOp(),
             heatmapIdentifierRegistry: HeatmapIdentifierRegistryMock()
         )
         let subscriber = RUMCommandSubscriberMock()
@@ -403,6 +414,7 @@ class RUMInstrumentationTests: XCTestCase {
             watchdogTermination: .mockRandom(),
             memoryWarningMonitor: .mockRandom(),
             uuidGenerator: RUMUUIDGeneratorMock(),
+            eventsMapper: .mockNoOp(),
             heatmapIdentifierRegistry: HeatmapIdentifierRegistryMock()
         )
         let subscriber = RUMCommandSubscriberMock()
