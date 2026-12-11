@@ -963,34 +963,6 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         XCTAssertNil(unserved.errorCode)
     }
 
-    func testRulesAssignmentBecomesAFlagAssignment() {
-        var features = RulesSplitFeatures()
-        features.hook = ["shared": .number(1), "hook": .boolean(true)]
-        features.exposure = ["shared": .number(1)]
-        features.evaluation = ["evaluation": .string("value")]
-        let rules = RulesAssignment(
-            value: .integer(42),
-            variationKey: "variant",
-            variationType: .integer,
-            allocationKey: "allocation",
-            reason: .split,
-            doLog: true,
-            serialID: 7,
-            features: features
-        )
-
-        let assignment = FlagAssignment(rules, observeFullEvaluationData: true)
-
-        var expected = FlagAssignment(allocationKey: "allocation", variationKey: "variant", variation: .integer(42), reason: "SPLIT", doLog: true, serialID: 7)
-        expected.observeFullEvaluationData = true
-        expected.features = [
-            SplitFeature(key: "evaluation", value: .string("value"), destinations: ["EVALUATION"]),
-            SplitFeature(key: "hook", value: .bool(true), destinations: ["HOOK"]),
-            SplitFeature(key: "shared", value: .double(1), destinations: ["HOOK", "EXPOSURE"]),
-        ]
-        XCTAssertEqual(assignment, expected)
-    }
-
     // MARK: - Data policy (the browser's evaluation metadata)
 
     func testEveryResultOfTheSelectedEntryHasTheConfigurationsDataPolicy() throws {

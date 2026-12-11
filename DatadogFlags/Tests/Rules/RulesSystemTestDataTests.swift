@@ -310,10 +310,14 @@ final class RulesSystemTestDataTests: XCTestCase {
             XCTAssertEqual(evaluation.assignment?.doLog, doLog, summary)
         }
         if case .dictionary(let features)? = expected["features"] {
-            let actual = evaluation.assignment?.features ?? RulesSplitFeatures()
-            for (destination, values) in [("HOOK", actual.hook), ("EXPOSURE", actual.exposure), ("EVALUATION", actual.evaluation)] {
-                let actualValues = AnyValue.dictionary(values.mapValues(\.anyValue))
-                XCTAssertTrue(Self.isEqual(actualValues, features[destination] ?? .dictionary([:])), "\(summary): \(destination) features \(actualValues)")
+            let actual = evaluation.assignment?.features ?? []
+            for destination in [SplitFeature.Destination.hook, .exposure, .evaluation] {
+                let values = actual.filter { $0.routes(to: destination) }.map { ($0.key, $0.value) }
+                let actualValues = AnyValue.dictionary(Dictionary(values) { first, _ in first })
+                XCTAssertTrue(
+                    Self.isEqual(actualValues, features[destination.rawValue] ?? .dictionary([:])),
+                    "\(summary): \(destination.rawValue) features \(actualValues)"
+                )
             }
         }
         return evaluation
@@ -429,15 +433,5 @@ private extension RulesEvaluation {
             observeFullEvaluationData: observeFullEvaluationData,
             dependencies: dependencies
         )
-    }
-}
-
-private extension RulesFeatureValue {
-    var anyValue: AnyValue {
-        switch self {
-        case .string(let value): return .string(value)
-        case .number(let value): return .double(value)
-        case .boolean(let value): return .bool(value)
-        }
     }
 }
