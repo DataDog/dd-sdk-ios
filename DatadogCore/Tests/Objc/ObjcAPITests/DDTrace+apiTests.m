@@ -64,9 +64,9 @@
     config.customEndpoint = [NSURL new];
     XCTAssertNotNil(config.customEndpoint);
 
-    XCTAssertFalse(config.statsComputationEnabled);
-    config.statsComputationEnabled = YES;
-    XCTAssertTrue(config.statsComputationEnabled);
+    XCTAssertFalse(config.computeClientSideStats);
+    config.computeClientSideStats = YES;
+    XCTAssertTrue(config.computeClientSideStats);
 }
 
 - (void)testDDTracerAPI {
