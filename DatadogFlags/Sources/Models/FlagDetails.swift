@@ -23,7 +23,8 @@ public enum FlagEvaluationError: Error {
     case invalidContext
 
     /// The provider cannot evaluate the flag, for example because the current subject has no authorized assignments,
-    /// or because the server could not evaluate the flag.
+    /// because the server could not evaluate the flag, or because the flags reached
+    /// ``Flags/Configuration/expireAfter``.
     case general
 
     /// The flag's assignment or configuration cannot be parsed, for example because its variation type is not supported.
@@ -73,6 +74,7 @@ public struct FlagDetails<T>: Equatable where T: Equatable {
     ///
     /// Provides context about how the flag was evaluated, such as "TARGETING_MATCH" or "DEFAULT".
     /// Assignments restored from disk report "CACHED"; network assignments retain their response reason.
+    /// Past ``Flags/Configuration/staleAfter``, "STALE" replaces both.
     /// Returns `nil` when evaluation fails.
     public var reason: String?
 
@@ -185,6 +187,7 @@ public struct FlagSnapshot: Equatable, Encodable {
     public let variant: String
 
     /// The reason why this assignment was returned. Disk-restored assignments report "CACHED".
+    /// Past ``Flags/Configuration/staleAfter``, "STALE" replaces the reason.
     public let reason: String
 
     /// Creates a feature flag assignment snapshot.
