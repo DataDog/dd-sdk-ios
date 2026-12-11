@@ -434,7 +434,8 @@ extension DatadogCore {
                 ).coreDirectory
             } catch {
                 // Failing to create the persistent directory must not fail SDK initialization,
-                // so fall back to the core directory.
+                // so fall back to the core directory. A later launch that can create the persistent directory
+                // doesn't read this fallback cache and starts from the in-code configuration, as on a first launch.
                 DD.logger.error("Failed to create the remote configuration directory, using the core directory instead", error: error)
                 remoteConfigurationDirectory = directory.coreDirectory
             }
