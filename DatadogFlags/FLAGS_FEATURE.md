@@ -175,7 +175,7 @@ flowchart LR
 ## Configuration Categories
 
 ### Endpoints
-- Assignments are fetched from `https://preview.ff-cdn.<site domain>/precompute-assignments` (for example `preview.ff-cdn.datadoghq.eu` for EU1). Government sites (`us1_fed`, `us2_fed`) are not supported: the SDK logs a warning and uses the US1 endpoint.
+- Assignments are fetched from `https://compute.ff-cdn.<site domain>/precompute-assignments` (for example `compute.ff-cdn.datadoghq.eu` for EU1). Government sites (`us1_fed`, `us2_fed`) are not supported: the SDK logs a warning and uses the US1 endpoint.
 - `customFlagsEndpoint` replaces the full assignments URL.
 - `customFlagsHeaders` are sent only with requests to `customFlagsEndpoint`. They are ignored when using the default Datadog endpoint, so proxy credentials never reach the Datadog CDN.
 - A custom `DD-Assignment-Token` header is ignored, in any letter case. Only `dd_assignment_token` supplies this credential, for both default and custom assignment endpoints. A custom proxy must forward the header.
