@@ -169,7 +169,7 @@ final class RulesEvaluatorPlatformTests: XCTestCase {
         XCTAssertEqual(evaluate(builder, "fraction", defaultValue: 0.0).value, 2.5)
         XCTAssertEqual(evaluate(builder, "negative-zero", defaultValue: 1).value, 0)
         XCTAssertEqual(evaluate(builder, "huge", defaultValue: 0).error?.code, .typeMismatch)
-        XCTAssertEqual(evaluate(builder, "two-pow-60", defaultValue: 0).value, 1_152_921_504_606_846_976, "A protobuf double is exact, so a whole value above 2^53 converts")
+        XCTAssertEqual(evaluate(builder, "two-pow-60", defaultValue: 0).error?.code, .typeMismatch, "As for a precomputed flag, a Double above 2^53 does not read as Int")
         XCTAssertEqual(evaluate(builder, "integer", defaultValue: 0.0).value, 3)
         XCTAssertEqual(evaluate(builder, "fraction", defaultValue: 0).value, 0, "A mismatch returns the default value")
     }
