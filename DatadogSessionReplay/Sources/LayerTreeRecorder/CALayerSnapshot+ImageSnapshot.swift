@@ -89,8 +89,13 @@ extension MaskSnapshotRequest {
         changeset: CALayerChangeset
     ) {
         // Container masks clip the generated composition layer. Leaf masks are captured
-        // by the leaf content snapshot, so they do not need a separate mask request.
-        guard !layerSnapshot.sublayers.isEmpty, let mask = layerSnapshot.mask, !mask.dependencies.isEmpty else {
+        // by the leaf content snapshot, so they do not need a separate mask request, unless
+        // a filter applied after the snapshot draws outside the mask.
+        guard
+            !layerSnapshot.sublayers.isEmpty || layerSnapshot.hasFilterDrawingOutsideClip,
+            let mask = layerSnapshot.mask,
+            !mask.dependencies.isEmpty
+        else {
             return nil
         }
 

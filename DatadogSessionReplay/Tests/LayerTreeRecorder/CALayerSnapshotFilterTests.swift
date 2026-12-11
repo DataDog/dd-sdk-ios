@@ -164,6 +164,28 @@ struct CALayerSnapshotFilterTests {
         #expect(fromName == .init(rawValue: filterName))
         #expect(fromFilterObject == .init(rawValue: filterName))
     }
+
+    @Test(
+        "Identifies filters that draw outside a clip",
+        arguments: [
+            (CALayerSnapshot.Filter.gaussianBlur(12), true),
+            (.gaussianBlur(0), false),
+            (.colorMatrix(.init(m45: 0.5)), true),
+            (.colorMatrix(.init(m45: -0.5)), false),
+            (.colorMatrix(.init(m15: 0.5, m44: 0.5)), false),
+            (.vibrantColorMatrix(.init(m45: 0.5)), false)
+        ]
+    )
+    func identifiesFiltersThatDrawOutsideClip(
+        filter: CALayerSnapshot.Filter,
+        drawsOutsideClip: Bool
+    ) {
+        // When
+        let result = filter.drawsOutsideClip
+
+        // Then
+        #expect(result == drawsOutsideClip)
+    }
 }
 
 private extension CALayerSnapshot.ColorMatrix {
