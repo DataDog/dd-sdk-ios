@@ -6,6 +6,7 @@
 
 import XCTest
 
+@_spi(Internal)
 @testable import DatadogFlags
 
 final class RulesEvaluatorTests: XCTestCase {
@@ -672,7 +673,7 @@ final class RulesEvaluatorTests: XCTestCase {
         XCTAssertEqual(evaluation.value, "off")
     }
 
-    // MARK: - Metadata
+    // MARK: - Assignments
 
     /// The server's evaluator in production accepts any 32-bit serial ID. Its newer evaluator rejects a negative one, and
     /// this test follows the one in production.
@@ -683,10 +684,9 @@ final class RulesEvaluatorTests: XCTestCase {
         let evaluation = evaluate(builder, defaultValue: "")
         XCTAssertEqual(evaluation.value, "on")
         XCTAssertEqual(evaluation.assignment?.serialID, Int(Int32.min))
-        XCTAssertEqual(evaluation.flagMetadata["__dd_split_serial_id"], .integer(Int64(Int32.min)))
     }
 
-    func testMetadataOfAServedVariation() {
+    func testAssignmentOfAServedVariation() {
         var builder = RulesTestConfiguration()
         let on = builder.string("on")
         builder.configuration.observeFullEvaluationData = true
@@ -701,31 +701,25 @@ final class RulesEvaluatorTests: XCTestCase {
         let split = UFCSplit.make(variation: 0, serialID: 7, reason: .static, features: features)
         builder.flag("flag", variations: [("on", .stringValueIndex(on))], allocations: [.make("allocation", splits: [split], doLog: true)])
         let evaluation = evaluate(builder, defaultValue: "")
+        var expected = FlagAssignment(allocationKey: "allocation", variationKey: "on", variation: .string("on"), reason: "STATIC", doLog: true, serialID: 7)
+        expected.observeFullEvaluationData = true
+        // The invalid features are skipped, and the first valid one wins for a repeated key.
+        expected.features = [
+            SplitFeature(key: "holdout", value: .string("q3"), destinations: ["HOOK", "EXPOSURE"]),
+            SplitFeature(key: "weight", value: .double(0.5), destinations: ["EVALUATION", "TELEMETRY"]),
+        ]
         XCTAssertEqual(evaluation.variant, "on")
-        XCTAssertEqual(evaluation.assignment?.allocationKey, "allocation")
+        XCTAssertEqual(evaluation.assignment, expected)
+        XCTAssertEqual(evaluation.assignment?.features.hookMetadata(), ["__dd_feature.holdout": .string("q3")])
         XCTAssertEqual(evaluation.evaluationTimestampMs, 1_796_083_200_123)
-        XCTAssertEqual(evaluation.flagMetadata, [
-            "__dd_eval_timestamp_ms": .integer(1_796_083_200_123),
-            "__dd_observe_full_evaluation_data": .boolean(true),
-            "__dd_allocation_key": .string("allocation"),
-            "__dd_do_log": .boolean(true),
-            "__dd_split_serial_id": .integer(7),
-            "__dd_feature.holdout": .string("q3"),
-            "__dd_exposure_feature.holdout": .string("q3"),
-            "__dd_evaluation_feature.weight": .double(0.5),
-            "__dd_has_evaluation_features": .boolean(true),
-            "allocationKey": .string("allocation"),
-            "variationType": .string("string"),
-            "doLog": .boolean(true),
-        ])
+        XCTAssertTrue(evaluation.observeFullEvaluationData)
     }
 
-    func testMetadataOfADefaultOrErrorResult() {
+    func testADefaultOrErrorResultHasNoAssignment() {
         let evaluation = evaluate(RulesTestConfiguration(), "missing", defaultValue: 0)
-        XCTAssertEqual(evaluation.flagMetadata, [
-            "__dd_eval_timestamp_ms": .integer(1_796_083_200_123),
-            "__dd_observe_full_evaluation_data": .boolean(false),
-        ])
+        XCTAssertNil(evaluation.assignment)
+        XCTAssertEqual(evaluation.evaluationTimestampMs, 1_796_083_200_123)
+        XCTAssertFalse(evaluation.observeFullEvaluationData)
     }
 
     // MARK: - Dependent flags
