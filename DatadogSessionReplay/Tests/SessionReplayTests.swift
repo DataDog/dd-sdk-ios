@@ -312,7 +312,8 @@ class SessionReplayTests: XCTestCase {
                 textAndInputPrivacyLevel: textAndInputPrivacyLevel,
                 imagePrivacyLevel: imagePrivacyLevel,
                 touchPrivacyLevel: touchPrivacyLevel,
-                startRecordingImmediately: startRecordingImmediately
+                startRecordingImmediately: startRecordingImmediately,
+                featureFlags: [.swiftui: true]
             ),
             in: core
         )
@@ -320,6 +321,10 @@ class SessionReplayTests: XCTestCase {
         // Then
         let configuration = try XCTUnwrap(messageReceiver.messages.firstTelemetry?.asConfiguration)
         XCTAssertEqual(configuration.sessionReplaySampleRate, sampleRate)
+        XCTAssertEqual(
+            configuration.experimentalFeatures,
+            ["sr.composition_tree_recording:false", "sr.heatmaps:false", "sr.screenChangeScheduling:false", "sr.swiftui:true"]
+        )
         XCTAssertNil(configuration.defaultPrivacyLevel)
         XCTAssertEqual(configuration.textAndInputPrivacyLevel, textAndInputPrivacyLevel.rawValue)
         XCTAssertEqual(configuration.imagePrivacyLevel, imagePrivacyLevel.rawValue)

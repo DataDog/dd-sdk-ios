@@ -22,7 +22,7 @@ class SpanSnapshotTests: XCTestCase {
                 let tracer: DatadogTracer = .mockWith(
                     core: core,
                     samplingProvider: sampled ? TracerSamplerProviderMock.mockKeepAll() : TracerSamplerProviderMock.mockRejectAll(),
-                    spanEventBuilder: .mockWith(statsComputationEnabled: true),
+                    spanEventBuilder: .mockWith(computeClientSideStats: true),
                     onSpanFinished: capture.capture
                 )
                 let parent = tracer.startSpan(operationName: "parent", tags: [SpanTags.service: "parent-service"])
@@ -125,7 +125,7 @@ class SpanSnapshotTests: XCTestCase {
             networkInfoEnabled: false,
             eventsMapper: nil,
             bundleWithRUM: false,
-            statsComputationEnabled: true,
+            computeClientSideStats: true,
             telemetry: NOPTelemetry()
         )
         let tracer: DatadogTracer = .mockWith(featureScope: scope, spanEventBuilder: builder, onSpanFinished: capture.capture)
@@ -147,7 +147,7 @@ class SpanSnapshotTests: XCTestCase {
                 networkInfoEnabled: false,
                 eventsMapper: nil,
                 bundleWithRUM: false,
-                statsComputationEnabled: true,
+                computeClientSideStats: true,
                 telemetry: NOPTelemetry()
             )
             let tracer: DatadogTracer = .mockWith(
@@ -355,6 +355,15 @@ class SpanSnapshotTests: XCTestCase {
         parent.setAttribute(key: SpanTags.service, value: nil)
         child.end()
         XCTAssertFalse(try XCTUnwrap(capture.snapshot).isTopLevel)
+    }
+
+    func testOpenTelemetryNestedGlobalServiceIsVisibleToChildren() throws {
+        let capture = SpanSnapshotCapture()
+        let tracer: DatadogTracer = .mockWith(core: PassthroughCoreMock(), tags: ["service": ["name": "shared"]], onSpanFinished: capture.capture)
+        let parent = tracer.spanBuilder(spanName: "parent").setNoParent().startSpan()
+        tracer.spanBuilder(spanName: "child").setParent(parent).startSpan().end()
+        XCTAssertFalse(try XCTUnwrap(capture.snapshot).isTopLevel)
+        parent.end()
     }
 
     func testOpenTelemetryRemoteParentIsNotInferredFromMissingMetadata() throws {

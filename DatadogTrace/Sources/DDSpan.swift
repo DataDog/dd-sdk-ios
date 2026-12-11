@@ -93,6 +93,11 @@ internal final class DDSpan: OTSpan, @unchecked Sendable {
             return
         }
 
+        if let nested = tagDictionary(from: value) {
+            setTag(key: key, value: nested)
+            return
+        }
+
         if ddContext.span(self, willSetTagWithKey: key, value: value) {
             _tags.mutate {
                 $0[key] = value

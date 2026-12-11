@@ -28,6 +28,8 @@ class SessionReplayConfigurationTests: XCTestCase {
         XCTAssertEqual(config.startRecordingImmediately, true)
         XCTAssertNil(config.customEndpoint)
         XCTAssertEqual(config._additionalNodeRecorders.count, 0)
+        XCTAssertTrue(config._customTextViewClasses.isEmpty)
+        XCTAssertNil(config._customImageSemantics)
     }
 
     func testDefaultConfigurationDisablesCompositionTreeRecordingFeatureFlag() {
@@ -47,6 +49,16 @@ class SessionReplayConfigurationTests: XCTestCase {
         XCTAssertFalse(emptyFlags[.swiftui], "should fall back to `.defaults` when not set")
         XCTAssertTrue(overriddenFlags[.swiftui], "should use the explicitly set value")
         XCTAssertFalse(emptyFlags[.heatmaps], "should be `false` when the flag has no default")
+    }
+
+    func testFeatureFlagsTelemetryValues_reportAllFlagsWithResolvedValues() {
+        // Given
+        let defaults: SessionReplay.Configuration.FeatureFlags = .defaults
+        let overridden: SessionReplay.Configuration.FeatureFlags = [.swiftui: true, .compositionTreeRecording: true]
+
+        // Then
+        XCTAssertEqual(defaults.telemetryValues, ["sr.composition_tree_recording:false", "sr.heatmaps:false", "sr.screenChangeScheduling:false", "sr.swiftui:false"])
+        XCTAssertEqual(overridden.telemetryValues, ["sr.composition_tree_recording:true", "sr.heatmaps:false", "sr.screenChangeScheduling:false", "sr.swiftui:true"])
     }
 
     func testDefaultConfigurationWithNewApi() {

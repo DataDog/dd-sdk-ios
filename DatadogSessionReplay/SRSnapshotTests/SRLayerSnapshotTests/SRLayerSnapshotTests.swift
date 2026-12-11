@@ -45,6 +45,13 @@ final class SRLayerSnapshotTests: LayerSnapshotTestCase {
         )
     }
 
+    func testScrolledEffectGroup() async throws {
+        try await takeLayerSnapshotFor(
+            ScrolledEffectGroupFixtureView(),
+            shouldRecord: shouldRecord
+        )
+    }
+
     func testCanvas() async throws {
         try await takeLayerSnapshotFor(
             CanvasFixtureView(),
