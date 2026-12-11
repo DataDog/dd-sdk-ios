@@ -82,12 +82,13 @@ internal struct RulesPreparedSplit {
     let variation: Result<RulesPreparedVariation, RulesPreparation.Invalid>
     let serialID: Int?
     let reason: RulesEvaluationReason
-    let features: RulesSplitFeatures
+    /// The valid features, in the order of the configuration. Features never change the served variation.
+    let features: [SplitFeature]
 }
 
 internal struct RulesPreparedVariation {
     let key: String
-    let value: RulesValue
+    let value: FlagAssignment.Variation
 }
 
 internal struct RulesPreparedAttribute {
@@ -310,12 +311,13 @@ internal final class RulesPreparation {
         )
     }
 
-    private func value(of variation: UFCVariation, variationType: RulesVariationType) throws -> RulesValue {
+    private func value(of variation: UFCVariation, variationType: RulesVariationType) throws -> FlagAssignment.Variation {
         switch (variation.value, variationType) {
         case let (.stringValueIndex(index)?, .string):
             return .string(try string(at: index, "string variation value"))
         case let (.integerValue(value)?, .integer):
-            return .integer(value)
+            // `Int` has 64 bits on every platform with a 64-bit word. On a 32-bit watch, a larger integer is a `Double`.
+            return Int(exactly: value).map(FlagAssignment.Variation.integer) ?? .double(Double(value))
         case let (.numericValue(value)?, .numeric):
             guard value.isFinite else {
                 throw Invalid(message: "Numeric variation value is not finite")
@@ -330,34 +332,20 @@ internal final class RulesPreparation {
         }
     }
 
-    /// Reads split features leniently, as the server's evaluator and the browser SDK do: an invalid feature is skipped
-    /// and never fails the flag. A valid feature has a key, a string, finite number or boolean value, and at least one
-    /// destination. The first valid feature wins for a repeated key, even if it names only unknown destinations.
-    private static func features(_ features: [UFCFeature]) -> RulesSplitFeatures {
-        var result = RulesSplitFeatures()
-        var seenKeys: Set<RulesExactString> = []
-        for feature in features {
-            let value: RulesFeatureValue
+    /// Reads split features leniently, as the server's evaluator and the browser SDK do, and as `FlagAssignment` reads the
+    /// features of a precomputed assignment: an invalid feature is skipped and never fails the flag, and the first valid
+    /// feature wins for a repeated key.
+    private static func features(_ features: [UFCFeature]) -> [SplitFeature] {
+        SplitFeature.firstValidPerKey(features.lazy.map { feature -> SplitFeature? in
+            let value: AnyValue
             switch feature.value {
             case .stringValue(let string)?: value = .string(string)
-            case .numberValue(let number)? where number.isFinite: value = .number(number)
-            case .boolValue(let bool)?: value = .boolean(bool)
-            default: continue
+            case .numberValue(let number)?: value = .double(number)
+            case .boolValue(let bool)?: value = .bool(bool)
+            case nil: return nil
             }
-            let destinations = feature.destinations.filter { !$0.isEmpty }
-            guard !feature.key.isEmpty, !destinations.isEmpty, seenKeys.insert(RulesExactString(feature.key)).inserted else {
-                continue
-            }
-            for destination in destinations.map(RulesExactString.init) {
-                switch destination {
-                case RulesExactString("HOOK"): result.hook[feature.key] = value
-                case RulesExactString("EXPOSURE"): result.exposure[feature.key] = value
-                case RulesExactString("EVALUATION"): result.evaluation[feature.key] = value
-                default: break
-                }
-            }
-        }
-        return result
+            return SplitFeature.validated(key: feature.key, value: value, destinations: feature.destinations)
+        })
     }
 
     // MARK: - Conditions
