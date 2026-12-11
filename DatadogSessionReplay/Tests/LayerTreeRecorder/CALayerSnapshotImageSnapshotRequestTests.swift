@@ -260,6 +260,33 @@ struct CALayerSnapshotImageSnapshotRequestTests {
         #expect(!requests.contains { $0.mask != nil })
     }
 
+    @Test("Creates mask request for blurred leaf layer")
+    func createsMaskRequestForBlurredLeafLayer() throws {
+        // Given
+        let blur = try NSObject.makeCAFilter(type: "gaussianBlur")
+        blur.setValue(CGFloat(12), forKey: "inputRadius")
+
+        let layer = CALayer()
+        layer.bounds = CGRect(x: 0, y: 0, width: 100, height: 40)
+        layer.filters = [blur]
+
+        let mask = CALayer()
+        mask.frame = layer.bounds
+        mask.backgroundColor = UIColor.black.cgColor
+        layer.mask = mask
+
+        let snapshot = try #require(CALayerSnapshot(from: layer, in: .mockAny()))
+        let cache = ImageSnapshotCache()
+
+        // When
+        let requests = snapshot.imageSnapshotRequests(for: .init(), cache: cache)
+
+        // Then
+        let request = try #require(requests.first { $0.mask != nil }?.mask)
+        #expect(request.replayID == mask.replayID)
+        #expect(request.bounds == layer.bounds)
+    }
+
     @Test("Skips plain layer without contents, content changes, or cache")
     func skipsPlainLayerWithoutContentsChangesOrCachedSnapshotData() throws {
         // Given

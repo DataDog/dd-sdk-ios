@@ -61,9 +61,7 @@ extension CALayerSnapshot {
             || hasShadow
             || requiresGlassApproximation
             || requiresNonuniformCornerClip
-            || filters.contains(
-                where: { SRCompositionLayerModifier(filter: $0, semantics: observation.semantics) != nil }
-            )
+            || compositionFilters.contains(where: { SRCompositionLayerModifier(filter: $0) != nil })
             || SRCompositionLayer.CompositeOperation(
                 compositingFilter: compositingFilter,
                 semantics: observation.semantics
@@ -83,16 +81,20 @@ extension CALayerSnapshot {
         // Modifiers order determines the final appearance in the player
 
         // Clipping
+        let clipModifier = self.clipModifier
         if let clipModifier {
             result.append(clipModifier)
         }
 
         // Filters
         result.append(
-            contentsOf: filters.compactMap {
-                SRCompositionLayerModifier(filter: $0, semantics: observation.semantics)
-            }
+            contentsOf: compositionFilters.compactMap(SRCompositionLayerModifier.init(filter:))
         )
+
+        // Bounds clipping also applies to the filtered content
+        if masksToBounds, hasFilterDrawingOutsideClip, let clipModifier {
+            result.append(clipModifier)
+        }
 
         // Shadow
         if let shadowModifier = shadowModifier(inheritedEffects: inheritedEffects) {
@@ -110,6 +112,26 @@ extension CALayerSnapshot {
         }
 
         return result
+    }
+
+    /// The filters the composition layer applies, which leave out a backdrop's blur.
+    var compositionFilters: [Filter] {
+        // The backdrop wireframe stands in for the blurred content behind it, so blurring
+        // the wireframe would only soften its edges
+        guard observation.semantics == .visualEffect(.backdrop) else {
+            return filters
+        }
+
+        return filters.filter {
+            if case .gaussianBlur = $0 {
+                return false
+            }
+            return true
+        }
+    }
+
+    var hasFilterDrawingOutsideClip: Bool {
+        compositionFilters.contains(where: \.drawsOutsideClip)
     }
 
     func svgClipPath(using formatter: ClipPathFormatter = .shared) -> String? {
@@ -217,15 +239,7 @@ extension SRCompositionLayer.CompositeOperation {
 }
 
 extension SRCompositionLayerModifier {
-    fileprivate init?(
-        filter: CALayerSnapshot.Filter,
-        semantics: CALayerSnapshot.SemanticObservation.Semantics
-    ) {
-        if case .visualEffect(.backdrop) = semantics,
-           case .gaussianBlur = filter {
-            return nil
-        }
-
+    fileprivate init?(filter: CALayerSnapshot.Filter) {
         switch filter {
         case .gaussianBlur(let radius):
             self = .compositionLayerGaussianBlurModifier(value: .init(radius: Double(radius)))

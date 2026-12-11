@@ -52,6 +52,14 @@ final class SRLayerSnapshotTests: LayerSnapshotTestCase {
         )
     }
 
+    func testBlurredBackdropImage() async throws {
+        try await takeLayerSnapshotFor(
+            BlurredBackdropImageFixtureView(),
+            imagePrivacyLevel: .maskNone,
+            shouldRecord: shouldRecord
+        )
+    }
+
     func testCanvas() async throws {
         try await takeLayerSnapshotFor(
             CanvasFixtureView(),
