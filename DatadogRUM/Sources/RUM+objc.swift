@@ -636,6 +636,7 @@ public class objc_URLSessionTracking: NSObject {
         swiftConfig.firstPartyHostsTracing = firstPartyHostsTracing.swiftType
     }
 
+    @preconcurrency
     public func setResourceAttributesProvider(_ provider: @escaping @Sendable (URLRequest, URLResponse?, Data?, Error?) -> [String: Any]?) {
         swiftConfig.resourceAttributesProvider = { request, response, data, error in
             let objcAttributes = provider(request, response, data, error)
@@ -820,6 +821,7 @@ public class objc_RUMConfiguration: NSObject {
         swiftConfig.timeseries = configuration.swiftConfig
     }
 
+    @preconcurrency
     public func setViewEventMapper(_ mapper: @escaping @Sendable (objc_RUMViewEvent) -> objc_RUMViewEvent) {
         swiftConfig.viewEventMapper = { swiftEvent in
             let objcEvent = objc_RUMViewEvent(swiftModel: swiftEvent)
@@ -827,6 +829,7 @@ public class objc_RUMConfiguration: NSObject {
         }
     }
 
+    @preconcurrency
     public func setResourceEventMapper(_ mapper: @escaping @Sendable (objc_RUMResourceEvent) -> objc_RUMResourceEvent?) {
         swiftConfig.resourceEventMapper = { swiftEvent in
             let objcEvent = objc_RUMResourceEvent(swiftModel: swiftEvent)
@@ -834,6 +837,7 @@ public class objc_RUMConfiguration: NSObject {
         }
     }
 
+    @preconcurrency
     public func setActionEventMapper(_ mapper: @escaping @Sendable (objc_RUMActionEvent) -> objc_RUMActionEvent?) {
         swiftConfig.actionEventMapper = { swiftEvent in
             let objcEvent = objc_RUMActionEvent(swiftModel: swiftEvent)
@@ -841,6 +845,7 @@ public class objc_RUMConfiguration: NSObject {
         }
     }
 
+    @preconcurrency
     public func setErrorEventMapper(_ mapper: @escaping @Sendable (objc_RUMErrorEvent) -> objc_RUMErrorEvent?) {
         swiftConfig.errorEventMapper = { swiftEvent in
             let objcEvent = objc_RUMErrorEvent(swiftModel: swiftEvent)
@@ -848,6 +853,7 @@ public class objc_RUMConfiguration: NSObject {
         }
     }
 
+    @preconcurrency
     public func setLongTaskEventMapper(_ mapper: @escaping @Sendable (objc_RUMLongTaskEvent) -> objc_RUMLongTaskEvent?) {
         swiftConfig.longTaskEventMapper = { swiftEvent in
             let objcEvent = objc_RUMLongTaskEvent(swiftModel: swiftEvent)
@@ -906,6 +912,7 @@ public class objc_RUMMonitor: NSObject {
         objc_RUMMonitor(swiftRUMMonitor: RUMMonitor.shared(in: CoreRegistry.instance(named: instanceName ?? CoreRegistry.defaultInstanceName)))
     }
 
+    @preconcurrency
     public func currentSessionID(completion: @escaping @Sendable (String?) -> Void) {
         swiftRUMMonitor.currentSessionID(completion: completion)
     }

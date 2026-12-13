@@ -83,6 +83,7 @@ public protocol RUMMonitorProtocol: RUMMonitorViewProtocol, AnyObject {
     /// - Parameters:
     ///   - completion: the callback that will receive the current session ID. This will be called from a
     ///   background thread
+    @preconcurrency
     func currentSessionID(completion: @escaping @Sendable (String?) -> Void)
 
     /// Stops the current RUM session.

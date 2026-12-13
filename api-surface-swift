@@ -178,7 +178,7 @@ public extension LoggerProtocol
 public enum Logs
     public struct Configuration
         public typealias EventMapper = @Sendable (LogEvent) -> LogEvent?
-        public var eventMapper: EventMapper?
+        @preconcurrency public var eventMapper: EventMapper?
         public var customEndpoint: URL?
         public init(eventMapper: EventMapper? = nil,customEndpoint: URL? = nil)
     public static func enable(with configuration: Logs.Configuration = .init(),in core: DatadogCoreProtocol = CoreRegistry.default)
@@ -432,11 +432,11 @@ public enum RUM
         public var vitalsUpdateFrequency: VitalsFrequency?
         public var networkSettledResourcePredicate: NetworkSettledResourcePredicate
         public var nextViewActionPredicate: NextViewActionPredicate?
-        public var viewEventMapper: RUM.ViewEventMapper?
-        public var resourceEventMapper: RUM.ResourceEventMapper?
-        public var actionEventMapper: RUM.ActionEventMapper?
-        public var errorEventMapper: RUM.ErrorEventMapper?
-        public var longTaskEventMapper: RUM.LongTaskEventMapper?
+        @preconcurrency public var viewEventMapper: RUM.ViewEventMapper?
+        @preconcurrency public var resourceEventMapper: RUM.ResourceEventMapper?
+        @preconcurrency public var actionEventMapper: RUM.ActionEventMapper?
+        @preconcurrency public var errorEventMapper: RUM.ErrorEventMapper?
+        @preconcurrency public var longTaskEventMapper: RUM.LongTaskEventMapper?
         public var onSessionStart: RUM.SessionListener?
         public var customEndpoint: URL?
         public var trackAnonymousUser: Bool
@@ -448,7 +448,7 @@ public enum RUM
         public var featureFlags: FeatureFlags
         public struct URLSessionTracking
             public var firstPartyHostsTracing: FirstPartyHostsTracing?
-            public var resourceAttributesProvider: RUM.ResourceAttributesProvider?
+            @preconcurrency public var resourceAttributesProvider: RUM.ResourceAttributesProvider?
             public var trackResourceHeaders: TrackResourceHeaders = .disabled
             public var disallowList: [String] = []
         public enum VitalsFrequency: String
