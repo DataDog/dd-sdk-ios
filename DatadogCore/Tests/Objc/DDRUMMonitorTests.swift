@@ -220,7 +220,7 @@ class DDRUMMonitorTests: XCTestCase {
 
     func testProvidingCurrentSessionID() throws {
         let callSessionIDCallback = expectation(description: "call session ID callback")
-        var currentSessionID: String? = nil
+        nonisolated(unsafe) var currentSessionID: String? = nil
 
         RUM.enable(with: config)
         let objcRUMMonitor = objc_RUMMonitor.shared()
@@ -238,8 +238,8 @@ class DDRUMMonitorTests: XCTestCase {
     func testStoppingSession() throws {
         let callSessionIDCallback = expectation(description: "call session ID callback twice")
         callSessionIDCallback.expectedFulfillmentCount = 2
-        var sessionID1: String? = nil
-        var sessionID2: String? = nil
+        nonisolated(unsafe) var sessionID1: String? = nil
+        nonisolated(unsafe) var sessionID2: String? = nil
 
         // Given
         RUM.enable(with: config)

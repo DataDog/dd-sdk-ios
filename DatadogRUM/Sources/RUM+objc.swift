@@ -906,7 +906,7 @@ public class objc_RUMMonitor: NSObject {
         objc_RUMMonitor(swiftRUMMonitor: RUMMonitor.shared(in: CoreRegistry.instance(named: instanceName ?? CoreRegistry.defaultInstanceName)))
     }
 
-    public func currentSessionID(completion: @escaping (String?) -> Void) {
+    public func currentSessionID(completion: @escaping @Sendable (String?) -> Void) {
         swiftRUMMonitor.currentSessionID(completion: completion)
     }
 

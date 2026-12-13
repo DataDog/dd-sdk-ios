@@ -280,7 +280,7 @@ extension Monitor: RUMMonitorProtocol {
 
     // MARK: - session
 
-    func currentSessionID(completion: @escaping (String?) -> Void) {
+    func currentSessionID(completion: @escaping @Sendable (String?) -> Void) {
         // Synchronise it through the context thread to make sure we return the correct
         // sessionID after all other events have been processed (also on the context thread):
         featureScope.context { [weak self] _ in

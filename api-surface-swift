@@ -565,7 +565,7 @@ public protocol RUMMonitorProtocol: RUMMonitorViewProtocol, AnyObject
     func addAttributes(_ attributes: [AttributeKey: AttributeValue])
     func removeAttribute(forKey key: AttributeKey)
     func removeAttributes(forKeys keys: [AttributeKey])
-    func currentSessionID(completion: @escaping (String?) -> Void)
+    func currentSessionID(completion: @escaping @Sendable (String?) -> Void)
     func stopSession()
     func reportAppFullyDisplayed()
     func addError(message: String,type: String?,stack: String?,source: RUMErrorSource,attributes: [AttributeKey: AttributeValue],file: StaticString?,line: UInt?)

@@ -4207,7 +4207,7 @@ public class objc_RUM: NSObject
 public class objc_RUMMonitor: NSObject
     public static func shared() -> objc_RUMMonitor
     public static func shared(instanceName: String?) -> objc_RUMMonitor
-    public func currentSessionID(completion: @escaping (String?) -> Void)
+    public func currentSessionID(completion: @escaping @Sendable (String?) -> Void)
     public func stopSession()
     public func reportAppFullyDisplayed()
     public func addViewAttribute(forKey key: String, value: Any)
