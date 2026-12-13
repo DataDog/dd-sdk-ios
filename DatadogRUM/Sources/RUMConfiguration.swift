@@ -27,23 +27,23 @@ import QuartzCore
 extension RUM {
     /// RUM view event mapper.
     /// - See: `RUM.Configuration.viewEventMapper`.
-    public typealias ViewEventMapper = (RUMViewEvent) -> RUMViewEvent
+    public typealias ViewEventMapper = @Sendable (RUMViewEvent) -> RUMViewEvent
 
     /// RUM resource event mapper.
     /// - See: `RUM.Configuration.resourceEventMapper`.
-    public typealias ResourceEventMapper = (RUMResourceEvent) -> RUMResourceEvent?
+    public typealias ResourceEventMapper = @Sendable (RUMResourceEvent) -> RUMResourceEvent?
 
     /// RUM error event mapper.
     /// - See: `RUM.Configuration.errorEventMapper`.
-    public typealias ErrorEventMapper = (RUMErrorEvent) -> RUMErrorEvent?
+    public typealias ErrorEventMapper = @Sendable (RUMErrorEvent) -> RUMErrorEvent?
 
     /// RUM action event mapper.
     /// - See: `RUM.Configuration.actionEventMapper`.
-    public typealias ActionEventMapper = (RUMActionEvent) -> RUMActionEvent?
+    public typealias ActionEventMapper = @Sendable (RUMActionEvent) -> RUMActionEvent?
 
     /// RUM long task event mapper.
     /// - See: `RUM.Configuration.longTaskEventMapper`.
-    public typealias LongTaskEventMapper = (RUMLongTaskEvent) -> RUMLongTaskEvent?
+    public typealias LongTaskEventMapper = @Sendable (RUMLongTaskEvent) -> RUMLongTaskEvent?
 
     /// RUM session listener.
     /// - See: `RUM.Configuration.onSessionStart`.
@@ -51,7 +51,7 @@ extension RUM {
 
     /// RUM resource attributes provider.
     /// - See: `RUM.Configuration.URLSessionTracking.resourceAttributesProvider`.
-    public typealias ResourceAttributesProvider = (URLRequest, URLResponse?, Data?, Error?) -> [AttributeKey: AttributeValue]?
+    public typealias ResourceAttributesProvider = @Sendable (URLRequest, URLResponse?, Data?, Error?) -> [AttributeKey: AttributeValue]?
 
     /// RUM feature configuration.
     public struct Configuration {

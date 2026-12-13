@@ -177,7 +177,7 @@ public extension LoggerProtocol
     public static func isEnabled(in core: DatadogCoreProtocol = CoreRegistry.default) -> Bool
 public enum Logs
     public struct Configuration
-        public typealias EventMapper = (LogEvent) -> LogEvent?
+        public typealias EventMapper = @Sendable (LogEvent) -> LogEvent?
         public var eventMapper: EventMapper?
         public var customEndpoint: URL?
         public init(eventMapper: EventMapper? = nil,customEndpoint: URL? = nil)
@@ -409,13 +409,13 @@ public enum RUM
     public struct Attributes
         public static let errorFingerprint = "_dd.error.fingerprint"
 [?] extension RUM
-    public typealias ViewEventMapper = (RUMViewEvent) -> RUMViewEvent
-    public typealias ResourceEventMapper = (RUMResourceEvent) -> RUMResourceEvent?
-    public typealias ErrorEventMapper = (RUMErrorEvent) -> RUMErrorEvent?
-    public typealias ActionEventMapper = (RUMActionEvent) -> RUMActionEvent?
-    public typealias LongTaskEventMapper = (RUMLongTaskEvent) -> RUMLongTaskEvent?
+    public typealias ViewEventMapper = @Sendable (RUMViewEvent) -> RUMViewEvent
+    public typealias ResourceEventMapper = @Sendable (RUMResourceEvent) -> RUMResourceEvent?
+    public typealias ErrorEventMapper = @Sendable (RUMErrorEvent) -> RUMErrorEvent?
+    public typealias ActionEventMapper = @Sendable (RUMActionEvent) -> RUMActionEvent?
+    public typealias LongTaskEventMapper = @Sendable (RUMLongTaskEvent) -> RUMLongTaskEvent?
     public typealias SessionListener = @Sendable (String, Bool) -> Void
-    public typealias ResourceAttributesProvider = (URLRequest, URLResponse?, Data?, Error?) -> [AttributeKey: AttributeValue]?
+    public typealias ResourceAttributesProvider = @Sendable (URLRequest, URLResponse?, Data?, Error?) -> [AttributeKey: AttributeValue]?
     public struct Configuration
         public let applicationID: String
         public var sessionSampleRate: Float

@@ -99,7 +99,7 @@ class NetworkInstrumentationIntegrationTests: XCTestCase {
         )
 
         let providerExpectation = expectation(description: "provider called")
-        var providerInfo: (resp: URLResponse?, data: Data?, err: Error?)?
+        nonisolated(unsafe) var providerInfo: (resp: URLResponse?, data: Data?, err: Error?)?
 
         RUM.enable(
             with: .init(
@@ -153,7 +153,7 @@ class NetworkInstrumentationIntegrationTests: XCTestCase {
         core = DatadogCoreProxy(context: .mockWith(env: "test", version: "1.1.1", serverTimeOffset: 123))
 
         let providerExpectation = expectation(description: "provider called")
-        var providerData: Data?
+        nonisolated(unsafe) var providerData: Data?
 
         RUM.enable(
             with: .init(
@@ -200,8 +200,8 @@ class NetworkInstrumentationIntegrationTests: XCTestCase {
         core = DatadogCoreProxy(context: .mockWith(env: "test", version: "1.1.1", serverTimeOffset: 123))
 
         let providerExpectation = expectation(description: "provider called")
-        var providerData: Data?
-        var providerResponse: URLResponse?
+        nonisolated(unsafe) var providerData: Data?
+        nonisolated(unsafe) var providerResponse: URLResponse?
         let body: Data = .mock(ofSize: 10)
 
         RUM.enable(
@@ -836,7 +836,7 @@ class NetworkInstrumentationIntegrationTests: XCTestCase {
         core = DatadogCoreProxy(context: .mockWith(env: "test", version: "1.1.1", serverTimeOffset: 123))
 
         let providerExpectation = expectation(description: "provider called")
-        var providerData: Data?
+        nonisolated(unsafe) var providerData: Data?
 
         RUM.enable(
             with: .init(

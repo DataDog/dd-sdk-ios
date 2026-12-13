@@ -636,7 +636,7 @@ public class objc_URLSessionTracking: NSObject {
         swiftConfig.firstPartyHostsTracing = firstPartyHostsTracing.swiftType
     }
 
-    public func setResourceAttributesProvider(_ provider: @escaping (URLRequest, URLResponse?, Data?, Error?) -> [String: Any]?) {
+    public func setResourceAttributesProvider(_ provider: @escaping @Sendable (URLRequest, URLResponse?, Data?, Error?) -> [String: Any]?) {
         swiftConfig.resourceAttributesProvider = { request, response, data, error in
             let objcAttributes = provider(request, response, data, error)
             return objcAttributes?.dd.swiftAttributes
@@ -820,35 +820,35 @@ public class objc_RUMConfiguration: NSObject {
         swiftConfig.timeseries = configuration.swiftConfig
     }
 
-    public func setViewEventMapper(_ mapper: @escaping (objc_RUMViewEvent) -> objc_RUMViewEvent) {
+    public func setViewEventMapper(_ mapper: @escaping @Sendable (objc_RUMViewEvent) -> objc_RUMViewEvent) {
         swiftConfig.viewEventMapper = { swiftEvent in
             let objcEvent = objc_RUMViewEvent(swiftModel: swiftEvent)
             return mapper(objcEvent).swiftModel
         }
     }
 
-    public func setResourceEventMapper(_ mapper: @escaping (objc_RUMResourceEvent) -> objc_RUMResourceEvent?) {
+    public func setResourceEventMapper(_ mapper: @escaping @Sendable (objc_RUMResourceEvent) -> objc_RUMResourceEvent?) {
         swiftConfig.resourceEventMapper = { swiftEvent in
             let objcEvent = objc_RUMResourceEvent(swiftModel: swiftEvent)
             return mapper(objcEvent)?.swiftModel
         }
     }
 
-    public func setActionEventMapper(_ mapper: @escaping (objc_RUMActionEvent) -> objc_RUMActionEvent?) {
+    public func setActionEventMapper(_ mapper: @escaping @Sendable (objc_RUMActionEvent) -> objc_RUMActionEvent?) {
         swiftConfig.actionEventMapper = { swiftEvent in
             let objcEvent = objc_RUMActionEvent(swiftModel: swiftEvent)
             return mapper(objcEvent)?.swiftModel
         }
     }
 
-    public func setErrorEventMapper(_ mapper: @escaping (objc_RUMErrorEvent) -> objc_RUMErrorEvent?) {
+    public func setErrorEventMapper(_ mapper: @escaping @Sendable (objc_RUMErrorEvent) -> objc_RUMErrorEvent?) {
         swiftConfig.errorEventMapper = { swiftEvent in
             let objcEvent = objc_RUMErrorEvent(swiftModel: swiftEvent)
             return mapper(objcEvent)?.swiftModel
         }
     }
 
-    public func setLongTaskEventMapper(_ mapper: @escaping (objc_RUMLongTaskEvent) -> objc_RUMLongTaskEvent?) {
+    public func setLongTaskEventMapper(_ mapper: @escaping @Sendable (objc_RUMLongTaskEvent) -> objc_RUMLongTaskEvent?) {
         swiftConfig.longTaskEventMapper = { swiftEvent in
             let objcEvent = objc_RUMLongTaskEvent(swiftModel: swiftEvent)
             return mapper(objcEvent)?.swiftModel
