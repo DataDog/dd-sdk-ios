@@ -264,9 +264,9 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
             + #","flag":"# + (try string(flag()))))
         try evaluator.setContext(user)
 
-        XCTAssertEqual(evaluator.details(key: "near-one", defaultValue: 0), .init(key: "near-one", value: 0, error: .typeMismatch))
+        XCTAssertEqual(evaluator.details(key: "near-one", defaultValue: 0), .init(key: "near-one", value: 0, reason: "ERROR", error: .typeMismatch))
         XCTAssertEqual(evaluator.details(key: "near-one", defaultValue: 0.5).value, 1.0)
-        XCTAssertEqual(evaluator.details(key: "overflow", defaultValue: 0.5), .init(key: "overflow", value: 0.5, error: .typeMismatch))
+        XCTAssertEqual(evaluator.details(key: "overflow", defaultValue: 0.5), .init(key: "overflow", value: 0.5, reason: "ERROR", error: .typeMismatch))
         XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false).value, true)
     }
 
@@ -278,7 +278,7 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         let evaluator = FlagsCoreEvaluator { _ in }
         evaluator.setConfiguration(#"{"version":1,"precomputed":{"response":"# + encodedResponse + #","context":"# + context + "}}")
 
-        XCTAssertThrowsError(try evaluator.setContext(user)) { XCTAssertEqual($0 as? FlagEvaluationError, .parseError) }
+        XCTAssertThrowsError(try evaluator.setContext(user)) { XCTAssertEqual(($0 as? FlagsCoreEvaluator.ConfigurationError)?.error, .parseError) }
         XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false).error, .parseError)
     }
 

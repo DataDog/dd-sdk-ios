@@ -278,11 +278,7 @@ final class CanonicalPrecomputedTests: XCTestCase {
         let details = evaluator.details(key: key, defaultValue: fallback)
         executedEvaluations += 1
         XCTAssertEqual(details.value, try decoder.decode(T.self, from: data(expected["value"]!)), key)
-        // The core gives a failed evaluation no reason, except for a server error record, so only the reason of a
-        // successful evaluation is compared.
-        if expected.keys.contains("reason"), !(expected["errorCode"] is String) {
-            XCTAssertEqual(details.reason, expected["reason"] as? String, key)
-        }
+        if expected.keys.contains("reason") { XCTAssertEqual(details.reason, expected["reason"] as? String, key) }
         if expected.keys.contains("variantKey") { XCTAssertEqual(details.variant, expected["variantKey"] as? String, key) }
         if expected.keys.contains("errorCode") { XCTAssertEqual(errorCode(details.error), expected["errorCode"] as? String, key) }
     }
