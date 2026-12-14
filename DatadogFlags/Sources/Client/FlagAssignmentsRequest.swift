@@ -21,7 +21,29 @@ extension URLRequest {
         let authorization = evaluationContext.extractingAssignmentAuthorization()
         let evaluationContext = authorization.context
         let assignmentToken = AssignmentAuthorization.usableToken(assignmentToken ?? authorization.token)
-        var request = URLRequest(url: url)
+        var requestURL = url
+        if var components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            let capability = "cap_dependent-flags-variant-key"
+            var queryItems = (components.percentEncodedQuery ?? "")
+                .split(separator: "&", omittingEmptySubsequences: false)
+                .map(String.init)
+                .filter { item in
+                    let encodedName = item
+                        .split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+                        .first
+                        .map(String.init) ?? ""
+                    return (encodedName.removingPercentEncoding ?? encodedName) != capability
+                }
+            if queryItems == [""] {
+                queryItems = []
+            }
+            if context.source == "ios" {
+                queryItems.append("\(capability)=v1")
+            }
+            components.percentEncodedQuery = queryItems.isEmpty ? nil : queryItems.joined(separator: "&")
+            requestURL = components.url ?? url
+        }
+        var request = URLRequest(url: requestURL)
         request.httpMethod = "POST"
 
         request.setValue("application/vnd.api+json", forHTTPHeaderField: "Content-Type")
@@ -47,8 +69,9 @@ extension URLRequest {
 
         if let customHeaders {
             for (key, value) in customHeaders {
-                // The evaluation context is the sole source of the reserved credential.
-                if key.caseInsensitiveCompare(AssignmentAuthorization.header) != .orderedSame {
+                // The evaluation context and SDK capability model are the sole sources of reserved headers.
+                if key.caseInsensitiveCompare(AssignmentAuthorization.header) != .orderedSame,
+                   key.caseInsensitiveCompare("X-DD-FEATURE-FLAGS-CAPABILITIES") != .orderedSame {
                     request.setValue(value, forHTTPHeaderField: key)
                 }
             }

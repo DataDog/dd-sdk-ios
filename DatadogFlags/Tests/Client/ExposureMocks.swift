@@ -95,3 +95,53 @@ final class ExposureLoggerMock: ExposureLogging {
         return decision ?? ExposureDecision(isExposure: assignment.doLog, isCacheHit: false)
     }
 }
+
+final class ExposureLoggingSpy: ExposureLogging {
+    private let wrapped: any ExposureLogging
+    private(set) var decisionCalls: [(flagKey: String, assignment: FlagAssignment)] = []
+
+    init(wrapping wrapped: any ExposureLogging) {
+        self.wrapped = wrapped
+    }
+
+    func decision(
+        for flagKey: String,
+        assignment: FlagAssignment,
+        evaluationContext: FlagsEvaluationContext
+    ) -> ExposureDecision {
+        decisionCalls.append((flagKey, assignment))
+        return wrapped.decision(
+            for: flagKey,
+            assignment: assignment,
+            evaluationContext: evaluationContext
+        )
+    }
+
+    func finalizeExposure(
+        for flagKey: String,
+        assignment: FlagAssignment,
+        evaluationContext: FlagsEvaluationContext,
+        decision: ExposureDecision,
+        evaluatedAtMs: Int64?
+    ) {
+        wrapped.finalizeExposure(
+            for: flagKey,
+            assignment: assignment,
+            evaluationContext: evaluationContext,
+            decision: decision,
+            evaluatedAtMs: evaluatedAtMs
+        )
+    }
+
+    func logExposure(
+        for flagKey: String,
+        assignment: FlagAssignment,
+        evaluationContext: FlagsEvaluationContext
+    ) -> ExposureDecision {
+        wrapped.logExposure(
+            for: flagKey,
+            assignment: assignment,
+            evaluationContext: evaluationContext
+        )
+    }
+}

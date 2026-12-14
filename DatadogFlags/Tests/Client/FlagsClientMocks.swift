@@ -184,11 +184,34 @@ final class FlagsRepositoryMock: FlagsRepositoryProtocol {
     }
 
     func evaluationSnapshot(for key: String) -> FlagEvaluationSnapshot {
-        FlagEvaluationSnapshot(
+        var cached = flagsData.map { FlagsRepository.CachedFlagsData(data: $0) }
+        let (assignment, failure) = cached?.evaluation(for: key) ?? (nil, nil)
+        let trace = assignment?.dependencyEvaluations ?? failure?.dependencyEvaluations ?? []
+        var dependencies: [ResolvedDependencyEvaluation] = []
+        var hasInvalidDependencyGraph = false
+        if !trace.isEmpty {
+            if let resolved = cached?.resolveDependencies(trace, rootFlagKey: key) {
+                dependencies = resolved
+                if assignment != nil && resolved.contains(where: { dependency in
+                    switch dependency {
+                    case .failure: return true
+                    case .success: return false
+                    }
+                }) {
+                    hasInvalidDependencyGraph = true
+                }
+            } else {
+                hasInvalidDependencyGraph = true
+            }
+        }
+        return FlagEvaluationSnapshot(
             context: flagsData?.context,
-            assignment: flagAssignment(for: key),
+            assignment: assignment,
             telemetryOptedOut: telemetry.isOptedOut(evaluating: flagsData?.context),
             observeFullEvaluationData: flagsData?.observeFullEvaluationData ?? false,
+            evaluationFailure: failure,
+            dependencyEvaluations: dependencies,
+            hasInvalidDependencyGraph: hasInvalidDependencyGraph,
             requestedContext: requestedContext,
             error: evaluationError
         )

@@ -221,7 +221,6 @@ internal enum ExtendedEvaluationDetailsCodec {
 
     static func encode(_ wire: ExtendedEvaluationDetailsWire) -> String? {
         guard wire.version == 1, wire.parentEvaluations.count <= maxParents,
-              wire.parentEvaluations.allSatisfy(validParent),
               let data = try? makeEncoder().encode(wire),
               data.count <= maxBytes
         else {
@@ -249,8 +248,7 @@ internal enum ExtendedEvaluationDetailsCodec {
 
         var droppedParent = false
         let parents = envelope.parents.compactMap { lossy -> ParentEvaluationDetailsWire? in
-            guard let parent = lossy.value, validParent(parent)
-            else {
+            guard let parent = lossy.value else {
                 droppedParent = true
                 return nil
             }
@@ -310,10 +308,6 @@ internal enum ExtendedEvaluationDetailsCodec {
 
     private static func makeEncoder() -> JSONEncoder {
         JSONEncoder()
-    }
-
-    private static func validParent(_ parent: ParentEvaluationDetailsWire) -> Bool {
-        !parent.flagKey.isEmpty && !parent.reason.isEmpty
     }
 
     private static func runtimeFeatures(
