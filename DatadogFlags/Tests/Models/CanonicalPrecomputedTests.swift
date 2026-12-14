@@ -69,13 +69,18 @@ final class CanonicalPrecomputedTests: XCTestCase {
                             try run(fixture, response: response, context: context, restored: restored)
                         }
                     }
+                    // The portable configuration reads the same response text, so reads must match the network parser.
+                    let portable = try portableAssignments(responseData, context: context)
+                    try XCTContext.runActivity(named: "portable-configuration") { _ in
+                        try run(fixture, response: portable, context: context, restored: false)
+                    }
                 }
             } catch {
                 XCTFail("Canonical fixture \(file.lastPathComponent): \(error)")
             }
         }
         XCTAssertGreaterThan(executed, 0, "All canonical fixtures were excluded (\(excluded))")
-        print("Canonical precompute \(source["commit"] as? String ?? "unknown"): \(executed) fixtures executed, \(excluded) excluded, \(executedEvaluations) evaluations executed across both states")
+        print("Canonical precompute \(source["commit"] as? String ?? "unknown"): \(executed) fixtures executed, \(excluded) excluded, \(executedEvaluations) evaluations executed across all states")
     }
 
     func testRunnerMatchesBooleansOnlyWithBooleans() throws {
@@ -122,6 +127,18 @@ final class CanonicalPrecomputedTests: XCTestCase {
         }
         wait(for: [fetched], timeout: 2)
         return try XCTUnwrap(result).get()
+    }
+
+    /// Reads accepted fixture bytes with the portable configuration codec, after a round trip through its string.
+    private func portableAssignments(_ responseData: Data, context: FlagsEvaluationContext) throws -> FlagAssignmentsResponse {
+        let entry = try PortableFlagsConfiguration.Precomputed(
+            response: String(decoding: responseData, as: UTF8.self),
+            context: context.portableContext,
+            fetchedAt: nil,
+            etag: nil
+        )
+        let wire = try PortableFlagsConfiguration(precomputed: entry, failure: nil).toString()
+        return try XCTUnwrap(PortableFlagsConfiguration.fromString(wire).precomputed?.assignments)
     }
 
     /// Returns a repository that serves `response`. When `restored`, an earlier repository persists `response`
