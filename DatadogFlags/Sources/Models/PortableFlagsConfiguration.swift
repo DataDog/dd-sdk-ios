@@ -574,8 +574,8 @@ public struct PortableFlagsConfiguration {
               let envelope = try? JSONDecoder().decode(Envelope.self, from: Data(wire.utf8)) else {
             return .init(precomputed: nil, precomputedError: nil, rules: nil, rulesError: nil, configurationError: .invalidEnvelope)
         }
-        // A browser context can hold two attribute names that Swift compares as equal, such as `caf\u{00E9}` and
-        // `cafe\u{0301}`. `[String: AnyValue]` keeps one of them, and the context could then match another context.
+        // A browser context can hold two keys that Swift compares as equal, such as `caf\u{00E9}` and `cafe\u{0301}`, in
+        // any of its objects. `[String: AnyValue]` keeps one of them, and the context could then match another context.
         let hasEquivalentContextKeys = envelope.precomputed != nil && hasEquivalentKeys(at: ["precomputed", "context"], in: wire)
         return .init(
             precomputed: hasEquivalentContextKeys ? nil : envelope.precomputed,
@@ -595,12 +595,22 @@ public struct PortableFlagsConfiguration {
         PortableFlagsConfiguration(rules: try Rules(body: body, fetchedAt: fetchedAt, etag: etag))
     }
 
-    /// True when the object at `path` has two keys with different bytes that Swift `String` equality treats as equal.
+    /// True when the value at `path`, or an object at any depth inside it, has two keys with different bytes that Swift
+    /// `String` equality treats as equal. `JSONSerialization` keeps both keys, as the browser does.
     private static func hasEquivalentKeys(at path: [String], in json: String) -> Bool {
-        guard let members = JSONObjectMembers.members(at: path, in: Array(json.utf8)) else {
-            return false
+        var value = try? JSONSerialization.jsonObject(with: Data(json.utf8))
+        for key in path {
+            value = (value as? NSDictionary)?[key]
         }
-        return Dictionary(grouping: members) { $0.key }.values.contains { Set($0.map { Data($0.key.utf8) }).count > 1 }
+        return value.map { containsEquivalentKeys($0) } ?? false
+    }
+
+    private static func containsEquivalentKeys(_ value: Any) -> Bool {
+        if let object = value as? NSDictionary {
+            return Set(object.allKeys.compactMap { $0 as? String }).count < object.count
+                || object.allValues.contains { containsEquivalentKeys($0) }
+        }
+        return (value as? NSArray)?.contains { containsEquivalentKeys($0) } ?? false
     }
 
     /// The deepest nesting that the reader accepts, in the envelope and in the response. The decoders recurse once per
