@@ -45,6 +45,10 @@ internal struct ContentSnapshotRequest: Sendable {
     let geometry: CALayerSnapshot.ContentGeometry
     let isOpaque: Bool
     let hasContents: Bool
+
+    /// Whether to render the content without the layer's mask, because the replay applies it later.
+    let excludesMask: Bool
+
     let dependencies: [CALayerReference]
     let hasChanges: Bool
     let textAndInputPrivacyLevel: TextAndInputPrivacyLevel
@@ -61,6 +65,7 @@ internal struct ContentSnapshotRequest: Sendable {
         geometry: CALayerSnapshot.ContentGeometry,
         isOpaque: Bool,
         hasContents: Bool,
+        excludesMask: Bool,
         dependencies: [CALayerReference],
         hasChanges: Bool,
         textAndInputPrivacyLevel: TextAndInputPrivacyLevel,
@@ -76,6 +81,7 @@ internal struct ContentSnapshotRequest: Sendable {
         self.geometry = geometry
         self.isOpaque = isOpaque
         self.hasContents = hasContents
+        self.excludesMask = excludesMask
         self.dependencies = dependencies
         self.hasChanges = hasChanges
         self.textAndInputPrivacyLevel = textAndInputPrivacyLevel

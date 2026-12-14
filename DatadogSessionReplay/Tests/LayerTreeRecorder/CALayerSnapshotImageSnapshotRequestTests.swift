@@ -287,6 +287,33 @@ struct CALayerSnapshotImageSnapshotRequestTests {
         #expect(request.bounds == layer.bounds)
     }
 
+    @Test("Renders leaf content without the mask only when the mask is applied after the filters", arguments: [true, false])
+    func rendersLeafContentWithoutMaskOnlyWhenMaskIsAppliedAfterFilters(isBlurred: Bool) throws {
+        // Given
+        let layer = CATextLayer()
+        layer.bounds = CGRect(x: 0, y: 0, width: 100, height: 40)
+        if isBlurred {
+            let blur = try NSObject.makeCAFilter(type: "gaussianBlur")
+            blur.setValue(CGFloat(12), forKey: "inputRadius")
+            layer.filters = [blur]
+        }
+
+        let mask = CALayer()
+        mask.frame = layer.bounds
+        mask.backgroundColor = UIColor.black.cgColor
+        layer.mask = mask
+
+        let snapshot = try #require(CALayerSnapshot(from: layer, in: .mockAny()))
+        let cache = ImageSnapshotCache()
+
+        // When
+        let requests = snapshot.imageSnapshotRequests(for: .init(), cache: cache)
+
+        // Then
+        let request = try #require(requests.first { $0.content != nil }?.content)
+        #expect(request.excludesMask == isBlurred)
+    }
+
     @Test("Skips plain layer without contents, content changes, or cache")
     func skipsPlainLayerWithoutContentsChangesOrCachedSnapshotData() throws {
         // Given

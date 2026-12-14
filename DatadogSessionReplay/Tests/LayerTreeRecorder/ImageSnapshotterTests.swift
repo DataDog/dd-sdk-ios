@@ -71,6 +71,39 @@ struct ImageSnapshotterTests {
         #expect(cornerImage.map { UIImage(cgImage: $0) }?.dominantColor == .red)
     }
 
+    @Test("Renders blurred leaf content without its mask and puts the mask back", arguments: [true, false])
+    func rendersBlurredLeafContentWithoutItsMask(isBlurred: Bool) async throws {
+        // Given
+        // The mask covers the left half of a red layer
+        let layer = CATextLayer()
+        layer.bounds = CGRect(x: 0, y: 0, width: 20, height: 10)
+        layer.backgroundColor = UIColor.red.cgColor
+        layer.contentsScale = 1
+        if isBlurred {
+            let blur = try NSObject.makeCAFilter(type: "gaussianBlur")
+            blur.setValue(CGFloat(4), forKey: "inputRadius")
+            layer.filters = [blur]
+        }
+
+        let mask = CALayer()
+        mask.frame = CGRect(x: 0, y: 0, width: 10, height: 10)
+        mask.backgroundColor = UIColor.black.cgColor
+        layer.mask = mask
+
+        let root = try #require(CALayerSnapshot(from: layer, in: .mockAny()))
+        let snapshotter = ImageSnapshotter(scale: 1)
+
+        // When
+        let results = await snapshotter.takeImageSnapshots(for: root, changeset: .init(), timeout: 1)
+
+        // Then
+        let image = try #require(results.contentSnapshots[root.replayID]).get().image
+        #expect(image.rgbaPixel(x: 2, y: 5)?[3] == 255)
+        #expect(image.rgbaPixel(x: 17, y: 5)?[3] == (isBlurred ? 255 : 0))
+        #expect(layer.mask === mask)
+        #expect(mask.superlayer === layer)
+    }
+
     @Test("Renders and caches mask snapshot for container mask")
     func rendersAndCachesMaskSnapshotForContainerMask() async throws {
         // Given

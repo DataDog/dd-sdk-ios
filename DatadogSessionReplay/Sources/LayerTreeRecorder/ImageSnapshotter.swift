@@ -155,7 +155,8 @@ internal final class ImageSnapshotter: ImageSnapshotting {
                     image: try renderImage(
                         for: resolvedRequest.layer,
                         in: resolvedRequest.geometry.localRect,
-                        opaque: request.isOpaque && resolvedRequest.geometry.renderBounds.equalTo(request.bounds)
+                        opaque: request.isOpaque && resolvedRequest.geometry.renderBounds.equalTo(request.bounds),
+                        excludingMask: request.excludesMask
                     ),
                     frame: resolvedRequest.geometry.frame,
                     layerClass: request.layerClass,
@@ -234,7 +235,12 @@ internal final class ImageSnapshotter: ImageSnapshotting {
         }
     }
 
-    private func renderImage(for layer: CALayer, in rect: CGRect, opaque: Bool) throws -> UIImage {
+    private func renderImage(
+        for layer: CALayer,
+        in rect: CGRect,
+        opaque: Bool,
+        excludingMask: Bool
+    ) throws -> UIImage {
         let format = UIGraphicsImageRendererFormat.default()
         format.opaque = opaque
 
@@ -248,13 +254,19 @@ internal final class ImageSnapshotter: ImageSnapshotting {
         }
 
         let renderer = UIGraphicsImageRenderer(size: rect.size, format: format)
-        return try screenChangeFilter.ignoringChanges {
+        let render = {
             try objc_rethrow {
                 renderer.image { context in
                     context.cgContext.translateBy(x: -rect.origin.x, y: -rect.origin.y)
                     layer.render(in: context.cgContext)
                 }
             }
+        }
+
+        return try screenChangeFilter.ignoringChanges {
+            // The mask is removed outside `objc_rethrow`, so it is restored even when rendering
+            // raises an Objective-C exception
+            excludingMask ? try layer.withoutMask(render) : try render()
         }
     }
 
@@ -285,6 +297,31 @@ internal final class ImageSnapshotter: ImageSnapshotting {
                 }
             }
         }
+    }
+}
+
+extension CALayer {
+    /// Calls `body` with this layer's mask removed, then puts the mask back.
+    ///
+    /// The mask is removed and put back inside one transaction with actions disabled, so the change
+    /// never reaches the screen and the mask's order-in and order-out actions don't run. Rendering
+    /// the layer inside `body` captures its content without the mask.
+    @MainActor
+    fileprivate func withoutMask<T>(_ body: () throws -> T) rethrows -> T {
+        guard let mask else {
+            return try body()
+        }
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        self.mask = nil
+
+        defer {
+            self.mask = mask
+            CATransaction.commit()
+        }
+
+        return try body()
     }
 }
 #endif

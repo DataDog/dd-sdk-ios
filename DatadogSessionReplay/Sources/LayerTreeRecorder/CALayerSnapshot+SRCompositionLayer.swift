@@ -115,7 +115,7 @@ extension CALayerSnapshot {
     }
 
     /// The filters the composition layer applies, which leave out a backdrop's blur.
-    var compositionFilters: [Filter] {
+    private var compositionFilters: [Filter] {
         // The backdrop wireframe stands in for the blurred content behind it, so blurring
         // the wireframe would only soften its edges
         guard observation.semantics == .visualEffect(.backdrop) else {
@@ -130,8 +130,18 @@ extension CALayerSnapshot {
         }
     }
 
-    var hasFilterDrawingOutsideClip: Bool {
+    private var hasFilterDrawingOutsideClip: Bool {
         compositionFilters.contains(where: \.drawsOutsideClip)
+    }
+
+    /// Whether the replay applies this layer's mask after its filters, from a separate mask snapshot.
+    ///
+    /// Rendering a layer applies its mask, which is enough when the layer's filters stay inside it.
+    /// A layer without sublayers whose filters draw outside the mask needs the mask applied after
+    /// the filters instead, so its content snapshot must not include the mask. Private layers never
+    /// export their mask, since a mask can carry content such as text shapes.
+    var appliesMaskAfterFilters: Bool {
+        mask != nil && sublayers.isEmpty && !isPrivate && hasFilterDrawingOutsideClip
     }
 
     func svgClipPath(using formatter: ClipPathFormatter = .shared) -> String? {

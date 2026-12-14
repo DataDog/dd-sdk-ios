@@ -294,6 +294,7 @@ extension ContentSnapshotRequest {
             ),
             isOpaque: layer.isOpaque,
             hasContents: hasContents,
+            excludesMask: false,
             dependencies: dependencies,
             hasChanges: hasChanges,
             textAndInputPrivacyLevel: .maskAll,

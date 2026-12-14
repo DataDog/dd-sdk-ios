@@ -77,4 +77,31 @@ extension UIImage {
         }
     }
 }
+
+extension UIImage {
+    /// Returns the premultiplied RGBA bytes of the pixel at `x`, `y`.
+    func rgbaPixel(x: Int, y: Int) -> [UInt8]? {
+        guard let cgImage else {
+            return nil
+        }
+
+        var pixel = [UInt8](repeating: 0, count: 4)
+        let drawn: Bool = pixel.withUnsafeMutableBytes { buffer in
+            guard let context = CGContext(
+                data: buffer.baseAddress,
+                width: 1,
+                height: 1,
+                bitsPerComponent: 8,
+                bytesPerRow: 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else {
+                return false
+            }
+            context.draw(cgImage, in: CGRect(x: -x, y: y - cgImage.height + 1, width: cgImage.width, height: cgImage.height))
+            return true
+        }
+        return drawn ? pixel : nil
+    }
+}
 #endif
