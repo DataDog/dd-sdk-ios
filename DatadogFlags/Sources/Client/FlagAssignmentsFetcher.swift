@@ -34,8 +34,10 @@ extension FlagAssignmentsFetching {
 
 /// How a fetch reads the response body.
 ///
-/// `FlagsClient` reads it with the network parser, which fails the whole response when one flag does not decode.
-/// The standalone fetch reads it with the codec of the portable configuration, which fails only that flag.
+/// `FlagsClient` reads it with the network parser, which fails the whole response when a required flag field does not
+/// decode, and drops a flag with an unknown variation type.
+/// The standalone fetch reads it with the codec of the portable configuration, which fails only the flag that does not
+/// decode.
 internal struct FlagAssignmentsReader<Entry> {
     /// Reads the body. `etag` is the `ETag` response header, or `nil` when it is absent or empty.
     let read: (_ body: Data, _ etag: String?) throws -> Entry
@@ -127,8 +129,8 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
         )
     }
 
-    /// `FlagsClient`'s reader: the network parser, and `FlagsClient`'s opt-out check. A flag that does not decode fails
-    /// the whole response.
+    /// `FlagsClient`'s reader: the network parser, and `FlagsClient`'s opt-out check. The parser fails the whole
+    /// response when a required flag field does not decode, and drops a flag with an unknown variation type.
     private static var networkReader: FlagAssignmentsReader<FlagAssignmentsResponse> {
         FlagAssignmentsReader(
             read: { body, _ in try FlagsNumericJSON.decode(FlagAssignmentsResponse.self, from: body).addingKeySpellings(from: body) },
@@ -138,8 +140,9 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
         )
     }
 
-    /// Same request and checks as `flagAssignments`, but `reader` reads the response body, and `attributeValues` sets
-    /// how the request writes the context.
+    /// Same request, HTTP checks and obfuscation check as `flagAssignments`. `reader` reads the body, checks the
+    /// opt-out acknowledgement and sets whether failed flags are logged. `attributeValues` sets how the request writes
+    /// the context.
     func fetchedFlagAssignments<Entry>(
         for evaluationContext: FlagsEvaluationContext,
         experimentationOptOut: ExperimentationOptOut?,
