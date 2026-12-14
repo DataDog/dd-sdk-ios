@@ -35,6 +35,137 @@ private func contentDigest(_ body: Data) -> String {
     "sha-256=:" + Data(SHA256.hash(data: body)).base64EncodedString() + ":"
 }
 
+/// The edge signer of the profile, for every signing test: covered components, parameters, and the raw `r || s`
+/// signature. It builds the signature base on its own, from the profile text. `SigningChainFixture.signer(now:)` gives
+/// it a fixture credential.
+internal struct ResponseSigningTestSigner {
+    let key: P256.Signing.PrivateKey
+    var leaf = Data("leaf certificate DER".utf8)
+    var intermediates = [Data("intermediate certificate DER".utf8)]
+    /// The `now` of the shared fixtures (2026-11-19T12:00:00Z).
+    var now: TimeInterval = 1_795_089_600
+    /// `nil` uses the reference signer list: the `Accept-Signature` list, then each allowed request header that
+    /// the request has, then the act-on headers that the response has.
+    var components: [String]?
+    /// `nil` uses `created`, `expires`, `nonce`, `keyid`, `alg` and `tag`, in that order.
+    var parameters: String?
+    var responseHeaders: [String: String] = ["content-type": "application/json"]
+    /// Changes the signed headers after signing.
+    var tamper: ((inout [String: String]) -> Void)?
+    /// Changes the signature bytes after signing.
+    var signatureBytes: ((Data) -> Data)?
+
+    init(key: P256.Signing.PrivateKey) {
+        self.key = key
+    }
+
+    static let allowedRequestHeaders = [
+        "content-digest", "dd-client-token", "authorization", "content-type", "dd-application-id",
+        "dd-assignment-token", "dd-service", "x-rkyv", "x-dd-feature-flags-capabilities"
+    ]
+    /// The required set and the content type that every test request sends.
+    static let minimal = required + [#""content-type";req"#]
+    static let required = [
+        #""@status""#, #""content-type""#, #""x-datadog-feature-flags-content-digest""#,
+        #""x-datadog-feature-flags-signing-certificate""#, #""x-datadog-feature-flags-signing-chain""#,
+        #""@method";req"#, #""@authority";req"#, #""@path";req"#, #""@query";req"#, #""content-digest";req"#,
+        #""dd-client-token";req"#
+    ]
+
+    func defaultComponents(_ request: URLRequest, headers: [String: String]) -> [String] {
+        var result = Self.required
+        for name in Self.allowedRequestHeaders where request.value(forHTTPHeaderField: name) != nil {
+            let identifier = "\"\(name)\";req"
+            if !result.contains(identifier) { result.append(identifier) }
+        }
+        for name in ["dd-flag-selection-ignored", "x-datadog-feature-flags-minimum-leaf-not-before"]
+        where headers[name] != nil {
+            result.append("\"\(name)\"")
+        }
+        return result
+    }
+
+    /// The value of one component, from the profile text. Independent of the SDK code.
+    static func value(_ identifier: String, request: URLRequest, headers: [String: String]) throws -> String {
+        let isRequest = identifier.hasSuffix(";req")
+        let name = String(identifier.dropFirst().prefix { $0 != "\"" })
+        let url = try XCTUnwrap(request.url)
+        let parts = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+        switch (name, isRequest) {
+        case ("@method", true): return "POST"
+        case ("@authority", true):
+            var host = (parts.host ?? "").lowercased()
+            if host.contains(":"), !host.hasPrefix("[") { host = "[\(host)]" }
+            return host + (parts.port.flatMap { $0 == 443 ? nil : ":\($0)" } ?? "")
+        case ("@path", true): return parts.percentEncodedPath
+        case ("@query", true): return "?" + (parts.percentEncodedQuery ?? "")
+        case ("@status", false): return "200"
+        // A component that the message does not have: the signer signs an empty value, the verifier rejects.
+        case (_, true): return request.value(forHTTPHeaderField: name) ?? ""
+        default: return headers[name] ?? ""
+        }
+    }
+
+    func sign(_ request: URLRequest, body: Data) throws -> (headers: [String: String], base: String) {
+        let prefix = "x-datadog-feature-flags-"
+        var headers = responseHeaders
+        headers[prefix + "signing-certificate"] = leaf.base64EncodedString()
+        headers[prefix + "signing-chain"] = intermediates.map { $0.base64EncodedString() }.joined(separator: ",")
+        headers[prefix + "content-digest"] = "sha-256=:" + Data(SHA256.hash(data: body)).base64EncodedString() + ":"
+        let covered = components ?? defaultComponents(request, headers: headers)
+        let keyID = SHA256.hash(data: leaf).map { String(format: "%02x", $0) }.joined()
+        let created = UInt64(now)
+        let requestNonce = parameters == nil ? try Self.nonce(request) : ""
+        let params = parameters ?? (
+            ";created=\(created);expires=\(created + 300);nonce=\"\(requestNonce)\";keyid=\"\(keyID)\""
+                + ";alg=\"ecdsa-p256-sha256\";tag=\"datadog.feature-flags.precomputed-assignments.v1\""
+        )
+        let list = "(" + covered.joined(separator: " ") + ")" + params
+        // The base has the canonical serialization: `;req=?1` is `;req`.
+        let canonical = covered.map { $0.replacingOccurrences(of: ";req=?1", with: ";req") }
+        var lines = try canonical.map { "\($0): " + (try Self.value($0, request: request, headers: headers)) }
+        lines.append("\"@signature-params\": " + "(" + canonical.joined(separator: " ") + ")" + params)
+        let base = lines.joined(separator: "\n")
+        var signature = Self.lowS(try key.signature(for: Data(base.utf8)).rawRepresentation)
+        signature = signatureBytes?(signature) ?? signature
+        headers["signature-input"] = "feature-flags=" + list
+        headers["signature"] = "feature-flags=:" + signature.base64EncodedString() + ":"
+        tamper?(&headers)
+        return (headers, base)
+    }
+
+    static func nonce(_ request: URLRequest) throws -> String {
+        let accept = try XCTUnwrap(request.value(forHTTPHeaderField: "Accept-Signature"))
+        let start = try XCTUnwrap(accept.range(of: #"nonce=""#)).upperBound
+        return String(accept[start...].prefix(32))
+    }
+
+    static let curveOrder: [UInt8] = [
+        0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+        0xBC, 0xE6, 0xFA, 0xAD, 0xA7, 0x17, 0x9E, 0x84, 0xF3, 0xB9, 0xCA, 0xC2, 0xFC, 0x63, 0x25, 0x51
+    ]
+
+    /// Returns `r || (n - s)`: the other valid encoding of a raw P-256 signature.
+    static func flipS(_ raw: Data) -> Data {
+        let bytes = [UInt8](raw)
+        var s = [UInt8](repeating: 0, count: 32)
+        var borrow = 0
+        for index in (0..<32).reversed() {
+            var digit = Int(curveOrder[index]) - Int(bytes[32 + index]) - borrow
+            borrow = digit < 0 ? 1 : 0
+            if digit < 0 { digit += 256 }
+            s[index] = UInt8(digit)
+        }
+        return Data(bytes[0..<32] + s)
+    }
+
+    /// The low-S form of a raw P-256 signature, as the profile requires.
+    static func lowS(_ raw: Data) -> Data {
+        let s = [UInt8](raw)[32..<64]
+        return [UInt8](flipS(raw))[32..<64].lexicographicallyPrecedes(s) ? flipS(raw) : raw
+    }
+}
+
 /// Response signing v1: the FFE profile of RFC 9421 (`PROFILE.md` in ffe-system-test-data). One test group for each
 /// verifier rule. The test signer builds the signature base on its own, from the profile text. It signs with a new
 /// key, and its certificate headers carry placeholder bytes: this verifier does not parse certificates.
@@ -61,133 +192,9 @@ final class FlagsResponseSignatureTests: XCTestCase {
         return try signedRequestCopy(request)
     }
 
-    private static func nonce(_ request: URLRequest) throws -> String {
-        let accept = try XCTUnwrap(request.value(forHTTPHeaderField: "Accept-Signature"))
-        let start = try XCTUnwrap(accept.range(of: #"nonce=""#)).upperBound
-        return String(accept[start...].prefix(32))
-    }
+    private typealias Signer = ResponseSigningTestSigner
 
-    /// The edge signer of the profile: covered components, parameters, and the raw `r || s` signature.
-    private struct Signer {
-        let key: P256.Signing.PrivateKey
-        var leaf = Data("leaf certificate DER".utf8)
-        var intermediates = [Data("intermediate certificate DER".utf8)]
-        var now = FlagsResponseSignatureTests.now
-        /// `nil` uses the reference signer list: the `Accept-Signature` list, then each allowed request header that
-        /// the request has, then the act-on headers that the response has.
-        var components: [String]?
-        /// `nil` uses `created`, `expires`, `nonce`, `keyid`, `alg` and `tag`, in that order.
-        var parameters: String?
-        var responseHeaders: [String: String] = ["content-type": "application/json"]
-        /// Changes the signed headers after signing.
-        var tamper: ((inout [String: String]) -> Void)?
-        /// Changes the signature bytes after signing.
-        var signatureBytes: ((Data) -> Data)?
-
-        init(key: P256.Signing.PrivateKey) {
-            self.key = key
-        }
-
-        static let allowedRequestHeaders = [
-            "content-digest", "dd-client-token", "authorization", "content-type", "dd-application-id",
-            "dd-assignment-token", "dd-service", "x-rkyv", "x-dd-feature-flags-capabilities"
-        ]
-        /// The required set and the content type that every test request sends.
-        static let minimal = required + [#""content-type";req"#]
-        static let required = [
-            #""@status""#, #""content-type""#, #""x-datadog-feature-flags-content-digest""#,
-            #""x-datadog-feature-flags-signing-certificate""#, #""x-datadog-feature-flags-signing-chain""#,
-            #""@method";req"#, #""@authority";req"#, #""@path";req"#, #""@query";req"#, #""content-digest";req"#,
-            #""dd-client-token";req"#
-        ]
-
-        func defaultComponents(_ request: URLRequest, headers: [String: String]) -> [String] {
-            var result = Self.required
-            for name in Self.allowedRequestHeaders where request.value(forHTTPHeaderField: name) != nil {
-                let identifier = "\"\(name)\";req"
-                if !result.contains(identifier) { result.append(identifier) }
-            }
-            for name in ["dd-flag-selection-ignored", "x-datadog-feature-flags-minimum-leaf-not-before"]
-            where headers[name] != nil {
-                result.append("\"\(name)\"")
-            }
-            return result
-        }
-
-        /// The value of one component, from the profile text. Independent of the SDK code.
-        static func value(_ identifier: String, request: URLRequest, headers: [String: String]) throws -> String {
-            let isRequest = identifier.hasSuffix(";req")
-            let name = String(identifier.dropFirst().prefix { $0 != "\"" })
-            let url = try XCTUnwrap(request.url)
-            let parts = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
-            switch (name, isRequest) {
-            case ("@method", true): return "POST"
-            case ("@authority", true):
-                var host = (parts.host ?? "").lowercased()
-                if host.contains(":"), !host.hasPrefix("[") { host = "[\(host)]" }
-                return host + (parts.port.flatMap { $0 == 443 ? nil : ":\($0)" } ?? "")
-            case ("@path", true): return parts.percentEncodedPath
-            case ("@query", true): return "?" + (parts.percentEncodedQuery ?? "")
-            case ("@status", false): return "200"
-            // A component that the message does not have: the signer signs an empty value, the verifier rejects.
-            case (_, true): return request.value(forHTTPHeaderField: name) ?? ""
-            default: return headers[name] ?? ""
-            }
-        }
-
-        func sign(_ request: URLRequest, body: Data) throws -> (headers: [String: String], base: String) {
-            let prefix = "x-datadog-feature-flags-"
-            var headers = responseHeaders
-            headers[prefix + "signing-certificate"] = leaf.base64EncodedString()
-            headers[prefix + "signing-chain"] = intermediates.map { $0.base64EncodedString() }.joined(separator: ",")
-            headers[prefix + "content-digest"] = "sha-256=:" + Data(SHA256.hash(data: body)).base64EncodedString() + ":"
-            let covered = components ?? defaultComponents(request, headers: headers)
-            let keyID = SHA256.hash(data: leaf).map { String(format: "%02x", $0) }.joined()
-            let created = UInt64(now)
-            let requestNonce = parameters == nil ? try FlagsResponseSignatureTests.nonce(request) : ""
-            let params = parameters ?? (
-                ";created=\(created);expires=\(created + 300);nonce=\"\(requestNonce)\";keyid=\"\(keyID)\""
-                    + ";alg=\"ecdsa-p256-sha256\";tag=\"datadog.feature-flags.precomputed-assignments.v1\""
-            )
-            let list = "(" + covered.joined(separator: " ") + ")" + params
-            // The base has the canonical serialization: `;req=?1` is `;req`.
-            let canonical = covered.map { $0.replacingOccurrences(of: ";req=?1", with: ";req") }
-            var lines = try canonical.map { "\($0): " + (try Self.value($0, request: request, headers: headers)) }
-            lines.append("\"@signature-params\": " + "(" + canonical.joined(separator: " ") + ")" + params)
-            let base = lines.joined(separator: "\n")
-            var signature = Self.lowS(try key.signature(for: Data(base.utf8)).rawRepresentation)
-            signature = signatureBytes?(signature) ?? signature
-            headers["signature-input"] = "feature-flags=" + list
-            headers["signature"] = "feature-flags=:" + signature.base64EncodedString() + ":"
-            tamper?(&headers)
-            return (headers, base)
-        }
-
-        static let curveOrder: [UInt8] = [
-            0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
-            0xBC, 0xE6, 0xFA, 0xAD, 0xA7, 0x17, 0x9E, 0x84, 0xF3, 0xB9, 0xCA, 0xC2, 0xFC, 0x63, 0x25, 0x51
-        ]
-
-        /// Returns `r || (n - s)`: the other valid encoding of a raw P-256 signature.
-        static func flipS(_ raw: Data) -> Data {
-            let bytes = [UInt8](raw)
-            var s = [UInt8](repeating: 0, count: 32)
-            var borrow = 0
-            for index in (0..<32).reversed() {
-                var digit = Int(curveOrder[index]) - Int(bytes[32 + index]) - borrow
-                borrow = digit < 0 ? 1 : 0
-                if digit < 0 { digit += 256 }
-                s[index] = UInt8(digit)
-            }
-            return Data(bytes[0..<32] + s)
-        }
-
-        /// The low-S form of a raw P-256 signature, as the profile requires.
-        static func lowS(_ raw: Data) -> Data {
-            let s = [UInt8](raw)[32..<64]
-            return [UInt8](flipS(raw))[32..<64].lexicographicallyPrecedes(s) ? flipS(raw) : raw
-        }
-    }
+    private static func nonce(_ request: URLRequest) throws -> String { try Signer.nonce(request) }
 
     private func signer() -> Signer { Signer(key: key) }
 
@@ -225,7 +232,7 @@ final class FlagsResponseSignatureTests: XCTestCase {
             body: body,
             now: Date(timeIntervalSince1970: now)
         )
-        try Signature.verifySignature(proof, body: body, leafPublicKey: key.publicKey.x963Representation)
+        try Signature.verifySignature(proof, body: body, leafPublicKey: key.publicKey)
         return proof
     }
 
@@ -292,9 +299,7 @@ final class FlagsResponseSignatureTests: XCTestCase {
             ("http", { $0.url = URL(string: "http://preview.ff-cdn.datad0g.com/precompute-assignments") }),
             ("user", { $0.url = URL(string: "https://user@preview.ff-cdn.datad0g.com/precompute-assignments") }),
             ("password", { $0.url = URL(string: "https://user:secret@preview.ff-cdn.datad0g.com/p") }),
-            ("fragment", { $0.url = URL(string: "https://preview.ff-cdn.datad0g.com/precompute-assignments#f") }),
-            ("no token", { $0.setValue(nil, forHTTPHeaderField: "dd-client-token") }),
-            ("blank token", { $0.setValue("   ", forHTTPHeaderField: "dd-client-token") })
+            ("fragment", { $0.url = URL(string: "https://preview.ff-cdn.datad0g.com/precompute-assignments#f") })
         ]
         changes.append(("body over 1 MiB", { request in
             request.httpBody = Data(count: 1_024 * 1_024 + 1)
@@ -312,6 +317,14 @@ final class FlagsResponseSignatureTests: XCTestCase {
         largest.httpBody = Data(count: 1_024 * 1_024)
         largest.setValue(contentDigest(Data(count: 1_024 * 1_024)), forHTTPHeaderField: "Content-Digest")
         XCTAssertNoThrow(try Signature.signedRequest(largest))
+        // The token is not part of the request shape. A request without it fails when the signature covers it.
+        var blank = request
+        blank.setValue("   ", forHTTPHeaderField: "dd-client-token")
+        XCTAssertNoThrow(try Signature.signedRequest(blank))
+        var noToken = request
+        noToken.setValue(nil, forHTTPHeaderField: "dd-client-token")
+        XCTAssertNoThrow(try Signature.signedRequest(noToken))
+        assertRejects("covered-component-absent", .invalidProof) { try verify(noToken, signer()) }
     }
 
     func testStep1AcceptSignatureAndRequestDigestBoundaries() throws {
@@ -391,7 +404,9 @@ final class FlagsResponseSignatureTests: XCTestCase {
     func testOnlyTheGivenPublicKeyVerifies() throws {
         let request = try makeRequest()
         let signed = try signer().sign(request, body: body)
-        for key in [P256.Signing.PrivateKey().publicKey.x963Representation, Data(count: 65), Data()] {
+        // A malformed point cannot become a key, so it cannot reach `verifySignature`.
+        XCTAssertThrowsError(try P256.Signing.PublicKey(x963Representation: Data(count: 65)))
+        for key in [P256.Signing.PrivateKey().publicKey] {
             let proof = try Signature.checkResponse(
                 request: request,
                 response: try response(request, signed.headers),
@@ -484,8 +499,9 @@ final class FlagsResponseSignatureTests: XCTestCase {
         XCTAssertTrue(uncovered.verifiedResponseHeaders.isEmpty)
         XCTAssertNil(uncovered.minimumNotBefore)
 
-        for value in ["0123", "-1", "9007199254740992", ""] {
-            assertRejects("minimum-leaf-not-before", .invalidProof) {
+        // `UInt64(_:)` accepts "+1" and "-0", so these check the first-byte rule.
+        for value in ["0123", "-1", "-0", "+1", "+0", "9007199254740992", "12345678901234567", ""] {
+            assertRejects("minimum-leaf-not-before-syntax", .invalidProof) {
                 try verify(try makeRequest(), self.signer { $0.responseHeaders["x-datadog-feature-flags-minimum-leaf-not-before"] = value })
             }
         }
@@ -589,6 +605,14 @@ final class FlagsResponseSignatureTests: XCTestCase {
         assertRejects("missing-proof", .missingProof) {
             try verify(request, signer { $0.tamper = { $0["x-datadog-feature-flags-content-digest"] = nil } })
         }
+        // An empty proof header counts as absent.
+        for name in [
+            "x-datadog-feature-flags-signing-certificate",
+            "x-datadog-feature-flags-signing-chain",
+            "x-datadog-feature-flags-content-digest",
+        ] {
+            assertRejects("missing-proof", .missingProof) { try verify(request, signer { $0.tamper = { $0[name] = " " } }) }
+        }
         assertRejects("signature-input-syntax", .invalidProof) {
             try verify(request, signer { $0.tamper = { $0["signature-input"] = $0["signature-input"]! + "," } })
         }
@@ -613,15 +637,15 @@ final class FlagsResponseSignatureTests: XCTestCase {
         }
         // `certificate-size` and `chain-count` are `invalid-proof` for the leaf and for each intermediate.
         assertRejects("certificate-size", .invalidProof) { try verify(request, signer { $0.leaf = Data(count: 4_097) }) }
-        for index in 0..<3 {
-            var intermediates = Array(repeating: Data([1]), count: 3)
+        for index in 0..<6 {
+            var intermediates = Array(repeating: Data([1]), count: 6)
             intermediates[index] = Data(count: 4_097)
             assertRejects("certificate-size", .invalidProof) { try verify(request, signer { $0.intermediates = intermediates }) }
         }
         XCTAssertNoThrow(try verify(request, signer { $0.leaf = Data(count: 4_096) }))
-        XCTAssertNoThrow(try verify(request, signer { $0.intermediates = Array(repeating: Data(count: 4_096), count: 3) }))
-        assertRejects("chain-count", .invalidProof) { try verify(request, signer { $0.intermediates = Array(repeating: Data([1]), count: 4) }) }
-        assertRejects("chain-count", .invalidProof) { try verify(request, signer { $0.tamper = { $0["x-datadog-feature-flags-signing-chain"] = "AQ==,AQ==,AQ==,AQ==" } }) }
+        XCTAssertNoThrow(try verify(request, signer { $0.intermediates = Array(repeating: Data(count: 4_096), count: 6) }))
+        assertRejects("chain-count", .invalidProof) { try verify(request, signer { $0.intermediates = Array(repeating: Data([1]), count: 7) }) }
+        assertRejects("chain-count", .invalidProof) { try verify(request, signer { $0.tamper = { $0["x-datadog-feature-flags-signing-chain"] = Array(repeating: "AQ==", count: 7).joined(separator: ",") } }) }
         // One oversized entry is `certificate-size`, not `chain-count`: the count is valid.
         assertRejects("certificate-size", .invalidProof) {
             try verify(request, signer { $0.tamper = { $0["x-datadog-feature-flags-signing-chain"] = String(repeating: "A", count: 17_000) } })
@@ -716,14 +740,14 @@ final class FlagsResponseSignatureTests: XCTestCase {
     func testTheDigestAndTheSignatureBytesAreCheckedAfterTheChain() throws {
         let request = try makeRequest()
         let now = Date(timeIntervalSince1970: Self.now)
-        let leafKey = key.publicKey.x963Representation
+        let leafKey = key.publicKey
         // Entry point 1 (steps 1 to 8) accepts a wrong body and a high-S signature: steps 10 and 11 decide them.
         let highS = try signer { $0.signatureBytes = Signer.flipS }.sign(request, body: body)
         let proof = try Signature.checkResponse(request: request, response: response(request, highS.headers), body: Data("{}".utf8), now: now)
         assertRejects("response-digest", .invalidSignature) { try Signature.verifySignature(proof, body: Data("{}".utf8), leafPublicKey: leafKey) }
         assertRejects("signature-high-s", .invalidProof) { try Signature.verifySignature(proof, body: self.body, leafPublicKey: leafKey) }
         // The digest check (step 10) runs before the signature checks (step 11).
-        assertRejects("response-digest", .invalidSignature) { try Signature.verifySignature(proof, body: Data(), leafPublicKey: Data()) }
+        assertRejects("response-digest", .invalidSignature) { try Signature.verifySignature(proof, body: Data(), leafPublicKey: P256.Signing.PrivateKey().publicKey) }
         // The time check (step 8) is in entry point 1.
         assertRejects("response-time", .expiredProof) {
             _ = try Signature.checkResponse(request: request, response: self.response(request, highS.headers), body: self.body, now: now + 300)
@@ -770,7 +794,7 @@ final class FlagsResponseSignatureCorpusTests: XCTestCase {
     ]
 
     /// The cases of the pinned corpus whose expected rejection is a chain rule. This verifier must accept them.
-    static let chainCases = 55
+    static let chainCases = 53
 
     /// The SDK's own request copy. `URLRequest` joins repeated lines with ",".
     private func request(_ message: Message) throws -> URLRequest {
@@ -795,9 +819,9 @@ final class FlagsResponseSignatureCorpusTests: XCTestCase {
         return try XCTUnwrap(HTTPURLResponse(url: url, statusCode: XCTUnwrap(message.status), httpVersion: "HTTP/1.1", headerFields: fields))
     }
 
-    /// The SEC1 point that follows the P-256 `SubjectPublicKeyInfo` prefix in the leaf DER of the case, if any.
-    /// A test shortcut for the chain verifier, which gives this key in production.
-    private func leafPublicKey(_ message: Message) -> Data {
+    /// The key of the SEC1 point that follows the P-256 `SubjectPublicKeyInfo` prefix in the leaf DER of the case,
+    /// if any. A test shortcut for the chain verifier, which gives this key in production.
+    private func leafPublicKey(_ message: Message) -> P256.Signing.PublicKey? {
         let spkiPrefix: [UInt8] = [
             0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01, 0x06, 0x08, 0x2A, 0x86, 0x48,
             0xCE, 0x3D, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00
@@ -805,16 +829,16 @@ final class FlagsResponseSignatureCorpusTests: XCTestCase {
         guard let value = message.headers.first(where: { $0[0].lowercased() == FlagsResponseSignature.certificateHeader })?[1],
             let der = Data(base64Encoded: value.trimmingCharacters(in: .whitespaces))
         else {
-            return Data()
+            return nil
         }
         let bytes = [UInt8](der)
         guard bytes.count >= spkiPrefix.count + 65 else {
-            return Data()
+            return nil
         }
         for start in 0...(bytes.count - spkiPrefix.count - 65) where Array(bytes[start..<start + spkiPrefix.count]) == spkiPrefix {
-            return Data(bytes[(start + spkiPrefix.count)..<(start + spkiPrefix.count + 65)])
+            return try? P256.Signing.PublicKey(x963Representation: bytes[(start + spkiPrefix.count)..<(start + spkiPrefix.count + 65)])
         }
-        return Data()
+        return nil
     }
 
     // swiftlint:disable:next function_body_length cyclomatic_complexity
@@ -847,7 +871,7 @@ final class FlagsResponseSignatureCorpusTests: XCTestCase {
                     now: Date(timeIntervalSince1970: vector.now)
                 )
                 if !isChainCase {
-                    try FlagsResponseSignature.verifySignature(proof, body: body, leafPublicKey: leafPublicKey(vector.response))
+                    try FlagsResponseSignature.verifySignature(proof, body: body, leafPublicKey: XCTUnwrap(leafPublicKey(vector.response), vector.id))
                 }
                 result = .success(proof)
             } catch let failure as FlagsResponseSignature.Failure {
@@ -890,8 +914,8 @@ final class FlagsResponseSignatureCorpusTests: XCTestCase {
         print("RFC 9421 corpus: \(accepted) accepted, \(rejected) rejected, \(chainCases.count) chain cases passed to the chain verifier")
         print("Chain cases: \(chainCases.joined(separator: " "))")
         XCTAssertEqual(differences, [], differences.joined(separator: "\n"))
-        XCTAssertEqual(accepted, 59)
-        XCTAssertEqual(rejected, 205 - Self.chainCases)
+        XCTAssertEqual(accepted, 64)
+        XCTAssertEqual(rejected, 215 - Self.chainCases)
         XCTAssertEqual(chainCases.count, Self.chainCases)
     }
 

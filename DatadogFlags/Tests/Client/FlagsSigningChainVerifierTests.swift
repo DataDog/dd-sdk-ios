@@ -179,13 +179,13 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
         XCTAssertEqual(
             chain,
             .init(
-                leafPublicKey: leaf.publicKey,
+                leafPublicKey: try P256.Signing.PublicKey(x963Representation: leaf.publicKey),
                 leafNotBefore: leaf.notBefore,
                 anchor: c.root,
                 anchorID: Data(SHA256.hash(data: root.subjectPublicKeyInfo)).base64EncodedString()
             )
         )
-        XCTAssertEqual(chain.leafPublicKey.count, 65)
+        XCTAssertEqual(chain.leafPublicKey.x963Representation, leaf.publicKey)
     }
 
     func testHeaderLimitsRunBeforeTheChainRules() throws {
@@ -193,7 +193,8 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
         XCTAssertNotNil(try verify(c).get())
         XCTAssertEqual(failure(verify(c, intermediates: [])), FlagsSigningRuleFailure(.chainCount))
         XCTAssertEqual(
-            failure(verify(c, intermediates: c.intermediates + [c.intermediates[0]])),
+            // Seven entries: one more than libdd-rc `MAX_INTERMEDIATES`.
+            failure(verify(c, intermediates: c.intermediates + Array(repeating: c.intermediates[0], count: 7 - c.intermediates.count))),
             FlagsSigningRuleFailure(.chainCount)
         )
         XCTAssertEqual(
@@ -234,11 +235,13 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
         XCTAssertEqual(FlagsSigningRuleFailure(.certificateTime).reason, .expiredProof)
     }
 
-    func testAnUnrelatedRootIsAChainRootFailure() throws {
+    /// The path follows each AKI to the pinned root, as libdd-rc builds it. Under an unrelated root, the top AKI has no
+    /// certificate, so the result is `key-identifier`.
+    func testAnUnrelatedRootIsAKeyIdentifierFailure() throws {
         let c = try FFEV1ChainCorpus.case("v1-rules.json", "v1_valid")
         XCTAssertEqual(
             failure(verify(c, trust: .init(roots: [Verifier.stagingRoot], site: c.site))),
-            FlagsSigningRuleFailure(.chainRoot)
+            FlagsSigningRuleFailure(.keyIdentifier)
         )
         // A second root that issued the chain anchors it, in any order.
         XCTAssertEqual(try verify(c, trust: .init(roots: [Verifier.stagingRoot, c.root], site: c.site)).get().anchor, c.root)
@@ -246,12 +249,12 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
 
     // MARK: - Chain rules
 
-    func testLeafLifetimeLimitIs72HoursAnd5Minutes() throws {
-        XCTAssertEqual(Verifier.maximumLeafLifetime, 259_500)
+    func testLeafLifetimeLimitIs120DaysAnd5Minutes() throws {
+        XCTAssertEqual(Verifier.maximumLeafLifetime, 10_368_300)
         let notBefore: TimeInterval = 1_795_564_800
-        XCTAssertTrue(Verifier.isAllowedLeafLifetime(notBefore: notBefore, notAfter: notBefore + 259_500))
-        XCTAssertFalse(Verifier.isAllowedLeafLifetime(notBefore: notBefore, notAfter: notBefore + 259_501))
-        let c = try FFEV1ChainCorpus.case("v1-rules.json", "leaf_lifetime_259500")
+        XCTAssertTrue(Verifier.isAllowedLeafLifetime(notBefore: notBefore, notAfter: notBefore + 10_368_300))
+        XCTAssertFalse(Verifier.isAllowedLeafLifetime(notBefore: notBefore, notAfter: notBefore + 10_368_301))
+        let c = try FFEV1ChainCorpus.case("v1-rules.json", "leaf_lifetime_10368300")
         XCTAssertNotNil(try verify(c).get())
     }
 

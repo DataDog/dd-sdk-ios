@@ -32,19 +32,27 @@ internal enum FlagsSigningChainVerifier {
 
     /// A leaf and its intermediates that chain to `anchor`, a pinned root.
     struct VerifiedChain: Equatable {
-        /// The SEC1 uncompressed P-256 point of the leaf (65 bytes), the key input of the response signature check.
-        let leafPublicKey: Data
+        /// The P-256 key of the leaf, the key input of the response signature check. It is a parsed key, so a
+        /// malformed point fails here as `certificate-encoding`, not later as a signature mismatch.
+        let leafPublicKey: P256.Signing.PublicKey
         let leafNotBefore: TimeInterval
         /// The DER of the root that anchors the chain.
         let anchor: Data
         /// The anchor id of `anchor`, for telemetry.
         let anchorID: String
+
+        static func == (lhs: VerifiedChain, rhs: VerifiedChain) -> Bool {
+            lhs.leafPublicKey.x963Representation == rhs.leafPublicKey.x963Representation
+                && lhs.leafNotBefore == rhs.leafNotBefore && lhs.anchor == rhs.anchor && lhs.anchorID == rhs.anchorID
+        }
     }
 
-    static let maximumIntermediates = 3
+    /// libdd-rc `MAX_INTERMEDIATES`: the chain header has at most 6 entries, and a built path has at most 6
+    /// intermediates.
+    static let maximumIntermediates = 6
     static let maximumCertificateSize = FlagsSigningDER.maximumSize
-    /// The longest leaf validity, `notAfter - notBefore`: 72 hours and 5 minutes, as the edge and the issuance policy.
-    static let maximumLeafLifetime: TimeInterval = 259_500
+    /// The longest leaf validity, `notAfter - notBefore`: 120 days and 5 minutes, as in the profile.
+    static let maximumLeafLifetime: TimeInterval = 120 * 86_400 + 300
 
     /// One entry for each environment. Only staging (`datad0g.com`) serves signed assignments. An environment can
     /// have more than one root, so a new root can be added before the old root is removed.
@@ -178,10 +186,12 @@ internal enum FlagsSigningChainVerifier {
         notAfter - notBefore <= maximumLeafLifetime
     }
 
-    /// The chain rules under one pinned root, in the order of the corpus reference verifier, so the first rule that
-    /// fails gives the corpus rule code: the encoding of each certificate, the profile of each certificate (leaf,
-    /// intermediates, root), the duplicate leaf SKI, the links, the nameConstraints of each intermediate, the site
-    /// host, the leaf lifetime, the time rules for each certificate (the root too), then the serials.
+    /// The chain rules under one pinned root, on the path that libdd-rc builds, in the order of the corpus reference
+    /// verifier (`validate_chain`), so the first rule that fails gives the corpus rule code.
+    ///
+    /// libdd-rc caches each sent certificate by its SKI (a later one replaces an earlier one with the same SKI). From
+    /// the leaf, it follows each AKI to the cached certificate with that SKI, until an AKI is the SKI of the pinned
+    /// root. So the sent order does not matter, and a certificate that is not on the path is not checked.
     // swiftlint:disable:next function_parameter_count
     static func checkChain(
         leafDER: Data,
@@ -193,17 +203,40 @@ internal enum FlagsSigningChainVerifier {
         at seconds: TimeInterval
     ) throws -> VerifiedChain {
         var leaf = try FlagsSigningCertificate(der: leafDER)
-        var intermediates = try intermediateDERs.map { try FlagsSigningCertificate(der: $0) }
-        var root = try FlagsSigningCertificate(der: rootDER)
         try leaf.checkProfile(.leaf, index: 0)
-        for index in intermediates.indices {
-            try intermediates[index].checkProfile(.intermediate, index: index)
+        var root = try FlagsSigningCertificate(der: rootDER)
+        var cache: [Data: Data] = [:]
+        var undecoded: Error?
+        for data in intermediateDERs {
+            do {
+                if let identifier = try FlagsSigningCertificate.cacheIdentifier(der: data) {
+                    cache[identifier] = data
+                }
+            } catch {
+                // The path may need it: report it if no cached certificate has the next AKI.
+                undecoded = undecoded ?? error
+            }
+        }
+        let rootSKI = try root.rawSubjectKeyIdentifier()
+        // libdd-rc selects the leaf by its SKI, so no cached certificate can have it.
+        try signingCheck(leaf.subjectKeyID.map { cache[$0] == nil } ?? true, .keyIdentifier)
+        var intermediates: [FlagsSigningCertificate] = []
+        var current = leaf
+        while current.authorityKeyID != rootSKI {
+            try signingCheck(intermediates.count < maximumIntermediates, .chainCount)
+            guard let aki = current.authorityKeyID, let data = cache[aki] else {
+                if let undecoded {
+                    throw undecoded
+                }
+                throw FlagsSigningRuleFailure(.keyIdentifier)
+            }
+            var next = try FlagsSigningCertificate(der: data)
+            try next.checkProfile(.intermediate, index: intermediates.count)
+            intermediates.append(next)
+            current = next
         }
         try root.checkProfile(.anchor, index: intermediates.count)
-        // Path: leaf -> intermediate[0] -> ... -> intermediate[n-1] -> pinned root.
         let path = [leaf] + intermediates + [root]
-        // libdd-rc finds the leaf by its SKI, so no other certificate of the chain can have the same SKI.
-        try signingCheck(path.dropFirst().allSatisfy { $0.subjectKeyID != leaf.subjectKeyID }, .keyIdentifier)
         for index in 1..<path.count {
             try checkLink(path[index - 1], issuer: path[index], isRoot: index == path.count - 1)
         }
@@ -225,21 +258,22 @@ internal enum FlagsSigningChainVerifier {
         }
         try signingCheck(path.allSatisfy { FlagsSigningCertificate.isValidSerial($0.serial) }, .certificateSerial)
         // The leaf point must be on the curve. The issuer points are checked by the link signatures.
-        try signingCheck((try? P256.Signing.PublicKey(x963Representation: leaf.publicKey)) != nil, .certificateEncoding)
+        guard let leafPublicKey = try? P256.Signing.PublicKey(x963Representation: leaf.publicKey) else {
+            throw FlagsSigningRuleFailure(.certificateEncoding)
+        }
         return VerifiedChain(
-            leafPublicKey: leaf.publicKey,
+            leafPublicKey: leafPublicKey,
             leafNotBefore: leaf.notBefore,
             anchor: rootDER,
             anchorID: anchorID(of: root.subjectPublicKeyInfo)
         )
     }
 
-    /// The link rules of `child` and its issuer: the certificate signature, the names, the key identifiers and the
-    /// validity nesting. A signature or name failure at the pinned root is `chain-root`.
+    /// The link rules of `child` and its issuer: the certificate signature, the names and the validity nesting. The
+    /// path follows the key identifiers, so they match. A signature or name failure at the pinned root is `chain-root`.
     static func checkLink(_ child: FlagsSigningCertificate, issuer: FlagsSigningCertificate, isRoot: Bool) throws {
         try signingCheck(isSigned(child, by: issuer.publicKey), isRoot ? .chainRoot : .chainLink)
         try signingCheck(child.issuer == issuer.subject, isRoot ? .chainRoot : .chainName)
-        try signingCheck(child.authorityKeyID == issuer.subjectKeyID, .keyIdentifier)
         try signingCheck(issuer.notBefore <= child.notBefore && child.notAfter <= issuer.notAfter, .validityContainment)
     }
 

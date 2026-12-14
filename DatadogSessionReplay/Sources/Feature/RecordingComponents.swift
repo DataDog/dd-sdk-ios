@@ -138,6 +138,7 @@ internal struct RecordingComponents {
             heatmapIdentifierRegistry: configuration.featureFlags[.heatmaps]
                 ? core.heatmapIdentifierRegistry
                 : nil,
+            redactor: ContentSnapshotRedactor(customTextViewClasses: configuration._customTextViewClasses),
             telemetry: telemetry
         )
 
@@ -147,7 +148,8 @@ internal struct RecordingComponents {
         let layerRecorder = LayerRecorder(
             snapshotBuilder: LayerTreeSnapshotBuilder(
                 layerProvider: keyWindowObserver,
-                heatmapsEnabled: configuration.featureFlags[.heatmaps]
+                heatmapsEnabled: configuration.featureFlags[.heatmaps],
+                customImageSemantics: configuration._customImageSemantics
             ),
             uiApplicationSwizzler: try UIApplicationSwizzler(handler: touchSnapshotProducer),
             touchSnapshotProducer: touchSnapshotProducer,

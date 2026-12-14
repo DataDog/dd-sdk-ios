@@ -448,8 +448,11 @@ internal struct FlagsSigningCertificate {
         for item in extensions {
             try signingCheck(!seen.contains(item.oid), .certificateEncoding)
             seen.append(item.oid)
-            // Extension values are DER. The parse also checks every time value inside them.
-            _ = try item.value.parseContent()
+            // Extension values are DER. The parse also checks every time value inside them. libdd-rc reads only the
+            // start of the AKI (see `authorityKeyIdentifier(_:)`), so its other bytes have no DER rule.
+            if item.id != Self.authorityKeyIdentifierID {
+                _ = try item.value.parseContent()
+            }
             try signingCheck(!(item.id.map(Self.rejectedIDs.contains) ?? false), .unsupportedConstraint)
             try signingCheck(!item.critical || (item.id.map(Self.understoodIDs.contains) ?? false), .criticalExtension)
             if let id = item.id {
@@ -462,13 +465,9 @@ internal struct FlagsSigningCertificate {
             subjectKeyID = node.content
         }
         if let aki = values[Self.authorityKeyIdentifierID] {
-            let node = try aki.value.parseContent()
-            try signingCheck(
-                node.tag == 48 && node.children.count == 1 && node.children[0].tag == Self.keyIdentifierTag
-                    && Self.keyIdentifierCounts.contains(node.children[0].contentCount),
-                .keyIdentifier
-            )
-            authorityKeyID = node.children[0].content
+            let identifier = Self.authorityKeyIdentifier([UInt8](aki.value.content))
+            try signingCheck(identifier.map { Self.keyIdentifierCounts.contains($0.count) } == true, .keyIdentifier)
+            authorityKeyID = identifier
         }
         if let constraints = values[Self.nameConstraintsID] {
             try signingCheck(role == .intermediate, .nameConstraints)
@@ -518,6 +517,64 @@ internal struct FlagsSigningCertificate {
         // The libdd-rc key identifier rules: the leaf and each intermediate have an SKI and an AKI. The pinned root
         // has an SKI. Its AKI is optional (RFC 5280 section 4.2.1.1).
         try signingCheck(subjectKeyID != nil && (role == .anchor || authorityKeyID != nil), .keyIdentifier)
+    }
+
+    /// The AKI keyIdentifier as libdd-rc reads it (x509-parser): a SEQUENCE that starts with `[0]`. libdd-rc ignores
+    /// the fields and bytes after `[0]` (authorityCertIssuer, authorityCertSerialNumber, other data), so this does not
+    /// read them. `nil` when the value is not a SEQUENCE or `[0]` is not its first item.
+    static func authorityKeyIdentifier(_ value: [UInt8]) -> Data? {
+        guard value.first == 48, let sequence = header(value, offset: 0, limit: value.count),
+            sequence.start < value.count, value[sequence.start] == keyIdentifierTag,
+            let identifier = header(value, offset: sequence.start, limit: sequence.end)
+        else {
+            return nil
+        }
+        return Data(value[identifier.start..<identifier.end])
+    }
+
+    /// The content bounds of a minimal DER header at `offset`, inside `limit`, or `nil`.
+    private static func header(_ data: [UInt8], offset: Int, limit: Int) -> (start: Int, end: Int)? {
+        guard offset + 2 <= limit else {
+            return nil
+        }
+        var length = Int(data[offset + 1])
+        var start = offset + 2
+        if length & 0x80 != 0 {
+            let count = length & 0x7F
+            guard (1...3).contains(count), start + count <= limit, data[start] != 0 else {
+                return nil
+            }
+            length = data[start..<(start + count)].reduce(0) { $0 << 8 | Int($1) }
+            start += count
+            guard length >= 128 else {
+                return nil
+            }
+        }
+        return start + length <= limit ? (start, start + length) : nil
+    }
+
+    /// The SKI under which libdd-rc caches a sent certificate, or `nil`. libdd-rc caches a certificate only when it
+    /// has an SKI and an AKI keyIdentifier of 16 to 64 bytes. Other certificates are ignored. A certificate that fails
+    /// the encoding rules throws: libdd-rc parses less strictly, caches it, and webpki rejects it on the path.
+    static func cacheIdentifier(der: Data) throws -> Data? {
+        let certificate = try FlagsSigningCertificate(der: der)
+        guard let ski = certificate.extensions.first(where: { $0.id == subjectKeyIdentifierID }),
+            let aki = certificate.extensions.first(where: { $0.id == authorityKeyIdentifierID }),
+            let node = try? ski.value.parseContent(), node.tag == 4, keyIdentifierCounts.contains(node.contentCount),
+            let identifier = authorityKeyIdentifier([UInt8](aki.value.content)), keyIdentifierCounts.contains(identifier.count)
+        else {
+            return nil
+        }
+        return node.content
+    }
+
+    /// The SKI content of this certificate before the profile rules, or `nil` when it has no SKI. A value that is not
+    /// DER is `certificate-encoding`.
+    func rawSubjectKeyIdentifier() throws -> Data? {
+        guard let ski = extensions.first(where: { $0.id == Self.subjectKeyIdentifierID }) else {
+            return nil
+        }
+        return try ski.value.parseContent().content
     }
 
     /// True if `serial` is a positive, non-zero INTEGER of 1 to 20 content octets (RFC 5280 section 4.1.2.2).

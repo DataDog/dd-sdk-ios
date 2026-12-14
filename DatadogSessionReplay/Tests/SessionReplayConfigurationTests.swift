@@ -28,6 +28,8 @@ class SessionReplayConfigurationTests: XCTestCase {
         XCTAssertEqual(config.startRecordingImmediately, true)
         XCTAssertNil(config.customEndpoint)
         XCTAssertEqual(config._additionalNodeRecorders.count, 0)
+        XCTAssertTrue(config._customTextViewClasses.isEmpty)
+        XCTAssertNil(config._customImageSemantics)
     }
 
     func testDefaultConfigurationDisablesCompositionTreeRecordingFeatureFlag() {
