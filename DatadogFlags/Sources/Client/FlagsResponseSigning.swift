@@ -10,7 +10,7 @@ import Security
 import DatadogInternal
 
 extension Flags {
-    /// Experimental. Response signing is in preview and works only on the Datadog staging endpoint. The API can change or be removed in a minor release, based on customer feedback.
+    /// Experimental. The API can change or be removed in a minor release, based on customer feedback.
     ///
     /// Controls optional verification of assignment responses.
     public enum ResponseSigningMode {
@@ -22,13 +22,14 @@ extension Flags {
         case required
     }
 
-    /// Experimental. Response signing is in preview and works only on the Datadog staging endpoint. The API can change or be removed in a minor release, based on customer feedback.
+    /// Experimental. The API can change or be removed in a minor release, based on customer feedback.
     ///
-    /// Optional response signing. Staging only; production is not supported yet.
+    /// Optional response signing.
     ///
-    /// The SDK pins the built-in staging roots. Production support comes in a later release.
-    /// For any other endpoint, `observe` has no effect: the SDK logs a warning and sends the ordinary request.
-    /// For any other endpoint, `required` fails closed: the SDK logs an error, sends no assignment request,
+    /// The SDK pins the Remote Config root R1 for the Datadog flags endpoint of each site (`https://preview.ff-cdn.<site>`),
+    /// the default endpoint when `customFlagsEndpoint` is not set.
+    /// For a custom or proxy endpoint, `observe` has no effect: the SDK logs a warning and sends the ordinary request.
+    /// For a custom or proxy endpoint, `required` fails closed: the SDK logs an error, sends no assignment request,
     /// and returns `FlagsError.responseSigningFailed(reason: .unsupportedSite)` on every fetch.
     public struct ResponseSigningConfiguration {
         public var mode: ResponseSigningMode
@@ -78,23 +79,24 @@ extension Flags {
             self.buildFloor = buildFloor
         }
 
-        /// The staging assignment edge, the only endpoint in `FlagsSigningChainVerifier.environments`.
-        internal static func isStagingEndpoint(_ endpoint: URL?) -> Bool {
+        /// True for an endpoint in `FlagsSigningChainVerifier.environments`.
+        internal static func hasBuiltInTrust(_ endpoint: URL?) -> Bool {
             FlagsSigningChainVerifier.trust(for: endpoint) != nil
         }
 
-        /// Returns the configuration that the feature applies to `customFlagsEndpoint`.
-        /// Outside staging, `observe` is a no-op: the result is `off`, so requests and responses stay unchanged.
-        /// Outside staging, `required` stays `required`. No root applies, so every fetch fails closed before a request.
+        /// Returns the configuration that the feature applies to `customFlagsEndpoint`. Without a custom endpoint, the
+        /// SDK uses the Datadog flags endpoint of the site, which has a built-in root.
+        /// For a custom or proxy endpoint, `observe` is a no-op: the result is `off`, so requests and responses stay
+        /// unchanged. `required` stays `required`. No root applies, so every fetch fails closed before a request.
         internal func effective(customFlagsEndpoint: URL?) -> ResponseSigningConfiguration {
-            guard mode != .off, !Self.isStagingEndpoint(customFlagsEndpoint) else {
+            guard mode != .off, let customFlagsEndpoint, !Self.hasBuiltInTrust(customFlagsEndpoint) else {
                 return self
             }
             if mode == .required {
                 DD.logger.error(
                     """
-                    Flags response signing is supported only on the Datadog staging endpoint \
-                    `https://preview.ff-cdn.datad0g.com` in this SDK version. Production support comes in a later release. \
+                    Flags response signing is supported only on the Datadog flags endpoints (`https://preview.ff-cdn.<site>`). \
+                    A custom or proxy `customFlagsEndpoint` has no built-in root. \
                     The `required` mode fails closed: the SDK sends no assignment request and evaluations return defaults. \
                     Remove `required`, or use `observe`.
                     """
@@ -103,8 +105,8 @@ extension Flags {
             }
             DD.logger.warn(
                 """
-                Flags response signing is supported only on the Datadog staging endpoint \
-                `https://preview.ff-cdn.datad0g.com` in this SDK version. Production support comes in a later release. \
+                Flags response signing is supported only on the Datadog flags endpoints (`https://preview.ff-cdn.<site>`). \
+                A custom or proxy `customFlagsEndpoint` has no built-in root. \
                 Response signing is disabled for this configuration, and flags are not verified.
                 """
             )
@@ -160,7 +162,7 @@ extension FlagsSigningError {
         switch self {
         case .unsupportedRequest: return "Use the default flags endpoint and request options"
         case .unavailableCrypto: return "Use a supported OS version"
-        case .missingAnchor: return "Response signing supports only the staging site in this release"
+        case .missingAnchor: return "A custom or proxy endpoint has no built-in root. Use the Datadog flags endpoint of the site"
         case .missingProof:
             return "A proxy, CDN or custom endpoint removed the signature headers, or the organization is not enrolled"
         case .invalidProof: return "A proxy or CDN changed the response headers"
@@ -170,7 +172,7 @@ extension FlagsSigningError {
         case .invalidSignature: return "The response changed in transit"
         case .expiredProof: return "Check the device clock"
         case .unsupportedSite:
-            return "Response signing supports only the staging site in this release. Production is not supported yet"
+            return "A custom or proxy endpoint has no built-in root. Use the Datadog flags endpoint of the site"
         case .revokedCertificate: return "The draft revocation rule rejected this certificate"
         }
     }
@@ -614,7 +616,7 @@ internal final class FlagsResponseVerifier {
     func prepare(_ original: URLRequest) throws -> URLRequest {
         let roots = configuration.roots(for: original.url)
         if configuration.mode == .required && roots.isEmpty {
-            // Only the staging endpoint has a built-in root.
+            // Only the Datadog flags endpoints have a built-in root.
             throw FlagsSigningError.unsupportedSite
         }
         guard roots.count <= 4,

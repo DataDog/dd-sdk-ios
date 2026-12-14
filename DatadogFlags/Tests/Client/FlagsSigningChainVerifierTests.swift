@@ -6,6 +6,7 @@
 
 import XCTest
 import CryptoKit
+import DatadogInternal
 @testable import DatadogFlags
 
 final class FlagsSigningChainVerifierTests: XCTestCase {
@@ -65,19 +66,20 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
 
     // MARK: - Endpoint table
 
-    func testOnlyTheExactStagingOriginHasBuiltInTrust() throws {
-        for endpoint in [
-            "https://preview.ff-cdn.datad0g.com/precompute-assignments",
-            "https://PREVIEW.FF-CDN.DATAD0G.COM:443/precompute-assignments?dd_env=production"
+    func testOnlyTheExactDatadogOriginsHaveBuiltInTrust() throws {
+        for (endpoint, host) in [
+            ("https://preview.ff-cdn.datad0g.com/precompute-assignments", "ff-cdn.datad0g.com"),
+            ("https://PREVIEW.FF-CDN.DATAD0G.COM:443/precompute-assignments?dd_env=production", "ff-cdn.datad0g.com"),
+            ("https://preview.ff-cdn.datadoghq.com/precompute-assignments", "ff-cdn.datadoghq.com"),
+            ("https://preview.ff-cdn.us3.datadoghq.com/precompute-assignments", "ff-cdn.us3.datadoghq.com"),
+            ("https://preview.ff-cdn.datadoghq.eu/precompute-assignments", "ff-cdn.datadoghq.eu")
         ] {
             let trust = try XCTUnwrap(Verifier.trust(for: URL(string: endpoint)), endpoint)
-            XCTAssertEqual(trust.roots, [Verifier.stagingRoot], endpoint)
+            XCTAssertEqual(trust.roots, [Verifier.remoteConfigRootR1], endpoint)
             // The expected leaf SAN host is `ff-cdn.` + the site, not the request host.
-            XCTAssertEqual(trust.leafHost, "ff-cdn.datad0g.com", endpoint)
+            XCTAssertEqual(trust.leafHost, host, endpoint)
         }
         for endpoint in [
-            "https://preview.ff-cdn.datadoghq.com/precompute-assignments",
-            "https://preview.ff-cdn.us3.datadoghq.com/precompute-assignments",
             "https://preview.ff-cdn.datad0g.com.attacker.test/precompute-assignments",
             "https://attacker-preview.ff-cdn.datad0g.com/precompute-assignments",
             "https://preview.ff-cdn.datad0g.com:444/precompute-assignments",
@@ -92,9 +94,24 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
         XCTAssertNil(Verifier.trust(for: nil))
     }
 
-    func testTheTableHasOnlyTheStagingEnvironment() {
-        XCTAssertEqual(Verifier.environments.map(\.endpointHost), ["preview.ff-cdn.datad0g.com"])
-        XCTAssertEqual(Verifier.environments.flatMap(\.trust.roots), [Verifier.stagingRoot])
+    /// The same endpoints as the browser SDK. Each one pins only R1, and its host is `ff-cdn.` + its site.
+    func testTheTableHasTheDatadogFlagsEndpoints() {
+        XCTAssertEqual(Verifier.environments.map(\.endpointHost), [
+            "preview.ff-cdn.datad0g.com", "preview.ff-cdn.ap1.datadoghq.com", "preview.ff-cdn.ap2.datadoghq.com",
+            "preview.ff-cdn.uk1.datadoghq.com", "preview.ff-cdn.datadoghq.eu", "preview.ff-cdn.us5.datadoghq.com",
+            "preview.ff-cdn.us3.datadoghq.com", "preview.ff-cdn.datadoghq.com"
+        ])
+        for environment in Verifier.environments {
+            XCTAssertEqual(environment.trust.roots, [Verifier.remoteConfigRootR1])
+            XCTAssertEqual("preview." + environment.trust.leafHost, environment.endpointHost)
+        }
+    }
+
+    /// Every `DatadogSite` default flags endpoint has built-in trust.
+    func testEveryDefaultSiteEndpointHasBuiltInTrust() {
+        for site in [DatadogSite.us1, .us3, .us5, .eu1, .ap1, .ap2, .uk1] {
+            XCTAssertNotNil(Verifier.trust(for: site.flagsEndpoint().appendingPathComponent("precompute-assignments")), "\(site)")
+        }
     }
 
     func testAnEndpointWithNoEnvironmentIsAnUnsupportedSite() throws {
@@ -125,34 +142,34 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
         XCTAssertNotNil(try verify(c).get())
     }
 
-    func testStagingRootIsAValidAnchor() throws {
-        XCTAssertEqual(hex(Data(SHA256.hash(data: Verifier.stagingRoot))), "0e469f3cecc9cd51fd64373879636540512d56e99eecd70361c78b98c47ea934")
-        let root = try FlagsSigningCertificate(der: Verifier.stagingRoot, role: .anchor)
-        XCTAssertEqual(root.pathLength, 2)
-        XCTAssertEqual(root.subjectKeyID.map(hex), "aa5e91e52cdb130d175eed1010a501c0ef45d60d")
-        XCTAssertEqual(root.notAfter, try FlagsSigningCertificate.time(tag: 23, content: Data("361116235709Z".utf8)))
+    func testRemoteConfigRootR1IsAValidAnchor() throws {
+        XCTAssertEqual(hex(Data(SHA256.hash(data: Verifier.remoteConfigRootR1))), "dd6943ca4f8395eb7ea2cccae04cab3274db9b4b5808d66ad89665ea2a04c681")
+        let root = try FlagsSigningCertificate(der: Verifier.remoteConfigRootR1, role: .anchor)
+        XCTAssertNil(root.pathLength)
+        XCTAssertEqual(root.subjectKeyID.map(hex), "45165290ae19fe0ccb95f015e2921362d1bc26e6")
+        XCTAssertEqual(root.notAfter, try FlagsSigningCertificate.time(tag: 23, content: Data("460521091508Z".utf8)))
     }
 
     // MARK: - Signing request header
 
     func testSigningHeaderValueForTheStagingEndpoint() {
         XCTAssertEqual(Verifier.signingHeaderName, "x-dd-feature-flags-signing")
-        // The pin-sha256 of the staging root, as `openssl x509 -pubkey | openssl pkey -pubin -outform der | sha256`.
+        // The pin-sha256 of R1, as `openssl x509 -pubkey | openssl pkey -pubin -outform der | sha256`.
         XCTAssertEqual(
             Verifier.signingHeaderValue(for: URL(string: "https://preview.ff-cdn.datad0g.com/precompute-assignments")),
-            #"profiles=("feature-flags-v1"), anchors=(:3ujO5rUEw4vgI4KKr00NYc9q4ZJJszrtzCNUt9HQzQc=:)"#
+            #"profiles=("feature-flags-v1"), anchors=(:twlRfpApRT3A+bC+jiK+aUHLEZyerKJ9KsNs1mUYDb4=:)"#
         )
-        XCTAssertEqual(Verifier.environments[0].trust.anchorIDs, ["3ujO5rUEw4vgI4KKr00NYc9q4ZJJszrtzCNUt9HQzQc="])
-        XCTAssertNil(Verifier.signingHeaderValue(for: URL(string: "https://preview.ff-cdn.datadoghq.com/")))
+        XCTAssertEqual(Verifier.environments[0].trust.anchorIDs, ["twlRfpApRT3A+bC+jiK+aUHLEZyerKJ9KsNs1mUYDb4="])
+        XCTAssertNil(Verifier.signingHeaderValue(for: URL(string: "https://flags-proxy.example.com/")))
         XCTAssertNil(Verifier.signingHeaderValue(for: URL(string: "http://preview.ff-cdn.datad0g.com/")))
     }
 
     func testSigningHeaderListsEveryAnchorInPinOrder() throws {
         let c = try FFEV1ChainCorpus.case("v1-rules.json", "chain_2_intermediates")
-        let trust = Verifier.Trust(roots: [Verifier.stagingRoot, c.root], site: c.site)
+        let trust = Verifier.Trust(roots: [Verifier.remoteConfigRootR1, c.root], site: c.site)
         let ids = trust.anchorIDs
         XCTAssertEqual(ids.count, 2)
-        XCTAssertEqual(ids[0], "3ujO5rUEw4vgI4KKr00NYc9q4ZJJszrtzCNUt9HQzQc=")
+        XCTAssertEqual(ids[0], "twlRfpApRT3A+bC+jiK+aUHLEZyerKJ9KsNs1mUYDb4=")
         // The verified chain reports the anchor id of the root that anchored it.
         XCTAssertEqual(try verify(c, trust: trust).get().anchorID, ids[1])
     }
@@ -164,8 +181,8 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
         XCTAssertNil(Verifier.signingHeaderValue(for: Verifier.Trust(roots: [broken], site: site)))
         // A root that does not parse is left out. The other roots keep their pin order.
         XCTAssertEqual(
-            Verifier.signingHeaderValue(for: Verifier.Trust(roots: [broken, Verifier.stagingRoot], site: site)),
-            #"profiles=("feature-flags-v1"), anchors=(:3ujO5rUEw4vgI4KKr00NYc9q4ZJJszrtzCNUt9HQzQc=:)"#
+            Verifier.signingHeaderValue(for: Verifier.Trust(roots: [broken, Verifier.remoteConfigRootR1], site: site)),
+            #"profiles=("feature-flags-v1"), anchors=(:twlRfpApRT3A+bC+jiK+aUHLEZyerKJ9KsNs1mUYDb4=:)"#
         )
     }
 
@@ -240,11 +257,11 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
     func testAnUnrelatedRootIsAKeyIdentifierFailure() throws {
         let c = try FFEV1ChainCorpus.case("v1-rules.json", "v1_valid")
         XCTAssertEqual(
-            failure(verify(c, trust: .init(roots: [Verifier.stagingRoot], site: c.site))),
+            failure(verify(c, trust: .init(roots: [Verifier.remoteConfigRootR1], site: c.site))),
             FlagsSigningRuleFailure(.keyIdentifier)
         )
         // A second root that issued the chain anchors it, in any order.
-        XCTAssertEqual(try verify(c, trust: .init(roots: [Verifier.stagingRoot, c.root], site: c.site)).get().anchor, c.root)
+        XCTAssertEqual(try verify(c, trust: .init(roots: [Verifier.remoteConfigRootR1, c.root], site: c.site)).get().anchor, c.root)
     }
 
     // MARK: - Chain rules
@@ -371,7 +388,7 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
     }
 
     func testARootAKIHas16To64BytesWhenPresent() throws {
-        let root = Verifier.stagingRoot
+        let root = Verifier.remoteConfigRootR1
         func aki(_ count: Int) throws -> Data {
             try withExtension(root, id: 35, critical: false, value: tlv(48, tlv(0x80, Data(repeating: 1, count: count))))
         }
@@ -388,7 +405,7 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
     func testARootEKUContainsCodeSigningOrAnyExtendedKeyUsage() throws {
         func eku(_ oids: [Data]) throws -> Data {
             let value = tlv(48, oids.map { tlv(6, $0) }.reduce(Data(), +))
-            return try withExtension(Verifier.stagingRoot, id: 37, critical: false, value: value)
+            return try withExtension(Verifier.remoteConfigRootR1, id: 37, critical: false, value: value)
         }
         let serverAuth = Data([43, 6, 1, 5, 5, 7, 3, 1])
         // The sample OID 1.3.6.1.4.1.99999.1.1.

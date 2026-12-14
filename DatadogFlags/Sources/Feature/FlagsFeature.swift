@@ -38,7 +38,7 @@ internal struct FlagsFeature: DatadogRemoteFeature {
         flagAssignmentsFetcher: (any FlagAssignmentsFetching)? = nil
     ) {
         flagSelection = CanonicalFlagSelection.resolve(configuration.flagSelection, telemetry: featureScope.telemetry)
-        // Outside staging, opt-in is a no-op and every signing component stays off.
+        // On a custom or proxy endpoint, `observe` is a no-op and every signing component stays off.
         let responseSigning = configuration.experimentalResponseSigning.effective(customFlagsEndpoint: configuration.customFlagsEndpoint)
         let fetcher = FlagAssignmentsFetcher(
             customEndpoint: configuration.customFlagsEndpoint,

@@ -63,11 +63,11 @@ public enum Flags {
         /// Default: `nil`.
         public var customFlagsHeaders: [String: String]?
 
-        /// Experimental. Response signing is in preview and works only on the Datadog staging endpoint. The API can change or be removed in a minor release, based on customer feedback.
+        /// Experimental. The API can change or be removed in a minor release, based on customer feedback.
         ///
         /// Optional assignment response verification. Default: off.
-        /// Staging only; production is not supported yet. Set `customFlagsEndpoint` to the staging endpoint.
-        /// On other endpoints, `observe` is ignored with a warning, and `required` fails closed with an error.
+        /// It works on the Datadog flags endpoint of each site, the default when `customFlagsEndpoint` is not set.
+        /// On a custom or proxy endpoint, `observe` is ignored with a warning, and `required` fails closed with an error.
         /// Required mode keeps verified flags in memory only and returns defaults after a restart. At proof expiry it keeps them as stale, unless expireVerifiedFlags is true.
         public var experimentalResponseSigning: ResponseSigningConfiguration
 
@@ -197,7 +197,7 @@ public enum Flags {
         ///   - flagSelection: Loads only the flags that match these tags or key patterns. Default: `nil`.
         ///   - staleAfter: The age after which served flags have reason `STALE`, in seconds. Default: `nil` (no limit).
         ///   - expireAfter: The maximum age of served flags from the start of their request, in seconds. Default: `nil` (no limit).
-        ///   - experimentalResponseSigning: Experimental. Optional verification. Staging only; production is not supported yet. Default: off.
+        ///   - experimentalResponseSigning: Experimental. Optional verification on the Datadog flags endpoints. Default: off.
         public init(
             gracefulModeEnabled: Bool = true,
             customFlagsEndpoint: URL? = nil,

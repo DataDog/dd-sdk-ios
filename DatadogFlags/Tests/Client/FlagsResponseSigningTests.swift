@@ -295,11 +295,14 @@ final class FlagsResponseSigningTests: XCTestCase {
         XCTAssertTrue(feature.messageReceiver is ExposureTrackingConsent)
     }
 
-    /// The trust of each Datadog site comes in a later change. Here a custom or proxy endpoint fails closed in
-    /// `required`: no request, `unsupported-site`, and no flags. In `observe` it is a no-op that sends the opted-out
-    /// request. On the staging endpoint the feature installs the signing scope receiver.
+    /// A custom or proxy endpoint has no built-in root. It fails closed in `required`: no request, `unsupported-site`,
+    /// and no flags. In `observe` it is a no-op that sends the opted-out request. On a Datadog flags endpoint, and
+    /// without a custom endpoint, the feature installs the signing scope receiver.
     func testACustomEndpointFailsClosedInRequiredAndIsANoOpInObserve() throws {
-        for endpoint in [nil, URL(string: "https://proxy.example.test/precompute-assignments")] {
+        for endpoint in [
+            URL(string: "https://proxy.example.test/precompute-assignments"),
+            URL(string: "https://attacker-preview.ff-cdn.datad0g.com/precompute-assignments")
+        ] {
             let label = endpoint?.absoluteString ?? "nil"
             do {
                 let dd = DD.mockWith(logger: CoreLoggerMock())
@@ -353,6 +356,13 @@ final class FlagsResponseSigningTests: XCTestCase {
             XCTAssertEqual(sent.allHTTPHeaderFields, today.allHTTPHeaderFields, label)
             XCTAssertEqual(try jsonBody(sent), try jsonBody(today), label)
         }
+        // No custom endpoint: the SDK uses the Datadog flags endpoint of the site, which has a built-in root.
+        let defaultEndpoint = FlagsFeature(
+            configuration: .init(experimentalResponseSigning: .init(mode: .required)),
+            featureScope: FeatureScopeMock(),
+            core: FeatureRegistrationCoreMock()
+        )
+        XCTAssertEqual(defaultEndpoint.flagAssignmentsFetcher.responseSigningMode, .required)
         let staging = FlagsFeature(
             configuration: .init(customFlagsEndpoint: stagingEndpoint, experimentalResponseSigning: .init(mode: .observe)),
             featureScope: FeatureScopeMock(),
