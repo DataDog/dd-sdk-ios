@@ -85,9 +85,8 @@ internal final class WatchdogTerminationReporter: WatchdogTerminationReporting {
                 DD.logger.debug("Sending Watchdog Termination as RUM error with issuing RUM view update")
                 // It is still OK to send RUM view to previous RUM session.
                 writer.write(value: error)
-                if let mappedView = self.eventsMapper.map(event: builder.updateRUMViewWithError(viewEvent)) {
-                    writer.write(value: self.sanitizer.sanitize(event: mappedView))
-                }
+                // `viewEventMapper` is not applied again, because the saved view was already mapped when it was built.
+                writer.write(value: self.sanitizer.sanitize(event: builder.updateRUMViewWithError(viewEvent)))
             } else {
                 // We know it is too late for sending RUM view to previous RUM session as it is now stale on backend.
                 // To avoid inconsistency, we only send the RUM error.

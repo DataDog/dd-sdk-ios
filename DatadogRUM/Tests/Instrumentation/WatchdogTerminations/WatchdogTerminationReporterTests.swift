@@ -103,7 +103,7 @@ final class WatchdogTerminationReporterTests: XCTestCase {
         XCTAssertEqual(contextInfoCount, AttributesSanitizer.Constraints.maxNumberOfAttributes, "`contextInfo` is capped at the per-field limit")
     }
 
-    func testSend_itAppliesErrorAndViewEventMappers() throws {
+    func testSend_itAppliesErrorEventMapperButNotViewEventMapperAgain() throws {
         let currentDate: Date = .mockDecember15th2019At10AMUTC()
 
         // Given
@@ -132,7 +132,7 @@ final class WatchdogTerminationReporterTests: XCTestCase {
         let sentRUMError = try XCTUnwrap(featureScope.eventsWritten(ofType: RUMErrorEvent.self).first)
         XCTAssertEqual(sentRUMError.context?.contextInfo["mapped"] as? String, "error")
         let sentRUMView = try XCTUnwrap(featureScope.eventsWritten(ofType: RUMViewEvent.self).first)
-        XCTAssertEqual(sentRUMView.context?.contextInfo["mapped"] as? String, "view")
+        XCTAssertNil(sentRUMView.context?.contextInfo["mapped"], "The saved view was already mapped when it was built")
     }
 
     func testSend_whenTerminationIsTooOldForViewUpdate_itAppliesErrorEventMapper() throws {

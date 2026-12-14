@@ -757,7 +757,7 @@ class AppHangsMonitorTests: XCTestCase {
 
     // MARK: - Fatal App Hangs - Testing Event Mappers
 
-    func testWhenSendingFatalHang_itAppliesErrorAndViewEventMappers() throws {
+    func testWhenSendingFatalHang_itAppliesErrorEventMapperButNotViewEventMapperAgain() throws {
         let currentDate: Date = .mockDecember15th2019At10AMUTC()
 
         // Given
@@ -789,7 +789,7 @@ class AppHangsMonitorTests: XCTestCase {
         let errorEvent = try XCTUnwrap(featureScope.eventsWritten(ofType: RUMErrorEvent.self).first)
         XCTAssertEqual(errorEvent.context?.contextInfo["mapped"] as? String, "error")
         let viewEvent = try XCTUnwrap(featureScope.eventsWritten(ofType: RUMViewEvent.self).first)
-        XCTAssertEqual(viewEvent.context?.contextInfo["mapped"] as? String, "view")
+        XCTAssertNil(viewEvent.context?.contextInfo["mapped"], "The saved view was already mapped when it was built")
     }
 
     func testGivenPendingHangStartedMoreThan4HoursAgo_whenSendingFatalHang_itAppliesErrorEventMapper() throws {

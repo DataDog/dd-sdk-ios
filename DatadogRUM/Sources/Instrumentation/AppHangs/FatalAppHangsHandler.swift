@@ -79,7 +79,10 @@ internal final class FatalAppHangsHandler {
         featureScope.rumDataStoreContext { [weak self] context, dataStore in // on context queue to avoid race condition with `startHang(hang:)`
             guard let self = self,
                   var fatalHang = self.pendingHang,
-                  context.trackingConsent == .granted, // don't send view updates collected after the consent was revoked
+                  // Don't save view updates once the consent is no longer granted. The consent is checked when the update
+                  // is processed, not when it was built. An update built while consent was revoked holds the same view state
+                  // as the next update sent after consent is granted again, so it doesn't report more data.
+                  context.trackingConsent == .granted,
                   Self.isLaterUpdate(view, of: fatalHang.lastRUMView) else {
                 return
             }
@@ -187,9 +190,8 @@ internal final class FatalAppHangsHandler {
                 DD.logger.debug("Sending fatal App hang as RUM error with issuing RUM view update")
                 // It is still OK to send RUM view to previous RUM session.
                 writer.write(value: error)
-                if let mappedView = self.eventsMapper.map(event: builder.updateRUMViewWithError(fatalHang.lastRUMView)) {
-                    writer.write(value: self.sanitizer.sanitize(event: mappedView))
-                }
+                // `viewEventMapper` is not applied again, because the saved view was already mapped when it was built.
+                writer.write(value: self.sanitizer.sanitize(event: builder.updateRUMViewWithError(fatalHang.lastRUMView)))
             } else {
                 // We know it is too late for sending RUM view to previous RUM session as it is now stale on backend.
                 // To avoid inconsistency, we only send the RUM error.

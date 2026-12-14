@@ -287,7 +287,7 @@ Event mappers allow modifying or dropping events before upload:
 
 **Note**: To filter views, use view predicates instead of the mapper.
 
-`errorEventMapper` and `viewEventMapper` also apply to fatal App Hangs and watchdog terminations, which are sent on the next app launch. Dropping them is not supported: if `errorEventMapper` returns `nil`, the unmodified error is sent and a warning is logged.
+`errorEventMapper` also applies to fatal App Hangs and watchdog terminations, which are sent on the next app launch. Dropping them is not supported: if `errorEventMapper` returns `nil`, the unmodified error is sent and a warning is logged. Their view update is built from the last view, which `viewEventMapper` already mapped, so the mapper isn't applied again.
 
 Keep mappers fast and make no assumptions about the thread they run on. Do not dispatch to other queues from a mapper: dispatching synchronously to the main queue (e.g. `DispatchQueue.main.sync`) may cause a deadlock.
 
