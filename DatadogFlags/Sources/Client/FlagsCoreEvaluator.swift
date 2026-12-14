@@ -205,11 +205,12 @@ internal final class FlagsCoreEvaluator {
         let assignments = precomputed.assignments
         // An encoded configuration keys its flags by salted hashes, as in `FlagsRepository`.
         let lookupKey = assignments.obfuscation?.lookupKey(for: key) ?? key
-        if assignments.failedFlags[lookupKey] != nil {
+        // Plaintext keys match byte for byte, as in the browser and `FlagsRepository`.
+        if assignments.failureDescription(forExactKey: lookupKey) != nil {
             return failure(key: key, defaultValue: defaultValue, error: .parseError)
         }
         // A flag that the server could not evaluate returns the server's reason and error code, as in the browser.
-        if let evaluationError = precomputed.evaluationErrors[lookupKey] {
+        if let evaluationError = precomputed.evaluationError(for: lookupKey) {
             guard let dependencies = Self.dependencies(of: lookupKey, in: precomputed, allowingFailures: true) else {
                 return failure(key: key, defaultValue: defaultValue, error: .parseError)
             }
@@ -217,7 +218,7 @@ internal final class FlagsCoreEvaluator {
             let details = FlagDetails(key: key, value: defaultValue, reason: "ERROR", error: error)
             return Evaluation(details: details, assignment: nil, errorCode: error.openFeatureCode, dependencies: dependencies)
         }
-        guard let assignment = assignments.flags[lookupKey] else {
+        guard let assignment = assignments.assignment(forExactKey: lookupKey) else {
             return failure(key: key, defaultValue: defaultValue, error: .flagNotFound)
         }
         guard let dependencies = Self.dependencies(of: lookupKey, in: precomputed, allowingFailures: false) else {
@@ -250,7 +251,7 @@ internal final class FlagsCoreEvaluator {
         let assignments = precomputed.assignments
         let isEncoded = assignments.obfuscation != nil
         var dependencies: [Dependency] = []
-        for dependency in precomputed.dependencyEvaluations[key] ?? [] {
+        for dependency in precomputed.dependencyEvaluations(of: key) {
             switch dependency {
             case let .failed(flagKey, errorCode, _):
                 guard allowingFailures else {
@@ -259,7 +260,7 @@ internal final class FlagsCoreEvaluator {
                 guard !isEncoded else {
                     continue
                 }
-                guard !precomputed.invalidEvaluationErrorKeys.contains(flagKey) else {
+                guard !precomputed.hasInvalidEvaluationError(flagKey) else {
                     return nil
                 }
                 dependencies.append(Dependency(key: flagKey, assignment: nil, errorCode: errorCode, isPresentInAssignment: false))
@@ -267,7 +268,7 @@ internal final class FlagsCoreEvaluator {
                 guard !isEncoded else {
                     continue
                 }
-                guard let assignment = assignments.flags[flagKey] else {
+                guard let assignment = assignments.assignment(forExactKey: flagKey) else {
                     return nil
                 }
                 let dependency = Dependency(
