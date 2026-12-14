@@ -62,7 +62,7 @@
       "kind": "files",
       "prefix": "evaluation-suites/regex/",
       "destination": "DatadogFlags/Fixtures/rules/regex",
-      "commit": "89a1197db7f460a843ec386ce3010dc11fb35ba8"
+      "commit": "242f6d987070107c98ce9ce776e76f51e7b45596"
     }
   ]
 }
