@@ -923,3 +923,75 @@ final class FlagAssignmentsFetcherTests: XCTestCase {
         return (dd.logger.errorMessages, scope.telemetryMock.messages)
     }
 }
+
+// MARK: - FlagsClient keeps its typed request, strict check and drop logs
+
+extension FlagAssignmentsFetcherTests {
+    private func flagAssignments(body: Data, onRequest: @escaping (URLRequest) -> Void = { _ in }) -> Result<FlagAssignmentsResponse, FlagsError>? {
+        let fetcher = FlagAssignmentsFetcher(
+            customEndpoint: nil,
+            customHeaders: nil,
+            flagSelection: nil,
+            featureScope: featureScope,
+            fetch: { request, completion in
+                onRequest(request)
+                completion(.success((body, .mockAny())))
+            }
+        )
+        let completed = expectation(description: "completed")
+        var captured: Result<FlagAssignmentsResponse, FlagsError>?
+        fetcher.flagAssignments(for: FlagsEvaluationContext(targetingKey: "user-1", attributes: ["plan": .string("pro"), "age": .int(42), "beta": .bool(true)]), experimentationOptOut: nil) { result in
+            captured = result
+            completed.fulfill()
+        }
+        wait(for: [completed], timeout: 5)
+        return captured
+    }
+
+    func testFlagAssignmentsSendsTypedTargetingAttributes() throws {
+        // Given
+        var request: URLRequest?
+
+        // When
+        _ = flagAssignments(body: .mockAnyFlagAssignmentsResponse()) { request = $0 }
+
+        // Then
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request?.httpBody)) as? [String: Any])
+        let subject = ((body["data"] as? [String: Any])?["attributes"] as? [String: Any])?["subject"] as? [String: Any]
+        let attributes = try XCTUnwrap(subject?["targeting_attributes"] as? [String: Any])
+        XCTAssertEqual(Set(attributes.keys), ["plan", "age", "beta"])
+        XCTAssertEqual(attributes["age"] as? Int, 42)
+        XCTAssertEqual(attributes["beta"] as? Bool, true)
+    }
+
+    func testFlagAssignmentsWithoutOptOutRejectsAResponseFilteredWithACutoff() {
+        // Given
+        let body = Data(#"{"data":{"attributes":{"flags":{},"evaluation_options":{"dd_experimentation_opt_out_at":"2026-10-21T12:00:00Z"}}}}"#.utf8)
+
+        // When
+        let result = flagAssignments(body: body)
+
+        // Then
+        guard case .failure(.invalidResponse)? = result else {
+            return XCTFail("Expected invalidResponse, got \(String(describing: result))")
+        }
+    }
+
+    func testFlagAssignmentsLogsAFlagWithAnUnknownVariationTypeAsDropped() throws {
+        // Given
+        let valid: [String: Any] = [
+            "allocationKey": "allocation", "variationKey": "on", "variationType": "boolean",
+            "variationValue": true, "reason": "TARGETING_MATCH", "doLog": true,
+        ]
+        var future = valid
+        future["variationType"] = "future-type"
+        let body = try JSONSerialization.data(withJSONObject: ["data": ["attributes": ["flags": ["valid": valid, "future": future]]]])
+
+        // When
+        let response = try XCTUnwrap(flagAssignments(body: body)?.get())
+
+        // Then
+        XCTAssertEqual(Set(response.flags.keys), ["valid"])
+        XCTAssertEqual(featureScope.telemetryMock.messages.firstDebug()?.message, "Failed to decode flag 'future' from flag assignments response")
+    }
+}
