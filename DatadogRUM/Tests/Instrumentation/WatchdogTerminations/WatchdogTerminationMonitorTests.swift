@@ -237,7 +237,10 @@ final class WatchdogTerminationMonitorTests: XCTestCase {
         let firstSessionQueue = DispatchQueue(label: "com.datadoghq.tests.first-session")
         givenDefaultApp(didSend: didSend, queue: firstSessionQueue)
         sut.update(viewEvent: .mockRandom())
+        firstSessionQueue.suspend()
         _ = sut.receive(message: .context(featureScope.contextMock), from: NOPDatadogCore())
+        XCTAssertEqual(sut.currentState, .starting)
+        firstSessionQueue.resume()
         firstSessionQueue.sync {} // the monitor starts
         firstSessionQueue.sync {} // the app state is updated
         XCTAssertEqual(sut.currentState, .started)
@@ -259,7 +262,10 @@ final class WatchdogTerminationMonitorTests: XCTestCase {
         givenDefaultApp(didSend: didSend, queue: firstSessionQueue)
         let viewEvent: RUMViewEvent = .mockRandom()
         sut.update(viewEvent: viewEvent)
+        firstSessionQueue.suspend()
         _ = sut.receive(message: .context(featureScope.contextMock), from: NOPDatadogCore())
+        XCTAssertEqual(sut.currentState, .starting)
+        firstSessionQueue.resume()
         firstSessionQueue.sync {} // the monitor starts
         firstSessionQueue.sync {} // the app state is updated
         XCTAssertEqual(sut.currentState, .started)
