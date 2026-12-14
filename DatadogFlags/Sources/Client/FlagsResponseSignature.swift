@@ -38,7 +38,7 @@ internal enum FlagsResponseSignature {
 
     static let prefix = "x-datadog-feature-flags-"
     static let maximumResponseBytes = 2 * 1_024 * 1_024
-    static let maximumIntermediates = 3
+    static let maximumIntermediates = FlagsSigningChainVerifier.maximumIntermediates
     static let signatureLabel = "feature-flags"
     static let signatureTag = "datadog.feature-flags.precomputed-assignments.v1"
     static let signatureAlgorithm = "ecdsa-p256-sha256"

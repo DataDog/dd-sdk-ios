@@ -459,8 +459,8 @@ final class FlagsResponseSigningCorpusTests: XCTestCase {
             }
         }
         print("RFC 9421 corpus: \(acceptedCount) accepted, \(rejected) rejected, \(differences.count) differences")
-        XCTAssertEqual(acceptedCount, 59)
-        XCTAssertEqual(rejected, 205)
+        XCTAssertEqual(acceptedCount, 64)
+        XCTAssertEqual(rejected, 215)
         return differences
     }
 }

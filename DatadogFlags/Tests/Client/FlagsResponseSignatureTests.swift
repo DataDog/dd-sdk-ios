@@ -630,15 +630,15 @@ final class FlagsResponseSignatureTests: XCTestCase {
         }
         // `certificate-size` and `chain-count` are `invalid-proof` for the leaf and for each intermediate.
         assertRejects("certificate-size", .invalidProof) { try verify(request, signer { $0.leaf = Data(count: 4_097) }) }
-        for index in 0..<3 {
-            var intermediates = Array(repeating: Data([1]), count: 3)
+        for index in 0..<6 {
+            var intermediates = Array(repeating: Data([1]), count: 6)
             intermediates[index] = Data(count: 4_097)
             assertRejects("certificate-size", .invalidProof) { try verify(request, signer { $0.intermediates = intermediates }) }
         }
         XCTAssertNoThrow(try verify(request, signer { $0.leaf = Data(count: 4_096) }))
-        XCTAssertNoThrow(try verify(request, signer { $0.intermediates = Array(repeating: Data(count: 4_096), count: 3) }))
-        assertRejects("chain-count", .invalidProof) { try verify(request, signer { $0.intermediates = Array(repeating: Data([1]), count: 4) }) }
-        assertRejects("chain-count", .invalidProof) { try verify(request, signer { $0.tamper = { $0["x-datadog-feature-flags-signing-chain"] = "AQ==,AQ==,AQ==,AQ==" } }) }
+        XCTAssertNoThrow(try verify(request, signer { $0.intermediates = Array(repeating: Data(count: 4_096), count: 6) }))
+        assertRejects("chain-count", .invalidProof) { try verify(request, signer { $0.intermediates = Array(repeating: Data([1]), count: 7) }) }
+        assertRejects("chain-count", .invalidProof) { try verify(request, signer { $0.tamper = { $0["x-datadog-feature-flags-signing-chain"] = Array(repeating: "AQ==", count: 7).joined(separator: ",") } }) }
         // One oversized entry is `certificate-size`, not `chain-count`: the count is valid.
         assertRejects("certificate-size", .invalidProof) {
             try verify(request, signer { $0.tamper = { $0["x-datadog-feature-flags-signing-chain"] = String(repeating: "A", count: 17_000) } })
@@ -787,7 +787,7 @@ final class FlagsResponseSignatureCorpusTests: XCTestCase {
     ]
 
     /// The cases of the pinned corpus whose expected rejection is a chain rule. This verifier must accept them.
-    static let chainCases = 55
+    static let chainCases = 53
 
     /// The SDK's own request copy. `URLRequest` joins repeated lines with ",".
     private func request(_ message: Message) throws -> URLRequest {
@@ -907,8 +907,8 @@ final class FlagsResponseSignatureCorpusTests: XCTestCase {
         print("RFC 9421 corpus: \(accepted) accepted, \(rejected) rejected, \(chainCases.count) chain cases passed to the chain verifier")
         print("Chain cases: \(chainCases.joined(separator: " "))")
         XCTAssertEqual(differences, [], differences.joined(separator: "\n"))
-        XCTAssertEqual(accepted, 59)
-        XCTAssertEqual(rejected, 205 - Self.chainCases)
+        XCTAssertEqual(accepted, 64)
+        XCTAssertEqual(rejected, 215 - Self.chainCases)
         XCTAssertEqual(chainCases.count, Self.chainCases)
     }
 

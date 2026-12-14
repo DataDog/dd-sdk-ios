@@ -1451,9 +1451,10 @@ final class FlagsResponseSigningTests: XCTestCase {
         let expectedForEmpty: [String: FlagsSigningError] = [
             "signature-input": .missingProof,
             "signature": .missingProof,
-            prefix + "signing-certificate": .invalidProof,
-            prefix + "signing-chain": .invalidProof,
-            prefix + "content-digest": .invalidProof
+            // The profile counts an empty proof header as absent.
+            prefix + "signing-certificate": .missingProof,
+            prefix + "signing-chain": .missingProof,
+            prefix + "content-digest": .missingProof
         ]
         for (name, emptyReason) in expectedForEmpty {
             for value in [nil, ""] as [String?] {
