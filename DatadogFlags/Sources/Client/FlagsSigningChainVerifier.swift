@@ -32,13 +32,19 @@ internal enum FlagsSigningChainVerifier {
 
     /// A leaf and its intermediates that chain to `anchor`, a pinned root.
     struct VerifiedChain: Equatable {
-        /// The SEC1 uncompressed P-256 point of the leaf (65 bytes), the key input of the response signature check.
-        let leafPublicKey: Data
+        /// The P-256 key of the leaf, the key input of the response signature check. It is a parsed key, so a
+        /// malformed point fails here as `certificate-encoding`, not later as a signature mismatch.
+        let leafPublicKey: P256.Signing.PublicKey
         let leafNotBefore: TimeInterval
         /// The DER of the root that anchors the chain.
         let anchor: Data
         /// The anchor id of `anchor`, for telemetry.
         let anchorID: String
+
+        static func == (lhs: VerifiedChain, rhs: VerifiedChain) -> Bool {
+            lhs.leafPublicKey.x963Representation == rhs.leafPublicKey.x963Representation
+                && lhs.leafNotBefore == rhs.leafNotBefore && lhs.anchor == rhs.anchor && lhs.anchorID == rhs.anchorID
+        }
     }
 
     static let maximumIntermediates = 3
@@ -225,9 +231,11 @@ internal enum FlagsSigningChainVerifier {
         }
         try signingCheck(path.allSatisfy { FlagsSigningCertificate.isValidSerial($0.serial) }, .certificateSerial)
         // The leaf point must be on the curve. The issuer points are checked by the link signatures.
-        try signingCheck((try? P256.Signing.PublicKey(x963Representation: leaf.publicKey)) != nil, .certificateEncoding)
+        guard let leafPublicKey = try? P256.Signing.PublicKey(x963Representation: leaf.publicKey) else {
+            throw FlagsSigningRuleFailure(.certificateEncoding)
+        }
         return VerifiedChain(
-            leafPublicKey: leaf.publicKey,
+            leafPublicKey: leafPublicKey,
             leafNotBefore: leaf.notBefore,
             anchor: rootDER,
             anchorID: anchorID(of: root.subjectPublicKeyInfo)
