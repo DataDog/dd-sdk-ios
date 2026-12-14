@@ -144,6 +144,15 @@ class DatadogConfigurationTests: XCTestCase {
         XCTAssertEqual(context.trackingConsent, .pending)
     }
 
+    func testDefaultPersistentDirectory() throws {
+        #if os(tvOS)
+        // tvOS apps can't write to `/Library/Application Support` on device
+        XCTAssertEqual(try defaultConfig.persistentDirectory().url, try Directory.cache().url)
+        #else
+        XCTAssertEqual(try defaultConfig.persistentDirectory().url, try Directory.applicationSupport().url)
+        #endif
+    }
+
     func testGivenDefaultConfiguration_itCanBeInitialized() {
         Datadog.initialize(
             with: defaultConfig,

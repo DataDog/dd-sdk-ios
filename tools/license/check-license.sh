@@ -33,6 +33,7 @@ function files {
 		-not -path "*/DatadogProfiling/Mach/include/protobuf-c.h" \
 		-not -path "*/DatadogSessionReplay/WebP/src/*" \
 		-not -path "*/DatadogSessionReplay/WebP/sharpyuv/*" \
+		-not -path "./DatadogFlags/Fixtures/*" \
 		-not -name "__init__.py"
 }
 

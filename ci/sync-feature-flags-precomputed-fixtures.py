@@ -229,6 +229,8 @@ def load_sources(config):
         if not isinstance(spec.get('commit'), str) or not re.fullmatch(r'[0-9a-f]{40}', spec['commit']):
             raise ValueError(f'Source {name} must pin a full upstream commit SHA')
         spec.setdefault('files', {})
+        if not isinstance(spec.get('update', True), bool):
+            raise ValueError(f'Source {name} update must be true or false')
         if not isinstance(spec['files'], dict) or not all(isinstance(k, str) and isinstance(v, str)
                                                           for k, v in spec['files'].items()):
             raise ValueError(f'Source {name} has an invalid file map')
@@ -282,6 +284,8 @@ def destination_for(root, spec):
 def sync(root, spec, args):
     """Fetch, verify or update one source. Return (commit, file count, pin changed)."""
     pin = spec['commit']
+    # A source with "update": false keeps its pin in an --update run, for example until its upstream PR merges.
+    update = args.update and spec.get('update', True)
     destination = destination_for(root, spec)
     before = read_snapshot(destination)
     current = None
@@ -299,10 +303,10 @@ def sync(root, spec, args):
                              'run without --verify')
         verify(destination, spec)
         return pin, len(json.loads(before['index.json'])), False
-    ref = (args.ref or 'main') if args.update else pin
+    ref = (args.ref or 'main') if update else pin
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._/-]*', ref) or '..' in ref:
         raise ValueError('Invalid fixture revision')
-    if not args.update and current == pin:
+    if not update and current == pin:
         verify(destination, spec)
         after = before
     else:
@@ -315,7 +319,7 @@ def sync(root, spec, args):
                 ref = 'FETCH_HEAD'
             after = snapshot(source, ref, spec)
             pinned = None
-            if args.update and json.loads(after['SOURCE.json'])['commit'] != pin:
+            if update and json.loads(after['SOURCE.json'])['commit'] != pin:
                 # Compare with the local snapshot only when it verifies; otherwise read the pin from Git.
                 if current == pin:
                     try:
