@@ -12,7 +12,7 @@ internal struct FlagAssignmentsResponse: Equatable {
     var keySpellings: [FlagKeySpelling] = []
     private(set) var failedFlags: [String: String] // key -> error description
     /// Failed keys that are canonically equivalent to, but not byte-equal to, a key in `failedFlags`.
-    private(set) var failedKeySpellings: [String] = []
+    private(set) var failedKeySpellings: [FailedKeySpelling] = []
     let obfuscation: FlagKeyObfuscation?
     let experimentationOptOut: Bool?
     let hasMalformedOptOutMetadata: Bool
@@ -21,7 +21,7 @@ internal struct FlagAssignmentsResponse: Equatable {
     let observeFullEvaluationData: Bool
 
     /// Every served key whose assignment cannot be parsed, one entry for each spelling.
-    var unparsedFlagKeys: [String] { Array(failedFlags.keys) + failedKeySpellings }
+    var unparsedFlagKeys: [String] { Array(failedFlags.keys) + failedKeySpellings.map { $0.key } }
 
     init(
         flags: [String: FlagAssignment],
@@ -150,6 +150,12 @@ extension FlagAssignmentsResponse: FlagNumericTokenRoot {
     static var flagAssignmentsPath: [String] { ["data", "attributes", "flags"] }
 }
 
+/// A failed plaintext key kept outside `[String: String]`, which can hold only one of two canonically equivalent keys.
+internal struct FailedKeySpelling: Equatable {
+    let key: String
+    let description: String
+}
+
 /// A plaintext assignment kept outside `[String: FlagAssignment]`, which can hold only one of two canonically
 /// equivalent keys such as `caf\u{00E9}` and `cafe\u{0301}`.
 internal struct FlagKeySpelling: Equatable, Codable {
@@ -193,19 +199,19 @@ extension FlagAssignmentsResponse {
     }
 
     /// Records a failure under the exact bytes of `key`. A later duplicate of the same bytes keeps the first one.
-    private mutating func fail(_ key: String, _ description: String) {
+    mutating func fail(_ key: String, _ description: String) {
         guard let index = failedFlags.index(forKey: key) else {
             failedFlags[key] = description
             return
         }
         if !failedFlags[index].key.utf8.elementsEqual(key.utf8),
-           !failedKeySpellings.contains(where: { $0.utf8.elementsEqual(key.utf8) }) {
-            failedKeySpellings.append(key)
+           !failedKeySpellings.contains(where: { $0.key.utf8.elementsEqual(key.utf8) }) {
+            failedKeySpellings.append(FailedKeySpelling(key: key, description: description))
         }
     }
 
     /// Stores `assignment` under the exact bytes of `key`. A later duplicate of the same bytes replaces it.
-    private mutating func place(_ assignment: FlagAssignment, for key: String) {
+    mutating func place(_ assignment: FlagAssignment, for key: String) {
         if let index = flags.index(forKey: key) {
             if flags[index].key.utf8.elementsEqual(key.utf8) {
                 flags[key] = assignment
@@ -217,6 +223,23 @@ extension FlagAssignmentsResponse {
         } else {
             flags[key] = assignment
         }
+    }
+
+    /// The assignment served under the exact bytes of `key`, as `FlagsRepository` reads a plaintext key. A `String`
+    /// subscript alone would also return the assignment of a canonically equivalent spelling.
+    func assignment(forExactKey key: String) -> FlagAssignment? {
+        if let index = flags.index(forKey: key), flags[index].key.utf8.elementsEqual(key.utf8) {
+            return flags[index].value
+        }
+        return keySpellings.first { $0.key.utf8.elementsEqual(key.utf8) }?.assignment
+    }
+
+    /// The error description of the flag served under the exact bytes of `key`, if its assignment cannot be parsed.
+    func failureDescription(forExactKey key: String) -> String? {
+        if let index = failedFlags.index(forKey: key), failedFlags[index].key.utf8.elementsEqual(key.utf8) {
+            return failedFlags[index].value
+        }
+        return failedKeySpellings.first { $0.key.utf8.elementsEqual(key.utf8) }?.description
     }
 
     /// Only non-ASCII bytes or `\u` escapes can spell two keys that Swift compares as equal.
@@ -234,7 +257,7 @@ extension FlagAssignmentsResponse {
 }
 
 /// Lists the members of a JSON object from its bytes, so that every served key keeps its own spelling.
-private enum JSONObjectMembers {
+internal enum JSONObjectMembers {
     typealias Member = (key: String, value: Range<Int>)
 
     static func members(at path: [String], in bytes: [UInt8]) -> [Member]? {
