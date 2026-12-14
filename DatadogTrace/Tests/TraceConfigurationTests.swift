@@ -21,7 +21,7 @@ class TraceConfigurationTests: XCTestCase {
         XCTAssertFalse(config.networkInfoEnabled)
         XCTAssertNil(config.eventMapper)
         XCTAssertNil(config.customEndpoint)
-        XCTAssertFalse(config.statsComputationEnabled)
+        XCTAssertFalse(config.computeClientSideStats)
         XCTAssertNil(config.customStatsEndpoint)
         XCTAssertTrue(config.featureFlags.isEmpty)
     }
@@ -37,12 +37,12 @@ class TraceConfigurationTests: XCTestCase {
         XCTAssertTrue(overriddenFlags[.clientSideStats], "should use the explicitly set value")
     }
 
-    func testStatsComputationEnabledInitParameter() {
+    func testComputeClientSideStatsInitParameter() {
         // When
-        let config = Trace.Configuration(statsComputationEnabled: true)
+        let config = Trace.Configuration(computeClientSideStats: true)
 
         // Then
-        XCTAssertTrue(config.statsComputationEnabled)
+        XCTAssertTrue(config.computeClientSideStats)
     }
 
     func testCustomStatsEndpointInitParameter() {

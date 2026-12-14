@@ -46,7 +46,8 @@ struct CompositionTreeBuilderTests {
             root: root,
             webViewSlotIDs: [],
             embeddedContentSlots: [:],
-            imageSnapshots: .init()
+            imageSnapshots: .init(),
+            redactor: .init()
         )
 
         // When
@@ -87,7 +88,8 @@ struct CompositionTreeBuilderTests {
             root: root,
             webViewSlotIDs: [],
             embeddedContentSlots: [:],
-            imageSnapshots: .init()
+            imageSnapshots: .init(),
+            redactor: .init()
         )
 
         // When
@@ -138,7 +140,8 @@ struct CompositionTreeBuilderTests {
             root: .mockRoot(sublayers: [glass]),
             webViewSlotIDs: [],
             embeddedContentSlots: [:],
-            imageSnapshots: .init()
+            imageSnapshots: .init(),
+            redactor: .init()
         )
 
         // When
@@ -214,7 +217,8 @@ struct CompositionTreeBuilderTests {
             root: .mockRoot(sublayers: [glass]),
             webViewSlotIDs: [],
             embeddedContentSlots: [:],
-            imageSnapshots: .init()
+            imageSnapshots: .init(),
+            redactor: .init()
         )
 
         // When
@@ -282,7 +286,8 @@ struct CompositionTreeBuilderTests {
             root: .mockRoot(sublayers: [lens, outsideLensGlass]),
             webViewSlotIDs: [],
             embeddedContentSlots: [:],
-            imageSnapshots: .init()
+            imageSnapshots: .init(),
+            redactor: .init()
         )
 
         // When
@@ -353,7 +358,8 @@ struct CompositionTreeBuilderTests {
             root: .mockRoot(sublayers: [glass]),
             webViewSlotIDs: [],
             embeddedContentSlots: [:],
-            imageSnapshots: .init()
+            imageSnapshots: .init(),
+            redactor: .init()
         )
 
         // When
@@ -398,7 +404,8 @@ struct CompositionTreeBuilderTests {
             root: root,
             webViewSlotIDs: [],
             embeddedContentSlots: [:],
-            imageSnapshots: .init()
+            imageSnapshots: .init(),
+            redactor: .init()
         )
 
         // When
@@ -442,7 +449,8 @@ struct CompositionTreeBuilderTests {
             root: .mockRoot(sublayers: [content, group, standalonePocket]),
             webViewSlotIDs: [],
             embeddedContentSlots: [:],
-            imageSnapshots: .init()
+            imageSnapshots: .init(),
+            redactor: .init()
         )
 
         // When
@@ -479,7 +487,8 @@ struct CompositionTreeBuilderTests {
             root: root,
             webViewSlotIDs: [],
             embeddedContentSlots: [:],
-            imageSnapshots: .init()
+            imageSnapshots: .init(),
+            redactor: .init()
         )
 
         // When
@@ -517,7 +526,8 @@ struct CompositionTreeBuilderTests {
                 visibleReplayID: "visible-slot",
                 hiddenReplayID: "hidden-slot"
             ],
-            imageSnapshots: .init()
+            imageSnapshots: .init(),
+            redactor: .init()
         )
 
         // When
@@ -573,6 +583,7 @@ struct CompositionTreeBuilderTests {
             webViewSlotIDs: [],
             embeddedContentSlots: [:],
             imageSnapshots: .init(),
+            redactor: .init(),
             screenName: "Home",
             bundleIdentifier: "com.example.app"
         )
@@ -629,7 +640,8 @@ struct CompositionTreeBuilderTests {
             root: root,
             webViewSlotIDs: [slotID, hiddenSlotID],
             embeddedContentSlots: [:],
-            imageSnapshots: .init()
+            imageSnapshots: .init(),
+            redactor: .init()
         )
 
         // When

@@ -14,6 +14,7 @@ import Testing
 import UIKit
 import WebKit
 
+@_spi(Internal)
 @testable import DatadogSessionReplay
 
 @Suite(.datadogTesting)
@@ -773,6 +774,58 @@ struct SemanticObservationTests {
             semantics: .image(
                 .init(hasContent: true, isContextual: false)
             ),
+            ignoresSublayers: true
+        ))
+    }
+
+    @Test("Records other views with custom image semantics as images and ignores sublayers")
+    func recordsOtherViewsWithCustomImageSemanticsAsImagesAndIgnoresSublayers() {
+        // Given
+        let view = UIView()
+        let context = CALayerSnapshot.Context.mockAny(
+            customImageSemantics: { _ in .init(hasContent: true, isBundled: false) }
+        )
+
+        // When
+        let observation = CALayerSnapshot.SemanticObservation(layer: view.layer, context: context)
+
+        // Then
+        #expect(observation == .init(
+            semantics: .image(.init(hasContent: true, isContextual: false)),
+            ignoresSublayers: true
+        ))
+    }
+
+    @Test("Uses custom image semantics instead of the image view's own image")
+    func usesCustomImageSemanticsInsteadOfTheImageViewsOwnImage() {
+        // Given
+        let imageView = UIImageView(image: UIImage())
+        let context = CALayerSnapshot.Context.mockAny(
+            customImageSemantics: { _ in .init(hasContent: false, isBundled: true) }
+        )
+
+        // When
+        let observation = CALayerSnapshot.SemanticObservation(layer: imageView.layer, context: context)
+
+        // Then
+        #expect(observation == .init(
+            semantics: .image(.init(hasContent: false, isContextual: true)),
+            ignoresSublayers: true
+        ))
+    }
+
+    @Test("Records image views as usual when they have no custom image semantics")
+    func recordsImageViewsAsUsualWhenTheyHaveNoCustomImageSemantics() {
+        // Given
+        let imageView = UIImageView(image: UIImage())
+        let context = CALayerSnapshot.Context.mockAny(customImageSemantics: { _ in nil })
+
+        // When
+        let observation = CALayerSnapshot.SemanticObservation(layer: imageView.layer, context: context)
+
+        // Then
+        #expect(observation == .init(
+            semantics: .image(.init(hasContent: true, isContextual: false)),
             ignoresSublayers: true
         ))
     }

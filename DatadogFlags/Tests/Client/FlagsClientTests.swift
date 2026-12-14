@@ -1157,6 +1157,38 @@ final class FlagsClientTests: XCTestCase {
         )
     }
 
+    func testStaleAfterReachesTheClientAndTracksStaleEvaluations() throws {
+        // Given
+        let messageReceiver = FeatureMessageReceiverMock()
+        let core = try coreWithCachedFlags(forClientsNamed: ["client"], messageReceiver: messageReceiver)
+        Flags.enable(with: Flags.Configuration(staleAfter: 0), in: core)
+        let client = FlagsClient.create(name: "client", in: core)
+
+        // When
+        let details = client.getDetails(key: "test", defaultValue: "default")
+
+        // Then
+        XCTAssertNil(details.error)
+        XCTAssertEqual(details.value, "cached")
+        XCTAssertEqual(details.reason, "STALE")
+        XCTAssertEqual(core.events(ofType: ExposureEvent.self).count, 1)
+        XCTAssertEqual(messageReceiver.messages.filter(\.isRUMMessage).count, 1)
+    }
+
+    func testExpireAfterReachesTheClient() throws {
+        // Given
+        let core = try coreWithCachedFlags(forClientsNamed: ["client"], messageReceiver: FeatureMessageReceiverMock())
+        Flags.enable(with: Flags.Configuration(expireAfter: 0), in: core)
+        let client = FlagsClient.create(name: "client", in: core)
+
+        // When
+        let details = client.getDetails(key: "test", defaultValue: "default")
+
+        // Then
+        XCTAssertEqual(details.value, "default")
+        XCTAssertEqual(details.error, .providerNotReady)
+    }
+
     func testClientTrackingConfigurationDefaultsToEnabled() {
         let configurations: [FlagsClient.Configuration] = [
             .init(),
