@@ -22,7 +22,8 @@ import Foundation
 ///   matches only that letter.
 /// - Verbose mode `(?x)` and the `u` and `U` flags are handled here. ICU does not know `(?P<name>...)`, so groups do not capture.
 ///   In verbose mode, whitespace and `#` comments are also ignored where Rust ignores them inside a token: in a counted
-///   repetition and before its lazy `?`, in the braces of `\x{...}`, `\p{...}` and `\b{...}`, and between hexadecimal digits.
+///   repetition and before its lazy `?`, in the braces of `\x{...}`, `\p{...}` and `\b{...}`, between hexadecimal digits,
+///   and between the `(` and the `?` of a group.
 /// - A repetition of a repetition, such as `a*+`, repeats the inner repetition, as in Rust. ICU would read `a*+` as possessive.
 /// - Syntax that the Rust crate rejects is invalid: look-around, backreferences and atomic groups.
 /// - `(?-u)` (ASCII mode) and `(?R)` (CRLF mode) have no translation and are invalid.
@@ -410,6 +411,8 @@ private struct RustRegexTranslator {
 
     private mutating func openGroup() throws {
         advance()
+        // In verbose mode, Rust skips whitespace and comments between `(` and `?`, so `( ?i)` is a flag group.
+        skipAllVerboseWhitespace()
         noExpression()
         guard peek() == "?" else {
             // A capture group. Only matching matters, so it does not capture.
