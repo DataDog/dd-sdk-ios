@@ -70,7 +70,7 @@ Flags.enable(
         rumIntegrationEnabled: true,
         // Load only flags matching these tags or whole-key patterns (`*` wildcard). Default: nil (all flags).
         flagSelection: Flags.FlagSelection(tags: ["checkout"], keyPatterns: ["checkout-*"]),
-        // Experimental. Verify signed assignment responses. Staging endpoint only. Default: off.
+        // Experimental. Verify signed assignment responses on the Datadog flags endpoints. Default: off.
         experimentalResponseSigning: .init(mode: .off)
     )
 )
