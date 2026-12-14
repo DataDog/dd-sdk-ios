@@ -36,7 +36,7 @@ class DDTraceTests: XCTestCase {
 
     func testWhenEnabledWithStatsComputation_itRegistersClientSideStats() {
         let configuration = objc_TraceConfiguration()
-        configuration.statsComputationEnabled = true
+        configuration.computeClientSideStats = true
         objc_Trace.enable(with: configuration)
         XCTAssertNotNil(core.get(feature: ClientStatsFeature.self))
     }

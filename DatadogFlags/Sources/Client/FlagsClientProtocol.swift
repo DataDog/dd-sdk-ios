@@ -93,6 +93,8 @@ public protocol FlagsClientProtocol: AnyObject {
     ///   - context: The evaluation context containing targeting key and custom attributes.
     ///   - completion: A closure called when the operation completes, receiving a `Result` indicating success or failure.
     ///     An exact subject-authorization rejection returns ``FlagsError/assignmentAuthorizationFailed``.
+    ///     A response already over ``Flags/Configuration/expireAfter``, or a failure after that limit retired the
+    ///     flags, returns ``FlagsError/flagsExpired``.
     func setEvaluationContext(
         _ context: FlagsEvaluationContext,
         completion: @escaping (Result<Void, FlagsError>) -> Void
@@ -186,7 +188,9 @@ extension FlagsClientProtocol {
     /// - Throws: ``FlagsError`` if the operation fails. The first call throws
     ///   ``FlagsError/initializationTimedOut`` if the configured initialization timeout elapses;
     ///   the underlying operation continues and can make the client ready later. An exact
-    ///   subject-authorization rejection throws ``FlagsError/assignmentAuthorizationFailed``.
+    ///   subject-authorization rejection throws ``FlagsError/assignmentAuthorizationFailed``. A response already
+    ///   over ``Flags/Configuration/expireAfter``, or a failure after that limit retired the flags, throws
+    ///   ``FlagsError/flagsExpired``.
     public func setEvaluationContext(_ context: FlagsEvaluationContext) async throws {
         try await withCheckedThrowingContinuation { continuation in
             setEvaluationContext(context) { result in
@@ -199,7 +203,10 @@ extension FlagsClientProtocol {
 // MARK: - Convenience flag evaluation methods
 
 extension FlagsClientProtocol {
-    /// Returns a side-effect-free snapshot of cached precomputed feature flag assignments.
+    /// Returns a snapshot of cached precomputed feature flag assignments.
+    ///
+    /// Taking a snapshot applies ``Flags/Configuration/staleAfter`` and ``Flags/Configuration/expireAfter``, so it can
+    /// change the client state and write a log message.
     ///
     /// Use this method for diagnostics and export use cases, such as attaching the cached
     /// assignment set to support logs. Unrepresentable numeric assignments are omitted.

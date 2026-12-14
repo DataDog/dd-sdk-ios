@@ -34,7 +34,7 @@ struct LayerWireframeBuilderTests {
                 ]
             )
         )
-        var builder = LayerWireframeBuilder(contentSnapshots: [:], webViewSlotIDs: [])
+        var builder = LayerWireframeBuilder(contentSnapshots: [:], webViewSlotIDs: [], redactor: .init())
 
         // When
         let result = builder.build(
@@ -66,7 +66,7 @@ struct LayerWireframeBuilderTests {
         layer.borderColor = UIColor.black.withAlphaComponent(0.25).cgColor
 
         let snapshot = try #require(CALayerSnapshot(from: layer, in: .mockAny()))
-        var builder = LayerWireframeBuilder(contentSnapshots: [:], webViewSlotIDs: [])
+        var builder = LayerWireframeBuilder(contentSnapshots: [:], webViewSlotIDs: [], redactor: .init())
 
         // When
         let result = builder.build(from: snapshot, textInput: nil, cornerRadius: nil)
@@ -103,7 +103,7 @@ struct LayerWireframeBuilderTests {
             observation: .init(semantics: .label(label)),
             backgroundColor: UIColor.red.cgColor
         )
-        var builder = LayerWireframeBuilder(contentSnapshots: [:], webViewSlotIDs: [])
+        var builder = LayerWireframeBuilder(contentSnapshots: [:], webViewSlotIDs: [], redactor: .init())
 
         // When
         let result = builder.build(
@@ -140,7 +140,7 @@ struct LayerWireframeBuilderTests {
             in: .mockAny(textAndInputPrivacyLevel: .maskAll)
         ))
         let snapshot = try #require(root.sublayers.first)
-        var builder = LayerWireframeBuilder(contentSnapshots: [:], webViewSlotIDs: [])
+        var builder = LayerWireframeBuilder(contentSnapshots: [:], webViewSlotIDs: [], redactor: .init())
 
         // When
         let result = builder.build(
@@ -173,7 +173,7 @@ struct LayerWireframeBuilderTests {
         let snapshot = CALayerSnapshot.mockWith(
             observation: .init(semantics: .label(label))
         )
-        var builder = LayerWireframeBuilder(contentSnapshots: [:], webViewSlotIDs: [])
+        var builder = LayerWireframeBuilder(contentSnapshots: [:], webViewSlotIDs: [], redactor: .init())
 
         // When
         let output = builder.build(from: snapshot, textInput: nil, cornerRadius: nil)
@@ -199,7 +199,7 @@ struct LayerWireframeBuilderTests {
             absoluteFrame: CGRect(x: 10, y: 20, width: 100, height: 40),
             observation: .init(semantics: .gradient(gradient))
         )
-        var builder = LayerWireframeBuilder(contentSnapshots: [:], webViewSlotIDs: [])
+        var builder = LayerWireframeBuilder(contentSnapshots: [:], webViewSlotIDs: [], redactor: .init())
 
         // When
         let result = builder.build(
@@ -264,7 +264,7 @@ struct LayerWireframeBuilderTests {
             absoluteFrame: frame,
             observation: .init(semantics: .visualEffect(.background(nil)))
         )
-        var builder = LayerWireframeBuilder(contentSnapshots: [:], webViewSlotIDs: [])
+        var builder = LayerWireframeBuilder(contentSnapshots: [:], webViewSlotIDs: [], redactor: .init())
 
         // When
         let glassGroupOutput = builder.build(from: glassGroup, textInput: nil, cornerRadius: nil)
@@ -300,7 +300,7 @@ struct LayerWireframeBuilderTests {
             absoluteFrame: CGRect(x: 10, y: 20, width: 100, height: 40),
             observation: .init(semantics: .visualEffect(.automaticCapsule))
         )
-        var builder = LayerWireframeBuilder(contentSnapshots: [:], webViewSlotIDs: [])
+        var builder = LayerWireframeBuilder(contentSnapshots: [:], webViewSlotIDs: [], redactor: .init())
 
         // When
         let result = builder.build(from: snapshot, textInput: nil, cornerRadius: nil)
@@ -326,7 +326,7 @@ struct LayerWireframeBuilderTests {
             absoluteFrame: CGRect(x: 10, y: 20, width: 100, height: 40),
             observation: .init(semantics: .visualEffect(.platformGlass))
         )
-        var builder = LayerWireframeBuilder(contentSnapshots: [:], webViewSlotIDs: [])
+        var builder = LayerWireframeBuilder(contentSnapshots: [:], webViewSlotIDs: [], redactor: .init())
 
         // When
         let output = builder.build(from: snapshot, textInput: nil, cornerRadius: nil)
@@ -343,7 +343,7 @@ struct LayerWireframeBuilderTests {
             absoluteFrame: CGRect(x: 10, y: 20, width: 100, height: 40),
             observation: .init(semantics: .unsupported("Remote content"), ignoresSublayers: true)
         )
-        var builder = LayerWireframeBuilder(contentSnapshots: [:], webViewSlotIDs: [])
+        var builder = LayerWireframeBuilder(contentSnapshots: [:], webViewSlotIDs: [], redactor: .init())
 
         // When
         let result = builder.build(from: snapshot, textInput: nil, cornerRadius: nil)
@@ -375,7 +375,7 @@ struct LayerWireframeBuilderTests {
             absoluteFrame: CGRect(x: 10, y: 20, width: 100, height: 40),
             isPrivate: true
         )
-        var builder = LayerWireframeBuilder(contentSnapshots: [:], webViewSlotIDs: [])
+        var builder = LayerWireframeBuilder(contentSnapshots: [:], webViewSlotIDs: [], redactor: .init())
 
         // When
         let result = builder.build(
@@ -405,6 +405,7 @@ struct LayerWireframeBuilderTests {
         var builder = LayerWireframeBuilder(
             contentSnapshots: [:],
             webViewSlotIDs: [],
+            redactor: .init(),
             embeddedContentSlots: [snapshot.replayID: "embedded-slot"]
         )
 
@@ -440,7 +441,8 @@ struct LayerWireframeBuilderTests {
         )
         var builder = LayerWireframeBuilder(
             contentSnapshots: [:],
-            webViewSlotIDs: [slotID, hiddenSlotID]
+            webViewSlotIDs: [slotID, hiddenSlotID],
+            redactor: .init()
         )
 
         // When
@@ -482,6 +484,7 @@ struct LayerWireframeBuilderTests {
         var builder = LayerWireframeBuilder(
             contentSnapshots: [:],
             webViewSlotIDs: [],
+            redactor: .init(),
             embeddedContentSlots: [
                 replayID: slotID,
                 hiddenReplayID: hiddenSlotID
@@ -548,7 +551,8 @@ struct LayerWireframeBuilderTests {
         )
         var builder = LayerWireframeBuilder(
             contentSnapshots: [snapshot.replayID: .success(contentSnapshot)],
-            webViewSlotIDs: []
+            webViewSlotIDs: [],
+            redactor: .init()
         )
 
         // When
@@ -586,7 +590,8 @@ struct LayerWireframeBuilderTests {
         )
         var builder = LayerWireframeBuilder(
             contentSnapshots: [snapshot.replayID: .success(contentSnapshot)],
-            webViewSlotIDs: []
+            webViewSlotIDs: [],
+            redactor: .init()
         )
 
         // When
@@ -618,7 +623,7 @@ struct LayerWireframeBuilderTests {
             replayID: 3,
             observation: .init(semantics: .image(.init(hasContent: false, isContextual: false)))
         )
-        var builder = LayerWireframeBuilder(contentSnapshots: [:], webViewSlotIDs: [])
+        var builder = LayerWireframeBuilder(contentSnapshots: [:], webViewSlotIDs: [], redactor: .init())
 
         // When
         let privateImageResult = builder.build(
@@ -649,7 +654,8 @@ struct LayerWireframeBuilderTests {
                 timedOutSnapshot.replayID: .failure(.timedOut),
                 discardedSnapshot.replayID: .failure(.discarded)
             ],
-            webViewSlotIDs: []
+            webViewSlotIDs: [],
+            redactor: .init()
         )
 
         // When
