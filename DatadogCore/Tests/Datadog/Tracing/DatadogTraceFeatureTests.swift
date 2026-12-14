@@ -274,7 +274,7 @@ class DatadogTraceFeatureTests: XCTestCase {
             backgroundTasksEnabled: .mockAny()
         )
         var config = Trace.Configuration()
-        config.statsComputationEnabled = true
+        config.computeClientSideStats = true
         Trace.enable(with: config, in: core)
         return core
     }

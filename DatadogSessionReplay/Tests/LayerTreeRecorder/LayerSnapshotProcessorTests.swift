@@ -387,6 +387,7 @@ private extension LayerSnapshotProcessorTests {
                 resourceProcessor: resourceProcessor,
                 replayContextPublisher: SRContextPublisher(core: core),
                 heatmapIdentifierRegistry: heatmapIdentifierRegistry,
+                redactor: .init(),
                 telemetry: telemetry
             )
         }

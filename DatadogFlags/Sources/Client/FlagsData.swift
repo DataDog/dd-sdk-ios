@@ -15,6 +15,13 @@ internal struct FlagsData: Equatable, Codable {
     var errorKeySpellings: [FlagEvaluationErrorSpelling]
     var context: FlagsEvaluationContext
     var date: Date
+    /// The monotonic time when this process sent the request for the flags (see `FlagsMonotonicClock`).
+    /// Never encoded: `nil` for flags loaded from the local cache.
+    var requestUptime: TimeInterval? = nil
+    /// The monotonic time when the flags reach `expireAfter`, set at install or load. Never encoded.
+    var expirationDeadline: TimeInterval? = nil
+    /// The monotonic time when the flags reach `staleAfter`, set at install or load. Never encoded.
+    var staleDeadline: TimeInterval? = nil
     let obfuscation: FlagKeyObfuscation?
     let flagSelection: CanonicalFlagSelection?
     // Optional so snapshots written before opt-out support remain readable.
@@ -68,6 +75,7 @@ internal struct FlagsData: Equatable, Codable {
         self.init(
             flags: try container.decode([String: FlagAssignment].self, forKey: .flags),
             context: try container.decode(FlagsEvaluationContext.self, forKey: .context),
+            // A missing, null or invalid request time fails the whole snapshot: the age limits need it.
             date: try container.decode(Date.self, forKey: .date),
             flagEvaluationErrors: try container.decodeIfPresent(
                 [String: FlagEvaluationFailure].self,
