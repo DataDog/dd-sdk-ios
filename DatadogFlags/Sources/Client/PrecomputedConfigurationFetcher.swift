@@ -52,12 +52,17 @@ internal final class PrecomputedConfigurationFetcher {
             DispatchQueue.global(qos: .utility).async { completion(.failure(.invalidContext)) }
             return
         }
+        let savedContext = targetingContext.portableContext
+        // The entry could not hold this context, so no response could be saved and read again. Fail before the request.
+        guard PortableFlagsConfiguration.Precomputed.fitsInString(savedContext) else {
+            DispatchQueue.global(qos: .utility).async { completion(.failure(.invalidContext)) }
+            return
+        }
         var diagnostics: FlagsRequestDiagnostics.Snapshot?
         _requestDiagnostics.mutate { diagnostics = $0.accept() }
         // Taken before the request, like the browser SDK, so the value never overstates freshness.
         let fetchedAt = dateProvider.now.timeIntervalSince1970 * 1_000
 
-        let savedContext = targetingContext.portableContext
         fetcher.fetchedFlagAssignments(
             for: targetingContext,
             experimentationOptOut: policy,

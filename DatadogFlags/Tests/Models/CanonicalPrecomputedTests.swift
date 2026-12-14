@@ -69,13 +69,22 @@ final class CanonicalPrecomputedTests: XCTestCase {
                             try run(fixture, response: response, context: context, restored: restored)
                         }
                     }
+                    // The portable configuration reads the same response text, so reads must match the network parser.
+                    let portable = try portableAssignments(responseData, context: context)
+                    try XCTContext.runActivity(named: "portable-configuration") { _ in
+                        try run(fixture, response: portable, context: context, restored: false)
+                    }
+                    // The core evaluates the same portable configuration, so its results must match as well.
+                    try XCTContext.runActivity(named: "core") { _ in
+                        try runCore(fixture, responseData: responseData, context: context)
+                    }
                 }
             } catch {
                 XCTFail("Canonical fixture \(file.lastPathComponent): \(error)")
             }
         }
         XCTAssertGreaterThan(executed, 0, "All canonical fixtures were excluded (\(excluded))")
-        print("Canonical precompute \(source["commit"] as? String ?? "unknown"): \(executed) fixtures executed, \(excluded) excluded, \(executedEvaluations) evaluations executed across both states")
+        print("Canonical precompute \(source["commit"] as? String ?? "unknown"): \(executed) fixtures executed, \(excluded) excluded, \(executedEvaluations) evaluations executed across all states")
     }
 
     func testRunnerMatchesBooleansOnlyWithBooleans() throws {
@@ -122,6 +131,18 @@ final class CanonicalPrecomputedTests: XCTestCase {
         }
         wait(for: [fetched], timeout: 2)
         return try XCTUnwrap(result).get()
+    }
+
+    /// Reads accepted fixture bytes with the portable configuration codec, after a round trip through its string.
+    private func portableAssignments(_ responseData: Data, context: FlagsEvaluationContext) throws -> FlagAssignmentsResponse {
+        let entry = try PortableFlagsConfiguration.Precomputed(
+            response: String(decoding: responseData, as: UTF8.self),
+            context: context.portableContext,
+            fetchedAt: nil,
+            etag: nil
+        )
+        let wire = try PortableFlagsConfiguration(precomputed: entry, failure: nil).toString()
+        return try XCTUnwrap(PortableFlagsConfiguration.fromString(wire).precomputed?.assignments)
     }
 
     /// Returns a repository that serves `response`. When `restored`, an earlier repository persists `response`
@@ -224,6 +245,46 @@ final class CanonicalPrecomputedTests: XCTestCase {
         let events = try scope.eventsWritten(ofType: FlagEvaluationEvent.self).map { try object(JSONEncoder().encode($0)) }
         assertEvents(exposures, matchers: expected["exposures"] as? [[String: Any]] ?? [], exact: expected["noUnmatchedEvents"] as? Bool == true)
         assertEvents(events, matchers: expected["evaluationEvents"] as? [[String: Any]] ?? [], exact: expected["noUnmatchedEvents"] as? Bool == true)
+    }
+
+    /// Evaluates the fixture with `FlagsCoreEvaluator`, from the portable configuration of the response.
+    private func runCore(_ fixture: [String: Any], responseData: Data, context: FlagsEvaluationContext) throws {
+        let entry = try PortableFlagsConfiguration.Precomputed(
+            response: String(decoding: responseData, as: UTF8.self),
+            context: context.portableContext,
+            fetchedAt: nil,
+            etag: nil
+        )
+        let evaluator = FlagsCoreEvaluator { _ in }
+        evaluator.setConfiguration(try PortableFlagsConfiguration(precomputed: entry, failure: nil).toString())
+        try evaluator.setContext(context)
+        let evaluations = try XCTUnwrap(fixture["evaluations"] as? [[String: Any]])
+        for evaluation in evaluations where applies(evaluation) {
+            switch evaluation["variationType"] as? String {
+            case "boolean": try checkCore(evaluation, evaluator: evaluator, type: Bool.self)
+            case "string": try checkCore(evaluation, evaluator: evaluator, type: String.self)
+            case "integer": try checkCore(evaluation, evaluator: evaluator, type: Int.self)
+            case "float": try checkCore(evaluation, evaluator: evaluator, type: Double.self)
+            case "object": try checkCore(evaluation, evaluator: evaluator, type: AnyValue.self)
+            default: XCTFail("Unsupported canonical getter"); return
+            }
+        }
+    }
+
+    private func checkCore<T: FlagValue & Decodable & Equatable>(_ evaluation: [String: Any], evaluator: FlagsCoreEvaluator, type: T.Type) throws {
+        let key = try XCTUnwrap(evaluation["flag"] as? String)
+        let fallback = try decoder.decode(T.self, from: data(evaluation["defaultValue"]!))
+        let expected = try XCTUnwrap(evaluation["expectedResult"] as? [String: Any])
+        let details = evaluator.details(key: key, defaultValue: fallback)
+        executedEvaluations += 1
+        XCTAssertEqual(details.value, try decoder.decode(T.self, from: data(expected["value"]!)), key)
+        // The core gives a failed evaluation no reason, except for a server error record, so only the reason of a
+        // successful evaluation is compared.
+        if expected.keys.contains("reason"), !(expected["errorCode"] is String) {
+            XCTAssertEqual(details.reason, expected["reason"] as? String, key)
+        }
+        if expected.keys.contains("variantKey") { XCTAssertEqual(details.variant, expected["variantKey"] as? String, key) }
+        if expected.keys.contains("errorCode") { XCTAssertEqual(errorCode(details.error), expected["errorCode"] as? String, key) }
     }
 
     private func check<T: FlagValue & Decodable & Equatable>(_ evaluation: [String: Any], client: FlagsClient, type: T.Type, restored: Bool) throws {

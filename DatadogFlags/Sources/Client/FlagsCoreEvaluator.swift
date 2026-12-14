@@ -90,17 +90,18 @@ internal final class FlagsCoreEvaluator {
         let assignments = precomputed.assignments
         // An encoded configuration keys its flags by salted hashes, as in `FlagsRepository`.
         let lookupKey = assignments.obfuscation?.lookupKey(for: key) ?? key
-        if assignments.failedFlags[lookupKey] != nil {
+        // Plaintext keys match byte for byte, as in the browser and `FlagsRepository`.
+        if assignments.failureDescription(forExactKey: lookupKey) != nil {
             return FlagDetails(key: key, value: defaultValue, error: .parseError)
         }
         // A flag that the server could not evaluate returns the server's reason and error code, as in the browser.
-        if let evaluationError = precomputed.evaluationErrors[lookupKey] {
+        if let evaluationError = precomputed.evaluationError(for: lookupKey) {
             guard Self.dependenciesMatch(of: lookupKey, in: precomputed, allowingFailures: true) else {
                 return FlagDetails(key: key, value: defaultValue, error: .parseError)
             }
             return FlagDetails(key: key, value: defaultValue, reason: "ERROR", error: Self.flagEvaluationError(evaluationError.errorCode))
         }
-        guard let assignment = assignments.flags[lookupKey] else {
+        guard let assignment = assignments.assignment(forExactKey: lookupKey) else {
             return FlagDetails(key: key, value: defaultValue, error: .flagNotFound)
         }
         guard Self.dependenciesMatch(of: lookupKey, in: precomputed, allowingFailures: false) else {
@@ -124,17 +125,17 @@ internal final class FlagsCoreEvaluator {
     ) -> Bool {
         let assignments = precomputed.assignments
         let isEncoded = assignments.obfuscation != nil
-        for dependency in precomputed.dependencyEvaluations[key] ?? [] {
+        for dependency in precomputed.dependencyEvaluations(of: key) {
             switch dependency {
             case .failed(let flagKey, _, _):
                 guard allowingFailures else {
                     return false
                 }
-                if !isEncoded && precomputed.invalidEvaluationErrorKeys.contains(flagKey) {
+                if !isEncoded && precomputed.hasInvalidEvaluationError(flagKey) {
                     return false
                 }
             case .evaluated(let flagKey, _):
-                if !isEncoded && assignments.flags[flagKey] == nil {
+                if !isEncoded && assignments.assignment(forExactKey: flagKey) == nil {
                     return false
                 }
             }

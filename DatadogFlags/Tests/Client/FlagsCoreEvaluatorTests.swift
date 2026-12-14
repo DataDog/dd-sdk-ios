@@ -215,6 +215,69 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false).reason, "TARGETING_MATCH")
     }
 
+    func testFlagKeysMatchByTheirExactBytes() throws {
+        // As in the browser and `FlagsClient`, each spelling reads its own flag. A Swift dictionary cannot hold both, so the
+        // JSON is written as text.
+        let evaluator = FlagsCoreEvaluator { _ in }
+        try evaluator.setConfiguration(wire(flagsJSON: #""caf\u00e9":"# + (try string(flag(type: "string", value: "composed")))
+            + #","cafe\u0301":"# + (try string(flag(type: "string", value: "decomposed")))))
+        try evaluator.setContext(user)
+
+        XCTAssertEqual(evaluator.details(key: composed, defaultValue: "default").value, "composed")
+        XCTAssertEqual(evaluator.details(key: decomposed, defaultValue: "default").value, "decomposed")
+        XCTAssertEqual(evaluator.details(key: "cafe", defaultValue: "default").error, .flagNotFound)
+    }
+
+    func testAnErrorOfOneSpellingDoesNotChangeTheOtherSpelling() throws {
+        let general: [String: Any] = ["reason": "ERROR", "errorCode": "GENERAL"]
+        let served = try evaluator(flags: [composed: flag()], errors: [decomposed: general])
+        XCTAssertEqual(served.details(key: composed, defaultValue: false).value, true)
+        XCTAssertNil(served.details(key: composed, defaultValue: false).error)
+        XCTAssertEqual(served.details(key: decomposed, defaultValue: false), .init(key: decomposed, value: false, reason: "ERROR", error: .general))
+
+        let invalid = try evaluator(flags: [composed: flag()], errors: [decomposed: ["reason": "ERROR"]])
+        XCTAssertEqual(invalid.details(key: composed, defaultValue: false).value, true)
+        XCTAssertEqual(invalid.details(key: decomposed, defaultValue: false).error, .parseError)
+    }
+
+    func testDependencyMatchesItsTopLevelFlagByExactBytes() throws {
+        for (dependencyKey, isServed) in [(composed, true), (decomposed, false)] {
+            let parent = flag(dependencies: [["flagKey": dependencyKey, "isPresentInAssignment": true]])
+            let evaluator = try evaluator(flags: ["parent": parent, composed: flag()])
+            XCTAssertEqual(evaluator.details(key: "parent", defaultValue: false).error, isServed ? nil : .parseError, dependencyKey)
+        }
+    }
+
+    func testNumericReadsKeepTheOriginalTextAsFlagsClientDoes() throws {
+        // A plain `JSONDecoder` reads 1.00000000000000001 as 1 and 1e400 not at all. `FlagsClient` keeps the text: an Integer
+        // read of a value that is not whole is a type mismatch, and so is a value that does not fit in a `Double`.
+        func numeric(_ literal: String) -> String {
+            #"{"allocationKey":"allocation","variationKey":"variant","variationType":"float","variationValue":"#
+                + literal + #","reason":"TARGETING_MATCH","doLog":true}"#
+        }
+        let evaluator = FlagsCoreEvaluator { _ in }
+        try evaluator.setConfiguration(wire(flagsJSON: #""near-one":"# + numeric("1.00000000000000001") + #","overflow":"# + numeric("1e400")
+            + #","flag":"# + (try string(flag()))))
+        try evaluator.setContext(user)
+
+        XCTAssertEqual(evaluator.details(key: "near-one", defaultValue: 0), .init(key: "near-one", value: 0, error: .typeMismatch))
+        XCTAssertEqual(evaluator.details(key: "near-one", defaultValue: 0.5).value, 1.0)
+        XCTAssertEqual(evaluator.details(key: "overflow", defaultValue: 0.5), .init(key: "overflow", value: 0.5, error: .typeMismatch))
+        XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false).value, true)
+    }
+
+    func testSavedContextWithTwoSpellingsOfAnAttributeNameIsAParseError() throws {
+        // Only a browser context can hold both spellings, and `[String: AnyValue]` would merge them into one attribute.
+        let response = try XCTUnwrap(try json(wire())["precomputed"] as? [String: Any])["response"] as? String
+        let encodedResponse = String(decoding: try JSONEncoder().encode(try XCTUnwrap(response)), as: UTF8.self)
+        let context = #"{"targetingKey":"user","plan":"pro","caf\u00e9":"a","cafe\u0301":"b"}"#
+        let evaluator = FlagsCoreEvaluator { _ in }
+        evaluator.setConfiguration(#"{"version":1,"precomputed":{"response":"# + encodedResponse + #","context":"# + context + "}}")
+
+        XCTAssertThrowsError(try evaluator.setContext(user)) { XCTAssertEqual($0 as? FlagEvaluationError, .parseError) }
+        XCTAssertEqual(evaluator.details(key: "flag", defaultValue: false).error, .parseError)
+    }
+
     func testMalformedFlagIsParseErrorWhileSiblingsAreServed() throws {
         let evaluator = FlagsCoreEvaluator { _ in }
         try evaluator.setConfiguration(wire(flags: ["malformed": ["variationType": "boolean"], "flag": flag()]))
@@ -736,6 +799,16 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         precomputed["context"] = context
         precomputed["fetchedAt"] = fetchedAt
         return try string(["version": version, "precomputed": precomputed])
+    }
+
+    /// A configuration whose `flags` object is the given JSON members, for keys that a Swift dictionary cannot hold.
+    private func wire(flagsJSON members: String) throws -> String {
+        let response = #"{"data":{"attributes":{"createdAt":"2026-01-01T00:00:00Z","flags":{"# + members + "}}}}"
+        return try string(["version": 1, "precomputed": ["response": response]])
+    }
+
+    private func json(_ string: String) throws -> [String: Any] {
+        try XCTUnwrap(JSONSerialization.jsonObject(with: Data(string.utf8)) as? [String: Any])
     }
 
     private func string(_ object: [String: Any]) throws -> String {
