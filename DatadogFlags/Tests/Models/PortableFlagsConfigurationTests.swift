@@ -729,11 +729,19 @@ final class PortableFlagsConfigurationTests: XCTestCase {
         func envelope(context: String) -> String {
             #"{"version":1,"precomputed":{"response":"# + response + #","context":{"targetingKey":"user","# + context + "}}}"
         }
-        let both = PortableFlagsConfiguration.fromString(envelope(context: #""caf\u00e9":"a","cafe\u0301":"b""#))
-        XCTAssertEqual(both.precomputedError, .invalidPrecomputed)
-        XCTAssertNil(both.precomputed)
-        XCTAssertNil(PortableFlagsConfiguration.fromString(envelope(context: #""caf\u00e9":"a""#)).precomputedError)
-        XCTAssertNil(PortableFlagsConfiguration.fromString(envelope(context: #""caf\u00e9":"a","caf\u00e9":"b""#)).precomputedError)
+        for context in [
+            #""caf\u00e9":"a","cafe\u0301":"b""#,
+            #""profile":{"caf\u00e9":"a","cafe\u0301":"b"}"#,
+            #""list":[1,{"caf\u00e9":"a","cafe\u0301":"b"}]"#,
+        ] {
+            let both = PortableFlagsConfiguration.fromString(envelope(context: context))
+            XCTAssertEqual(both.precomputedError, .invalidPrecomputed, context)
+            XCTAssertNil(both.precomputed, context)
+        }
+        // One spelling in each object, and a repeated key with the same bytes, are kept.
+        for context in [#""caf\u00e9":"a""#, #""caf\u00e9":"a","profile":{"cafe\u0301":"b"}"#, #""caf\u00e9":"a","caf\u00e9":"b""#] {
+            XCTAssertNil(PortableFlagsConfiguration.fromString(envelope(context: context)).precomputedError, context)
+        }
     }
 
     func testKeepsDistinctUnicodeKeysAcrossAssignmentsAndEvaluationErrors() throws {
