@@ -19,6 +19,32 @@ private let canReadTheBuildCheckout = false
 #endif
 
 final class CanonicalPrecomputedTests: XCTestCase {
+    private final class RecordingEvaluationLogger: EvaluationLogging {
+        private let wrapped: EvaluationLogging
+        private(set) var calls: [(key: String, assignment: FlagAssignment, context: FlagsEvaluationContext)] = []
+
+        init(wrapping wrapped: EvaluationLogging) {
+            self.wrapped = wrapped
+        }
+
+        func logEvaluation(
+            for flagKey: String,
+            assignment: FlagAssignment,
+            evaluationContext: FlagsEvaluationContext,
+            flagError: String?,
+            evaluatedAtMs: Int64?
+        ) {
+            calls.append((flagKey, assignment, evaluationContext))
+            wrapped.logEvaluation(
+                for: flagKey,
+                assignment: assignment,
+                evaluationContext: evaluationContext,
+                flagError: flagError,
+                evaluatedAtMs: evaluatedAtMs
+            )
+        }
+    }
+
     private let decoder = JSONDecoder()
     private var executedEvaluations = 0
 
@@ -66,7 +92,13 @@ final class CanonicalPrecomputedTests: XCTestCase {
                     let response = try fetchAccepted(responseData, context: context)
                     for (label, restored) in [("network-decoded", false), ("serialized-state", true)] {
                         try XCTContext.runActivity(named: label) { _ in
-                            try run(fixture, response: response, context: context, restored: restored)
+                            try run(
+                                fixture,
+                                response: response,
+                                context: context,
+                                restored: restored,
+                                label: "\(relativePath) [\(label)]"
+                            )
                         }
                     }
                 }
@@ -197,14 +229,21 @@ final class CanonicalPrecomputedTests: XCTestCase {
         XCTAssertTrue(try scope.eventsWritten(ofType: FlagEvaluationEvent.self).isEmpty)
     }
 
-    private func run(_ fixture: [String: Any], response: FlagAssignmentsResponse, context: FlagsEvaluationContext, restored: Bool) throws {
+    private func run(
+        _ fixture: [String: Any],
+        response: FlagAssignmentsResponse,
+        context: FlagsEvaluationContext,
+        restored: Bool,
+        label: String
+    ) throws {
         let scope = FeatureScopeMock(context: .mockWith(source: "ios"))
         let date = DateProviderMock()
         let aggregator = EvaluationAggregator(dateProvider: date, featureScope: scope, flushInterval: 100)
+        let evaluationLogger = RecordingEvaluationLogger(wrapping: EvaluationLogger(aggregator: aggregator))
         let client = FlagsClient(
             repository: repository(serving: response, context: context, restored: restored, scope: scope, date: date),
             exposureLogger: ExposureLogger(dateProvider: date, featureScope: scope),
-            evaluationLogger: EvaluationLogger(aggregator: aggregator),
+            evaluationLogger: evaluationLogger,
             rumFlagEvaluationReporter: RUMFlagEvaluationReporterMock()
         )
         let evaluations = try XCTUnwrap(fixture["evaluations"] as? [[String: Any]])
@@ -218,12 +257,40 @@ final class CanonicalPrecomputedTests: XCTestCase {
             default: XCTFail("Unsupported canonical getter"); return
             }
         }
+        let expectedEvaluationCount = evaluations.filter(applies).count
+        XCTAssertEqual(
+            evaluationLogger.calls.count,
+            expectedEvaluationCount,
+            "The default client must admit every canonical evaluation: \(label)"
+        )
+        XCTAssertTrue(
+            evaluationLogger.calls.allSatisfy {
+                $0.assignment.observeFullEvaluationData == response.observeFullEvaluationData && $0.context.hasTargetingKey
+            },
+            "The default client must resolve canonical evaluations to full or pseudonymous telemetry: \(label)"
+        )
         aggregator.sendEvaluations()
         let expected = try XCTUnwrap(fixture["expectations"] as? [String: Any])
         let exposures = try scope.eventsWritten(ofType: ExposureEvent.self).map { try object(JSONEncoder().encode($0)) }
-        let events = try scope.eventsWritten(ofType: FlagEvaluationEvent.self).map { try object(JSONEncoder().encode($0)) }
-        assertEvents(exposures, matchers: expected["exposures"] as? [[String: Any]] ?? [], exact: expected["noUnmatchedEvents"] as? Bool == true)
-        assertEvents(events, matchers: expected["evaluationEvents"] as? [[String: Any]] ?? [], exact: expected["noUnmatchedEvents"] as? Bool == true)
+        let writtenEvaluations = scope.eventsWritten(ofType: FlagEvaluationEvent.self)
+        XCTAssertEqual(
+            writtenEvaluations.reduce(0) { $0 + $1.evaluationCount },
+            expectedEvaluationCount,
+            "The aggregator must retain every admitted canonical evaluation: \(label)"
+        )
+        let events = try writtenEvaluations.map { try object(JSONEncoder().encode($0)) }
+        assertEvents(
+            exposures,
+            matchers: expected["exposures"] as? [[String: Any]] ?? [],
+            exact: expected["noUnmatchedEvents"] as? Bool == true,
+            label: label
+        )
+        assertEvents(
+            events,
+            matchers: expected["evaluationEvents"] as? [[String: Any]] ?? [],
+            exact: expected["noUnmatchedEvents"] as? Bool == true,
+            label: label
+        )
     }
 
     private func check<T: FlagValue & Decodable & Equatable>(_ evaluation: [String: Any], client: FlagsClient, type: T.Type, restored: Bool) throws {
@@ -261,7 +328,7 @@ final class CanonicalPrecomputedTests: XCTestCase {
         return !contains("_skip") && (value["_include"] == nil || contains("_include"))
     }
 
-    private func assertEvents(_ events: [[String: Any]], matchers: [[String: Any]], exact: Bool) {
+    private func assertEvents(_ events: [[String: Any]], matchers: [[String: Any]], exact: Bool, label: String = "") {
         var remaining = events
         for matcher in matchers where applies(matcher) {
             let fields = matcher.filter { !$0.key.hasPrefix("_") }
@@ -271,7 +338,7 @@ final class CanonicalPrecomputedTests: XCTestCase {
             }
             for _ in 0..<count {
                 guard let index = remaining.firstIndex(where: { matches($0, fields) }) else {
-                    XCTFail("Missing event for \(matcher); remaining: \(remaining)"); return
+                    XCTFail("Missing event for \(matcher); remaining: \(remaining); fixture: \(label)"); return
                 }
                 remaining.remove(at: index)
             }

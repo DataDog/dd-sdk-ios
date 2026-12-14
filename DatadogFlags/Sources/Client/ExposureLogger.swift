@@ -21,6 +21,22 @@ internal struct ExposureDecision: Equatable {
 }
 
 internal protocol ExposureLogging {
+    /// Captures the verdict and records a new exposure in the cache without sending it.
+    func decision(
+        for flagKey: String,
+        assignment: FlagAssignment,
+        evaluationContext: FlagsEvaluationContext
+    ) -> ExposureDecision
+
+    /// Finalizes an already admitted verdict without consulting or mutating the exposure cache.
+    func finalizeExposure(
+        for flagKey: String,
+        assignment: FlagAssignment,
+        evaluationContext: FlagsEvaluationContext,
+        decision: ExposureDecision,
+        evaluatedAtMs: Int64?
+    )
+
     /// Records the exposure in the cache and returns the verdict. Call it for successful evaluations.
     @discardableResult
     func logExposure(
@@ -35,6 +51,22 @@ internal protocol ExposureLogging {
 /// Unlike the SDK-wide setting, which keeps the cache so the provider's hook still receives verdicts, such a client
 /// reads flags before the user sees them. Its evaluations are not exposures: nothing is sent, cached, or given to the hook.
 internal final class NOPExposureLogger: ExposureLogging {
+    func decision(
+        for flagKey: String,
+        assignment: FlagAssignment,
+        evaluationContext: FlagsEvaluationContext
+    ) -> ExposureDecision {
+        .notAnExposure
+    }
+
+    func finalizeExposure(
+        for flagKey: String,
+        assignment: FlagAssignment,
+        evaluationContext: FlagsEvaluationContext,
+        decision: ExposureDecision,
+        evaluatedAtMs: Int64? = nil
+    ) {}
+
     func logExposure(
         for flagKey: String,
         assignment: FlagAssignment,
@@ -64,7 +96,7 @@ internal final class ExposureLogger: ExposureLogging {
     }
 
     @discardableResult
-    func logExposure(
+    func decision(
         for flagKey: String,
         assignment: FlagAssignment,
         evaluationContext: FlagsEvaluationContext
@@ -72,7 +104,6 @@ internal final class ExposureLogger: ExposureLogging {
         guard assignment.doLog else {
             return .notAnExposure
         }
-
         let exposure = ExposureTracker.Exposure(
             targetingKey: evaluationContext.targetingKey,
             flagKey: flagKey,
@@ -80,19 +111,41 @@ internal final class ExposureLogger: ExposureLogging {
             variationKey: assignment.variationKey,
             serialID: assignment.serialID
         )
+        return ExposureDecision(isExposure: true, isCacheHit: !loggedExposures.track(exposure))
+    }
 
-        guard loggedExposures.track(exposure) else {
-            return ExposureDecision(isExposure: true, isCacheHit: true)
-        }
+    @discardableResult
+    func logExposure(
+        for flagKey: String,
+        assignment: FlagAssignment,
+        evaluationContext: FlagsEvaluationContext
+    ) -> ExposureDecision {
+        let decision = decision(for: flagKey, assignment: assignment, evaluationContext: evaluationContext)
+        finalizeExposure(
+            for: flagKey,
+            assignment: assignment,
+            evaluationContext: evaluationContext,
+            decision: decision,
+            evaluatedAtMs: nil
+        )
+        return decision
+    }
 
-        let decision = ExposureDecision(isExposure: true, isCacheHit: false)
-        guard sendsExposures else {
-            return decision
+    func finalizeExposure(
+        for flagKey: String,
+        assignment: FlagAssignment,
+        evaluationContext: FlagsEvaluationContext,
+        decision: ExposureDecision,
+        evaluatedAtMs: Int64? = nil
+    ) {
+        guard sendsExposures, decision.shouldSend else {
+            return
         }
 
         let features = assignment.features.values(for: .exposure)
         featureScope.eventWriteContext { [dateProvider] context, writer in
-            let date = dateProvider.now.addingTimeInterval(context.serverTimeOffset)
+            let evaluatedAt = evaluatedAtMs.map { Date(timeIntervalSince1970: Double($0) / 1_000) } ?? dateProvider.now
+            let date = evaluatedAt.addingTimeInterval(context.serverTimeOffset)
             let exposureEvent = ExposureEvent(
                 timestamp: date.timeIntervalSince1970.dd.toInt64Milliseconds,
                 allocation: .init(key: assignment.allocationKey),
@@ -108,6 +161,5 @@ internal final class ExposureLogger: ExposureLogging {
 
             writer.write(value: exposureEvent)
         }
-        return decision
     }
 }

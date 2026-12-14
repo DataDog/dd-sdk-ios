@@ -106,6 +106,31 @@ final class ExposureLoggerTests: XCTestCase {
         )
     }
 
+    func testFinalizeExposureUsesCarriedEvaluationTimestamp() throws {
+        let logger = ExposureLogger(
+            dateProvider: DateProviderMock(now: Date(timeIntervalSince1970: 99)),
+            featureScope: featureScope
+        )
+        featureScope.contextMock.serverTimeOffset = 1
+
+        logger.finalizeExposure(
+            for: "flag",
+            assignment: .init(
+                allocationKey: "allocation",
+                variationKey: "variant",
+                variation: .boolean(true),
+                reason: "TARGETING_MATCH",
+                doLog: true
+            ),
+            evaluationContext: .mockAny(),
+            decision: .init(isExposure: true, isCacheHit: false),
+            evaluatedAtMs: 123
+        )
+
+        let event = try XCTUnwrap(featureScope.eventsWritten(ofType: ExposureEvent.self).first)
+        XCTAssertEqual(event.timestamp, 1_123)
+    }
+
     func testLogExposureSerialIDAppearing() {
         // Given
         let logger = ExposureLogger(

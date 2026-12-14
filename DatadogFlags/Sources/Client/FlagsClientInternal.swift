@@ -8,6 +8,15 @@ import Foundation
 import DatadogInternal
 
 public protocol FlagsClientInternal: AnyObject {
+    /// Resolves a flag without emitting evaluation, RUM, or exposure telemetry. Provider adapters must call
+    /// `observeEvaluation(_:context:)` once from their final lifecycle hook.
+    @_spi(Internal)
+    func resolveDetails<T>(key: String, defaultValue: T) -> FlagDetailsWithExposure<T>? where T: Equatable, T: FlagValue
+
+    /// Emits telemetry for the final result supplied by a provider lifecycle hook.
+    @_spi(Internal)
+    func observeEvaluation(_ evaluation: FlagEvaluationObservation, context: FlagsEvaluationContext)
+
     /// Evaluates like `getDetails(key:defaultValue:)`, records and sends the exposure the same way,
     /// and returns the exposure decision for the Datadog OpenFeature provider's exposure hook.
     /// Returns nil for a client that cannot evaluate.
@@ -63,7 +72,8 @@ public protocol FlagsClientInternal: AnyObject {
         errorCode: String?
     )
 
-    /// Records only a RUM flag annotation, respecting the client's telemetry opt-out configuration.
+    /// Records only a RUM flag annotation. Subject evaluation opt-out anonymizes evaluation events but does not
+    /// suppress this flag-and-variant annotation; client-level evaluation tracking still applies.
     /// Does not fetch configuration, record an exposure, or record an evaluation event.
     /// > Warning: This is an internal method and can break in the future.
     @_spi(Internal)
@@ -71,6 +81,14 @@ public protocol FlagsClientInternal: AnyObject {
 }
 
 extension FlagsClientInternal {
+    @_spi(Internal)
+    public func resolveDetails<T>(key: String, defaultValue: T) -> FlagDetailsWithExposure<T>? where T: Equatable, T: FlagValue {
+        nil
+    }
+
+    @_spi(Internal)
+    public func observeEvaluation(_ evaluation: FlagEvaluationObservation, context: FlagsEvaluationContext) {}
+
     @_spi(Internal)
     public func getDetailsWithExposure<T>(key: String, defaultValue: T) -> FlagDetailsWithExposure<T>? where T: Equatable, T: FlagValue {
         nil
@@ -100,6 +118,54 @@ extension FlagsClientInternal {
     @_spi(Internal)
     public func sendFlagRUMEvaluation(key: String, variant: String, context: FlagsEvaluationContext) {
         // no-op
+    }
+}
+
+/// The final root evaluation supplied by a provider final hook.
+@_spi(Internal)
+public struct FlagEvaluationObservation: Equatable {
+    public let flagKey: String
+    public let value: AnyValue?
+    public let variant: String?
+    public let reason: String
+    public let errorCode: String?
+    public let allocationKey: String?
+    /// The evaluation-time key for telemetry.
+    /// Nil means no targeting key was present; an empty string is a present key.
+    public let telemetryTargetingKey: String?
+    public let flagMetadata: [String: AnyValue]
+    public let valueType: String?
+    public let doLog: Bool
+    public let serialID: Int64?
+    /// The raw evaluation-time cache verdict, independent of the public exposure-hook eligibility filter.
+    public let exposureCacheHit: Bool?
+
+    public init(
+        flagKey: String,
+        value: AnyValue?,
+        variant: String?,
+        reason: String,
+        errorCode: String?,
+        allocationKey: String?,
+        flagMetadata: [String: AnyValue],
+        valueType: String?,
+        doLog: Bool,
+        serialID: Int64?,
+        exposureCacheHit: Bool?,
+        telemetryTargetingKey: String? = nil
+    ) {
+        self.flagKey = flagKey
+        self.value = value
+        self.variant = variant
+        self.reason = reason
+        self.errorCode = errorCode
+        self.allocationKey = allocationKey
+        self.telemetryTargetingKey = telemetryTargetingKey
+        self.flagMetadata = flagMetadata
+        self.valueType = valueType
+        self.doLog = doLog
+        self.serialID = serialID
+        self.exposureCacheHit = exposureCacheHit
     }
 }
 
@@ -174,6 +240,8 @@ public struct FlagEvaluationTelemetry: Equatable {
     public let observeFullEvaluationData: Bool
     public let valueType: String?
     public let doLog: Bool
+    /// The raw evaluation-time cache verdict, independent of the public exposure-hook eligibility filter.
+    public let exposureCacheHit: Bool
     public let serialID: Int64?
     public let targetingRuleKey: String?
     /// Existing root routing decisions carried only across the internal SDK/provider boundary.
@@ -187,6 +255,7 @@ public struct FlagEvaluationTelemetry: Equatable {
         observeFullEvaluationData: Bool,
         valueType: String?,
         doLog: Bool,
+        exposureCacheHit: Bool,
         serialID: Int64?,
         targetingRuleKey: String?,
         exposureFeatures: [String: AnyValue],
@@ -198,6 +267,7 @@ public struct FlagEvaluationTelemetry: Equatable {
         self.observeFullEvaluationData = observeFullEvaluationData
         self.valueType = valueType
         self.doLog = doLog
+        self.exposureCacheHit = exposureCacheHit
         self.serialID = serialID
         self.targetingRuleKey = targetingRuleKey
         self.exposureFeatures = exposureFeatures

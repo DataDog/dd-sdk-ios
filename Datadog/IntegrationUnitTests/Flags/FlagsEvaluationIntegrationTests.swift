@@ -25,7 +25,7 @@ final class FlagsEvaluationIntegrationTests: XCTestCase {
         try runOptOutDeliveryAndTelemetry(mode: .futureExperimentsOnly)
     }
 
-    func testExperimentationOptOutPreservesExposuresWhenEvaluationTelemetryIsSuppressed() throws {
+    func testExperimentationOptOutPreservesExposuresAndAnonymizesEvaluations() throws {
         try runOptOutDeliveryAndTelemetry(mode: .immediate, suppressTelemetry: true)
         try runOptOutDeliveryAndTelemetry(mode: .futureExperimentsOnly, suppressTelemetry: true)
     }
@@ -98,7 +98,8 @@ final class FlagsEvaluationIntegrationTests: XCTestCase {
         let evaluations = core.waitAndReturnEvents(ofFeature: FlagsEvaluationFeature.name, ofType: FlagEvaluationEvent.self)
         XCTAssertEqual(exposures.count, mode == .immediate ? 1 : 2, "Future mode preserves exposures for older allocations")
         if suppressTelemetry {
-            XCTAssertTrue(evaluations.isEmpty, "The independent telemetry option suppresses evaluations and retains exposures")
+            XCTAssertFalse(evaluations.isEmpty, "The telemetry opt-out retains anonymous evaluations")
+            XCTAssertTrue(evaluations.allSatisfy { $0.targetingKey == nil && $0.context == nil })
             return
         }
         XCTAssertFalse(evaluations.isEmpty, "Experimentation opt-out does not disable evaluation telemetry")
@@ -292,7 +293,12 @@ final class FlagsEvaluationIntegrationTests: XCTestCase {
         try XCTUnwrap(normal as? FlagsClientInternal).sendFlagEvaluation(key: "normal", assignment: assignment, context: context)
         core.flush()
         let evaluations = core.waitAndReturnEvents(ofFeature: FlagsEvaluationFeature.name, ofType: FlagEvaluationEvent.self)
-        XCTAssertEqual(evaluations.map(\.flag.key), ["normal"])
+        XCTAssertEqual(evaluations.map(\.flag.key).sorted(), ["normal", "suppressed"])
+        let suppressed = try XCTUnwrap(evaluations.first { $0.flag.key == "suppressed" })
+        XCTAssertNil(suppressed.targetingKey)
+        XCTAssertNil(suppressed.context)
+        let normalEvaluation = try XCTUnwrap(evaluations.first { $0.flag.key == "normal" })
+        XCTAssertNotNil(normalEvaluation.targetingKey)
         let exposures = core.waitAndReturnEvents(ofFeature: FlagsFeature.name, ofType: ExposureEvent.self)
         XCTAssertEqual(exposures.count, 2)
     }
@@ -351,7 +357,7 @@ final class FlagsEvaluationLocalIntakeTests: XCTestCase {
     }
 
     @MainActor
-    func testSubjectSwitchDoesNotUploadPreviousSubjectsOptedOutEvaluations() throws {
+    func testSubjectSwitchUploadsPreviousSubjectsOptedOutEvaluationsAnonymously() throws {
         let ready = expectation(description: "local intake ready")
         let server = try FlagsLocalIntake(ready: ready)
         server.start()
@@ -390,8 +396,13 @@ final class FlagsEvaluationLocalIntakeTests: XCTestCase {
         nativeCore.flush()
         monitor.stopView(key: "A")
         nativeCore.flushAndUpload()
-        XCTAssertTrue(try server.events(at: "evaluations").isEmpty)
-        XCTAssertFalse(try server.events(at: "rum").contains { ($0["feature_flags"] as? [String: Any])?["hidden-flag"] != nil })
+        let anonymous = try server.events(at: "evaluations").flatMap {
+            $0["flagEvaluations"] as? [[String: Any]] ?? []
+        }
+        XCTAssertEqual(anonymous.count, 1)
+        XCTAssertNil(anonymous.first?["targeting_key"])
+        XCTAssertNil(anonymous.first?["context"])
+        XCTAssertTrue(try server.events(at: "rum").contains { ($0["feature_flags"] as? [String: Any])?["hidden-flag"] != nil })
         XCTAssertEqual(try server.events(at: "exposures").count, 1)
 
         server.releaseAssignments(status: 200)
@@ -402,13 +413,16 @@ final class FlagsEvaluationLocalIntakeTests: XCTestCase {
         monitor.stopView(key: "B")
         nativeCore.flushAndUpload()
         let evaluations = try server.events(at: "evaluations").flatMap { $0["flagEvaluations"] as? [[String: Any]] ?? [] }
-        XCTAssertEqual(evaluations.compactMap { ($0["flag"] as? [String: Any])?["key"] as? String }, ["visible-flag"])
+        XCTAssertEqual(
+            evaluations.compactMap { ($0["flag"] as? [String: Any])?["key"] as? String }.sorted(),
+            ["hidden-flag", "visible-flag"]
+        )
         XCTAssertTrue(try server.events(at: "rum").contains { ($0["feature_flags"] as? [String: Any])?["visible-flag"] != nil })
         XCTAssertEqual(try server.events(at: "exposures").count, 2)
     }
 
     @MainActor
-    func testWhenOptedOut_itPreservesExposureAndRUMWithoutEvaluationTelemetry() throws {
+    func testWhenOptedOut_itPreservesExposureAndSendsAnonymousEvaluationTelemetryWithRUM() throws {
         try runLocalIntake(enabled: true, optOut: true)
     }
 
@@ -462,7 +476,7 @@ final class FlagsEvaluationLocalIntakeTests: XCTestCase {
             XCTAssertEqual(exposedValues, [false, true, false])
             let evaluations = try server.events(at: "evaluations").flatMap { $0["flagEvaluations"] as? [[String: Any]] ?? [] }
             let evaluationCount = evaluations.reduce(0) { $0 + ($1["evaluation_count"] as? Int ?? 0) }
-            XCTAssertEqual(evaluationCount, enabled ? 3 : 6)
+            XCTAssertEqual(evaluationCount, 6)
             XCTAssertEqual(server.requests.filter { $0.url?.path == "/assignments" }.count, 4)
             print("Local targeting intake: enabled=\(enabled), assignments=4, exposures=3, evaluations=\(evaluationCount)")
         }
@@ -523,8 +537,11 @@ final class FlagsEvaluationLocalIntakeTests: XCTestCase {
         XCTAssertTrue(rum.contains { $0["type"] as? String == "view" })
         XCTAssertTrue(rum.contains { $0["type"] as? String == "error" })
         print("Local intake: enabled=\(enabled), optOut=\(optOut), assignments=\(assignments.count), exposures=\(exposures.count), evaluations=\(evaluations.count), RUM=\(rum.count)")
-        XCTAssertEqual(evaluations.count, enabled && optOut ? 0 : 3)
-        XCTAssertEqual(rum.contains { ($0["feature_flags"] as? [String: Any])?["local-flag"] != nil }, !(enabled && optOut))
+        XCTAssertEqual(evaluations.count, 3)
+        if enabled && optOut {
+            XCTAssertTrue(evaluations.allSatisfy { $0["targeting_key"] == nil && $0["context"] == nil })
+        }
+        XCTAssertTrue(rum.contains { ($0["feature_flags"] as? [String: Any])?["local-flag"] != nil })
         let requestBody = try XCTUnwrap(assignments.first?.httpBody)
         let serializedContext = String(decoding: requestBody, as: UTF8.self)
         XCTAssertTrue(serializedContext.contains("dd_evaluation_telemetry_opt_out"))
@@ -570,7 +587,14 @@ final class FlagsEvaluationLocalIntakeTests: XCTestCase {
         nativeCore.flush()
         monitor.stopView(key: "hidden")
         nativeCore.flushAndUpload()
-        XCTAssertTrue(try server.events(at: "evaluations").isEmpty)
+        let hiddenEvaluations = try server.events(at: "evaluations").flatMap {
+            $0["flagEvaluations"] as? [[String: Any]] ?? []
+        }
+        XCTAssertEqual(
+            hiddenEvaluations.compactMap { ($0["flag"] as? [String: Any])?["key"] as? String }.sorted(),
+            ["hidden-flag", "pending-default"]
+        )
+        XCTAssertTrue(hiddenEvaluations.allSatisfy { $0["targeting_key"] == nil && $0["context"] == nil })
         XCTAssertEqual(server.requests.filter { $0.url?.path == "/assignments" }.count, 2)
 
         let optedInLoaded = expectation(description: "opt-in refresh completes")
@@ -621,12 +645,24 @@ final class FlagsEvaluationLocalIntakeTests: XCTestCase {
 
         let evaluations = try server.events(at: "evaluations").flatMap { $0["flagEvaluations"] as? [[String: Any]] ?? [] }
         let keys = evaluations.compactMap { ($0["flag"] as? [String: Any])?["key"] as? String }
-        XCTAssertEqual(keys.sorted(), ["resumed-default", "visible-flag"])
+        XCTAssertEqual(
+            keys.sorted(),
+            [
+                "failed-default",
+                "failed-opt-out-default",
+                "hidden-again-flag",
+                "hidden-flag",
+                "pending-default",
+                "resumed-default",
+                "visible-flag",
+            ]
+        )
         XCTAssertEqual(try server.events(at: "exposures").count, 3)
         XCTAssertEqual(server.requests.filter { $0.url?.path == "/assignments" }.count, 6)
         let rum = try server.events(at: "rum")
         XCTAssertTrue(rum.contains { ($0["feature_flags"] as? [String: Any])?["visible-flag"] != nil })
-        XCTAssertFalse(rum.contains { ($0["feature_flags"] as? [String: Any])?["hidden-flag"] != nil || ($0["feature_flags"] as? [String: Any])?["hidden-again-flag"] != nil })
+        XCTAssertTrue(rum.contains { ($0["feature_flags"] as? [String: Any])?["hidden-flag"] != nil })
+        XCTAssertTrue(rum.contains { ($0["feature_flags"] as? [String: Any])?["hidden-again-flag"] != nil })
         XCTAssertTrue(rum.contains { $0["type"] as? String == "error" })
         print("Local transition intake: assignments=6, exposures=3, evaluation keys=\(keys.sorted())")
     }
@@ -691,7 +727,10 @@ final class FlagsEvaluationLocalIntakeTests: XCTestCase {
         XCTAssertEqual(hidden.variant, "enabled")
         try XCTUnwrap(restartedCore as? DatadogCore).flushAndUpload()
         let cachedEvaluations = try server.events(at: "evaluations").flatMap { $0["flagEvaluations"] as? [[String: Any]] ?? [] }
-        XCTAssertEqual(cachedEvaluations.count, restartedEnabled ? 0 : 2)
+        XCTAssertEqual(cachedEvaluations.count, 2)
+        if restartedEnabled {
+            XCTAssertTrue(cachedEvaluations.allSatisfy { $0["targeting_key"] == nil && $0["context"] == nil })
+        }
 
         let changedReceived = expectation(description: "changed cached context request received")
         server.holdAssignments(onRequest: { changedReceived.fulfill() })
@@ -714,7 +753,7 @@ final class FlagsEvaluationLocalIntakeTests: XCTestCase {
         XCTAssertEqual(cachedClient.getBooleanDetails(key: "failed-default", defaultValue: false).error, .providerNotReady)
         Datadog.internalFlushAndDeinitialize(instanceName: instanceName)
         let evaluations = try server.events(at: "evaluations").flatMap { $0["flagEvaluations"] as? [[String: Any]] ?? [] }
-        XCTAssertEqual(evaluations.count, restartedEnabled ? 2 : 4)
+        XCTAssertEqual(evaluations.count, 4)
         let keys = evaluations.compactMap { ($0["flag"] as? [String: Any])?["key"] as? String }
         XCTAssertTrue(keys.contains("visible-flag"))
         XCTAssertTrue(keys.contains("failed-default"))
@@ -815,7 +854,9 @@ private final class FlagsLocalIntake {
                 let targetingAttributes = subject?["targeting_attributes"] as? [String: Any]
                 let target = targetingAttributes?["dd_evaluation_telemetry_opt_out"] as? Bool ?? false
                 assignments["targeting-flag"] = .init(allocationKey: "targeted-allocation", variationKey: String(target), variation: .boolean(target), reason: "TARGETING_MATCH", doLog: true)
-                body = try JSONEncoder().encode(FlagAssignmentsResponse(flags: assignments))
+                body = try JSONEncoder().encode(
+                    FlagAssignmentsResponse(flags: assignments, observeFullEvaluationData: true)
+                )
             } else {
                 body = Data("{}".utf8)
             }

@@ -42,7 +42,8 @@ internal final class EvaluationAggregator {
         for flagKey: String,
         assignment: FlagAssignment,
         evaluationContext: FlagsEvaluationContext,
-        flagError: String?
+        flagError: String?,
+        evaluatedAtMs: Int64? = nil
     ) {
         let errorMessage = EvaluationErrorCode.sanitized(flagError ?? (assignment.reason == "ERROR" ? EvaluationErrorCode.general : nil))
         let observeFullEvaluationData = assignment.observeFullEvaluationData
@@ -52,7 +53,7 @@ internal final class EvaluationAggregator {
         // AnyValue, Array and Dictionary are value types: this is an owned copy-on-write value.
         let context = observeFullEvaluationData ? evaluationContext.attributes : [:]
         let features = errorMessage == nil ? assignment.features.values(for: .evaluation) : [:]
-        let now = dateProvider.now.timeIntervalSince1970.dd.toInt64Milliseconds
+        let now = evaluatedAtMs ?? dateProvider.now.timeIntervalSince1970.dd.toInt64Milliseconds
 
         let key = AggregationKey(
             flagKey: flagKey,
@@ -70,10 +71,17 @@ internal final class EvaluationAggregator {
         _aggregations.mutate { aggregations in
             if var existing = aggregations[key] {
                 existing.evaluationCount += 1
-                existing.lastEvaluation = now
+                existing.firstEvaluation = min(existing.firstEvaluation, now)
+                existing.lastEvaluation = max(existing.lastEvaluation, now)
                 aggregations[key] = existing
             } else {
-                let runtimeDefaultUsed = assignment.reason == "DEFAULT" || errorMessage != nil
+                let runtimeDefaultUsed = errorMessage != nil || (
+                    assignment.reason == "DEFAULT"
+                        && (
+                            assignment.allocationKey.allSatisfy(\.isWhitespace)
+                                || assignment.variationKey.allSatisfy(\.isWhitespace)
+                        )
+                )
 
                 let aggregated = AggregatedEvaluation(
                     flagKey: flagKey,
@@ -234,7 +242,7 @@ private struct AggregatedEvaluation {
     let errorMessage: String?
     let context: [String: AnyValue]
 
-    let firstEvaluation: Int64
+    var firstEvaluation: Int64
     var lastEvaluation: Int64
     var evaluationCount: Int
     let runtimeDefaultUsed: Bool?
