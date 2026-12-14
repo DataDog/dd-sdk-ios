@@ -249,6 +249,28 @@ final class WatchdogTerminationMonitorTests: XCTestCase {
         waitForExpectations(timeout: 0.5)
         XCTAssertNil(reporter.sendParams, "A process in background while the monitor starts must not be reported as a Watchdog Termination")
     }
+
+    func testGivenAppInactiveWhileMonitorStarts_whenProcessIsKilled_itIsReported() throws {
+        let didSend = self.expectation(description: "Watchdog termination was reported")
+
+        // app is launched in foreground and hangs before it becomes active
+        featureScope.contextMock.applicationStateHistory = .init(initialState: .inactive, date: Date())
+        let firstSessionQueue = DispatchQueue(label: "com.datadoghq.tests.first-session")
+        givenDefaultApp(didSend: didSend, queue: firstSessionQueue)
+        let viewEvent: RUMViewEvent = .mockRandom()
+        sut.update(viewEvent: viewEvent)
+        _ = sut.receive(message: .context(featureScope.contextMock), from: NOPDatadogCore())
+        firstSessionQueue.sync {} // the monitor starts
+        firstSessionQueue.sync {} // the app state is updated
+        XCTAssertEqual(sut.currentState, .started)
+
+        // watchdog termination happens here which causes app launch
+        givenDefaultApp(didSend: didSend)
+        _ = sut.receive(message: .context(featureScope.contextMock), from: NOPDatadogCore())
+
+        waitForExpectations(timeout: 1)
+        XCTAssertEqual(reporter.sendParams?.viewEvent.view.id, viewEvent.view.id, "A foreground launch hang must be reported as a Watchdog Termination")
+    }
     #endif
 
     func testGivenResumedViewDuringStartup_whenStoppedSessionUpdates_itPreservesTheResumedView() throws {
