@@ -327,8 +327,13 @@ extension Datadog {
         internal var systemDirectory: () throws -> Directory = { try Directory.cache() }
 
         /// Obtains OS directory where the SDK stores data that must survive `/Library/Caches` purges
-        /// (e.g. remote configuration). Backed by `/Library/Application Support`.
+        /// (e.g. remote configuration). Backed by `/Library/Application Support`, except on tvOS,
+        /// where apps can't write to it on device and only `/Library/Caches` is available.
+        #if os(tvOS)
+        internal var persistentDirectory: () throws -> Directory = { try Directory.cache() }
+        #else
         internal var persistentDirectory: () throws -> Directory = { try Directory.applicationSupport() }
+        #endif
 
         /// Default process information.
         internal var processInfo: ProcessInfo = .processInfo

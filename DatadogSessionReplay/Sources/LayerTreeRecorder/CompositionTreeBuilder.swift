@@ -72,6 +72,7 @@ internal class CompositionTreeBuilder {
         webViewSlotIDs: Set<Int>,
         embeddedContentSlots: [Int64: String],
         imageSnapshots: ImageSnapshotBatch,
+        redactor: ContentSnapshotRedactor,
         screenName: String? = nil,
         bundleIdentifier: String? = nil
     ) {
@@ -84,6 +85,7 @@ internal class CompositionTreeBuilder {
         self.layerWireframeBuilder = LayerWireframeBuilder(
             contentSnapshots: imageSnapshots.contentSnapshots,
             webViewSlotIDs: webViewSlotIDs,
+            redactor: redactor,
             embeddedContentSlots: embeddedContentSlots
         )
     }

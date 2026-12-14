@@ -22,51 +22,50 @@ internal enum ImageRedactionResult {
     case placeholder(UIColor)
 }
 
-extension ContentSnapshot {
-    var resourceFormat: ImageSnapshotResource.Format {
-        isImageView || isImageLayer ? .webP : .png
+/// Redacts text and images from rendered content snapshots, following their privacy levels.
+internal struct ContentSnapshotRedactor {
+    typealias TextInputSemantics = CALayerSnapshot.SemanticObservation.TextInputSemantics
+
+    private let customTextViewClasses: [AnyClass]
+
+    init(customTextViewClasses: [AnyClass] = []) {
+        self.customTextViewClasses = customTextViewClasses
     }
 
-    func redacted(
-        parentTextInput: CALayerSnapshot.SemanticObservation.TextInputSemantics?
-    ) throws -> ImageRedactionResult {
-        switch redactionAction(parentTextInput: parentTextInput) {
+    func redact(_ snapshot: ContentSnapshot, parentTextInput: TextInputSemantics?) throws -> ImageRedactionResult {
+        switch redactionAction(for: snapshot, parentTextInput: parentTextInput) {
         case .none:
-            return .image(image)
+            return .image(snapshot.image)
         case .redactText:
-            return .image(try image.redactingText())
+            return .image(try snapshot.image.redactingText())
         case .placeholder:
-            return .placeholder(image.redactionColor)
+            return .placeholder(snapshot.image.redactionColor)
         }
     }
 
-    func redactionAction(
-        parentTextInput: CALayerSnapshot.SemanticObservation.TextInputSemantics?
-    ) -> ImageRedactionAction {
-        if hasLayerSemantics, isImageLayer {
-            return imageLayerRedactionAction
+    func redactionAction(for snapshot: ContentSnapshot, parentTextInput: TextInputSemantics?) -> ImageRedactionAction {
+        if snapshot.hasLayerSemantics, snapshot.isImageLayer {
+            return snapshot.imageLayerRedactionAction
         }
 
-        if shouldRedactText(parentTextInput: parentTextInput) {
+        if shouldRedactText(in: snapshot, parentTextInput: parentTextInput) {
             return .redactText
         }
 
         return .none
     }
 
-    private func shouldRedactText(
-        parentTextInput: CALayerSnapshot.SemanticObservation.TextInputSemantics?
-    ) -> Bool {
-        guard hasLayerSemantics else {
+    private func shouldRedactText(in snapshot: ContentSnapshot, parentTextInput: TextInputSemantics?) -> Bool {
+        guard snapshot.hasLayerSemantics else {
             return false
         }
 
-        if let parentTextInput, isTextLayoutFragment {
+        if let parentTextInput, snapshot.isTextLayoutFragment {
             guard !parentTextInput.isEmpty else {
                 return false
             }
 
-            switch textAndInputPrivacyLevel {
+            switch snapshot.textAndInputPrivacyLevel {
             case .maskSensitiveInputs:
                 return parentTextInput.isSensitiveText
             case .maskAllInputs:
@@ -76,10 +75,19 @@ extension ContentSnapshot {
             }
         }
 
-        return textAndInputPrivacyLevel == .maskAll && isStaticText
+        return snapshot.textAndInputPrivacyLevel == .maskAll
+            && (snapshot.isStaticText || snapshot.isCustomStaticText(customTextViewClasses))
     }
+}
 
-    private var isTextLayoutFragment: Bool {
+extension ContentSnapshot {
+    var resourceFormat: ImageSnapshotResource.Format {
+        isImageView || isImageLayer ? .webP : .png
+    }
+}
+
+private extension ContentSnapshot {
+    var isTextLayoutFragment: Bool {
         guard let delegateClass else {
             return false
         }
@@ -88,7 +96,7 @@ extension ContentSnapshot {
             || Classes.textFieldCanvasView.map { delegateClass.isSubclass(of: $0) } == true
     }
 
-    private var isStaticText: Bool {
+    var isStaticText: Bool {
         layerClass.isSubclass(of: CATextLayer.self) ||
         layerClassName.hasSuffix("CGDrawingLayer") ||
         layerClassName.hasSuffix("RBDrawingLayer") ||
@@ -98,15 +106,23 @@ extension ContentSnapshot {
         delegateClassName?.hasSuffix("RBDrawingView") == true
     }
 
-    private var isImageView: Bool {
+    func isCustomStaticText(_ customTextViewClasses: [AnyClass]) -> Bool {
+        guard let delegateClass else {
+            return false
+        }
+
+        return customTextViewClasses.contains { delegateClass.isSubclass(of: $0) }
+    }
+
+    var isImageView: Bool {
         delegateClass?.isSubclass(of: UIImageView.self) == true
     }
 
-    private var isImageLayer: Bool {
+    var isImageLayer: Bool {
         Classes.imageLayer.map { layerClass.isSubclass(of: $0) } == true
     }
 
-    private var imageLayerRedactionAction: ImageRedactionAction {
+    var imageLayerRedactionAction: ImageRedactionAction {
         switch imagePrivacyLevel {
         case .maskNone:
             return .none
@@ -120,11 +136,11 @@ extension ContentSnapshot {
         }
     }
 
-    private var layerClassName: String {
+    var layerClassName: String {
         NSStringFromClass(layerClass)
     }
 
-    private var delegateClassName: String? {
+    var delegateClassName: String? {
         delegateClass.map(NSStringFromClass)
     }
 }
