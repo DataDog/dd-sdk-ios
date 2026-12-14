@@ -144,10 +144,12 @@ final class PrecomputedConfigurationFetcherTests: XCTestCase {
         let decoded = try XCTUnwrap(PortableFlagsConfiguration.fromString(String(decoding: wire, as: UTF8.self)).precomputed)
 
         // Then: the fetch reads the body with the codec's parser, so it keeps what a decoded string keeps.
-        XCTAssertEqual(fetched.evaluationErrors, ["failed": .init(errorCode: "GENERAL", errorMessage: "Could not evaluate")])
+        XCTAssertEqual(fetched.evaluationErrors, [Data("failed".utf8): .init(errorCode: "GENERAL", errorMessage: "Could not evaluate")])
         XCTAssertEqual(fetched.dependencyEvaluations, [
-            "root": [.evaluated(flagKey: "parent", isPresentInAssignment: true), .failed(flagKey: "missing", errorCode: "FLAG_NOT_FOUND", errorMessage: nil)],
-            "failed": [.evaluated(flagKey: "parent", isPresentInAssignment: false)],
+            Data("root".utf8): [
+                .evaluated(flagKey: "parent", isPresentInAssignment: true), .failed(flagKey: "missing", errorCode: "FLAG_NOT_FOUND", errorMessage: nil),
+            ],
+            Data("failed".utf8): [.evaluated(flagKey: "parent", isPresentInAssignment: false)],
         ])
         XCTAssertEqual(Set(fetched.assignments.flags.keys), ["root", "parent"])
         XCTAssertEqual(fetched.assignments.failedFlags, [
@@ -264,6 +266,34 @@ final class PrecomputedConfigurationFetcherTests: XCTestCase {
             return XCTFail("Expected invalidContext, got \(String(describing: result))")
         }
         XCTAssertEqual(requestCount, 0)
+    }
+
+    func testFetchRejectsAContextTooDeepToSaveWithoutARequest() {
+        // The saved string can hold 97 levels in a context value, below the 3 levels of the envelope, the entry and the context.
+        func nested(_ depth: Int) -> AnyValue { (1..<depth).reduce(AnyValue.array([])) { inner, _ in .array([inner]) } }
+        for (depth, valid) in [(97, true), (98, false)] {
+            // Given
+            var requestCount = 0
+            let fetcher = makeFetcher(onRequest: { _ in requestCount += 1 })
+            let context = FlagsEvaluationContext(targetingKey: "user-1", attributes: ["list": nested(depth)])
+
+            // When
+            let result = fetch(fetcher, context: context)
+
+            // Then
+            if valid {
+                guard case .success(let fetched) = result else {
+                    return XCTFail("Expected a configuration, got \(String(describing: result))")
+                }
+                let wire = try? PortableFlagsConfiguration(precomputed: fetched).toString()
+                XCTAssertNotNil(wire.flatMap { PortableFlagsConfiguration.fromString($0).precomputed })
+            } else {
+                guard case .failure(.invalidContext) = result else {
+                    return XCTFail("Expected invalidContext, got \(String(describing: result))")
+                }
+            }
+            XCTAssertEqual(requestCount, valid ? 1 : 0, "\(depth)")
+        }
     }
 
     func testFetchSendsInitializationThenContextChangeDiagnostics() throws {
