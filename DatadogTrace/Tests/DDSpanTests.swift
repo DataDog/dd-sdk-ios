@@ -467,6 +467,68 @@ class DDSpanTests: XCTestCase {
         XCTAssertEqual(invocations.count, 0, "Mapper must not run when stats is disabled and span is sampled out")
     }
 
+    // MARK: - Stats Tags And The Attribute Limit
+
+    func testWhenStatsEnabled_itUploadsStatsTagsOutsideTheAttributeLimit() throws {
+        // Given
+        let core = PassthroughCoreMock(context: .mockWith(userInfo: nil))
+        let tracer: DatadogTracer = .mockWith(
+            core: core,
+            samplingProvider: TracerSamplerProviderMock.mockKeepAll(),
+            onSpanFinished: { _ in }
+        )
+
+        // When
+        tracer.startSpan(operationName: .mockAny(), tags: tagsExceedingTheLimitWithStatsTags()).finish()
+
+        // Then
+        let meta = try uploadedTestMeta(in: core)
+        XCTAssertEqual(meta.count, AttributesSanitizer.Constraints.maxNumberOfAttributes + statsTags.count)
+        for (key, value) in statsTags {
+            XCTAssertEqual(meta["meta.\(key)"] as? String, value)
+        }
+    }
+
+    func testWhenStatsDisabled_itUploadsStatsTagsWithinTheAttributeLimit() throws {
+        // Given
+        let core = PassthroughCoreMock(context: .mockWith(userInfo: nil))
+        let tracer: DatadogTracer = .mockWith(
+            core: core,
+            samplingProvider: TracerSamplerProviderMock.mockKeepAll()
+        )
+
+        // When
+        tracer.startSpan(operationName: .mockAny(), tags: tagsExceedingTheLimitWithStatsTags()).finish()
+
+        // Then
+        let meta = try uploadedTestMeta(in: core)
+        XCTAssertEqual(meta.count, AttributesSanitizer.Constraints.maxNumberOfAttributes)
+    }
+
+    private let statsTags = [
+        SpanTags.computeStats: "0",
+        SpanTags.kind: "client",
+        SpanTags.topLevel: "1",
+        SpanTags.measured: "1"
+    ]
+
+    private func tagsExceedingTheLimitWithStatsTags() -> [String: Encodable] {
+        var tags = (0..<AttributesSanitizer.Constraints.maxNumberOfAttributes).reduce(into: [String: Encodable]()) { tags, index in
+            tags["tag-\(index)"] = "value"
+        }
+        statsTags.forEach { tags[$0.key] = $0.value }
+        return tags
+    }
+
+    /// Returns the encoded `meta.*` entries of the uploaded span that come from `tagsExceedingTheLimitWithStatsTags()`.
+    private func uploadedTestMeta(in core: PassthroughCoreMock) throws -> [String: Any] {
+        let envelopes: [SpanEventsEnvelope] = core.events()
+        let span = try XCTUnwrap(envelopes.first?.spans.first)
+        let json = try JSONEncoder().encode(span).toJSONObject()
+        let testKeys = Set(statsTags.keys.map { "meta.\($0)" })
+        return json.filter { $0.key.hasPrefix("meta.tag-") || testKeys.contains($0.key) }
+    }
+
     func testWhenOnlyMalformedSpanTagsAdded_itSendsSpanWithoutCustomTags() throws {
         // Given
         let dd = DD.mockWith(logger: CoreLoggerMock())
