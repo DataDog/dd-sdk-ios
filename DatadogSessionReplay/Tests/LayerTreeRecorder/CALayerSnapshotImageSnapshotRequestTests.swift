@@ -311,7 +311,7 @@ struct CALayerSnapshotImageSnapshotRequestTests {
 
         // Then
         let request = try #require(requests.first { $0.content != nil }?.content)
-        #expect(request.excludesMask == isBlurred)
+        #expect(request.deferredMaskReplayID == (isBlurred ? mask.replayID : nil))
     }
 
     @Test("Skips plain layer without contents, content changes, or cache")

@@ -101,7 +101,10 @@ internal final class ImageSnapshotter: ImageSnapshotting {
 
             switch request {
             case .content(let request):
-                contentSnapshots[request.replayID] = takeContentSnapshot(for: request)
+                contentSnapshots[request.replayID] = takeContentSnapshot(
+                    for: request,
+                    excludingMask: excludesMask(for: request, maskSnapshots: maskSnapshots)
+                )
             case .mask(let request):
                 maskSnapshots[request.replayID] = takeMaskSnapshot(for: request)
             }
@@ -135,9 +138,27 @@ internal final class ImageSnapshotter: ImageSnapshotting {
         return .init(contentSnapshots: contentSnapshots, maskSnapshots: maskSnapshots)
     }
 
-    private func takeContentSnapshot(for request: ContentSnapshotRequest) -> ContentSnapshotResult {
+    /// Whether to render the content without its deferred mask.
+    ///
+    /// The replay can apply the mask after the filters only if the mask's snapshot succeeded. The
+    /// mask request comes before the content request, so its result for this pass is already known.
+    private func excludesMask(
+        for request: ContentSnapshotRequest,
+        maskSnapshots: [Int64: MaskSnapshotResult]
+    ) -> Bool {
+        guard
+            let maskReplayID = request.deferredMaskReplayID,
+            case .success = maskSnapshots[maskReplayID]
+        else {
+            return false
+        }
+
+        return true
+    }
+
+    private func takeContentSnapshot(for request: ContentSnapshotRequest, excludingMask: Bool) -> ContentSnapshotResult {
         do {
-            let resolvedRequest = try request.resolved()
+            let resolvedRequest = try request.resolved(excludingMask: excludingMask)
             let snapshot: ContentSnapshot
 
             if !resolvedRequest.needsSnapshot, let cachedSnapshot = request.previousSnapshotData?.snapshot {
@@ -156,7 +177,7 @@ internal final class ImageSnapshotter: ImageSnapshotting {
                         for: resolvedRequest.layer,
                         in: resolvedRequest.geometry.localRect,
                         opaque: request.isOpaque && resolvedRequest.geometry.renderBounds.equalTo(request.bounds),
-                        excludingMask: request.excludesMask
+                        excludingMask: excludingMask
                     ),
                     frame: resolvedRequest.geometry.frame,
                     layerClass: request.layerClass,
@@ -173,7 +194,8 @@ internal final class ImageSnapshotter: ImageSnapshotting {
                     localRect: resolvedRequest.geometry.localRect,
                     renderBounds: resolvedRequest.geometry.renderBounds,
                     bounds: request.bounds,
-                    dependencies: request.dependencies
+                    dependencies: request.dependencies,
+                    excludesMask: excludingMask
                 ),
                 forReplayID: request.replayID
             )

@@ -39,14 +39,16 @@ extension ContentSnapshotData {
         localRect: CGRect = .zero,
         bounds: CGRect = .zero,
         renderBounds: CGRect? = nil,
-        dependencies: [CALayerReference] = []
+        dependencies: [CALayerReference] = [],
+        excludesMask: Bool = false
     ) -> ContentSnapshotData {
         ContentSnapshotData(
             snapshot: snapshot,
             localRect: localRect,
             renderBounds: renderBounds ?? bounds,
             bounds: bounds,
-            dependencies: dependencies
+            dependencies: dependencies,
+            excludesMask: excludesMask
         )
     }
 }

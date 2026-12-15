@@ -28,7 +28,7 @@ struct ContentSnapshotRequestTests {
 
         // When / Then
         #expect(throws: ImageSnapshotRequestResolutionError.missingLayer) {
-            _ = try request.resolved()
+            _ = try request.resolved(excludingMask: false)
         }
     }
 
@@ -43,7 +43,7 @@ struct ContentSnapshotRequestTests {
 
         // When / Then
         #expect(throws: ImageSnapshotRequestResolutionError.invalidRect) {
-            _ = try request.resolved()
+            _ = try request.resolved(excludingMask: false)
         }
     }
 
@@ -60,7 +60,7 @@ struct ContentSnapshotRequestTests {
         let request = ContentSnapshotRequest.mockAny(layer: layer, hasContents: true)
 
         // When
-        let resolvedRequest = try request.resolved()
+        let resolvedRequest = try request.resolved(excludingMask: false)
 
         // Then
         #expect(resolvedRequest.layer === layer)
@@ -85,7 +85,7 @@ struct ContentSnapshotRequestTests {
         )
 
         // When
-        let resolvedRequest = try request.resolved()
+        let resolvedRequest = try request.resolved(excludingMask: false)
 
         // Then
         #expect(resolvedRequest.geometry.localRect == layer.bounds)
@@ -109,7 +109,7 @@ struct ContentSnapshotRequestTests {
         )
 
         // When
-        let resolvedRequest = try request.resolved()
+        let resolvedRequest = try request.resolved(excludingMask: false)
 
         // Then
         #expect(resolvedRequest.geometry.localRect == layer.bounds)
@@ -132,7 +132,7 @@ struct ContentSnapshotRequestTests {
         )
 
         // When
-        let resolvedRequest = try request.resolved()
+        let resolvedRequest = try request.resolved(excludingMask: false)
 
         // Then
         #expect(resolvedRequest.geometry.localRect == layer.bounds)
@@ -156,7 +156,7 @@ struct ContentSnapshotRequestTests {
         )
 
         // When
-        let resolvedRequest = try request.resolved()
+        let resolvedRequest = try request.resolved(excludingMask: false)
 
         // Then
         #expect(resolvedRequest.geometry.localRect == layer.bounds)
@@ -180,7 +180,7 @@ struct ContentSnapshotRequestTests {
         )
 
         // When
-        let resolvedRequest = try request.resolved()
+        let resolvedRequest = try request.resolved(excludingMask: false)
 
         // Then
         #expect(resolvedRequest.geometry.localRect == layer.bounds)
@@ -203,7 +203,7 @@ struct ContentSnapshotRequestTests {
         layer.frame = CGRect(x: 30, y: 40, width: 100, height: 40)
 
         // When
-        let resolvedRequest = try request.resolved()
+        let resolvedRequest = try request.resolved(excludingMask: false)
 
         // Then
         #expect(resolvedRequest.geometry.frame == capturedFrame)
@@ -231,7 +231,7 @@ struct ContentSnapshotRequestTests {
         )
 
         // When
-        let resolvedRequest = try request.resolved()
+        let resolvedRequest = try request.resolved(excludingMask: false)
 
         // Then
         #expect(resolvedRequest.geometry.localRect == localRect)
@@ -261,7 +261,7 @@ struct ContentSnapshotRequestTests {
         )
 
         // When
-        let resolvedRequest = try request.resolved()
+        let resolvedRequest = try request.resolved(excludingMask: false)
 
         // Then
         #expect(resolvedRequest.geometry.localRect == localRect)
@@ -294,7 +294,7 @@ extension ContentSnapshotRequest {
             ),
             isOpaque: layer.isOpaque,
             hasContents: hasContents,
-            excludesMask: false,
+            deferredMaskReplayID: nil,
             dependencies: dependencies,
             hasChanges: hasChanges,
             textAndInputPrivacyLevel: .maskAll,
