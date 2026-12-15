@@ -191,6 +191,8 @@ public enum Flags {
         /// - A context with a usable assignment token always fetches. After an authorization rejection, the client
         ///   always fetches until a fallback or a response re-establishes usable assignments.
         /// - Flags downloaded with an assignment token are not reused this way.
+        /// - Flags fetched with another client token, `env`, site or ``customFlagsEndpoint`` are not reused this way,
+        ///   for example after an app update that changes one of them.
         /// - Flags kept in memory after an authorization rejection are not reused this way. After a restart,
         ///   the same flags read from disk can be reused.
         /// - `.infinity` reuses stored flags until they reach ``staleAfter`` or ``expireAfter``. Without either limit,

@@ -192,6 +192,8 @@ flowchart LR
   - The assignments must also be under `staleAfter` and `expireAfter`, so the reuse window is the smallest of the three. A finite `refetchAfter` that is not less than one of these limits logs a warning.
   - A context with a usable `dd_assignment_token` always fetches. An active subject-authorization boundary also always fetches.
   - `FlagsData.assignmentAuthorized` marks assignments downloaded with a token (persisted) or kept after an authorization rejection (in memory only). Marked assignments and snapshots without the marker (written by earlier versions) are not reused.
+  - `FlagsData.storageScope` is a SHA-256 hash of the client token, `env`, site and `customFlagsEndpoint` (persisted). Only assignments with the scope of the current SDK context are reused, so an app update that changes one of these values fetches. Snapshots without a scope, and requests before the SDK context is known, are not reused.
+  - A reuse takes no request sequence number in the request diagnostics, so the first sent request keeps `trigger: initialization`. A reuse logs a console debug message. No telemetry records it.
   - No refetch timer and no background refresh. Until the stored assignments reach the age, setting the same context again does not refresh them.
   - `.infinity` reuses assignments until `staleAfter` or `expireAfter`. Without either limit, it logs a warning: the assignments are never fetched again for the same context. Zero, negative and NaN disable the option.
   - Reused disk assignments keep the `"CACHED"` reason.

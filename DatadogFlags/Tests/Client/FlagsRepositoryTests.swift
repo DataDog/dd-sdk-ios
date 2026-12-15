@@ -4872,6 +4872,24 @@ extension FlagsRepositoryTests {
         XCTAssertEqual(repository.context, Self.refetchContext)
     }
 
+    func testRefetchAfterLogsADebugMessageOnReuseOnly() throws {
+        let dd = DD.mockWith(logger: CoreLoggerMock())
+        defer { dd.reset() }
+        let now = Date()
+        let repository = try makeRefetchRepository(
+            fetcher: successFetcher(),
+            dateProvider: DateProviderMock(now: now),
+            refetchAfter: 60,
+            stored: storedFlagsData(age: 10, now: now)
+        )
+        defer { repository.flush() }
+
+        _ = setContextAndWait(repository)
+        _ = setContextAndWait(repository, FlagsEvaluationContext(targetingKey: "user-2"))
+
+        XCTAssertEqual(dd.logger.debugMessages.filter { $0 == FlagsRepository.refetchAfterReuseMessage }.count, 1)
+    }
+
     func testRefetchAfterReportsReconcilingThenReadyOnReuse() throws {
         let now = Date()
         let repository = try makeRefetchRepository(

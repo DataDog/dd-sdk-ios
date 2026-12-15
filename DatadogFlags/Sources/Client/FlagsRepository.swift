@@ -726,6 +726,9 @@ internal final class FlagsRepository {
 
     static let staleReason = "STALE"
 
+    static let refetchAfterReuseMessage =
+        "Flags: stored flags for this context are younger than `refetchAfter`. The client uses them and sends no request."
+
     private static func logFlagsStale() {
         DD.logger.debug("Flags reached `staleAfter`. The client serves them with reason STALE until a new response arrives.")
     }
@@ -1616,6 +1619,8 @@ extension FlagsRepository: FlagsRepositoryProtocol {
                 return
             }
             cancelTimeout()
+            // No telemetry records configuration loads, so a console debug message is the only signal of a reuse.
+            DD.logger.debug(Self.refetchAfterReuseMessage)
             Self.publishFirstFlags(publish)
             // The cache can be ready on the caller's stack. Keep completions off it, consistent with fetch completions.
             DispatchQueue.global(qos: .utility).async {
