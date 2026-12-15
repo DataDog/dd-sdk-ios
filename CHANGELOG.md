@@ -1,5 +1,6 @@
 # Unreleased
 
+- [FIX] Session Replay on iOS now records content and touches in all visible windows, not only the key window, so alerts and dialogs presented in a separate window appear in replays. See [#3595][]
 - [FEATURE] Flags: Add `Flags.Configuration.staleAfter` and `Flags.Configuration.expireAfter` to limit the age of served flags from the start of their request, until `setEvaluationContext` fetches new flags. Past `staleAfter`, the client still serves the flags with reason `STALE`, and the state becomes `.stale`. Past `expireAfter`, the client state becomes `.error` and evaluations return defaults until a new response arrives. Both are off by default. Adds `FlagsError.flagsExpired`; exhaustive switches need the new case. See [#3544][]
 
 # 3.23.0 / 24-11-2026
@@ -1336,6 +1337,7 @@ Release `2.0` introduces breaking changes. Follow the [Migration Guide](MIGRATIO
 [#3165]: https://github.com/DataDog/dd-sdk-ios/pull/3165
 [#3164]: https://github.com/DataDog/dd-sdk-ios/pull/3164
 [#3167]: https://github.com/DataDog/dd-sdk-ios/pull/3167
+[#3595]: https://github.com/DataDog/dd-sdk-ios/pull/3595
 [#3183]: https://github.com/DataDog/dd-sdk-ios/pull/3183
 [#3198]: https://github.com/DataDog/dd-sdk-ios/pull/3198
 [#3220]: https://github.com/DataDog/dd-sdk-ios/pull/3220
