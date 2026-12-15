@@ -42,6 +42,8 @@ internal final class DatadogTracer: OTTracer, OpenTelemetryApi.Tracer {
 
     /// The default service shared by this tracer's spans for client-side stats, or `nil` when stats are disabled.
     let defaultServiceForStats: SpanService.DefaultService?
+    /// Services of this tracer's unfinished spans for client-side stats, or `nil` when stats are disabled.
+    let localSpanServices: LocalSpanServices?
 
     // MARK: - Initialization
 
@@ -99,8 +101,10 @@ internal final class DatadogTracer: OTTracer, OpenTelemetryApi.Tracer {
                 }
             }
             self.defaultServiceForStats = defaultService
+            self.localSpanServices = LocalSpanServices()
         } else {
             self.defaultServiceForStats = nil
+            self.localSpanServices = nil
         }
     }
 

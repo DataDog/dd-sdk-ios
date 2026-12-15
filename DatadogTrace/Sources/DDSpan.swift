@@ -48,10 +48,12 @@ internal final class DDSpan: OTSpan, @unchecked Sendable {
         self.ddTracer = tracer
         var context = context
         if let defaultService = tracer.defaultServiceForStats {
-            context.serviceForStats = SpanService(
+            let service = SpanService(
                 defaultService: defaultService,
                 serviceOverride: tags[SpanTags.service]?.dd.decode()
             )
+            context.serviceForStats = service
+            tracer.localSpanServices?.insert(service, for: context.spanID)
         }
         self.ddContext = context
         self.startTime = startTime
@@ -62,6 +64,11 @@ internal final class DDSpan: OTSpan, @unchecked Sendable {
         self.isFinished = false
         self.eventBuilder = eventBuilder
         self.eventWriter = eventWriter
+    }
+
+    deinit {
+        // A span released without finishing must not stay in the tracer's services.
+        unregisterServiceForStats()
     }
 
     // MARK: - Open Tracing interface
@@ -153,6 +160,7 @@ internal final class DDSpan: OTSpan, @unchecked Sendable {
             ddTracer.removeSpan(span: self)
             activity.leave()
         }
+        unregisterServiceForStats()
 
         buildEventAndDispatch(finishTime: time, onSpanFinished: ddTracer.onSpanFinished)
     }
@@ -237,6 +245,12 @@ internal final class DDSpan: OTSpan, @unchecked Sendable {
     }
 
     // MARK: - Private
+
+    private func unregisterServiceForStats() {
+        if let service = ddContext.serviceForStats {
+            ddTracer.localSpanServices?.remove(service, for: ddContext.spanID)
+        }
+    }
 
     private func warnIfFinished(_ methodName: String) -> Bool {
         warnIfFinished(methodName, isFinished: isFinished)

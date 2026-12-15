@@ -120,11 +120,11 @@ internal class OTelSpanBuilder: OpenTelemetryApi.SpanBuilder {
             traceId = parentContext.traceId
             traceState = parentContext.traceState
             parentSpanID = parentContext.spanId
-            // TODO: RUM-19009 A local parent passed as a bare `SpanContext` has no service, so a child that
-            // changes the service is not detected as a service entry.
+            // A local parent passed as a bare `SpanContext` carries no service, so look it up while the parent is unfinished.
             parentForStats = parentContext.isRemote
                 ? .remote
-                : resolvedParent.service.map(DDSpanContext.StatsParent.local) ?? .unknown
+                : (resolvedParent.service ?? tracer.localSpanServices?.service(for: parentContext.spanId.toDatadog()))
+                    .map(DDSpanContext.StatsParent.local) ?? .unknown
         } else {
             // An invalid parent context starts a new trace, so the span has no parent.
             traceId = TraceId.random()

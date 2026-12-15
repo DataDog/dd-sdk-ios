@@ -116,6 +116,33 @@ internal final class SpanService: @unchecked Sendable {
     }
 }
 
+/// Services of a tracer's unfinished local spans, by span ID, so a child started from a bare local `SpanContext`
+/// can compare its service with its parent's.
+///
+/// It retains only `SpanService`, never spans. An entry is removed when its span finishes, or when the span is
+/// released without finishing, so the size is bounded by the number of unfinished spans in memory.
+internal final class LocalSpanServices: @unchecked Sendable {
+    @ReadWriteLock
+    private var services: [SpanID: SpanService] = [:]
+
+    func insert(_ service: SpanService, for spanID: SpanID) {
+        _services.mutate { $0[spanID] = service }
+    }
+
+    /// Removes the entry only if it still belongs to `service`, so a colliding span ID cannot drop another span's entry.
+    func remove(_ service: SpanService, for spanID: SpanID) {
+        _services.mutate {
+            if $0[spanID] === service {
+                $0[spanID] = nil
+            }
+        }
+    }
+
+    func service(for spanID: SpanID) -> SpanService? {
+        services[spanID]
+    }
+}
+
 /// Baggage items are used to propagate span information from parent to child. This propagation is
 /// unidirectional and recursive, so the grandchild of a span `A` will contain the `A's` baggage items,
 /// but `A` won't contain items of its descendants.
