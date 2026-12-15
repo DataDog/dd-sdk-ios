@@ -135,6 +135,23 @@ class EvaluationAggregatorTests: XCTestCase {
         XCTAssertEqual(featureScope.eventsWritten.count, 3, "Should have 2 from first flush + 1 from second flush")
     }
 
+    func testClearingAllDataDropsThePendingEvaluations() {
+        let aggregator = EvaluationAggregator(
+            dateProvider: DateProviderMock(now: .mockAny()),
+            featureScope: featureScope,
+            flushInterval: 100.0
+        )
+        aggregator.recordEvaluation(for: "before-clear", assignment: .mockAnyBoolean(), evaluationContext: .mockAny(), flagError: nil)
+
+        aggregator.clearAllData()
+        aggregator.sendEvaluations()
+        XCTAssertTrue(featureScope.eventsWritten.isEmpty)
+
+        aggregator.recordEvaluation(for: "after-clear", assignment: .mockAnyBoolean(), evaluationContext: .mockAny(), flagError: nil)
+        aggregator.sendEvaluations()
+        XCTAssertEqual(featureScope.eventsWritten(ofType: FlagEvaluationEvent.self).map(\.flag.key), ["after-clear"])
+    }
+
     // MARK: - Thread Safety
 
     func testGivenConcurrentAccess_whenRecordAndSend_itHandlesSafely() {
