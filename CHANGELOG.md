@@ -1,5 +1,7 @@
 # Unreleased
 
+- [FIX] Session Replay on iOS now records content and touches in all visible windows, not only the key window, so alerts and dialogs presented in a separate window appear in replays. See [#3595][]
+
 # 3.24.0 / 17-12-2026
 
 - [FEATURE] Add macOS support for native AppKit and SwiftUI apps on macOS 12.0 and later, through Swift Package Manager. RUM, Logs, Trace, Crash Reporting, WebView Tracking, and Feature Flags are available. Session Replay and Profiling are not available on macOS, and Mac Catalyst apps are not supported. See [#3440][]
@@ -1363,6 +1365,7 @@ Release `2.0` introduces breaking changes. Follow the [Migration Guide](MIGRATIO
 [#3165]: https://github.com/DataDog/dd-sdk-ios/pull/3165
 [#3164]: https://github.com/DataDog/dd-sdk-ios/pull/3164
 [#3167]: https://github.com/DataDog/dd-sdk-ios/pull/3167
+[#3595]: https://github.com/DataDog/dd-sdk-ios/pull/3595
 [#3183]: https://github.com/DataDog/dd-sdk-ios/pull/3183
 [#3198]: https://github.com/DataDog/dd-sdk-ios/pull/3198
 [#3220]: https://github.com/DataDog/dd-sdk-ios/pull/3220
