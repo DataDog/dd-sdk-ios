@@ -1263,7 +1263,6 @@ extension FlagsRepository: FlagsRepositoryProtocol {
         let parsedPolicy = Result { try context.experimentationOptOut(mode: experimentationOptOutMode) }
         let policy = try? parsedPolicy.get()
         let invalidContext = if case .failure = parsedPolicy { true } else { false }
-        var diagnostics: FlagsRequestDiagnostics.Snapshot?
         var contextUpdateID: UInt64 = 0
         var versionAtStart: UInt64 = 0
         var isFirstContextUpdate = false
@@ -1272,7 +1271,6 @@ extension FlagsRepository: FlagsRepositoryProtocol {
         // Request registration, assignments, and client state use the same synchronization boundary.
         // Listener delivery and public completions must remain outside this lock.
         _repositoryState.mutate { state in
-            diagnostics = requestDiagnostics.accept()
             state.telemetry.begin(context, installed: state.flagsData?.context)
             state.contextUpdateID += 1
             contextUpdateID = state.contextUpdateID
@@ -1286,6 +1284,8 @@ extension FlagsRepository: FlagsRepositoryProtocol {
             state.hasObservedAssignmentAuthorization = state.hasObservedAssignmentAuthorization || authorization.token != nil
             state.assignmentSubjectIsolationRequired = state.assignmentSubjectIsolationRequired || authorization.token != nil
             if invalidContext {
+                // An invalid context still takes a sequence number, as it did before requests could be skipped.
+                _ = requestDiagnostics.accept()
                 // Retain the last successful snapshot for a later valid context or offline restart.
                 state.telemetry.finish(context.targetingKey, installed: state.flagsData?.context)
                 notifyReconciling = stateManager.updateStateWithoutNotifying(.error)
@@ -1350,10 +1350,15 @@ extension FlagsRepository: FlagsRepositoryProtocol {
 
         let assignmentToken = authorization.token
         let flagAssignmentsFetcher = flagAssignmentsFetcher
+        let requestDiagnostics = requestDiagnostics
+        let repositoryLock = _repositoryState
         // The age limits and `refetchAfter` count from the request start, on the wall clock and on the monotonic clock.
         // Without them, the stored time stays the install time.
         let countsAgeFromRequest = hasAgeLimit || refetchAfter > 0
         func requestFlagAssignments(takeCompletion: @escaping () -> InitializationCompletion.Completion?) {
+            // Only a sent request takes a sequence number, so a reuse does not use up `trigger: initialization`.
+            var diagnostics: FlagsRequestDiagnostics.Snapshot?
+            repositoryLock.mutate { _ in diagnostics = requestDiagnostics.accept() }
             let requestDate = countsAgeFromRequest ? dateProvider.now : nil
             let requestUptime = countsAgeFromRequest ? uptime() : nil
             flagAssignmentsFetcher.flagAssignments(

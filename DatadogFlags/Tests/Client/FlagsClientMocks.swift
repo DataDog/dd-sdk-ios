@@ -217,6 +217,7 @@ final class FlagsRepositoryMock: FlagsRepositoryProtocol {
 final class FlagAssignmentsFetcherMock: FlagAssignmentsFetching {
     var experimentationOptOutPolicies: [ExperimentationOptOut?] = []
     var assignmentTokens: [String?] = []
+    var diagnostics: [FlagsRequestDiagnostics.Snapshot?] = []
     var flagAssignmentsStub: (
         (
             FlagsEvaluationContext,
@@ -244,6 +245,7 @@ final class FlagAssignmentsFetcherMock: FlagAssignmentsFetching {
     ) {
         experimentationOptOutPolicies.append(experimentationOptOut)
         assignmentTokens.append(assignmentToken)
+        self.diagnostics.append(diagnostics)
         flagAssignmentsStub?(evaluationContext, completion)
     }
 }

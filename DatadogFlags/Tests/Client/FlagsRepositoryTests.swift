@@ -5124,6 +5124,26 @@ extension FlagsRepositoryTests {
         }
     }
 
+    func testRefetchAfterReuseDoesNotUseUpARequestSequenceNumber() throws {
+        let now = Date()
+        let fetcher = successFetcher()
+        let repository = try makeRefetchRepository(
+            fetcher: fetcher,
+            dateProvider: DateProviderMock(now: now),
+            refetchAfter: 60,
+            stored: storedFlagsData(age: 10, now: now)
+        )
+        defer { repository.flush() }
+
+        _ = setContextAndWait(repository)
+        _ = setContextAndWait(repository, FlagsEvaluationContext(targetingKey: "user-2"))
+
+        XCTAssertEqual(fetcher.diagnostics.count, 1)
+        let fetch = try XCTUnwrap(fetcher.diagnostics.first??.fetch)
+        XCTAssertEqual(fetch.sequence, 1)
+        XCTAssertEqual(fetch.trigger, .initialization)
+    }
+
     func testRefetchAfterInfinityLogsAWarning() {
         let dd = DD.mockWith(logger: CoreLoggerMock())
         defer { dd.reset() }
