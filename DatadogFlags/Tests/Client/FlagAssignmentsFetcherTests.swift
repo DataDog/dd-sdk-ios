@@ -70,7 +70,7 @@ final class FlagAssignmentsFetcherTests: XCTestCase {
         waitForExpectations(timeout: 1)
         XCTAssertEqual(
             capturedRequest?.url?.absoluteString,
-            "https://preview.ff-cdn.us3.datadoghq.com/precompute-assignments"
+            "https://compute.ff-cdn.us3.datadoghq.com/precompute-assignments"
         )
         let flagAssignments = try XCTUnwrap(capturedResult?.get())
         XCTAssertEqual(flagAssignments.flags, .mockAny())
@@ -233,7 +233,7 @@ final class FlagAssignmentsFetcherTests: XCTestCase {
 
         // Then
         waitForExpectations(timeout: 1)
-        XCTAssertEqual(capturedRequest?.url?.host, "preview.ff-cdn.datadoghq.com")
+        XCTAssertEqual(capturedRequest?.url?.host, "compute.ff-cdn.datadoghq.com")
         XCTAssertNil(capturedRequest?.allHTTPHeaderFields?["X-Custom-Header"])
         XCTAssertEqual(capturedRequest?.value(forHTTPHeaderField: "dd-client-token"), featureScope.contextMock.clientToken)
     }
@@ -812,13 +812,13 @@ final class FlagAssignmentsFetcherTests: XCTestCase {
 
     func testFlagsEndpointForAllSites() {
         let flagsEndpoints: [(DatadogSite, String)] = [
-            (.us1, "https://preview.ff-cdn.datadoghq.com"),
-            (.us3, "https://preview.ff-cdn.us3.datadoghq.com"),
-            (.us5, "https://preview.ff-cdn.us5.datadoghq.com"),
-            (.eu1, "https://preview.ff-cdn.datadoghq.eu"),
-            (.ap1, "https://preview.ff-cdn.ap1.datadoghq.com"),
-            (.ap2, "https://preview.ff-cdn.ap2.datadoghq.com"),
-            (.uk1, "https://preview.ff-cdn.uk1.datadoghq.com"),
+            (.us1, "https://compute.ff-cdn.datadoghq.com"),
+            (.us3, "https://compute.ff-cdn.us3.datadoghq.com"),
+            (.us5, "https://compute.ff-cdn.us5.datadoghq.com"),
+            (.eu1, "https://compute.ff-cdn.datadoghq.eu"),
+            (.ap1, "https://compute.ff-cdn.ap1.datadoghq.com"),
+            (.ap2, "https://compute.ff-cdn.ap2.datadoghq.com"),
+            (.uk1, "https://compute.ff-cdn.uk1.datadoghq.com"),
         ]
 
         for (site, expectedEndpoint) in flagsEndpoints {
