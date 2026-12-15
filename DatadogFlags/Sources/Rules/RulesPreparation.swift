@@ -423,7 +423,7 @@ internal final class RulesPreparation {
                 try attribute(at: condition.attributeIndex),
                 try Self.comparator(condition.comparator),
                 salt: condition.salt,
-                length: Int(condition.length),
+                length: Self.int(condition.length, as: Int.self),
                 digest: condition.sha256,
                 negate: condition.negate
             )
@@ -448,6 +448,13 @@ internal final class RulesPreparation {
             height = 0
         }
         return RulesPreparedCondition(index: index, kind: kind, height: height)
+    }
+
+    /// A length or an array index from the configuration. On 32-bit watchOS, `Int` holds at most `Int32.max`, and
+    /// `Int(_:)` traps above it. A larger value becomes `T.max` instead: no string or array is that long, so the
+    /// condition does not match, as on 64-bit platforms and in the browser.
+    static func int<T: FixedWidthInteger & SignedInteger>(_ value: UInt32, as type: T.Type) -> T {
+        T(exactly: value) ?? T.max
     }
 
     private static func comparator(_ comparator: UFCNumericComparator) throws -> RulesPreparedCondition.NumericComparator {
@@ -509,7 +516,7 @@ internal final class RulesPreparation {
                 let segments = try path.segments.dropFirst().map { segment -> RulesPreparedAttribute.Segment in
                     switch segment.kind {
                     case .objectKeyStringIndex(let keyIndex)?: return .key(try string(at: keyIndex, "attribute path"))
-                    case .arrayIndex(let arrayIndex)?: return .index(Int(arrayIndex))
+                    case .arrayIndex(let arrayIndex)?: return .index(Self.int(arrayIndex, as: Int.self))
                     case nil: throw Invalid(message: "Invalid attribute path")
                     }
                 }

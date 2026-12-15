@@ -131,7 +131,7 @@ final class RulesSystemTestDataTests: XCTestCase {
             }
         }
         XCTAssertFalse(try caseFiles(in: "evaluation-suites/regex/cases").contains("backtracking.json"))
-        // At fe24ed2c, 57 cases run, from literals.json, semantics.json and unsupported-syntax.json.
+        // At 242f6d98, 437 cases run from 14 files: the suite has 449 outside backtracking.json, and 12 skip iOS.
         XCTAssertGreaterThan(executed, 0)
     }
 

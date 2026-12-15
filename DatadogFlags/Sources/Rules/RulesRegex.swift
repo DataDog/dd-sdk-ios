@@ -13,7 +13,17 @@ import Foundation
 /// - Only `\n` ends a line for `.`, `^` and `$`. ICU also uses `\r` and other line separators.
 /// - POSIX classes such as `[[:alnum:]]` are ASCII-only. ICU makes them Unicode classes.
 /// - `\s` is Unicode `White_Space`, `\v` is a vertical tab, and `\<`, `\>` and `\b{start}` are word boundaries.
+/// - Word boundaries are look-around with `\w`, which ICU defines as Rust does. ICU's own `\b` skips combining marks and
+///   join controls, which are word characters in Rust.
+/// - With the `i` flag, a cased letter becomes a class of one letter, such as `[s]`, also when an escape writes it. ICU
+///   compares literal text with full case folding, so `(?i)ss` would match `ß`, but compares a class with simple case
+///   folding, as Rust does. ICU also reads a class that folds to one character as literal text. So a letter with a full
+///   folding but no simple case variant, such as `ﬀ`, becomes `(?-i:ﬀ)`, alone or as a class of one letter: Rust
+///   matches only that letter.
 /// - Verbose mode `(?x)` and the `u` and `U` flags are handled here. ICU does not know `(?P<name>...)`, so groups do not capture.
+///   In verbose mode, whitespace and `#` comments are also ignored where Rust ignores them inside a token: in a counted
+///   repetition and before its lazy `?`, in the braces of `\x{...}`, `\p{...}` and `\b{...}`, between hexadecimal digits,
+///   and between the `(` and the `?` of a group.
 /// - A repetition of a repetition, such as `a*+`, repeats the inner repetition, as in Rust. ICU would read `a*+` as possessive.
 /// - Syntax that the Rust crate rejects is invalid: look-around, backreferences and atomic groups.
 /// - `(?-u)` (ASCII mode) and `(?R)` (CRLF mode) have no translation and are invalid.
@@ -49,6 +59,7 @@ internal struct RulesRegex {
 /// Translates a Rust `regex` pattern to an equivalent ICU pattern, or returns `nil` for invalid syntax.
 private struct RustRegexTranslator {
     private struct Flags {
+        var caseInsensitive = false
         var multiLine = false
         var verbose = false
     }
@@ -118,7 +129,13 @@ private struct RustRegexTranslator {
             try escape()
         case "[":
             let start = output.count
-            output.append(try characterClass())
+            let (set, onlyScalar) = try characterClass()
+            // ICU would read the class as literal text with full case folding. See `noSimpleCaseVariant`.
+            if let onlyScalar, flags[flags.count - 1].caseInsensitive, Self.noSimpleCaseVariant.contains(onlyScalar.value) {
+                output.append("(?-i:" + Self.literal(onlyScalar) + ")")
+            } else {
+                output.append(set)
+            }
             expression(startingAt: start)
         case "(":
             try openGroup()
@@ -150,8 +167,23 @@ private struct RustRegexTranslator {
             expression(flags[flags.count - 1].multiLine ? "$" : "\\z", isAssertion: true)
         default:
             advance()
-            expression(Self.literal(scalar))
+            expression(literalOutsideClass(scalar))
         }
+    }
+
+    /// A literal outside a class, in the case-insensitive form that the `i` flag needs.
+    private func literalOutsideClass(_ scalar: Unicode.Scalar) -> String {
+        guard flags[flags.count - 1].caseInsensitive else {
+            return Self.literal(scalar)
+        }
+        if Self.noSimpleCaseVariant.contains(scalar.value) {
+            return "(?-i:" + Self.literal(scalar) + ")"
+        }
+        let properties = scalar.properties
+        if properties.isLowercase || properties.isUppercase || properties.generalCategory == .titlecaseLetter {
+            return "[" + Self.literal(scalar) + "]"
+        }
+        return Self.literal(scalar)
     }
 
     /// Writes an item that a repetition can repeat.
@@ -202,31 +234,50 @@ private struct RustRegexTranslator {
     }
 
     /// `{n}`, `{n,}` or `{n,m}`, with optional whitespace. Any other use of `{` is invalid in the Rust dialect.
+    /// In verbose mode, Rust also skips whitespace and comments after `{`, after `,`, and between `}` and a lazy `?`.
     private mutating func countedRepetition() throws {
         advance()
-        skipWhitespace()
-        let minimum = readDigits()
-        guard let lower = UInt32(minimum) else {
-            throw InvalidPattern()
-        }
-        skipWhitespace()
-        var text = "{" + minimum
+        skipAllVerboseWhitespace()
+        let lower = try decimal()
+        var text = "{" + String(lower)
         if peek() == "," {
             advance()
-            skipWhitespace()
-            let maximum = readDigits()
-            if !maximum.isEmpty {
-                guard let upper = UInt32(maximum), lower <= upper else {
+            skipAllVerboseWhitespace()
+            text += ","
+            if peek() != "}" {
+                let upper = try decimal()
+                guard lower <= upper else {
                     throw InvalidPattern()
                 }
+                text += String(upper)
             }
-            skipWhitespace()
-            text += "," + maximum
         }
         guard next() == "}" else {
             throw InvalidPattern()
         }
+        // `a{2} ?` is a lazy `a{2}`, not an optional one.
+        skipAllVerboseWhitespace()
         try repetition(text + "}", minimum: lower)
+    }
+
+    /// The number of a counted repetition, as Rust reads it: whitespace around the digits is skipped in every mode, and
+    /// in verbose mode, whitespace and comments between the digits are skipped too.
+    private mutating func decimal() throws -> UInt32 {
+        skipWhitespace()
+        var digits = ""
+        while let scalar = peek(), ("0"..."9").contains(scalar) {
+            digits.unicodeScalars.append(scalar)
+            advance()
+            skipAllVerboseWhitespace()
+        }
+        while let scalar = peek(), scalar.properties.isWhitespace {
+            advance()
+            skipAllVerboseWhitespace()
+        }
+        guard let value = UInt32(digits) else {
+            throw InvalidPattern()
+        }
+        return value
     }
 
     private mutating func escape() throws {
@@ -237,8 +288,10 @@ private struct RustRegexTranslator {
         switch scalar {
         case "d", "D", "w", "W":
             expression("\\" + String(scalar))
-        case "B", "A", "z":
+        case "A", "z":
             expression("\\" + String(scalar), isAssertion: true)
+        case "B":
+            expression(Self.notWordBoundary, isAssertion: true)
         case "s":
             expression("\\p{White_Space}")
         case "S":
@@ -248,31 +301,49 @@ private struct RustRegexTranslator {
         case "b":
             expression(try wordBoundary(), isAssertion: true)
         case "<":
-            expression("\\b(?=\\w)", isAssertion: true)
+            expression(Self.wordStart, isAssertion: true)
         case ">":
-            expression("\\b(?<=\\w)", isAssertion: true)
+            expression(Self.wordEnd, isAssertion: true)
         default:
-            expression(Self.literal(try literalEscape(scalar)))
+            expression(literalOutsideClass(try literalEscape(scalar)))
         }
     }
 
     /// `\b`, or `\b{start}`, `\b{end}`, `\b{start-half}` and `\b{end-half}`. `\b{2}` is a repeated `\b`.
+    /// As in Rust, the `{` must come right after `b`, and the first character after it that is not verbose whitespace
+    /// decides: an ASCII letter or `-` starts a name, and anything else starts a counted repetition.
     private mutating func wordBoundary() throws -> String {
-        guard peek() == "{", let first = peek(offset: 1), first.properties.isAlphabetic else {
-            return "\\b"
+        guard peek() == "{", let first = peekPastAllVerboseWhitespace(offset: 1), Self.isWordBoundaryNameScalar(first) else {
+            return Self.wordBoundary
         }
         advance()
-        switch try readBraced() {
-        case "start": return "\\b(?=\\w)"
-        case "end": return "\\b(?<=\\w)"
+        skipAllVerboseWhitespace()
+        var name = ""
+        while let scalar = peek(), Self.isWordBoundaryNameScalar(scalar) {
+            name.unicodeScalars.append(scalar)
+            advance()
+            skipAllVerboseWhitespace()
+        }
+        guard next() == "}" else {
+            throw InvalidPattern()
+        }
+        switch name {
+        case "start": return Self.wordStart
+        case "end": return Self.wordEnd
         case "start-half": return "(?<!\\w)"
         case "end-half": return "(?!\\w)"
         default: throw InvalidPattern()
         }
     }
 
+    private static func isWordBoundaryNameScalar(_ scalar: Unicode.Scalar) -> Bool {
+        ("a"..."z").contains(scalar) || ("A"..."Z").contains(scalar) || scalar == "-"
+    }
+
     /// The `{Name}` of a Unicode class. ICU needs braces for one-letter names, and uses `=` where Rust also accepts `:`.
+    /// In verbose mode, Rust skips whitespace and comments after the `p`.
     private mutating func property() throws -> String {
+        skipAllVerboseWhitespace()
         guard let scalar = next() else {
             throw InvalidPattern()
         }
@@ -311,13 +382,18 @@ private struct RustRegexTranslator {
     }
 
     /// A fixed number of hexadecimal digits, or any number of them in braces.
+    /// In verbose mode, Rust skips whitespace and comments after the letter and between the digits.
     private mutating func hexScalar(digits count: Int) throws -> Unicode.Scalar {
+        skipAllVerboseWhitespace()
         var hex = ""
         if peek() == "{" {
             advance()
             hex = try readBraced()
         } else {
-            for _ in 0..<count {
+            for index in 0..<count {
+                if index > 0 {
+                    skipAllVerboseWhitespace()
+                }
                 guard let scalar = next() else {
                     throw InvalidPattern()
                 }
@@ -335,6 +411,8 @@ private struct RustRegexTranslator {
 
     private mutating func openGroup() throws {
         advance()
+        // In verbose mode, Rust skips whitespace and comments between `(` and `?`, so `( ?i)` is a flag group.
+        skipAllVerboseWhitespace()
         noExpression()
         guard peek() == "?" else {
             // A capture group. Only matching matters, so it does not capture.
@@ -415,6 +493,9 @@ private struct RustRegexTranslator {
                 hasFlag = true
                 lastWasNegation = false
                 switch scalar {
+                case "i":
+                    current.caseInsensitive = !isNegated
+                    isNegated ? disabled.unicodeScalars.append(scalar) : enabled.unicodeScalars.append(scalar)
                 case "m":
                     current.multiLine = !isNegated
                     isNegated ? disabled.unicodeScalars.append(scalar) : enabled.unicodeScalars.append(scalar)
@@ -439,7 +520,8 @@ private struct RustRegexTranslator {
     /// Translates a class starting at `[`, and returns it as an ICU set.
     /// In verbose mode, whitespace can come before and after `^`, and after each leading `-`.
     /// `depth` is 1 for a class that is not inside another class.
-    private mutating func characterClass(depth: Int = 1) throws -> String {
+    /// `onlyScalar` is the one character of a class that lists only that character, such as `[ﬀ]` or `[a[a]]`.
+    private mutating func characterClass(depth: Int = 1) throws -> (set: String, onlyScalar: Unicode.Scalar?) {
         guard depth <= Self.maximumClassNesting else {
             throw InvalidPattern()
         }
@@ -454,15 +536,31 @@ private struct RustRegexTranslator {
         var operands: [String] = []
         var operators: [String] = []
         var union = ""
+        // Track one scalar until another item rules out a singleton.
+        var singleScalar: Unicode.Scalar?
+        var canBeSingleton = !isNegated
+        func record(_ scalar: Unicode.Scalar?) {
+            guard canBeSingleton else {
+                return
+            }
+            if let scalar, singleScalar == nil || singleScalar == scalar {
+                singleScalar = scalar
+            } else {
+                singleScalar = nil
+                canBeSingleton = false
+            }
+        }
         // Leading `-` are literals. A `]` right after the opening bracket is also a literal.
         while peek() == "-" {
             advance()
             skipAllVerboseWhitespace()
             union += Self.literal("-")
+            record("-")
         }
         if union.isEmpty && peek() == "]" {
             advance()
             union += Self.literal("]")
+            record("]")
         }
         while true {
             skipAllVerboseWhitespace()
@@ -474,7 +572,14 @@ private struct RustRegexTranslator {
                 break
             }
             if scalar == "[" {
-                union += try asciiClass() ?? characterClass(depth: depth + 1)
+                if let ascii = asciiClass() {
+                    union += ascii
+                    record(nil)
+                } else {
+                    let nested = try characterClass(depth: depth + 1)
+                    union += nested.set
+                    record(nested.onlyScalar)
+                }
                 continue
             }
             if (scalar == "&" || scalar == "-" || scalar == "~") && peek(offset: 1) == scalar {
@@ -484,10 +589,12 @@ private struct RustRegexTranslator {
                 union = ""
                 continue
             }
-            union += try classRange()
+            let range = try classRange()
+            union += range.icu
+            record(range.onlyScalar)
         }
         guard !operators.isEmpty else {
-            return (isNegated ? "[^" : "[") + union + "]"
+            return ((isNegated ? "[^" : "[") + union + "]", singleScalar)
         }
         operands.append(union)
         // Rust applies the operators from left to right, and an empty operand is the empty set. ICU has `&&` and `--`,
@@ -505,7 +612,7 @@ private struct RustRegexTranslator {
                 set = "[" + set + setOperator + right + "]"
             }
         }
-        return isNegated ? "[^" + set + "]" : set
+        return (isNegated ? "[^" + set + "]" : set, nil)
     }
 
     /// Counts the `count` bytes that one more `~~` copies, or throws if the pattern would copy more than
@@ -540,12 +647,13 @@ private struct RustRegexTranslator {
         return (isNegated ? "[^" : "[") + members + "]"
     }
 
-    private mutating func classRange() throws -> String {
+    /// One item or one range of a class. `onlyScalar` is set for a literal, or a range of one character.
+    private mutating func classRange() throws -> (icu: String, onlyScalar: Unicode.Scalar?) {
         let start = try classItem()
         skipAllVerboseWhitespace()
         // `-` before `]` is a literal, and `--` is a set difference. In verbose mode, whitespace can come after `-`.
         guard peek() == "-", let following = peekPastVerboseWhitespace(), following != "]", following != "-" else {
-            return start.icu
+            return (start.icu, start.scalar)
         }
         advance()
         skipAllVerboseWhitespace()
@@ -553,7 +661,7 @@ private struct RustRegexTranslator {
         guard let lower = start.scalar, let upper = end.scalar, lower.value <= upper.value else {
             throw InvalidPattern()
         }
-        return Self.literal(lower) + "-" + Self.literal(upper)
+        return (Self.literal(lower) + "-" + Self.literal(upper), lower == upper ? lower : nil)
     }
 
     /// One literal or one escape class in a set. `scalar` is set for a literal, which can bound a range.
@@ -601,31 +709,26 @@ private struct RustRegexTranslator {
         return scalar
     }
 
-    private mutating func readDigits() -> String {
-        var digits = ""
-        while let scalar = peek(), ("0"..."9").contains(scalar) {
-            digits.unicodeScalars.append(scalar)
-            advance()
-        }
-        return digits
-    }
-
     private mutating func skipWhitespace() {
         while let scalar = peek(), scalar.properties.isWhitespace {
             advance()
         }
     }
 
-    /// Reads up to and including the next `}`, and returns the text before it.
+    /// Reads up to and including the next `}`, and returns the text before it. In verbose mode, Rust skips whitespace and
+    /// comments in braces.
     private mutating func readBraced() throws -> String {
         var text = ""
-        while let scalar = next() {
+        while true {
+            skipAllVerboseWhitespace()
+            guard let scalar = next() else {
+                throw InvalidPattern()
+            }
             if scalar == "}" {
                 return text
             }
             text.unicodeScalars.append(scalar)
         }
-        throw InvalidPattern()
     }
 
     /// In verbose mode, skips one whitespace or one `#` comment and returns `true`.
@@ -649,6 +752,27 @@ private struct RustRegexTranslator {
         while skipVerboseWhitespace() {}
     }
 
+    /// The scalar at `offset`, or in verbose mode, the first one at or after it that is not whitespace or in a comment.
+    private func peekPastAllVerboseWhitespace(offset start: Int) -> Unicode.Scalar? {
+        var offset = start
+        guard flags[flags.count - 1].verbose else {
+            return peek(offset: offset)
+        }
+        while let scalar = peek(offset: offset) {
+            if scalar.properties.isWhitespace {
+                offset += 1
+            } else if scalar == "#" {
+                while let skipped = peek(offset: offset), skipped != "\n" {
+                    offset += 1
+                }
+                offset += 1
+            } else {
+                break
+            }
+        }
+        return peek(offset: offset)
+    }
+
     /// The scalar after the next one. In verbose mode, whitespace and one `#` before it are skipped, but not the rest
     /// of a comment: the Rust parser looks ahead this way to decide whether a `-` in a class starts a range.
     private func peekPastVerboseWhitespace() -> Unicode.Scalar? {
@@ -665,6 +789,23 @@ private struct RustRegexTranslator {
     }
 
     // MARK: - Output
+
+    /// Word boundaries with ICU's `\w`, which is Rust's: letters, marks, decimal numbers, connector punctuation and join
+    /// controls. ICU's `\b` and `\B` skip combining marks and join controls instead.
+    private static let wordStart = "(?<!\\w)(?=\\w)"
+    private static let wordEnd = "(?<=\\w)(?!\\w)"
+    private static let wordBoundary = "(?:" + wordStart + "|" + wordEnd + ")"
+    private static let notWordBoundary = "(?:(?<=\\w)(?=\\w)|(?<!\\w)(?!\\w))"
+
+    /// The letters whose full case folding has several characters and whose simple case folding, which Rust uses, has no
+    /// other letter: the characters of CaseFolding.txt (Unicode 15) with an F mapping and no C or S mapping to or from
+    /// them. `ﬀ` folds fully to `ff`, and simply only to itself. Android uses the same list.
+    private static let noSimpleCaseVariant: Set<UInt32> = [
+        0x0130, 0x0149, 0x01F0, 0x0587, 0x1E96, 0x1E97, 0x1E98, 0x1E99, 0x1E9A, 0x1F50, 0x1F52, 0x1F54, 0x1F56,
+        0x1FB2, 0x1FB4, 0x1FB6, 0x1FB7, 0x1FC2, 0x1FC4, 0x1FC6, 0x1FC7, 0x1FD2, 0x1FD6, 0x1FD7, 0x1FE2, 0x1FE4,
+        0x1FE6, 0x1FE7, 0x1FF2, 0x1FF4, 0x1FF6, 0x1FF7, 0xFB00, 0xFB01, 0xFB02, 0xFB03, 0xFB04, 0xFB13, 0xFB14,
+        0xFB15, 0xFB16, 0xFB17,
+    ]
 
     private static let asciiClasses: [String: String] = [
         "alnum": "0-9A-Za-z",
