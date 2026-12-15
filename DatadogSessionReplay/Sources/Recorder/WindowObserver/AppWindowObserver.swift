@@ -7,8 +7,15 @@
 #if os(iOS)
 import UIKit
 
-/// A type observing the application object and finding the most relevant window for session replay recording.
+/// A type observing the application object and finding the most relevant window(s) for session replay recording.
 internal protocol AppWindowObserver {
     var relevantWindow: UIWindow? { get }
+    var relevantWindows: [UIWindow] { get }
+}
+
+internal extension AppWindowObserver {
+    var relevantWindows: [UIWindow] {
+        relevantWindow.map { [$0] } ?? []
+    }
 }
 #endif
