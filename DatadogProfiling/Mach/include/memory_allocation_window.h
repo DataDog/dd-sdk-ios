@@ -65,7 +65,7 @@ typedef struct {
 } dd_memory_allocation_window_diagnostics_t;
 
 typedef struct {
-    /// Counts for the closed allocation window; cleared by the next close/start.
+    /// Cumulative counts for the captured window; replaced by the next capture/start.
     uint64_t recorded_allocations;
     uint64_t peak_recorded_allocations;
     uint64_t dropped_alloc_records;
@@ -113,10 +113,16 @@ bool dd_memory_allocation_window_remove(
 /// Record/capture ordering is serialized; aggregation and Swift name resolution
 /// must run outside allocation observers and Mach thread suspension.
 ///
-/// Lifecycle, close, view and closed-diagnostics readers must be serialized by
+/// Lifecycle, capture, view and closed-diagnostics readers must be serialized by
 /// the owner on the background profiler queue. record/remove may run concurrently.
-/// Returned views survive record/remove/stop, until the next close/start/destroy.
+/// Returned views survive record/remove/stop, until the next capture/start/destroy.
 bool dd_memory_allocation_window_close(
+    dd_memory_allocation_window_t *window, uint64_t generation);
+
+/// Captures allocation totals and live objects without closing the window.
+/// Subsequent captures include the same allocation records until close/start.
+/// Uses the same serialization and view-lifetime contract as close.
+bool dd_memory_allocation_window_snapshot(
     dd_memory_allocation_window_t *window, uint64_t generation);
 
 dd_memory_aggregation_view_t dd_memory_allocation_window_view(

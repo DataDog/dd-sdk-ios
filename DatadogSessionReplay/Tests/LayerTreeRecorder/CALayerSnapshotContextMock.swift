@@ -9,12 +9,14 @@ import DatadogInternal
 import UIKit
 import WebKit
 
+@_spi(Internal)
 @testable import DatadogSessionReplay
 
 extension CALayerSnapshot.Context {
     static func mockAny(
         textAndInputPrivacyLevel: TextAndInputPrivacyLevel = .maskAll,
         imagePrivacyLevel: ImagePrivacyLevel = .maskAll,
+        customImageSemantics: CustomImageSemanticsProvider? = nil,
         heatmapsEnabled: Bool = false,
         webViewCache: NSHashTable<WKWebView> = .weakObjects(),
         embeddedContentViewCache: NSHashTable<UIView> = .weakObjects()
@@ -22,6 +24,7 @@ extension CALayerSnapshot.Context {
         .init(
             textAndInputPrivacyLevel: textAndInputPrivacyLevel,
             imagePrivacyLevel: imagePrivacyLevel,
+            customImageSemantics: customImageSemantics,
             heatmapsEnabled: heatmapsEnabled,
             webViewCache: webViewCache,
             embeddedContentViewCache: embeddedContentViewCache

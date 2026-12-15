@@ -135,6 +135,8 @@ internal final class DatadogProfiler: ProfileSnapshotProvider, @unchecked Sendab
     deinit {
         dd_profiler_set_allocation_failure_callback(Unmanaged.passUnretained(self).toOpaque(), nil)
         stopScheduling()
+        dd_profiler_stop()
+        discardCurrentProfile()
     }
 }
 
@@ -695,7 +697,7 @@ private extension DatadogProfiler {
                 filename: ProfileAttachments.Constants.pprofFilename,
                 data: Data(bytes: bytes, count: count)
             ),
-            rumEvents: currentRUMVitals.values.map(RUMEvent.vital) + hangs.map(RUMEvent.hang) + longTasks.map(RUMEvent.longTask),
+            rumEvents: currentRUMVitals.values.map(RUMEvent.vital) + hangs.map(RUMEvent.error) + longTasks.map(RUMEvent.longTask),
             attributes: attributes,
             rumContext: currentRUMContext
         )

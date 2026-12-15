@@ -106,11 +106,13 @@ final class FlagsEvaluationIntegrationTests: XCTestCase {
         let protectedSubject = "sha256_a9491f4c1bf7b0cffbadcba2db8f028e4b3f2867cb59e1f3a0bc1968f3c51242"
         let rejected = try XCTUnwrap(evaluations.first { $0.flag.key == "flag" && $0.error?.message == "INVALID_CONTEXT" })
         XCTAssertEqual(rejected.targetingKey, protectedSubject)
+        XCTAssertNil(rejected.context)
         for key in ["flag", "string", "integer", "double", "object"] {
             let evaluation = try XCTUnwrap(evaluations.first { $0.flag.key == key && $0.allocation?.key == "ordinary" })
             XCTAssertNil(evaluation.error)
             XCTAssertNil(evaluation.runtimeDefaultUsed)
             XCTAssertEqual(evaluation.targetingKey, protectedSubject)
+            XCTAssertNil(evaluation.context)
             XCTAssertEqual(evaluation.evaluationCount, 1)
         }
         if mode == .futureExperimentsOnly {
@@ -298,6 +300,56 @@ final class FlagsEvaluationIntegrationTests: XCTestCase {
 
 /// Exercises native assignment loading and telemetry uploads over a loopback HTTP connection.
 final class FlagsEvaluationLocalIntakeTests: XCTestCase {
+    func testDeniedExposureIsDeliveredOnceAfterGrant() throws {
+        try assertUploadedExposure(initialConsent: .notGranted, changes: [.granted], expectedPhase: "granted")
+    }
+
+    func testPendingExposureIsDeliveredOnceAfterDenialAndGrant() throws {
+        try assertUploadedExposure(initialConsent: .pending, changes: [.notGranted, .granted], expectedPhase: "granted")
+    }
+
+    func testPendingExposureIsPromotedOnceOnGrant() throws {
+        try assertUploadedExposure(initialConsent: .pending, changes: [.granted], expectedPhase: "before")
+    }
+
+    private func assertUploadedExposure(initialConsent: TrackingConsent, changes: [TrackingConsent], expectedPhase: String) throws {
+        let ready = expectation(description: "exposure intake ready")
+        let server = try FlagsLocalIntake(ready: ready)
+        server.start()
+        wait(for: [ready], timeout: 5)
+        defer { server.stop() }
+
+        let instanceName = "flags-consent-\(UUID().uuidString)"
+        let core = Datadog.initialize(with: .init(clientToken: "local-intake-token", env: "local-test"), trackingConsent: initialConsent, instanceName: instanceName)
+        defer { Datadog.internalFlushAndDeinitialize(instanceName: instanceName) }
+        let nativeCore = try XCTUnwrap(core as? DatadogCore)
+        Flags.enable(with: .init(customExposureEndpoint: try server.url("exposures"), trackEvaluations: false), in: core)
+        nativeCore.flush()
+        let client = try XCTUnwrap(FlagsClient.create(in: core) as? FlagsClientInternal)
+        let assignment = FlagAssignment(allocationKey: "allocation", variationKey: "on", variation: .boolean(true), reason: "STATIC", doLog: true)
+        func evaluate(_ phase: String) {
+            client.sendFlagExposure(key: "flag", assignment: assignment, context: .init(targetingKey: "subject", attributes: ["phase": .string(phase)]))
+        }
+
+        evaluate("before")
+        nativeCore.flush()
+        for change in changes {
+            Datadog.set(trackingConsent: change, in: core)
+            nativeCore.flush()
+        }
+        evaluate("granted")
+        evaluate("repeat")
+        nativeCore.flushAndUpload()
+
+        let events = try server.events(at: "exposures")
+        let phases = try events.map { event in
+            let subject = try XCTUnwrap(event["subject"] as? [String: Any])
+            let attributes = try XCTUnwrap(subject["attributes"] as? [String: String])
+            return try XCTUnwrap(attributes["phase"])
+        }
+        XCTAssertEqual(phases, [expectedPhase])
+    }
+
     @MainActor
     func testSubjectSwitchDoesNotUploadPreviousSubjectsOptedOutEvaluations() throws {
         let ready = expectation(description: "local intake ready")
@@ -654,7 +706,7 @@ final class FlagsEvaluationLocalIntakeTests: XCTestCase {
         let pending = cachedClient.getBooleanDetails(key: "visible-flag", defaultValue: false)
         XCTAssertFalse(pending.value)
         XCTAssertEqual(pending.error, .providerNotReady)
-        XCTAssertNil(pending.reason)
+        XCTAssertEqual(pending.reason, "ERROR")
         XCTAssertNil(pending.variant)
         server.releaseAssignments(status: 500)
         wait(for: [changedFailed], timeout: 5)

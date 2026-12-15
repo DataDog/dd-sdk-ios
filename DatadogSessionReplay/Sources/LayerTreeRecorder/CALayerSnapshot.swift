@@ -121,12 +121,18 @@ extension CALayerSnapshot {
         }
 
         let absoluteFrame = layer.convert(layer.bounds, to: rootLayer)
+        let isFrameVisible = absoluteFrame.intersects(visibleBounds)
 
-        guard
-            !(absoluteFrame.isEmpty && layer.masksToBounds),
-            absoluteFrame.intersects(visibleBounds)
-        else {
-            return nil
+        // A clipping layer hides everything outside its frame, and a mask usually does too.
+        // Other layers are kept or dropped further down, once their sublayers are known.
+        if layer.masksToBounds {
+            guard !absoluteFrame.isEmpty, isFrameVisible else {
+                return nil
+            }
+        } else if layer.mask != nil {
+            guard isFrameVisible else {
+                return nil
+            }
         }
 
         var privacy = privacy
@@ -135,6 +141,10 @@ extension CALayerSnapshot {
         let observation = privacy.isPrivate
             ? SemanticObservation(semantics: .layer, ignoresSublayers: true)
             : SemanticObservation(layer: layer, absoluteFrame: absoluteFrame, context: context)
+
+        guard isFrameVisible || !observation.ignoresSublayers else {
+            return nil
+        }
 
         if observation.ignoresImagePrivacy, layer.privacyOverrides?.imagePrivacy == nil {
             privacy.imagePrivacyLevel = .maskNone
@@ -154,6 +164,10 @@ extension CALayerSnapshot {
                 privacy: privacy,
                 context: context
             )
+        }
+
+        guard isFrameVisible || !sublayers.isEmpty else {
+            return nil
         }
 
         let dependencies: [CALayer] = if observation.ignoresSublayers && !childVisibleBounds.isEmpty {
@@ -244,6 +258,11 @@ extension CALayerSnapshot.ContentGeometry {
         let renderBounds = layer.masksToBounds
             ? layer.bounds
             : dependencies.reduce(into: layer.bounds) { bounds, dependency in
+                // An offscreen dependency is only there for its visible sublayers.
+                guard dependency.convert(dependency.bounds, to: rootLayer).intersects(visibleBounds) else {
+                    return
+                }
+
                 bounds = bounds.union(dependency.convert(dependency.bounds, to: layer))
             }
 
@@ -317,12 +336,16 @@ extension CALayer {
         }
 
         let absoluteFrame = convert(bounds, to: rootLayer)
+        let isFrameVisible = absoluteFrame.intersects(visibleBounds)
 
-        guard
-            !(absoluteFrame.isEmpty && masksToBounds),
-            absoluteFrame.intersects(visibleBounds)
-        else {
-            return []
+        if masksToBounds {
+            guard !absoluteFrame.isEmpty, isFrameVisible else {
+                return []
+            }
+        } else if mask != nil {
+            guard isFrameVisible else {
+                return []
+            }
         }
 
         let childVisibleBounds = masksToBounds
@@ -338,6 +361,10 @@ extension CALayer {
                     visibleBounds: childVisibleBounds
                 )
             } ?? []
+        }
+
+        guard isFrameVisible || !sublayerDependencies.isEmpty else {
+            return []
         }
 
         return CollectionOfOne(self) + sublayerDependencies

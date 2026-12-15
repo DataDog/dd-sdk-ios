@@ -12,11 +12,40 @@ import DatadogRUM
 import DatadogProfiling
 
 struct ProfilingScenario: Scenario {
+    enum Workload: String {
+        case continuous = "ContinuousProfiling"
+        case cpu = "ProfilingCPU"
+        case heavyAllocations = "ProfilingHeavyAllocations"
+    }
+
+    private let workload: Workload
+
+    init(workload: Workload) {
+        self.workload = workload
+    }
+
     var initialViewController: UIViewController {
-        UIHostingController(rootView: ProfilingContentView())
+        switch workload {
+        case .continuous:
+            return UIHostingController(rootView: ContinuousProfilingContentView())
+        case .cpu:
+            return UIHostingController(rootView: ProfilingContentView())
+        case .heavyAllocations:
+            return UIHostingController(rootView: MemoryProfilingContentView())
+        }
     }
 
     func instrument(with info: AppInfo) {
+        let configuration: Profiling.Configuration
+        switch workload {
+        case .continuous:
+            configuration = .init(applicationLaunchSampleRate: .zero, cpuSampleRate: .maxSampleRate, memorySampleRate: .maxSampleRate)
+        case .cpu:
+            configuration = .init(applicationLaunchSampleRate: .zero, cpuSampleRate: .maxSampleRate, memorySampleRate: .zero)
+        case .heavyAllocations:
+            configuration = .init(applicationLaunchSampleRate: .zero, cpuSampleRate: .zero, memorySampleRate: .maxSampleRate)
+        }
+
         Datadog.initialize(
             with: .benchmark(info: info),
             trackingConsent: .granted
@@ -26,17 +55,14 @@ struct ProfilingScenario: Scenario {
             with: RUM.Configuration(
                 applicationID: info.applicationID,
                 longTaskThreshold: 0.1,
-                appHangThreshold: 0.4
+                appHangThreshold: 0.4,
+                // Heavy-allocation workloads create synthetic outliers in profiler diagnostics.
+                // Keep benchmark telemetry out of SDK health dashboards.
+                telemetrySampleRate: 0
             )
         )
 
-        RUMMonitor.shared().addAttribute(forKey: "scenario", value: "ContinuousProfiling")
-
-        Profiling.enable(
-            with: .init(
-                applicationLaunchSampleRate: .maxSampleRate,
-                cpuSampleRate: .maxSampleRate
-            )
-        )
+        RUMMonitor.shared().addAttribute(forKey: "scenario", value: workload.rawValue)
+        Profiling.enable(with: configuration)
     }
 }

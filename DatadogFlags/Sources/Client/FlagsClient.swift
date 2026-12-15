@@ -70,6 +70,34 @@ public final class FlagsClient {
         /// Default: `false`.
         public var enableEvaluationTelemetryOptOutParameter: Bool
 
+        /// Enables exposure logging for this client.
+        ///
+        /// When `false`, evaluations through this client are not exposures: the client sends nothing to the
+        /// exposures intake, records nothing in its exposure cache, and gives the OpenFeature provider's exposure
+        /// hook no exposure. A later evaluation of the same flag and subject through another client still logs its
+        /// exposure. Flag values and assignments are unchanged.
+        ///
+        /// This differs from ``Flags/Configuration/trackExposures`` set to `false`, which stops the sends to
+        /// Datadog but keeps exposures for the hook.
+        ///
+        /// This can only narrow ``Flags/Configuration/trackExposures``: when exposure logging is disabled
+        /// for the SDK, this client logs no exposures either.
+        ///
+        /// Default: `true`.
+        public var trackExposures: Bool
+
+        /// Enables flag evaluation reporting for this client.
+        ///
+        /// When `false`, evaluations through this client send no events to the evaluations intake and
+        /// add no feature flag evaluations to RUM. Flag values, assignments, and exposure logging are unchanged.
+        ///
+        /// This can only narrow ``Flags/Configuration/trackEvaluations`` and
+        /// ``Flags/Configuration/rumIntegrationEnabled``: when either is disabled for the SDK,
+        /// it stays disabled for this client.
+        ///
+        /// Default: `true`.
+        public var trackEvaluations: Bool
+
         /// Creates configuration for an individual Flags client.
         /// - Parameters:
         ///   - enableEvaluationTelemetryOptOutParameter: Enables per-subject opt-out from flag evaluation data,
@@ -77,12 +105,33 @@ public final class FlagsClient {
         ///   `dd_evaluation_telemetry_opt_out` to be boolean `true`.
         ///   Default: `false`.
         ///   - experimentationOptOutMode: How to apply the subject's `dd_experimentation_opt_out_at` timestamp. Default: `.disabled`.
+        ///   - trackExposures: Enables exposure logging for this client. Default: `true`.
+        ///   - trackEvaluations: Enables evaluation and RUM flag evaluation reporting for this client. Default: `true`.
         public init(
             enableEvaluationTelemetryOptOutParameter: Bool = false,
-            experimentationOptOutMode: ExperimentationOptOutMode = .disabled
+            experimentationOptOutMode: ExperimentationOptOutMode = .disabled,
+            trackExposures: Bool = true,
+            trackEvaluations: Bool = true
         ) {
             self.enableEvaluationTelemetryOptOutParameter = enableEvaluationTelemetryOptOutParameter
             self.experimentationOptOutMode = experimentationOptOutMode
+            self.trackExposures = trackExposures
+            self.trackEvaluations = trackEvaluations
+        }
+
+        /// Creates configuration for an individual Flags client.
+        ///
+        /// Preserves the initializer exported by earlier releases for binary compatibility.
+        public init(
+            enableEvaluationTelemetryOptOutParameter: Bool,
+            experimentationOptOutMode: ExperimentationOptOutMode
+        ) {
+            self.init(
+                enableEvaluationTelemetryOptOutParameter: enableEvaluationTelemetryOptOutParameter,
+                experimentationOptOutMode: experimentationOptOutMode,
+                trackExposures: true,
+                trackEvaluations: true
+            )
         }
 
         /// Creates configuration for an individual Flags client.
@@ -107,7 +156,11 @@ public final class FlagsClient {
         static let typeMismatch = "TYPE_MISMATCH"
         static let invalidContext = "INVALID_CONTEXT"
         static let general = "GENERAL"
+        static let parseError = "PARSE_ERROR"
     }
+
+    /// The OpenFeature reason of an evaluation that returns the default value because of an error.
+    static let errorReason = "ERROR"
 
     private let repository: any FlagsRepositoryProtocol
     private let exposureLogger: any ExposureLogging
@@ -276,6 +329,21 @@ public final class FlagsClient {
                 )
                 return client
             }
+            if let existing = client as? FlagsClient,
+               existing.configuration.trackExposures != configuration.trackExposures
+                || existing.configuration.trackEvaluations != configuration.trackEvaluations {
+                reportIssue(
+                    """
+                    Attempted to create a `FlagsClient` named '\(name)' with `trackExposures: \(configuration.trackExposures)` \
+                    and `trackEvaluations: \(configuration.trackEvaluations)`, but one already exists with \
+                    `trackExposures: \(existing.configuration.trackExposures)` \
+                    and `trackEvaluations: \(existing.configuration.trackEvaluations)`. \
+                    The existing client will be used, and new configuration will be ignored.
+                    """,
+                    in: core
+                )
+                return client
+            }
             reportIssue(
                 """
                 Attempted to create a `FlagsClient` named '\(name)', but one already exists. \
@@ -295,11 +363,18 @@ public final class FlagsClient {
                 featureScope: featureScope,
                 flagSelection: feature.flagSelection,
                 initializationTimeout: feature.initializationTimeout,
+                staleAfter: feature.staleAfter,
+                expireAfter: feature.expireAfter,
                 experimentationOptOutMode: configuration.experimentationOptOutMode
             ),
-            exposureLogger: feature.makeExposureLogger(featureScope),
-            evaluationLogger: feature.makeEvaluationLogger(featureScope),
-            rumFlagEvaluationReporter: feature.makeRUMFlagEvaluationReporter(featureScope),
+            // Per-client settings only narrow the SDK-wide ones. A client with a setting turned off gets a no-op logger,
+            // so a peek neither reaches the exposure hook nor marks the flag as exposed, and adds nothing to the
+            // evaluation aggregator, which all clients share.
+            exposureLogger: configuration.trackExposures ? feature.makeExposureLogger(featureScope) : NOPExposureLogger(),
+            evaluationLogger: configuration.trackEvaluations ? feature.makeEvaluationLogger(featureScope) : NOPEvaluationLogger(),
+            rumFlagEvaluationReporter: configuration.trackEvaluations
+                ? feature.makeRUMFlagEvaluationReporter(featureScope)
+                : NOPRUMFlagEvaluationReporter(),
             configuration: configuration
         )
 
@@ -326,6 +401,10 @@ extension FlagsClient: FlagsClientProtocol {
     }
 
     public func getDetails<T>(key: String, defaultValue: T) -> FlagDetails<T> where T: Equatable, T: FlagValue {
+        evaluate(key: key, defaultValue: defaultValue).details
+    }
+
+    fileprivate func evaluate<T>(key: String, defaultValue: T) -> FlagDetailsWithExposure<T> where T: Equatable, T: FlagValue {
         let snapshot = repository.evaluationSnapshot(for: key)
         let context = snapshot.context
         let trackEvaluationTelemetry = !configuration.enableEvaluationTelemetryOptOutParameter || !snapshot.telemetryOptedOut
@@ -340,28 +419,43 @@ extension FlagsClient: FlagsClientProtocol {
                 evaluationContext: snapshot.requestedContext ?? .empty,
                 flagError: EvaluationError.general
             )
-            return FlagDetails(key: key, value: defaultValue, error: .general)
+            return withExposure(FlagDetails(key: key, value: defaultValue, reason: Self.errorReason, error: .general), context: snapshot.requestedContext ?? .empty)
         }
 
         if snapshot.error == .invalidContext {
+            let evaluationContext = snapshot.requestedContext ?? .empty
             logEvaluation(
                 enabled: trackEvaluationTelemetry,
                 for: key,
                 assignment: defaultAssignment,
-                evaluationContext: snapshot.requestedContext ?? .empty,
+                evaluationContext: evaluationContext,
                 flagError: EvaluationError.invalidContext
             )
-            return FlagDetails(key: key, value: defaultValue, error: .invalidContext)
+            return withExposure(FlagDetails(key: key, value: defaultValue, reason: Self.errorReason, error: .invalidContext), context: evaluationContext)
         }
         guard let context else {
+            let evaluationContext = snapshot.requestedContext ?? .empty
             logEvaluation(
                 enabled: trackEvaluationTelemetry,
                 for: key,
                 assignment: defaultAssignment,
-                evaluationContext: snapshot.requestedContext ?? .empty,
+                evaluationContext: evaluationContext,
                 flagError: EvaluationError.providerNotReady
             )
-            return FlagDetails(key: key, value: defaultValue, error: .providerNotReady)
+            return withExposure(FlagDetails(key: key, value: defaultValue, reason: Self.errorReason, error: .providerNotReady), context: evaluationContext)
+        }
+
+        if snapshot.error == .parseError {
+            logEvaluation(
+                enabled: trackEvaluationTelemetry,
+                for: key,
+                assignment: defaultAssignment,
+                evaluationContext: context,
+                flagError: EvaluationError.parseError
+            )
+            var details = FlagDetails(key: key, value: defaultValue, reason: Self.errorReason, error: .parseError)
+            details.observeFullEvaluationData = snapshot.observeFullEvaluationData
+            return withExposure(details, context: context)
         }
 
         guard let flagAssignment = snapshot.assignment else {
@@ -372,9 +466,9 @@ extension FlagsClient: FlagsClientProtocol {
                 evaluationContext: context,
                 flagError: EvaluationError.flagNotFound
             )
-            var details = FlagDetails(key: key, value: defaultValue, error: .flagNotFound)
+            var details = FlagDetails(key: key, value: defaultValue, reason: Self.errorReason, error: .flagNotFound)
             details.observeFullEvaluationData = snapshot.observeFullEvaluationData
-            return details
+            return withExposure(details, context: context)
         }
 
         guard let value = flagAssignment.variation(as: T.self) else {
@@ -385,9 +479,9 @@ extension FlagsClient: FlagsClientProtocol {
                 evaluationContext: context,
                 flagError: EvaluationError.typeMismatch
             )
-            var details = FlagDetails(key: key, value: defaultValue, error: .typeMismatch)
+            var details = FlagDetails(key: key, value: defaultValue, reason: Self.errorReason, error: .typeMismatch)
             details.observeFullEvaluationData = snapshot.observeFullEvaluationData
-            return details
+            return withExposure(details, context: context)
         }
 
         var details = FlagDetails(
@@ -397,18 +491,23 @@ extension FlagsClient: FlagsClientProtocol {
             reason: flagAssignment.reason,
             allocationKey: flagAssignment.allocationKey.isEmpty ? nil : flagAssignment.allocationKey
         )
+        details.flagMetadata = flagAssignment.features.hookMetadata()
 
         details.observeFullEvaluationData = snapshot.observeFullEvaluationData
-        trackEvaluation(key: key, assignment: flagAssignment, context: context, trackEvaluationTelemetry: trackEvaluationTelemetry)
+        let decision = trackEvaluation(key: key, assignment: flagAssignment, context: context, trackEvaluationTelemetry: trackEvaluationTelemetry)
 
-        return details
+        // The provider's hook counts an exposure only with an allocation and a variant, as the Android SDK does.
+        // The Datadog send keeps its doLog-only rule.
+        let hookDecision = flagAssignment.hasExposureKeys ? decision : .notAnExposure
+        return withExposure(details, context: context, features: flagAssignment.features, decision: hookDecision)
     }
 
-    private func trackEvaluation(key: String, assignment: FlagAssignment, context: FlagsEvaluationContext, trackEvaluationTelemetry: Bool) {
-        sendFlagExposure(key: key, assignment: assignment, context: context)
+    @discardableResult
+    private func trackEvaluation(key: String, assignment: FlagAssignment, context: FlagsEvaluationContext, trackEvaluationTelemetry: Bool) -> ExposureDecision {
+        let decision = exposureLogger.logExposure(for: key, assignment: assignment, evaluationContext: context)
 
         guard trackEvaluationTelemetry else {
-            return
+            return decision
         }
 
         // Log directly instead of calling sendFlagEvaluationEvent, which would check context again.
@@ -423,6 +522,24 @@ extension FlagsClient: FlagsClientProtocol {
         rumFlagEvaluationReporter.sendFlagEvaluation(
             flagKey: key,
             value: assignment.variationKey
+        )
+        return decision
+    }
+
+    private func withExposure<T>(
+        _ details: FlagDetails<T>,
+        context: FlagsEvaluationContext,
+        features: [SplitFeature] = [],
+        decision: ExposureDecision = .notAnExposure
+    ) -> FlagDetailsWithExposure<T> {
+        FlagDetailsWithExposure(
+            details: details,
+            exposure: FlagExposureDecision(
+                isExposure: decision.isExposure,
+                isCacheHit: decision.isCacheHit,
+                targetingKey: context.hasTargetingKey ? context.targetingKey : nil,
+                features: features.values(for: .hook)
+            )
         )
     }
 
@@ -448,8 +565,13 @@ extension FlagsClient: FlagsClientProtocol {
 
 extension FlagsClient: FlagsClientInternal {
     @_spi(Internal)
+    public func getDetailsWithExposure<T>(key: String, defaultValue: T) -> FlagDetailsWithExposure<T>? where T: Equatable, T: FlagValue {
+        evaluate(key: key, defaultValue: defaultValue)
+    }
+
+    @_spi(Internal)
     public func getFlagAssignments() -> [String: FlagAssignment]? {
-        return repository.flagAssignments()
+        return repository.flagAssignments()?.filter { $0.value.hasRepresentableValue }
     }
 
     @_spi(Internal)
@@ -530,6 +652,12 @@ extension FlagsClient {
         guard let snapshot = repository.assignmentsSnapshot() else {
             return nil
         }
-        return (snapshot.flags, snapshot.observeFullEvaluationData)
+        return (snapshot.flags.filter { $0.value.hasRepresentableValue }, snapshot.observeFullEvaluationData)
+    }
+}
+
+private extension FlagAssignment {
+    var hasExposureKeys: Bool {
+        !allocationKey.allSatisfy(\.isWhitespace) && !variationKey.allSatisfy(\.isWhitespace)
     }
 }

@@ -53,6 +53,40 @@ final class MemoryAllocationWindowTests: XCTestCase {
         XCTAssertTrue(closeWindow().isEmpty)
     }
 
+    func testSnapshotsRetainTransientAllocationsAndRefreshLiveObjectsUntilClose() {
+        XCTAssertEqual(record(sample(at: 0x10000, size: 16)), DD_MEMORY_LIVE_SET_INSERTED)
+        let storageBytes = dd_memory_allocation_window_diagnostics(window).storage_bytes
+        assertTotals(snapshotWindow(), allocObjects: 1, allocSpace: 16, inuseObjects: 1, inuseSpace: 16)
+        XCTAssertTrue(remove(0x10000))
+        XCTAssertEqual(record(sample(at: 0x20000, size: 8)), DD_MEMORY_LIVE_SET_INSERTED)
+
+        for _ in 0..<3 {
+            assertTotals(snapshotWindow(), allocObjects: 2, allocSpace: 24, inuseObjects: 1, inuseSpace: 8)
+            XCTAssertEqual(dd_memory_allocation_window_diagnostics(window).recorded_allocations, 2)
+            XCTAssertEqual(dd_memory_allocation_window_diagnostics(window).storage_bytes, storageBytes)
+        }
+        assertTotals(closeWindow(), allocObjects: 2, allocSpace: 24, inuseObjects: 1, inuseSpace: 8)
+        assertTotals(snapshotWindow(), allocObjects: 0, allocSpace: 0, inuseObjects: 1, inuseSpace: 8)
+    }
+
+    func testSnapshotsKeepAllocationLogBoundedUntilClose() {
+        let capacity = Int(DD_MEMORY_ALLOCATION_WINDOW_CAPACITY)
+        for _ in 0..<capacity {
+            XCTAssertEqual(record(sample(at: 0x10000, size: 1)), DD_MEMORY_LIVE_SET_INSERTED)
+            XCTAssertTrue(remove(0x10000))
+        }
+        assertTotals(snapshotWindow(), allocObjects: Double(capacity), allocSpace: Double(capacity), inuseObjects: 0, inuseSpace: 0)
+        XCTAssertEqual(record(sample(at: 0x20000, size: 8)), DD_MEMORY_LIVE_SET_INSERTED)
+        assertTotals(snapshotWindow(), allocObjects: Double(capacity), allocSpace: Double(capacity), inuseObjects: 1, inuseSpace: 8)
+        let diagnostics = dd_memory_allocation_window_diagnostics(window)
+        XCTAssertEqual(diagnostics.recorded_allocations, UInt64(capacity))
+        XCTAssertEqual(diagnostics.dropped_alloc_records, 1)
+
+        _ = closeWindow()
+        XCTAssertEqual(record(sample(at: 0x30000, size: 4)), DD_MEMORY_LIVE_SET_INSERTED)
+        assertTotals(snapshotWindow(), allocObjects: 1, allocSpace: 4, inuseObjects: 2, inuseSpace: 12)
+    }
+
     func testTransientAndRetainedObjectsAggregateIndependentlyWithFractionalWeights() {
         XCTAssertEqual(record(sample(at: 0x10000, size: 3, weight: 0.4)), DD_MEMORY_LIVE_SET_INSERTED)
         XCTAssertTrue(remove(0x10000))
@@ -475,7 +509,11 @@ final class MemoryAllocationWindowTests: XCTestCase {
                 if finished.wait(timeout: .now()) == .timedOut {
                     overlappingCloses += 1
                 }
-                for aggregate in closeWindow() {
+                let snapshot = snapshotWindow()
+                let snapshotAllocations = snapshot.reduce(0) { $0 + $1.alloc_objects }
+                let closedWindow = closeWindow()
+                XCTAssertGreaterThanOrEqual(closedWindow.reduce(0) { $0 + $1.alloc_objects }, snapshotAllocations)
+                for aggregate in closedWindow {
                     allocObjects += aggregate.alloc_objects
                     allocSpace += aggregate.alloc_space
                 }
@@ -616,9 +654,15 @@ final class MemoryAllocationWindowTests: XCTestCase {
         dd_memory_allocation_window_remove(window, generation, UnsafeRawPointer(bitPattern: address))
     }
 
-    // Aggregate copies borrow class-name bytes until the next close or start.
+    // Aggregate copies borrow class-name bytes until the next capture or start.
     private func closeWindow() -> [dd_memory_aggregate_t] {
         XCTAssertTrue(dd_memory_allocation_window_close(window, generation))
+        let view = dd_memory_allocation_window_view(window)
+        return Array(UnsafeBufferPointer(start: view.samples, count: view.count))
+    }
+
+    private func snapshotWindow() -> [dd_memory_aggregate_t] {
+        XCTAssertTrue(dd_memory_allocation_window_snapshot(window, generation))
         let view = dd_memory_allocation_window_view(window)
         return Array(UnsafeBufferPointer(start: view.samples, count: view.count))
     }
