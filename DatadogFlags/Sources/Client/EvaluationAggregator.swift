@@ -141,6 +141,12 @@ internal final class EvaluationAggregator {
         }
     }
 
+    /// Drops the pending evaluations, so that the next flush does not write them after `Datadog.clearAllData()`.
+    func clearAllData() {
+        _aggregations.mutate { $0.removeAll() }
+        lastTargetingKey = nil
+    }
+
     private func startFlushTimer() {
         flushTimer = Timer.scheduledTimer(
             withTimeInterval: flushInterval,

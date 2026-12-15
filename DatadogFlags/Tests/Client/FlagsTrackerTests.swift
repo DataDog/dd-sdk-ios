@@ -378,6 +378,21 @@ final class FlagsTrackerTests: XCTestCase {
         XCTAssertTrue(tracker.sendFlagExposure(evaluation(key: "before-clear")).shouldSend)
     }
 
+    func testClearingAllDataDropsThePendingEvaluations() throws {
+        let core = DatadogCoreProxy(context: .mockWith(trackingConsent: .granted))
+        defer { XCTAssertNoThrow(try core.flushAndTearDown()) }
+        Flags.enable(with: .init(trackEvaluations: true), in: core)
+        let tracker = try XCTUnwrap(Flags.tracker(in: core))
+        tracker.sendFlagEvaluationEvent(evaluation(key: "before-clear", observeFullEvaluationData: true))
+
+        core.clearAllData()
+        tracker.sendFlagEvaluationEvent(evaluation(key: "after-clear"))
+        core.flush()
+
+        let evaluations = core.waitAndReturnEvents(ofFeature: FlagsEvaluationFeature.name, ofType: FlagEvaluationEvent.self)
+        XCTAssertEqual(evaluations.map(\.flag.key), ["after-clear"], "The evaluations from before the clear are not written")
+    }
+
     func testTheExposureCacheKeepsTheSavedFlagsOfEveryClient() throws {
         let core = DatadogCoreProxy(context: .mockWith(trackingConsent: .granted))
         defer { XCTAssertNoThrow(try core.flushAndTearDown()) }
