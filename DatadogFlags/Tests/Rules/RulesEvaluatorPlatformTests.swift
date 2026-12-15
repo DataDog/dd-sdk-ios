@@ -6,6 +6,7 @@
 
 import XCTest
 
+@_spi(Internal)
 @testable import DatadogFlags
 
 /// Places where JavaScript, Swift and the server's evaluator (Rust) can disagree. Each test follows the server's
@@ -109,6 +110,20 @@ final class RulesEvaluatorPlatformTests: XCTestCase {
         XCTAssertEqual(evaluate(builder, "max", defaultValue: 0).value, .max)
         XCTAssertEqual(evaluate(builder, "big", defaultValue: 0.0).error?.code, .typeMismatch, "No Double is exactly 2^53 + 1")
         XCTAssertEqual(evaluate(builder, "json", defaultValue: AnyValue.null).value, .dictionary(["id": .int(9_007_199_254_740_993), "min": .int(.min)]))
+    }
+
+    func testIntegerVariationsAboveIntAreNotRoundedOn32BitWatches() {
+        // On 32-bit watchOS, `Int` holds at most `Int32.max`. `Int32` stands in for that `Int` here.
+        func reads(_ value: Int64) -> (variation: FlagAssignment.Variation, double: Double?) {
+            let variation = RulesPreparation.integerVariation(value, as: Int32.self)
+            let assignment = FlagAssignment(allocationKey: "a", variationKey: "v", variation: variation, reason: "STATIC", doLog: false)
+            return (variation, assignment.variation(as: Double.self))
+        }
+        XCTAssertEqual(reads(7).variation, .integer(7))
+        XCTAssertEqual(reads(1 << 40).variation, .double(1_099_511_627_776))
+        XCTAssertEqual(reads(1 << 40).double, 1_099_511_627_776)
+        XCTAssertNil(reads(9_007_199_254_740_993).double, "No Double is exactly 2^53 + 1, as on 64-bit platforms")
+        XCTAssertEqual(RulesPreparation.integerVariation(9_007_199_254_740_993, as: Int.self), .integer(9_007_199_254_740_993))
     }
 
     /// The server reads every attribute number as a `Double` (`f64`), for numeric and string conditions alike, so an
