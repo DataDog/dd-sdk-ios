@@ -12,6 +12,48 @@ import TestUtilities
 final class WatchdogTerminationReporterTests: XCTestCase {
     let featureScope = FeatureScopeMock()
 
+    func testOutOfRangeErrorDateDoesNotOverflowProfilingCorrelation() throws {
+        let reporter = WatchdogTerminationReporter(
+            featureScope: featureScope,
+            dateProvider: RelativeDateProvider(using: .mockDecember15th2019At10AMUTC()),
+            uuidGenerator: RUMUUIDGeneratorMock()
+        )
+        reporter.send(date: .distantFuture, state: .mockWith(trackingConsent: .granted), viewEvent: .mockRandomWith(crashCount: 0))
+
+        XCTAssertEqual(featureScope.eventsWritten(ofType: RUMErrorEvent.self).count, 1)
+        let result = try XCTUnwrap(featureScope.contextMock.additionalContext(ofType: WatchdogTerminationContext.self))
+        guard case .notDetected = result else {
+            return XCTFail("Invalid nanosecond timestamps must not produce profiling correlation")
+        }
+    }
+
+    func testSendPublishesTheWrittenErrorIDAndPreservesPreviousProfilingStatus() throws {
+        let date = Date.mockDecember15th2019At10AMUTC()
+        let view = RUMViewEvent.mockRandomWith(crashCount: 0)
+        let state = AppStateInfo.mockWith(trackingConsent: .granted)
+        let reporter = WatchdogTerminationReporter(
+            featureScope: featureScope,
+            dateProvider: RelativeDateProvider(using: date),
+            uuidGenerator: RUMUUIDGeneratorMock()
+        )
+
+        reporter.send(date: date, state: state, viewEvent: view)
+
+        let error = try XCTUnwrap(featureScope.eventsWritten(ofType: RUMErrorEvent.self).first)
+        XCTAssertNotNil(view.dd.profiling)
+        XCTAssertEqual(error.dd.profiling, view.dd.profiling)
+        let termination = try XCTUnwrap(featureScope.contextMock.additionalContext(ofType: WatchdogTerminationContext.self))
+        guard case let .detected(correlation, applicationID, sessionID, processLaunchDate) = termination else {
+            return XCTFail("Expected reported termination context")
+        }
+        XCTAssertEqual(correlation.id, error.error.id)
+        XCTAssertEqual(correlation.start, error.date * 1_000_000)
+        XCTAssertEqual(correlation.duration, 0)
+        XCTAssertEqual(applicationID, view.application.id)
+        XCTAssertEqual(sessionID, view.session.id)
+        XCTAssertEqual(processLaunchDate.timeIntervalSince1970, state.appLaunchTime)
+    }
+
     func testSend_whenViewHasSessionAttributes_itCarriesThemOverToErrorAndView() throws {
         let currentDate: Date = .mockDecember15th2019At10AMUTC()
 

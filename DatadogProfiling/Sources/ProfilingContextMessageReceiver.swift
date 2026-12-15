@@ -14,12 +14,19 @@ internal final class ProfilingContextMessageReceiver: FeatureMessageReceiver {
     }
 
     func receive(message: FeatureMessage, from core: DatadogCoreProtocol) -> Bool {
-        guard case let .context(context) = message,
-              let deterministicSampler = context.additionalContext(ofType: RUMCoreContext.self)?.sessionSampler else {
+        guard case let .context(context) = message else {
             return false
         }
 
-        profilingSamplerProvider.updateWith(deterministicSampler: deterministicSampler)
+        let deterministicSampler = context.additionalContext(ofType: RUMCoreContext.self)?.sessionSampler
+        if let deterministicSampler {
+            profilingSamplerProvider.updateWith(deterministicSampler: deterministicSampler)
+        }
+        let isMemorySampled = context.trackingConsent == .granted
+            && profilingSamplerProvider.memory.sampled(for: deterministicSampler) == true
+        if context.additionalContext(ofType: MemoryProfilingContext.self)?.isSampled != isMemorySampled {
+            core.set(context: { MemoryProfilingContext(isSampled: isMemorySampled) })
+        }
 
         return false
     }

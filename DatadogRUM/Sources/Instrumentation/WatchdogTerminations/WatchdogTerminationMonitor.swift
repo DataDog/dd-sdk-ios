@@ -181,6 +181,7 @@ internal final class WatchdogTerminationMonitor {
                 DD.logger.debug(ErrorMessages.detectedWatchdogTermination)
                 self?.sendWatchTermination(state: state, completion: completion)
             } else {
+                self?.feature.set(context: { WatchdogTerminationContext.notDetected })
                 completion()
             }
         }
@@ -199,14 +200,17 @@ internal final class WatchdogTerminationMonitor {
                     case .some(.some(let viewEvent)):
                         self?.reporter.send(date: likelyCrashedAt, state: state, viewEvent: viewEvent)
                     case .some(.none):
+                        self?.feature.set(context: { WatchdogTerminationContext.notDetected })
                         DD.logger.debug(ErrorMessages.sessionWasStopped)
                     case .none:
+                        self?.feature.set(context: { WatchdogTerminationContext.notDetected })
                         DD.logger.error(ErrorMessages.failedToReadViewEvent)
                         self?.feature.telemetry.error(ErrorMessages.failedToReadViewEvent)
                     }
                     completion()
                 }
             } catch {
+                self?.feature.set(context: { WatchdogTerminationContext.notDetected })
                 DD.logger.error(ErrorMessages.failedToSendWatchdogTermination, error: error)
                 self?.feature.telemetry.error(ErrorMessages.failedToSendWatchdogTermination, error: error)
                 completion()

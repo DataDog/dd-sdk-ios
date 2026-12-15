@@ -2389,6 +2389,7 @@ class RUMViewScopeTests: XCTestCase {
         var context = self.context
         context.set(additionalContext: SessionReplayCoreContext.HasReplay(value: hasReplay))
         context.set(additionalContext: ProfilingContext(status: .running, quotaReason: quotaReason))
+        context.set(additionalContext: MemoryProfilingContext(isSampled: true))
 
         var currentTime: Date = .mockDecember15th2019At10AMUTC()
         let scope = RUMViewScope(
@@ -3907,6 +3908,7 @@ class RUMViewScopeTests: XCTestCase {
         var context = self.context
         context.set(additionalContext: SessionReplayCoreContext.HasReplay(value: hasReplay))
         context.set(additionalContext: ProfilingContext(status: .running, quotaReason: quotaReason))
+        context.set(additionalContext: MemoryProfilingContext(isSampled: true))
 
         let startViewDate: Date = .mockDecember15th2019At10AMUTC()
 

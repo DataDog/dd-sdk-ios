@@ -58,12 +58,18 @@ internal final class ProfilerFeature: DatadogRemoteFeature {
         let quotaChecker = ProfilingQuotaChecker(profilingSamplerProvider: profilingSamplerProvider)
 
         let writer = ProfileWriter(featureScope: core.scope(for: Self.self), telemetryController: telemetryController)
+        let heapProfileStore = HeapProfileStore(
+            featureScope: core.scope(for: Self.self),
+            writer: writer,
+            isEnabled: memorySampleRate > 0
+        )
         let profilingScheduler = ProfilingScheduler(writer: writer)
         self.profilingScheduler = profilingScheduler
         let memoryProfiler = MemoryProfiler(
             profilingSamplerProvider: profilingSamplerProvider,
             writer: writer,
             scheduler: profilingScheduler,
+            heapProfileStore: heapProfileStore,
             telemetryController: telemetryController
         )
         self.memoryProfiler = memoryProfiler
@@ -84,6 +90,7 @@ internal final class ProfilerFeature: DatadogRemoteFeature {
                 userDefaults: userDefaults
             ),
             ProfilingContextMessageReceiver(profilingSamplerProvider: profilingSamplerProvider),
+            heapProfileStore,
             // Always return false so CPU profiling also receives TTID.
             memoryProfiler,
             quotaChecker,

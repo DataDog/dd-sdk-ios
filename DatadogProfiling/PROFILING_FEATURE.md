@@ -1,5 +1,5 @@
 ---
-last_updated: 2026-11-27
+last_updated: 2026-12-15
 sdk_version: 3.22.0
 verified_against_commit: adb364d37
 tracked_files:
@@ -221,6 +221,7 @@ RUM association provides navigation and surrounding context for a heap snapshot.
 - **`DatadogProfiling/Sources/ProfilingScheduler.swift`** — common periodic capture cadence for CPU and memory.
 - **`DatadogProfiling/Sources/Models/ProfileSnapshot.swift`** — captured pprof data, its time bounds, and its RUM correlation context.
 - **`DatadogProfiling/Sources/ProfileWriter.swift`** — shared event writing, CPU-preferred RUM correlation, and separate writes for incompatible sessions or oversized combined captures.
+- **`DatadogProfiling/Sources/HeapProfileStore.swift`** — saves heap profiles for recovery after watchdog terminations.
 - **`DatadogProfiling/Sources/ProfileEvent.swift`** — upload metadata and RUM identifiers.
 - **`DatadogProfiling/Sources/Models/ProfileAttachments.swift`** — CPU/heap pprof and RUM event attachments persisted with the profile event.
 - **`DatadogProfiling/Sources/RequestBuilder.swift`** — multipart profile upload request.
@@ -322,6 +323,14 @@ Heap totals do not represent the app's total memory footprint and should not be 
 Early launch collection uses the previous process's memory configuration. Emitting a launch heap profile requires the current memory rate composed with RUM session sampling, plus foreground eligibility. Triggers received while this launch window is open join its TTID capture; they do not close it early. After the launch window's 60-second TTID wait expires, new eligible triggers use the normal one-second capture delay without waiting for a periodic tick. TTFD reported after TTID requests a later heap capture and does not replace TTID for the launch capture.
 
 At a RUM session or sampling boundary, allocation activity is closed for the ending context so its allocation totals do not carry into the next window. Allocation/free tracking and the live set continue across sampled-out sessions, allowing a later sampled-in profile to include objects that survived those sessions. Revoking consent or shutting down memory recording clears that state.
+
+### Heap Profiles for Watchdog Terminations
+
+With memory profiling and RUM `trackWatchdogTerminations` enabled, the SDK keeps the latest eligible heap profile for recovery. On the next launch, it can attach that profile to a detected watchdog termination, even if the same capture was already uploaded for a memory warning or another RUM event.
+
+Recovery requires granted tracking consent during capture and on relaunch, enabled memory profiling, and a saved profile no older than 18 hours. The recovery launch does not need to be sampled in again. Revoking consent or disabling memory profiling removes the saved profile.
+
+The recovered profile keeps its original capture time and describes the heap before termination. A profile is not guaranteed, and the saved capture can be more than a minute older than the termination. Watchdog detection does not establish an out-of-memory cause and excludes apps last recorded in the background. MetricKit is not used.
 
 ## Remote Configuration
 
