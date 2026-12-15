@@ -30,10 +30,13 @@ class SpanWriteContextTests: XCTestCase {
 
         // When
         featureScope.contextMock = .mockRandom()
+        var expectedContext = initialContext
+        expectedContext.trackingConsent = featureScope.contextMock.trackingConsent
+        expectedContext.trackingConsentRevision = featureScope.contextMock.trackingConsentRevision
 
         writer.spanWriteContext { providedContext, _ in
             // Then
-            DDAssertReflectionEqual(providedContext, initialContext)
+            DDAssertReflectionEqual(providedContext, expectedContext)
             retrieveContext.fulfill()
         }
 
@@ -51,6 +54,8 @@ class SpanWriteContextTests: XCTestCase {
         let writer = LazySpanWriteContext(featureScope: featureScope, rumContextOverride: .remove)
         let currentContext: DatadogContext = .mockRandom()
         featureScope.contextMock = currentContext
+        expectedContext.trackingConsent = currentContext.trackingConsent
+        expectedContext.trackingConsentRevision = currentContext.trackingConsentRevision
 
         writer.spanWriteContext { providedContext, _ in
             XCTAssertNil(providedContext.additionalContext(ofType: RUMCoreContext.self))
@@ -75,6 +80,8 @@ class SpanWriteContextTests: XCTestCase {
         let writer = LazySpanWriteContext(featureScope: featureScope, rumContextOverride: .replace(requestRUMContext))
         let currentContext: DatadogContext = .mockRandom()
         featureScope.contextMock = currentContext
+        expectedContext.trackingConsent = currentContext.trackingConsent
+        expectedContext.trackingConsentRevision = currentContext.trackingConsentRevision
 
         writer.spanWriteContext { providedContext, _ in
             XCTAssertEqual(providedContext.additionalContext(ofType: RUMCoreContext.self), requestRUMContext)
@@ -84,6 +91,26 @@ class SpanWriteContextTests: XCTestCase {
 
         waitForExpectations(timeout: 0.5)
         DDAssertReflectionEqual(featureScope.contextMock, currentContext)
+    }
+
+    func testWhenConsentChangesAfterTheContextIsCaptured_itProvidesTheCurrentConsentAndRevision() throws {
+        // Given
+        featureScope.contextMock = .mockWith(service: "initial", trackingConsent: .notGranted)
+        let writer = LazySpanWriteContext(featureScope: featureScope)
+
+        // When
+        featureScope.contextMock = .mockWith(service: "current", trackingConsent: .granted)
+        featureScope.contextMock.trackingConsentRevision = 1
+        var providedContext: DatadogContext?
+        writer.spanWriteContext { context, _ in
+            providedContext = context
+        }
+
+        // Then
+        let context = try XCTUnwrap(providedContext)
+        XCTAssertEqual(context.service, "initial")
+        XCTAssertEqual(context.trackingConsent, .granted)
+        XCTAssertEqual(context.trackingConsentRevision, 1)
     }
 
     func testWhenWritingEvent_itDoesNotBypassConsent() {
