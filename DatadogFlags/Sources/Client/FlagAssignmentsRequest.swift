@@ -66,7 +66,7 @@ extension URLRequest {
             ),
             subject: FlagAssignmentsRequestBody.Subject(
                 targetingKey: evaluationContext.targetingKey,
-                targetingAttributes: evaluationContext.attributes
+                targetingAttributes: FlagAssignmentsRequestBody.targetingAttributes(evaluationContext.attributes)
             ),
             flagSelection: flagSelection,
             experimentationOptOut: experimentationOptOut,
@@ -81,6 +81,24 @@ extension URLRequest {
 }
 
 internal struct FlagAssignmentsRequestBody {
+    /// The attributes as the endpoint takes them: a string, a boolean, a number or null, which it converts for each
+    /// condition. It rejects the whole request for a nested value, so an object or a list is sent as its JSON text, as
+    /// the browser sends it, with its keys sorted. A number that is not finite has no JSON form, so it is `null`, as in
+    /// `JSON.stringify`.
+    static func targetingAttributes(_ attributes: [String: AnyValue]) -> [String: AnyValue] {
+        attributes.mapValues { attribute in
+            let value = PortableFlagsConfiguration.Precomputed.jsonSafe(attribute)
+            switch value {
+            case .dictionary, .array:
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+                return (try? encoder.encode(value)).map { .string(String(decoding: $0, as: UTF8.self)) } ?? .null
+            case .string, .int, .double, .bool, .null:
+                return value
+            }
+        }
+    }
+
     struct Subject: Encodable {
         private enum CodingKeys: String, CodingKey {
             case targetingKey = "targeting_key"

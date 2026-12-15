@@ -168,7 +168,7 @@ final class PrecomputedConfigurationFetcherTests: XCTestCase {
             targetingKey: "user-1",
             attributes: [
                 "plan": .string("pro"), "age": .double(30), "count": .int(9_007_199_254_740_993),
-                "beta": .bool(true), "nothing": .null,
+                "beta": .bool(true), "nothing": .null, "prefs": .dictionary(["theme": .string("dark")]),
             ]
         )
         var body: Data?
@@ -194,6 +194,7 @@ final class PrecomputedConfigurationFetcherTests: XCTestCase {
         XCTAssertEqual(attributes["age"] as? Double, 30)
         XCTAssertEqual(attributes["beta"] as? Bool, true)
         XCTAssertEqual(attributes["plan"] as? String, "pro")
+        XCTAssertEqual(attributes["prefs"] as? String, #"{"theme":"dark"}"#, "A nested value is its JSON text")
         XCTAssertNil(attributes["targetingKey"], "The targeting key is sent as `targeting_key` only")
     }
 
