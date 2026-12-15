@@ -300,6 +300,37 @@ final class FlagAssignmentsRequestTests: XCTestCase {
         XCTAssertNotNil(attributes["subject"])
     }
 
+    // MARK: - Attribute values
+
+    func testNestedAttributesAreSentAsJSONTextAndOtherValuesAreTyped() throws {
+        // The endpoint rejects the whole request for a typed object or list (HTTP 400), so they are sent as JSON text,
+        // as the browser sends them. A number that is not finite has no JSON form, so it is `null`.
+        let request = try URLRequest.flagAssignmentsRequest(
+            url: testURL,
+            evaluationContext: .init(targetingKey: "user-1", attributes: [
+                "plan": .string("pro"), "age": .int(30), "ratio": .double(2.5), "beta": .bool(true), "missing": .null,
+                "prefs": .dictionary(["theme": .string("dark/blue"), "size": .double(30), "flags": .array([.bool(true)])]),
+                "tags": .array([.string("a"), .int(2), .double(.nan)]),
+                "score": .double(.infinity),
+            ]),
+            context: .mockAny(),
+            customHeaders: nil,
+            flagSelection: nil
+        )
+
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        let subject = ((body["data"] as? [String: Any])?["attributes"] as? [String: Any])?["subject"] as? [String: Any]
+        let attributes = try XCTUnwrap(subject?["targeting_attributes"] as? [String: Any])
+        XCTAssertEqual(attributes["plan"] as? String, "pro")
+        XCTAssertEqual(attributes["age"] as? Int, 30)
+        XCTAssertEqual(attributes["ratio"] as? Double, 2.5)
+        XCTAssertEqual(attributes["beta"] as? Bool, true)
+        XCTAssertTrue(attributes["missing"] is NSNull)
+        XCTAssertEqual(attributes["prefs"] as? String, #"{"flags":[true],"size":30,"theme":"dark/blue"}"#)
+        XCTAssertEqual(attributes["tags"] as? String, #"["a",2,null]"#)
+        XCTAssertTrue(attributes["score"] is NSNull)
+    }
+
     // MARK: - Flag Selection Canonicalization
 
     func testNoSelectionOrEmptySelectionIsNotSent() {

@@ -163,7 +163,8 @@ internal struct PortableFlagsConfiguration {
             try container.encodeIfPresent(etag, forKey: .etag)
         }
 
-        private static func jsonSafe(_ value: AnyValue) -> AnyValue {
+        /// The value with NaN and infinite numbers as `null`, as `JSON.stringify` writes them.
+        static func jsonSafe(_ value: AnyValue) -> AnyValue {
             switch value {
             case .double(let number) where !number.isFinite: return .null
             case .array(let values): return .array(values.map(jsonSafe))
