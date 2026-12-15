@@ -41,6 +41,7 @@ internal final class MemoryProfiler: ProfileSnapshotProvider, @unchecked Sendabl
     private let profilingSamplerProvider: ProfilingSamplerProvider
     private let profilingConditions = ProfilingConditions()
     private let writer: ProfileWriter
+    private let heapProfileStore: HeapProfileStore?
     private let telemetryController: ProfilingTelemetryController
     private let scheduler: ProfilingScheduler
     private var periodicStart: DispatchTime?
@@ -76,6 +77,7 @@ internal final class MemoryProfiler: ProfileSnapshotProvider, @unchecked Sendabl
         profilingSamplerProvider: ProfilingSamplerProvider,
         writer: ProfileWriter,
         scheduler: ProfilingScheduler,
+        heapProfileStore: HeapProfileStore? = nil,
         telemetryController: ProfilingTelemetryController = .init(),
         queue: DispatchQueue = MemoryProfiler.defaultQueue,
         dateProvider: DateProvider = SystemDateProvider(),
@@ -85,6 +87,7 @@ internal final class MemoryProfiler: ProfileSnapshotProvider, @unchecked Sendabl
         self.profilingSamplerProvider = profilingSamplerProvider
         self.queue = queue
         self.writer = writer
+        self.heapProfileStore = heapProfileStore
         self.scheduler = scheduler
         self.telemetryController = telemetryController
         self.dateProvider = dateProvider
@@ -235,6 +238,7 @@ private extension MemoryProfiler {
                 if canEmit {
                     var snapshot = pendingAppLaunch.snapshot
                     snapshot.rumContext = rumContext
+                    heapProfileStore?.save(snapshot, context: context)
                     writer.write([snapshot], operation: .appLaunch)
                 } else if var diagnostics = pendingAppLaunch.snapshot.memoryDiagnostics {
                     diagnostics.captureResult = .discarded
@@ -491,6 +495,9 @@ private extension MemoryProfiler {
         )
         if var snapshot {
             snapshot.memoryDiagnostics = diagnostics
+            if canEmit, let context = currentContext {
+                heapProfileStore?.save(snapshot, context: context)
+            }
             return snapshot
         }
         telemetryController.sendMemoryDiagnostics(diagnostics, for: operation)

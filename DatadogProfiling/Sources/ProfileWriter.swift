@@ -122,7 +122,7 @@ internal final class ProfileWriter: @unchecked Sendable {
                 start: start,
                 end: end,
                 attachments: pprofs.map(\.filename) + [ProfileAttachments.Constants.rumEventsFilename],
-                tags: self.tags(for: operation, in: context),
+                tags: rumSnapshot.tags ?? self.tags(for: operation, in: context),
                 additionalAttributes: attributes
             )
 
@@ -201,7 +201,7 @@ internal final class ProfileWriter: @unchecked Sendable {
         return attributes
     }
 
-    private func tags(for operation: ProfilingOperation, in context: DatadogContext) -> String {
+    func tags(for operation: ProfilingOperation, in context: DatadogContext) -> String {
         [
             tag(Tag.Key.service, context.service),
             tag(Tag.Key.version, context.version),

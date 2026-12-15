@@ -68,6 +68,12 @@ internal struct FatalErrorBuilder {
                         sessionSampleRate: $0.sessionSampleRate
                     )
                 },
+                profiling: {
+                    switch error {
+                    case .watchdogTermination: return lastRUMView.dd.profiling
+                    default: return nil
+                    }
+                }(),
                 session: .init(
                     plan: .plan1,
                     sessionPrecondition: lastRUMView.dd.session?.sessionPrecondition

@@ -6,6 +6,16 @@
 
 import DatadogInternal
 
+extension DatadogContext {
+    /// Either sampled profiler can supply a profile associated with a RUM event.
+    var ddProfiling: DDProfiling? {
+        if additionalContext(ofType: MemoryProfilingContext.self)?.isSampled == true {
+            return .init(status: .running)
+        }
+        return additionalContext(ofType: ProfilingContext.self)?.ddProfiling
+    }
+}
+
 extension ProfilingContext {
     /// The profiling info reported as additional context of RUM events.
     var ddProfiling: DDProfiling {

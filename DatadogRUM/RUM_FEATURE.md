@@ -1,5 +1,5 @@
 ---
-last_updated: 2026-11-26
+last_updated: 2026-12-11
 sdk_version: 3.22.0
 verified_against_commit: 20a1f2356
 tracked_files:
@@ -371,4 +371,5 @@ WebView RUM events are linked to the most recent native view with Session Replay
 - A tracked Resource completion updates action counters only in its owning view. Within that view, it still updates the current eligible action; it does not bind the completion to the action that was active when the request started.
 - A manual Resource still pending when its session expires (timeout or max duration) is dropped: its later stop sends no event and doesn't update actions in the new session. After `stopSession()`, pending Resources still complete.
 - After `stopSession()`, a watchdog termination is not reported until a view of a new session is tracked.
+- When memory profiling and `trackWatchdogTerminations` are enabled, a next-launch watchdog error can be associated with the previous run's last saved heap profile. The heap describes its capture time, not necessarily termination time; watchdog detection does not prove a memory-related cause. See `DatadogProfiling/PROFILING_FEATURE.md` for checkpoint eligibility and recovery limits.
 - For completed Resources, URLSession metrics populate `delivery_type` and `transfer_size` when available.
