@@ -157,6 +157,28 @@ final class RulesEvaluatorTests: XCTestCase {
         XCTAssertTrue(hashed(.startsWith, length: 2, digest: accentedPrefix, "héllo", negate: true), "A split code point does not match, so the negated condition does")
     }
 
+    func testLengthsAndIndexesAboveInt32DoNotMatch() {
+        // On 32-bit watchOS, `Int(UInt32.max)` traps. A value above `Int32.max` fits no string or array there.
+        XCTAssertEqual(RulesPreparation.int(UInt32.max, as: Int32.self), Int32.max)
+        XCTAssertEqual(RulesPreparation.int(UInt32(Int32.max) + 1, as: Int32.self), Int32.max)
+        XCTAssertEqual(RulesPreparation.int(UInt32(Int32.max), as: Int32.self), Int32.max)
+        XCTAssertEqual(RulesPreparation.int(7, as: Int32.self), 7)
+
+        XCTAssertFalse(matches(["email": .string("user@example.com")]) { builder in
+            var condition = UFCSHA256StringComparisonCondition()
+            condition.attributeIndex = builder.attribute("email")
+            condition.comparator = .startsWith
+            condition.length = UInt32.max
+            return .sha256StringComparison(condition)
+        }, "A length longer than the attribute does not match")
+        XCTAssertFalse(matches(["plans": .array([.string("pro")])]) { builder in
+            var condition = UFCAttributePresenceCondition()
+            condition.attributeIndex = builder.attribute("plans", Int(UInt32.max))
+            condition.expectNull = false
+            return .attributePresence(condition)
+        }, "An index past the end is missing")
+    }
+
     func testAttributePresence() {
         func isNull(_ expectNull: Bool, _ attributes: [String: AnyValue]) -> Bool {
             matches(attributes) { builder in
