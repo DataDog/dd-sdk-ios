@@ -4805,7 +4805,9 @@ extension FlagsRepositoryTests {
         refetchAfter: TimeInterval,
         stored: FlagsData? = nil,
         scope: FeatureScopeMock = FeatureScopeMock(),
-        uptime: @escaping () -> TimeInterval = { 0 }
+        uptime: @escaping () -> TimeInterval = { 0 },
+        staleAfter: TimeInterval? = nil,
+        expireAfter: TimeInterval? = nil
     ) throws -> FlagsRepository {
         if let stored {
             scope.dataStoreMock.setValue(try JSONEncoder().encode(stored), forKey: "client")
@@ -4817,6 +4819,8 @@ extension FlagsRepositoryTests {
             featureScope: scope,
             flagSelection: nil,
             initializationTimeout: nil,
+            staleAfter: staleAfter,
+            expireAfter: expireAfter,
             refetchAfter: refetchAfter,
             uptime: uptime
         )
@@ -5142,6 +5146,114 @@ extension FlagsRepositoryTests {
         let fetch = try XCTUnwrap(fetcher.diagnostics.first??.fetch)
         XCTAssertEqual(fetch.sequence, 1)
         XCTAssertEqual(fetch.trigger, .initialization)
+    }
+
+    func testRefetchAfterDoesNotReuseFlagsPastAnAgeLimit() throws {
+        let now = Date()
+        for (name, staleAfter, expireAfter) in [("staleAfter", 20, nil), ("expireAfter", nil, 20)] as [(String, TimeInterval?, TimeInterval?)] {
+            let fetcher = successFetcher()
+            let repository = try makeRefetchRepository(
+                fetcher: fetcher,
+                dateProvider: DateProviderMock(now: now),
+                refetchAfter: 60,
+                stored: storedFlagsData(age: 30, now: now),
+                staleAfter: staleAfter,
+                expireAfter: expireAfter
+            )
+            _ = setContextAndWait(repository)
+            XCTAssertEqual(fetcher.assignmentTokens.count, 1, name)
+            repository.flush()
+        }
+    }
+
+    func testRefetchAfterReusesFlagsUnderTheAgeLimits() throws {
+        let now = Date()
+        let fetcher = successFetcher()
+        let repository = try makeRefetchRepository(
+            fetcher: fetcher,
+            dateProvider: DateProviderMock(now: now),
+            refetchAfter: 60,
+            stored: storedFlagsData(age: 10, now: now),
+            staleAfter: 120,
+            expireAfter: 240
+        )
+        defer { repository.flush() }
+
+        _ = setContextAndWait(repository)
+
+        XCTAssertEqual(fetcher.assignmentTokens.count, 0)
+        XCTAssertEqual(repository.state.currentState, .ready)
+    }
+
+    func testRefetchAfterFetchesWhenFlagsInMemoryReachStaleAfterOnTheMonotonicClock() throws {
+        let now = Date()
+        var uptime: TimeInterval = 1_000
+        let dateProvider = DateProviderMock(now: now)
+        let fetcher = successFetcher()
+        let repository = try makeRefetchRepository(
+            fetcher: fetcher,
+            dateProvider: dateProvider,
+            refetchAfter: 60,
+            uptime: { uptime },
+            staleAfter: 20
+        )
+        defer { repository.flush() }
+
+        _ = setContextAndWait(repository)
+        // The device clock is set back: only the monotonic clock shows that the flags reached `staleAfter`.
+        uptime += 25
+        _ = setContextAndWait(repository)
+
+        XCTAssertEqual(fetcher.assignmentTokens.count, 2)
+    }
+
+    func testRefetchAfterCountsTheAgeFromTheRequestStart() throws {
+        let now = Date()
+        var uptime: TimeInterval = 1_000
+        let dateProvider = DateProviderMock(now: now)
+        // The response arrives 50 s after the request starts.
+        let fetcher = FlagAssignmentsFetcherMock { _, complete in
+            dateProvider.now = dateProvider.now.addingTimeInterval(50)
+            uptime += 50
+            complete(.success(.init(flags: ["flag": .mockAnyBoolean()])))
+        }
+        let repository = try makeRefetchRepository(
+            fetcher: fetcher,
+            dateProvider: dateProvider,
+            refetchAfter: 60,
+            uptime: { uptime }
+        )
+        defer { repository.flush() }
+
+        _ = setContextAndWait(repository)
+        // 15 s after the response and 65 s after the request start.
+        dateProvider.now = dateProvider.now.addingTimeInterval(15)
+        uptime += 15
+        _ = setContextAndWait(repository)
+
+        XCTAssertEqual(fetcher.assignmentTokens.count, 2)
+    }
+
+    func testRefetchAfterWarnsWhenItIsNotLessThanAnAgeLimit() {
+        let cases: [(refetchAfter: TimeInterval, staleAfter: TimeInterval?, expireAfter: TimeInterval?, warning: String?)] = [
+            (120, 60, nil, FlagsFeature.refetchAfterNotLessThanAgeLimitWarning),
+            (60, nil, 60, FlagsFeature.refetchAfterNotLessThanAgeLimitWarning),
+            (30, 60, 120, nil),
+            (.infinity, nil, 60, nil),
+            (.infinity, nil, nil, FlagsFeature.refetchAfterNeverRefetchesWarning),
+        ]
+        for testCase in cases {
+            let dd = DD.mockWith(logger: CoreLoggerMock())
+            defer { dd.reset() }
+            let configuration = Flags.Configuration(
+                trackEvaluations: false,
+                staleAfter: testCase.staleAfter,
+                expireAfter: testCase.expireAfter,
+                refetchAfter: testCase.refetchAfter
+            )
+            _ = FlagsFeature(configuration: configuration, featureScope: FeatureScopeMock(), core: FeatureRegistrationCoreMock())
+            XCTAssertEqual(dd.logger.warnMessages, testCase.warning.map { [$0] } ?? [], "\(testCase)")
+        }
     }
 
     func testRefetchAfterInfinityLogsAWarning() {
