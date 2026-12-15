@@ -68,8 +68,6 @@ internal final class PrecomputedConfigurationFetcher {
             experimentationOptOut: policy,
             diagnostics: diagnostics,
             assignmentToken: authorization.token,
-            // As the browser's fetch does, send every context value as a string.
-            attributeValues: .strings,
             reader: Self.portableReader(context: savedContext, fetchedAt: fetchedAt)
         ) { [fetcher] result in
             // A caller can release this object before the SDK context arrives. `FlagAssignmentsFetcher` holds itself
