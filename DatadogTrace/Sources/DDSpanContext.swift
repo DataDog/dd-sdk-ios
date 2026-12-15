@@ -122,24 +122,34 @@ internal final class SpanService: @unchecked Sendable {
 /// It retains only `SpanService`, never spans. An entry is removed when its span finishes, or when the span is
 /// released without finishing, so the size is bounded by the number of unfinished spans in memory.
 internal final class LocalSpanServices: @unchecked Sendable {
-    @ReadWriteLock
-    private var services: [SpanID: SpanService] = [:]
+    private struct Entry {
+        let traceID: TraceID
+        let service: SpanService
+    }
 
-    func insert(_ service: SpanService, for spanID: SpanID) {
-        _services.mutate { $0[spanID] = service }
+    @ReadWriteLock
+    private var entries: [SpanID: Entry] = [:]
+
+    func insert(_ service: SpanService, traceID: TraceID, spanID: SpanID) {
+        _entries.mutate { $0[spanID] = Entry(traceID: traceID, service: service) }
     }
 
     /// Removes the entry only if it still belongs to `service`, so a colliding span ID cannot drop another span's entry.
     func remove(_ service: SpanService, for spanID: SpanID) {
-        _services.mutate {
-            if $0[spanID] === service {
+        _entries.mutate {
+            if $0[spanID]?.service === service {
                 $0[spanID] = nil
             }
         }
     }
 
-    func service(for spanID: SpanID) -> SpanService? {
-        services[spanID]
+    /// Returns the service of the unfinished span with these IDs. The trace ID must match too, so a context that only
+    /// shares a span ID with an unfinished span is not compared with it.
+    func service(traceID: TraceID, spanID: SpanID) -> SpanService? {
+        guard let entry = entries[spanID], entry.traceID == traceID else {
+            return nil
+        }
+        return entry.service
     }
 }
 

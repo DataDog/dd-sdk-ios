@@ -438,16 +438,32 @@ class SpanSnapshotTests: XCTestCase {
         XCTAssertNotNil(snapshot.parentSpanID)
     }
 
+    func testOpenTelemetryChildOfALocalContextFromAnotherTraceIsNotComparedWithTheSpanSharingItsSpanID() throws {
+        let capture = SpanSnapshotCapture()
+        let tracer: DatadogTracer = .mockWith(core: PassthroughCoreMock(), onSpanFinished: capture.capture)
+        let parent = tracer.spanBuilder(spanName: "parent").setNoParent().setAttribute(key: SpanTags.service, value: .string("parent")).startSpan()
+        let otherTraceContext = SpanContext.create(
+            traceId: TraceId.random(),
+            spanId: parent.context.spanId,
+            traceFlags: parent.context.traceFlags,
+            traceState: parent.context.traceState
+        )
+        tracer.spanBuilder(spanName: "child").setParent(otherTraceContext).setAttribute(key: SpanTags.service, value: .string("child")).startSpan().end()
+        let snapshot = try XCTUnwrap(capture.snapshots.first { $0.operationName == "child" })
+        XCTAssertFalse(snapshot.isTopLevel)
+        parent.end()
+    }
+
     func testLocalSpanServicesDoNotRetainSpansAndDropReleasedUnfinishedSpans() throws {
         let tracer: DatadogTracer = .mockWith(core: PassthroughCoreMock(), onSpanFinished: { _ in })
         let services = try XCTUnwrap(tracer.localSpanServices)
         var span: OTSpan? = tracer.startSpan(operationName: "unfinished")
         weak var spanReference = span?.dd
-        let spanID = try XCTUnwrap(span).context.dd.spanID
-        XCTAssertNotNil(services.service(for: spanID))
+        let context = try XCTUnwrap(span).context.dd
+        XCTAssertNotNil(services.service(traceID: context.traceID, spanID: context.spanID))
         span = nil
         XCTAssertNil(spanReference)
-        XCTAssertNil(services.service(for: spanID))
+        XCTAssertNil(services.service(traceID: context.traceID, spanID: context.spanID))
     }
 
     func testLocalSpanServicesAreEmptyAfterConcurrentSpansFinish() throws {
@@ -458,6 +474,7 @@ class SpanSnapshotTests: XCTestCase {
         )
         let services = try XCTUnwrap(tracer.localSpanServices)
         let parent = tracer.spanBuilder(spanName: "parent").setNoParent().startSpan()
+        let traceID = parent.context.traceId.toDatadog()
         let spanIDs = ReadWriteLock(wrappedValue: [SpanID]())
         DispatchQueue.concurrentPerform(iterations: 200) { _ in
             let child = tracer.spanBuilder(spanName: "child").setParent(parent.context).startSpan()
@@ -466,8 +483,8 @@ class SpanSnapshotTests: XCTestCase {
         }
         parent.end()
         XCTAssertEqual(spanIDs.wrappedValue.count, 200)
-        XCTAssertTrue(spanIDs.wrappedValue.allSatisfy { services.service(for: $0) == nil })
-        XCTAssertNil(services.service(for: parent.context.spanId.toDatadog()))
+        XCTAssertTrue(spanIDs.wrappedValue.allSatisfy { services.service(traceID: traceID, spanID: $0) == nil })
+        XCTAssertNil(services.service(traceID: traceID, spanID: parent.context.spanId.toDatadog()))
     }
 
     func testStatsDisabledDoesNotTrackLocalSpanServices() {

@@ -53,7 +53,7 @@ internal final class DDSpan: OTSpan, @unchecked Sendable {
                 serviceOverride: tags[SpanTags.service]?.dd.decode()
             )
             context.serviceForStats = service
-            tracer.localSpanServices?.insert(service, for: context.spanID)
+            tracer.localSpanServices?.insert(service, traceID: context.traceID, spanID: context.spanID)
         }
         self.ddContext = context
         self.startTime = startTime
