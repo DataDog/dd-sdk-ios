@@ -123,7 +123,6 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
             experimentationOptOut: experimentationOptOut,
             diagnostics: diagnostics,
             assignmentToken: assignmentToken,
-            attributeValues: .typed,
             reader: Self.networkReader,
             completion: completion
         )
@@ -141,14 +140,12 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
     }
 
     /// Same request, HTTP checks and obfuscation check as `flagAssignments`. `reader` reads the body, checks the
-    /// opt-out acknowledgement and sets whether failed flags are logged. `attributeValues` sets how the request writes
-    /// the context.
+    /// opt-out acknowledgement and sets whether failed flags are logged.
     func fetchedFlagAssignments<Entry>(
         for evaluationContext: FlagsEvaluationContext,
         experimentationOptOut: ExperimentationOptOut?,
         diagnostics: FlagsRequestDiagnostics.Snapshot?,
         assignmentToken: String?,
-        attributeValues: FlagAssignmentsRequestBody.AttributeValues,
         reader: FlagAssignmentsReader<Entry>,
         completion: @escaping (Result<Entry, FlagsError>) -> Void
     ) {
@@ -177,7 +174,6 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
                     experimentationOptOut: experimentationOptOut,
                     diagnostics: diagnostics,
                     assignmentToken: assignmentToken,
-                    attributeValues: attributeValues,
                     reader: reader,
                     context: context,
                     completion: completion
@@ -191,7 +187,6 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
         experimentationOptOut: ExperimentationOptOut?,
         diagnostics: FlagsRequestDiagnostics.Snapshot?,
         assignmentToken: String?,
-        attributeValues: FlagAssignmentsRequestBody.AttributeValues,
         reader: FlagAssignmentsReader<Entry>,
         context: DatadogContext,
         completion: @escaping (Result<Entry, FlagsError>) -> Void
@@ -206,8 +201,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
                 flagSelection: flagSelection,
                 experimentationOptOut: experimentationOptOut,
                 diagnostics: diagnostics,
-                assignmentToken: assignmentToken,
-                attributeValues: attributeValues
+                assignmentToken: assignmentToken
             )
             fetch(request) { [assignmentFetchQueue, featureScope, flagSelection, unknownDestinationWarnings] result in
                 assignmentFetchQueue.async {
