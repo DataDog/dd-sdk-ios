@@ -161,28 +161,40 @@ final class PrecomputedConfigurationFetcherTests: XCTestCase {
         XCTAssertEqual(fetched.assignments, decoded.assignments)
     }
 
-    func testFetchSendsEveryContextValueAsAStringAsTheBrowserDoes() throws {
-        // The browser sends `typeof value === 'string' ? value : JSON.stringify(value)` for each value of the context.
-        // So a number is written as `JSON.stringify` writes it: 30.0 is "30", and an integer above 2^53 is its nearest Double.
-        let cases: [(AnyValue, String)] = [
-            (.double(30), "30"), (.double(-30), "-30"), (.int(30), "30"), (.double(1.5), "1.5"),
-            (.double(0.1), "0.1"), (.double(123_456.789), "123456.789"), (.double(2.5e15), "2500000000000000"),
-            (.int(9_007_199_254_740_993), "9007199254740992"),
-            (.bool(false), "false"), (.null, "null"), (.array([.double(1), .string("a")]), #"[1,"a"]"#),
-        ]
-        for (value, expected) in cases {
-            // Given
-            var body: Data?
-            let fetcher = makeFetcher(onRequest: { body = $0.httpBody })
+    func testFetchSendsTheContextAsFlagsClientDoes() throws {
+        // One request format for both paths: typed values. The server converts them for each condition, so `30` and
+        // `"30"` give the same flags, and the server reads `-0` as `"-0"`, where `JSON.stringify` writes `"0"`.
+        let context = FlagsEvaluationContext(
+            targetingKey: "user-1",
+            attributes: [
+                "plan": .string("pro"), "age": .double(30), "count": .int(9_007_199_254_740_993),
+                "beta": .bool(true), "nothing": .null,
+            ]
+        )
+        var body: Data?
+        let fetcher = makeFetcher(onRequest: { body = $0.httpBody })
 
-            // When
-            _ = fetch(fetcher, context: FlagsEvaluationContext(targetingKey: "user-1", attributes: ["value": value]))
+        // When
+        _ = fetch(fetcher, context: context)
 
-            // Then
-            let document = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(body)) as? [String: Any])
-            let subject = ((document["data"] as? [String: Any])?["attributes"] as? [String: Any])?["subject"] as? [String: Any]
-            XCTAssertEqual(subject?["targeting_attributes"] as? [String: String], ["targetingKey": "user-1", "value": expected], "\(value)")
+        // Then
+        let flagsClientRequest = try URLRequest.flagAssignmentsRequest(
+            url: XCTUnwrap(URL(string: "https://example.com/precompute-assignments")),
+            evaluationContext: context,
+            context: .mockAny(),
+            customHeaders: nil,
+            flagSelection: nil
+        )
+        func subject(of data: Data?) throws -> NSDictionary? {
+            let document = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(data)) as? [String: Any])
+            return ((document["data"] as? [String: Any])?["attributes"] as? [String: Any])?["subject"] as? NSDictionary
         }
+        XCTAssertEqual(try subject(of: body), try subject(of: flagsClientRequest.httpBody))
+        let attributes = try XCTUnwrap(subject(of: body)?["targeting_attributes"] as? [String: Any])
+        XCTAssertEqual(attributes["age"] as? Double, 30)
+        XCTAssertEqual(attributes["beta"] as? Bool, true)
+        XCTAssertEqual(attributes["plan"] as? String, "pro")
+        XCTAssertNil(attributes["targetingKey"], "The targeting key is sent as `targeting_key` only")
     }
 
     func testFetchRejectsABodyThatIsNotAPortableConfiguration() {
