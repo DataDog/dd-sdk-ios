@@ -536,19 +536,31 @@ private struct RustRegexTranslator {
         var operands: [String] = []
         var operators: [String] = []
         var union = ""
-        // The characters of a class that is only a list of characters, or `nil` once the class has another item.
-        var listed: Set<Unicode.Scalar>? = []
+        // Track one scalar until another item rules out a singleton.
+        var singleScalar: Unicode.Scalar?
+        var canBeSingleton = !isNegated
+        func record(_ scalar: Unicode.Scalar?) {
+            guard canBeSingleton else {
+                return
+            }
+            if let scalar, singleScalar == nil || singleScalar == scalar {
+                singleScalar = scalar
+            } else {
+                singleScalar = nil
+                canBeSingleton = false
+            }
+        }
         // Leading `-` are literals. A `]` right after the opening bracket is also a literal.
         while peek() == "-" {
             advance()
             skipAllVerboseWhitespace()
             union += Self.literal("-")
-            listed?.insert("-")
+            record("-")
         }
         if union.isEmpty && peek() == "]" {
             advance()
             union += Self.literal("]")
-            listed?.insert("]")
+            record("]")
         }
         while true {
             skipAllVerboseWhitespace()
@@ -562,11 +574,11 @@ private struct RustRegexTranslator {
             if scalar == "[" {
                 if let ascii = asciiClass() {
                     union += ascii
-                    listed = nil
+                    record(nil)
                 } else {
                     let nested = try characterClass(depth: depth + 1)
                     union += nested.set
-                    listed = nested.onlyScalar.flatMap { listed?.union([$0]) }
+                    record(nested.onlyScalar)
                 }
                 continue
             }
@@ -579,11 +591,10 @@ private struct RustRegexTranslator {
             }
             let range = try classRange()
             union += range.icu
-            listed = range.onlyScalar.flatMap { listed?.union([$0]) }
+            record(range.onlyScalar)
         }
         guard !operators.isEmpty else {
-            let onlyScalar = !isNegated && listed?.count == 1 ? listed?.first : nil
-            return ((isNegated ? "[^" : "[") + union + "]", onlyScalar)
+            return ((isNegated ? "[^" : "[") + union + "]", singleScalar)
         }
         operands.append(union)
         // Rust applies the operators from left to right, and an empty operand is the empty set. ICU has `&&` and `--`,
