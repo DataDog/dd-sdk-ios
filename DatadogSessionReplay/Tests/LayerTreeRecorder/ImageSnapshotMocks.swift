@@ -81,8 +81,8 @@ extension UIImage {
 }
 
 extension UIImage {
-    /// Returns the premultiplied RGBA bytes of the pixel at `x`, `y`.
-    func rgbaPixel(x: Int, y: Int) -> [UInt8]? {
+    /// Returns the alpha of the pixel at `x`, `y`, from 0 for transparent to 255 for opaque.
+    func alpha(x: Int, y: Int) -> UInt8? {
         guard let cgImage else {
             return nil
         }
@@ -103,7 +103,7 @@ extension UIImage {
             context.draw(cgImage, in: CGRect(x: -x, y: y - cgImage.height + 1, width: cgImage.width, height: cgImage.height))
             return true
         }
-        return drawn ? pixel : nil
+        return drawn ? pixel[3] : nil
     }
 }
 #endif

@@ -92,6 +92,33 @@ struct ContentSnapshotRequestTests {
         #expect(resolvedRequest.needsSnapshot == false)
     }
 
+    @Test("Layer needs snapshot when the cached image handled the mask differently", arguments: [true, false])
+    func layerNeedsSnapshotWhenCachedImageHandledMaskDifferently(cachedWithoutMask: Bool) throws {
+        // Given
+        let rootLayer = CALayer()
+        rootLayer.bounds = CGRect(x: 0, y: 0, width: 200, height: 200)
+
+        let layer = CALayer()
+        layer.bounds = CGRect(x: 0, y: 0, width: 120, height: 80)
+        rootLayer.addSublayer(layer)
+
+        let request = ContentSnapshotRequest.mockAny(
+            layer: layer,
+            hasContents: true,
+            previousSnapshotData: .mockAny(
+                localRect: layer.bounds,
+                bounds: layer.bounds,
+                excludesMask: cachedWithoutMask
+            )
+        )
+
+        // When
+        let resolvedRequest = try request.resolved(excludingMask: !cachedWithoutMask)
+
+        // Then
+        #expect(resolvedRequest.needsSnapshot)
+    }
+
     @Test("Layer with content changes needs snapshot")
     func layerWithContentChangesNeedsSnapshot() throws {
         // Given

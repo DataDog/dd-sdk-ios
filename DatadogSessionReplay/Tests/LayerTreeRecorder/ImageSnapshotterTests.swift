@@ -90,35 +90,10 @@ struct ImageSnapshotterTests {
 
         // Then
         let image = try #require(results.contentSnapshots[root.replayID]).get().image
-        #expect(image.rgbaPixel(x: 2, y: 5)?[3] == 255)
-        #expect(image.rgbaPixel(x: 17, y: 5)?[3] == (isBlurred ? 255 : 0))
+        #expect(image.alpha(x: 2, y: 5) == 255)
+        #expect(image.alpha(x: 17, y: 5) == (isBlurred ? 255 : 0))
         #expect(layer.mask === mask)
         #expect(mask.superlayer === layer)
-    }
-
-    @Test("Renders the content again with its mask when the blur goes away")
-    func rendersContentAgainWithItsMaskWhenBlurGoesAway() async throws {
-        // Given
-        let layer = Self.makeHalfMaskedLayer()
-        let blur = try NSObject.makeCAFilter(type: "gaussianBlur")
-        blur.setValue(CGFloat(4), forKey: "inputRadius")
-        layer.filters = [blur]
-
-        let snapshotter = ImageSnapshotter(scale: 1)
-        let blurredRoot = try #require(CALayerSnapshot(from: layer, in: .mockAny()))
-        let blurredResults = await snapshotter.takeImageSnapshots(for: blurredRoot, changeset: .init(), timeout: 1)
-        let blurredImage = try #require(blurredResults.contentSnapshots[blurredRoot.replayID]).get().image
-
-        // When
-        // Removing a filter doesn't count as a content change
-        layer.filters = nil
-        let root = try #require(CALayerSnapshot(from: layer, in: .mockAny()))
-        let results = await snapshotter.takeImageSnapshots(for: root, changeset: .init(), timeout: 1)
-
-        // Then
-        let image = try #require(results.contentSnapshots[root.replayID]).get().image
-        #expect(blurredImage.rgbaPixel(x: 17, y: 5)?[3] == 255)
-        #expect(image.rgbaPixel(x: 17, y: 5)?[3] == 0)
     }
 
     @Test("Keeps the mask in the content when the mask snapshot fails")
@@ -152,7 +127,7 @@ struct ImageSnapshotterTests {
         // Then
         #expect(throws: ImageSnapshotError.self) { try results.maskSnapshots[maskReplayID]?.get() }
         let image = try #require(results.contentSnapshots[root.replayID]).get().image
-        #expect(image.rgbaPixel(x: 17, y: 5)?[3] == 0)
+        #expect(image.alpha(x: 17, y: 5) == 0)
     }
 
     /// A red layer whose mask covers its left half.
