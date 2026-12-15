@@ -24,7 +24,7 @@ Crash Reporting has no upload path of its own. Crash reports reach Datadog only 
 
 **Platform**: iOS, tvOS, watchOS, visionOS, macOS (Swift Package Manager only) — with platform-specific limitations:
 - **iOS / tvOS / visionOS**: Fatal signals (including Swift runtime traps such as `fatalError()` and force-unwrapping `nil`, and Mach exceptions such as `EXC_BAD_ACCESS`, which the kernel delivers as signals), uncaught `NSException`s, and uncaught C++ exceptions.
-- **macOS**: Fatal signals, Mach exceptions and uncaught C++ exceptions, as on iOS. AppKit catches `NSException`s raised on the main thread while it handles an event, logs them and keeps the app running, so they are not reported. If the app sets the `NSApplicationCrashOnExceptions` user default to `true`, AppKit stops the app with a trap instead: the crash is reported as a `SIGTRAP` signal, without the exception's name, reason, or the stack where it was raised. Each app keeps its crash reports in its own `~/Library/Caches/<bundle identifier>` subdirectory, since apps that are not sandboxed share `~/Library/Caches`. Watchdog terminations are not reported.
+- **macOS**: Fatal signals, Mach exceptions, uncaught `NSException`s and uncaught C++ exceptions, as on iOS. AppKit catches `NSException`s raised on the main thread while it handles an event, logs them and keeps the app running. Crash Reporting reports these as non-fatal RUM errors (`error.source: source`, `error.is_crash: false`) with the exception's name as `error.type`, its reason as `error.message`, and the stack where it was raised. If the app sets the `NSApplicationCrashOnExceptions` user default to `true`, AppKit stops the app with a trap instead, and the exception is reported as a crash with its name, reason and stack. See [AppKit Exceptions](#appkit-exceptions-macos). Each app keeps its crash reports in its own `~/Library/Caches/<bundle identifier>` subdirectory, since apps that are not sandboxed share `~/Library/Caches`. Watchdog terminations are not reported.
 - **watchOS**: Only uncaught `NSException`s and C++ exceptions. KSCrash compiles out its signal monitor on watchOS (`KSCRASH_HAS_SIGNAL` is `0`), so signal-based crashes, including Swift runtime traps, are **not** captured. Stack traces of other threads and App Hang stack traces are unavailable (`KSCrashBacktrace` returns `nil`).
 
 ## Quick Start Example
@@ -157,7 +157,8 @@ These types are `public` in `DatadogInternal` because `CrashReportingPlugin` use
 - **`DatadogCrashReporting/Sources/CrashContextProvider.swift`** — Builds `CrashContext` from message bus updates.
 - **`DatadogCrashReporting/Sources/CrashReportSender.swift`** — Sends the `Crash` payload on the message bus. Drops reports recorded without `.granted` consent.
 - **`DatadogCrashReporting/Sources/KSCrashIntegration/KSCrashPlugin.swift`** — Default plugin. KSCrash install configuration: monitors, storage path, report count.
-- **`DatadogCrashReporting/Sources/KSCrashIntegration/KSCrashBacktrace.swift`** — Thread backtrace generation for App Hangs (`nil` on watchOS).
+- **`DatadogCrashReporting/Sources/AppKitExceptionReporter.swift`** — macOS only. Swizzles `-[NSApplication reportException:]` to report the `NSException`s that AppKit catches, and marks the exceptions passed to the uncaught exception handlers.
+- **`DatadogCrashReporting/Sources/KSCrashIntegration/KSCrashBacktrace.swift`** — Thread backtrace generation for App Hangs (`nil` on watchOS), and stack generation from an exception's return addresses.
 - **`DatadogCrashReporting/Sources/KSCrashIntegration/DatadogMinifyFilter.swift`** — Keeps at most 200 stack frames and sets `wasTruncated`.
 - **`DatadogCrashReporting/Sources/KSCrashIntegration/DatadogDiagnosticFilter.swift`** — Builds the crash type and message (signal names, exception reasons).
 - **`DatadogCrashReporting/Sources/KSCrashIntegration/DatadogCrashReportFilter.swift`** — Converts a KSCrash report into a `DDCrashReport`.
@@ -179,6 +180,14 @@ These types are `public` in `DatadogInternal` because `CrashReportingPlugin` use
 - KSCrash monitors: `.signal`, `.cppException`, `.nsException`, `.system` (`.system` collects device and app info; it is not a crash monitor). The Mach exception monitor is disabled on purpose. Datadog relies on BSD signals instead.
 - KSCrash's `__cxa_throw` swapping is disabled, as it could terminate the process in some setups ([#2659](https://github.com/DataDog/dd-sdk-ios/issues/2659)). C++ exceptions are still captured through the terminate handler.
 - One crash report is stored at a time. Stack traces are capped at 200 frames.
+- On macOS, the `NSException`s that AppKit catches are always reported. See [AppKit Exceptions](#appkit-exceptions-macos).
+
+### AppKit Exceptions (macOS)
+`CrashReporting.enable()` swizzles `-[NSApplication reportException:]`, which AppKit calls with each exception it catches, before it logs it. Like AppKit, the SDK reads the `NSApplicationCrashOnExceptions` user default once, when the first exception is caught, and ignores later changes. The privacy manifest declares the `UserDefaults` API for this read (reason `CA92.1`).
+- **Default**: AppKit keeps the app running, so the exception is sent to RUM as a non-fatal error on the current view. The stack is built from `NSException.callStackReturnAddresses`, with the binary images needed to symbolicate it with the uploaded dSYMs, as for App Hang stacks. With a custom plugin, the error has no stack.
+- **`NSApplicationCrashOnExceptions` set to `true`**: Before AppKit stops the app, the exception is passed to the uncaught exception handlers that were installed before Datadog's, starting with KSCrash's. The crash report then has the exception's name, reason and stack, instead of a `SIGTRAP` signal. No non-fatal error is sent. A crash reporter installed after Datadog does not receive the exception on this path.
+- **Uncaught exceptions**: AppKit installs an uncaught exception handler that also calls `reportException:`, and KSCrash forwards to it after writing the crash report. AppKit replaces the uncaught exception handler when it creates `NSApplication.shared`, so `CrashReporting.enable()` creates it first, if needed. It then puts a handler in front of the uncaught exception handlers, once per process, that only marks the exception and forwards it. An exception that nothing caught (for example, one raised on a background thread) is then reported once, as a crash. This handler is never removed.
+- Exceptions that the app catches itself, without calling `reportException:`, are not reported.
 
 ## Linking Crashes to RUM Sessions
 
@@ -232,6 +241,7 @@ Running two crash reporters in one process is not guaranteed to work. Signal han
   - A reporter installed **after** Datadog sees crashes first. If it does not forward to the previous handlers, or exits the process itself, Datadog never sees the crash.
   - Reporters that use **Mach exception handlers** see a Mach exception before the kernel turns it into a signal. If they terminate the process at that point, Datadog's signal handler never runs.
 - **Recommendation**: Datadog does not support or test combinations with other crash reporters. If both must run, enable Datadog Crash Reporting **last**, so it sees crashes first and forwards them. Then check both tools with a test crash (`fatalError()`, debugger detached).
+- **macOS**: Datadog also swizzles `-[NSApplication reportException:]`. Reporters that replace `NSApplication` with a subclass to catch the same exceptions (for example, Sentry's `SentryCrashExceptionApplication`) still work if the subclass calls `super`. Both then report the exception.
 - **Another KSCrash installation** (the app or another SDK using the shared `KSCrash` instance without renamed symbols): Datadog logs `DatadogCrashReporting error: crash reporting is already installed`. It reuses the existing installation without its own configuration and filters, so the reports it reads are not `DDCrashReport`s. They fail to load and are deleted. This setup is not supported. Calling `CrashReporting.enable()` a second time also logs this warning, which is harmless in that case.
 
 ### "Crash stack traces are not symbolicated"

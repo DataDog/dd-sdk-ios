@@ -120,6 +120,51 @@ class KSCrashBacktraceTests: XCTestCase {
         XCTAssertNil(report, "Should return nil for invalid thread ID")
     }
 
+    // MARK: - Return Addresses Tests
+
+    func testGenerateBacktraceFromReturnAddresses() throws {
+        // Given
+        let backtrace = KSCrashBacktrace()
+        let returnAddresses = Thread.callStackReturnAddresses.map { $0.uintValue }
+
+        // When
+        let report = try XCTUnwrap(backtrace.generateBacktrace(returnAddresses: returnAddresses))
+
+        // Then
+        let lines = report.stack.split(separator: "\n")
+        XCTAssertEqual(lines.count, returnAddresses.count)
+        lines.forEach { line in
+            let range = NSRange(line.startIndex..., in: line)
+            XCTAssertNotNil(
+                regex.firstMatch(in: String(line), range: range),
+                "Stack line should match format 'index library address load_address + offset': \(line)"
+            )
+        }
+        XCTAssertTrue(lines[0].hasPrefix("0 "), "Frames must be numbered from the innermost one")
+        XCTAssertTrue(report.binaryImages.contains { $0.libraryName.contains("DatadogCrashReportingTests") })
+        XCTAssertTrue(report.threads.isEmpty, "Return addresses carry no thread information")
+        XCTAssertFalse(report.wasTruncated)
+    }
+
+    func testGenerateBacktraceFromReturnAddressesKeepsTheInnermostFrames() throws {
+        // Given
+        let backtrace = KSCrashBacktrace()
+        let maxFrames = DatadogMinifyFilter.Constants.maxNumberOfStackFrames
+        let frame = try XCTUnwrap(Thread.callStackReturnAddresses.first?.uintValue)
+        let returnAddresses = [UInt](repeating: frame, count: maxFrames + 10)
+
+        // When
+        let report = try XCTUnwrap(backtrace.generateBacktrace(returnAddresses: returnAddresses))
+
+        // Then
+        XCTAssertEqual(report.stack.split(separator: "\n").count, maxFrames)
+        XCTAssertTrue(report.wasTruncated)
+    }
+
+    func testGenerateBacktraceFromNoReturnAddressesReturnsNil() {
+        XCTAssertNil(KSCrashBacktrace().generateBacktrace(returnAddresses: []))
+    }
+
     // MARK: - Binary Images Tests
 
     func testBinaryImagesReturnsNonEmptyList() throws {
