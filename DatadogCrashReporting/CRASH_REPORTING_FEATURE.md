@@ -1,7 +1,7 @@
 ---
-last_updated: 2026-11-10
-sdk_version: 3.21.0
-verified_against_commit: 2006e3fd8
+last_updated: 2026-12-15
+sdk_version: 3.23.0
+verified_against_commit: d0b2d7656
 tracked_files:
   - DatadogCrashReporting/Sources/CrashReporting.swift
   - DatadogCrashReporting/Sources/CrashReportingPlugin.swift
