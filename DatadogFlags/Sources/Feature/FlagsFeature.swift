@@ -170,7 +170,9 @@ extension FlagsFeature: Flushable {
 
 extension FlagsFeature: DataClearable {
     func clearAllData() {
-        // Otherwise the exposure cache saves its entries again after the core clears the data store.
+        // Otherwise the exposure cache saves its entries again after the core clears the data store, and the next
+        // flush writes the pending evaluations, with their targeting keys and attributes.
         tracker.clearAllData()
+        evaluationAggregator?.clearAllData()
     }
 }
