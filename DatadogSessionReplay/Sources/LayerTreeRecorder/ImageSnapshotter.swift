@@ -263,6 +263,38 @@ internal final class ImageSnapshotter: ImageSnapshotting {
         opaque: Bool,
         excludingMask: Bool
     ) throws -> UIImage {
+        let renderer = UIGraphicsImageRenderer(size: rect.size, opaque: opaque, scale: scale)
+        let origin = CGPoint(x: -rect.origin.x, y: -rect.origin.y)
+
+        return try screenChangeFilter.ignoringChanges {
+            try layer.withoutMask(if: excludingMask) {
+                try renderer.image(of: layer, at: origin)
+            }
+        }
+    }
+
+    private func renderMaskImage(for layer: CALayer, in bounds: CGRect, frame: CGRect) throws -> UIImage {
+        let renderer = UIGraphicsImageRenderer(size: bounds.size, opaque: false, scale: scale)
+
+        // Render in owner coordinates.
+        // Offset masks are supported, but transformed masks are out of scope.
+        let origin = CGPoint(x: frame.minX - bounds.minX, y: frame.minY - bounds.minY)
+
+        return try screenChangeFilter.ignoringChanges {
+            try renderer.image(of: layer, at: origin)
+        }
+    }
+}
+
+extension UIGraphicsImageRenderer {
+    /// Creates a renderer for layer snapshots.
+    ///
+    /// - Parameters:
+    ///   - size: The size of the images, in points.
+    ///   - opaque: Whether the images have no transparent pixels.
+    ///   - scale: The scale of the images, or `nil` to keep the default format's scale, the device's
+    ///     main screen scale.
+    fileprivate convenience init(size: CGSize, opaque: Bool, scale: CGFloat?) {
         let format = UIGraphicsImageRendererFormat.default()
         format.opaque = opaque
 
@@ -275,62 +307,32 @@ internal final class ImageSnapshotter: ImageSnapshotting {
             format.scale = scale
         }
 
-        let renderer = UIGraphicsImageRenderer(size: rect.size, format: format)
-        let render = {
-            try objc_rethrow {
-                renderer.image { context in
-                    context.cgContext.translateBy(x: -rect.origin.x, y: -rect.origin.y)
-                    layer.render(in: context.cgContext)
-                }
-            }
-        }
-
-        return try screenChangeFilter.ignoringChanges {
-            // The mask is removed outside `objc_rethrow`, so it is restored even when rendering
-            // raises an Objective-C exception
-            excludingMask ? try layer.withoutMask(render) : try render()
-        }
+        self.init(size: size, format: format)
     }
 
-    private func renderMaskImage(for layer: CALayer, in bounds: CGRect, frame: CGRect) throws -> UIImage {
-        let format = UIGraphicsImageRendererFormat.default()
-        format.opaque = false
-
-        // RUM-19081: Automatic preferred range can crash when rendering certain SwiftUI layers before iOS 18
-        if #unavailable(iOS 18.0) {
-            format.preferredRange = .standard
-        }
-
-        if let scale {
-            format.scale = scale
-        }
-
-        let renderer = UIGraphicsImageRenderer(size: bounds.size, format: format)
-        return try screenChangeFilter.ignoringChanges {
-            try objc_rethrow {
-                renderer.image { context in
-                    // Render in owner coordinates.
-                    // Offset masks are supported, but transformed masks are out of scope.
-                    context.cgContext.translateBy(
-                        x: frame.minX - bounds.minX,
-                        y: frame.minY - bounds.minY
-                    )
-                    layer.render(in: context.cgContext)
-                }
+    /// Renders `layer` into a new image, with the layer's origin at `origin`.
+    ///
+    /// An Objective-C exception raised while rendering is thrown as a Swift error.
+    @MainActor
+    fileprivate func image(of layer: CALayer, at origin: CGPoint) throws -> UIImage {
+        try objc_rethrow {
+            image { context in
+                context.cgContext.translateBy(x: origin.x, y: origin.y)
+                layer.render(in: context.cgContext)
             }
         }
     }
 }
 
 extension CALayer {
-    /// Calls `body` with this layer's mask removed, then puts the mask back.
+    /// Calls `body` with this layer's mask removed if `condition` is true, then puts the mask back.
     ///
     /// The mask is removed and put back inside one transaction with actions disabled, so the change
     /// never reaches the screen and the mask's order-in and order-out actions don't run. Rendering
     /// the layer inside `body` captures its content without the mask.
     @MainActor
-    fileprivate func withoutMask<T>(_ body: () throws -> T) rethrows -> T {
-        guard let mask else {
+    fileprivate func withoutMask<T>(if condition: Bool, _ body: () throws -> T) rethrows -> T {
+        guard condition, let mask else {
             return try body()
         }
 
