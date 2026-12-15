@@ -316,8 +316,7 @@ internal final class RulesPreparation {
         case let (.stringValueIndex(index)?, .string):
             return .string(try string(at: index, "string variation value"))
         case let (.integerValue(value)?, .integer):
-            // `Int` has 64 bits on every platform with a 64-bit word. On a 32-bit watch, a larger integer is a `Double`.
-            return Int(exactly: value).map(FlagAssignment.Variation.integer) ?? .double(Double(value))
+            return Self.integerVariation(value, as: Int.self)
         case let (.numericValue(value)?, .numeric):
             guard value.isFinite else {
                 throw Invalid(message: "Numeric variation value is not finite")
@@ -448,6 +447,16 @@ internal final class RulesPreparation {
             height = 0
         }
         return RulesPreparedCondition(index: index, kind: kind, height: height)
+    }
+
+    /// An integer variation. `Int` has 64 bits on every platform with a 64-bit word. On a 32-bit watch, an integer above
+    /// `Int32.max` is a `Double` when one holds it exactly. Otherwise no typed read returns it, so that it is not rounded:
+    /// on 64-bit platforms, a `Double` read of it also returns `TYPE_MISMATCH`.
+    static func integerVariation<T: FixedWidthInteger & SignedInteger>(_ value: Int64, as type: T.Type) -> FlagAssignment.Variation {
+        guard T(exactly: value) != nil, let integer = Int(exactly: value) else {
+            return Double(exactly: value).map(FlagAssignment.Variation.double) ?? .unknown("integer")
+        }
+        return .integer(integer)
     }
 
     /// A length or an array index from the configuration. On 32-bit watchOS, `Int` holds at most `Int32.max`, and
