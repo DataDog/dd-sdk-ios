@@ -59,8 +59,52 @@ internal struct KSCrashBacktrace: BacktraceReporting {
             return nil
         }
 
+        let (stack, binaryImages) = formatStack(addresses: Array(addresses.prefix(count)))
+
+        // Create thread info
+        let thread = DDThread(
+            name: getThreadName(pthread: pthread) ?? "Thread \(threadID)",
+            stack: stack,
+            crashed: false,
+            state: nil
+        )
+
+        return BacktraceReport(
+            stack: stack,
+            threads: [thread],
+            binaryImages: binaryImages,
+            wasTruncated: false
+        )
+    }
+
+    /// Generates a backtrace report from the return addresses of a call stack, such as
+    /// `NSException.callStackReturnAddresses`.
+    ///
+    /// Unlike `generateBacktrace(threadID:)`, it doesn't read the state of a thread, so it can describe a stack that
+    /// has already unwound, like the stack where an exception was raised.
+    ///
+    /// - Parameter returnAddresses: The return addresses, from the innermost frame to the outermost one.
+    /// - Returns: A `BacktraceReport` with the given stack and no thread information, or `nil` if `returnAddresses` is empty.
+    func generateBacktrace(returnAddresses: [UInt]) -> BacktraceReport? {
+        let addresses = Array(returnAddresses.prefix(DatadogMinifyFilter.Constants.maxNumberOfStackFrames))
+        guard !addresses.isEmpty else {
+            return nil
+        }
+
+        let (stack, binaryImages) = formatStack(addresses: addresses)
+
+        return BacktraceReport(
+            stack: stack,
+            threads: [],
+            binaryImages: binaryImages,
+            wasTruncated: returnAddresses.count > addresses.count
+        )
+    }
+
+    /// Formats the stack frames for the given addresses and collects the binary images they belong to.
+    private func formatStack(addresses: [uintptr_t]) -> (stack: String, binaryImages: [BinaryImage]) {
         var binaryImages: [String: BinaryImage] = [:]
-        let stack = (0..<count).compactMap { index in
+        let stack = (0..<addresses.count).map { index in
             let address = addresses[index]
 
             guard
@@ -89,20 +133,7 @@ internal struct KSCrashBacktrace: BacktraceReporting {
         }
         .joined(separator: "\n")
 
-        // Create thread info
-        let thread = DDThread(
-            name: getThreadName(pthread: pthread) ?? "Thread \(threadID)",
-            stack: stack,
-            crashed: false,
-            state: nil
-        )
-
-        return BacktraceReport(
-            stack: stack,
-            threads: [thread],
-            binaryImages: Array(binaryImages.values),
-            wasTruncated: false
-        )
+        return (stack, Array(binaryImages.values))
     }
 
     func binaryImages() throws -> [BinaryImage]? {

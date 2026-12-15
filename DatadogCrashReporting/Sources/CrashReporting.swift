@@ -88,6 +88,9 @@ public final class CrashReporting {
             // To ensure the correct registration order between Core and Features,
             // the entire initialization flow is synchronized on the main thread.
             try runOnMainThreadSync {
+                #if os(macOS)
+                UncaughtExceptionMarker.prepareApplication()
+                #endif
                 try enableOrThrow(with: plugin(), in: core, configuration: configuration)
             }
         } catch let error {
@@ -134,6 +137,26 @@ public final class CrashReporting {
             telemetry: core.telemetry,
             appHangBacktraceEnabled: configuration.appHangBacktraceEnabled
         )
+
+        #if os(macOS)
+        let exceptionBacktrace = plugin.backtraceReporter as? KSCrashBacktrace
+        do {
+            let appKitExceptionReporter = try AppKitExceptionReporter(
+                handler: AppKitExceptionHandler(
+                    core: core,
+                    backtrace: { exception in
+                        exceptionBacktrace?.generateBacktrace(returnAddresses: exception.callStackReturnAddresses.map { $0.uintValue })
+                    }
+                )
+            )
+            appKitExceptionReporter.install()
+            reporter.appKitExceptionReporter = appKitExceptionReporter
+        } catch {
+            // Crash reports don't depend on it, so Crash Reporting is still enabled.
+            DD.logger.error("Failed to report the exceptions that AppKit catches", error: error)
+            core.telemetry.error("Failed to swizzle `NSApplication.reportException(_:)`", error: error)
+        }
+        #endif
 
         // `reporter` carries `appHangBacktraceEnabled` and is registered unconditionally, so the setting reaches RUM
         // through `CrashReportingConfiguration` whether or not the plugin provides a backtrace reporter, and
