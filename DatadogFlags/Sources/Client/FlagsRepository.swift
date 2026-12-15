@@ -5,6 +5,7 @@
  */
 
 import Foundation
+import CryptoKit
 import DatadogInternal
 
 internal protocol FlagsRepositoryProtocol {
@@ -221,6 +222,8 @@ internal final class FlagsRepository {
     private var hasAgeLimit: Bool { expireAfter != nil || staleAfter != nil }
     /// Seconds. Positive: reuse stored flags for the same context until they reach this age.
     private let refetchAfter: TimeInterval
+    /// Part of the storage scope: flags fetched from another endpoint are not reused.
+    private let customFlagsEndpoint: URL?
     /// The monotonic clock for the age limit. Only a request start, an install, the age timer and a device clock
     /// change read it;
     /// evaluations never do. Tests inject it.
@@ -313,6 +316,8 @@ internal final class FlagsRepository {
             }
         }
         var cachedFlagsData: FlagsData?
+        /// The storage scope of the current SDK context. `nil` until the context is known: then nothing is reused.
+        var storageScope: String?
         /// The served flags reached `expireAfter`. A failed refresh then reports `.flagsExpired`, and the
         /// warning is logged once. A successful install or reset clears it.
         var hasExpiredFlags = false
@@ -440,6 +445,7 @@ internal final class FlagsRepository {
         staleAfter: TimeInterval? = nil,
         expireAfter: TimeInterval? = nil,
         refetchAfter: TimeInterval = 0,
+        customFlagsEndpoint: URL? = nil,
         uptime: @escaping () -> TimeInterval = FlagsMonotonicClock.now,
         scheduleInitializationTimeout: FlagsInitializationTimeoutScheduler? = nil,
         experimentationOptOutMode: FlagsClient.ExperimentationOptOutMode = .disabled,
@@ -457,6 +463,7 @@ internal final class FlagsRepository {
         self.staleAfter = ageLimits.staleAfter
         self.expireAfter = ageLimits.expireAfter
         self.refetchAfter = refetchAfter > 0 ? refetchAfter : 0
+        self.customFlagsEndpoint = customFlagsEndpoint
         self.uptime = uptime
         self.experimentationOptOutMode = experimentationOptOutMode
         self.notificationCenter = notificationCenter
@@ -479,7 +486,9 @@ internal final class FlagsRepository {
                 return
             }
             var publish: (() -> Void)?
+            let storageScope = Self.storageScope(of: context, customFlagsEndpoint: self.customFlagsEndpoint)
             self._repositoryState.mutate { state in
+                state.storageScope = storageScope
                 state.supportsFlagKeyObfuscation = FlagKeyObfuscation.isSupported(source: context.source)
                 if let data = state.readableFlagsData, self.canServe(data) {
                     publish = self.firstFlags.reserve(keys: data.allFlagKeys)
@@ -995,6 +1004,9 @@ internal final class FlagsRepository {
               data.obfuscation == nil || state.supportsFlagKeyObfuscation,
               // Snapshots written before the marker may hold assignments downloaded with a token.
               data.assignmentAuthorized == false,
+              // An app update can change the client token, env, site or endpoint: then the flags come from the server.
+              let storageScope = state.storageScope,
+              data.storageScope == storageScope,
               // The age limits still apply, so the reuse window is the smallest of the three.
               canServe(data),
               !isPastExpirationDeadline(data),
@@ -1012,6 +1024,13 @@ internal final class FlagsRepository {
             age = max(age, uptime() - requestUptime)
         }
         return age < refetchAfter ? data : nil
+    }
+
+    /// Identifies where flags come from, without storing the client token in plain text.
+    static func storageScope(of context: DatadogContext, customFlagsEndpoint: URL?) -> String {
+        let parts = ["v1", context.clientToken, context.env, context.site.rawValue, customFlagsEndpoint?.absoluteString ?? ""]
+        let digest = SHA256.hash(data: Data(parts.joined(separator: "\n").utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
     }
 
     private func writeState(_ flagsData: FlagsData, version: UInt64) {
@@ -1467,6 +1486,7 @@ extension FlagsRepository: FlagsRepositoryProtocol {
                         state.hasExpiredFlags = false
                         state.expiredContext = nil
                         state.unservedExpiredContext = nil
+                        flagsData.storageScope = state.storageScope
                         state.flagsData = flagsData
                         state.assignmentSubjectIsolationRequired = false
                         publish = state.readableFlagsData.flatMap { self.firstFlags.reserve(keys: $0.allFlagKeys) }

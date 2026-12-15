@@ -2035,7 +2035,8 @@ final class FlagsRepositoryTests: XCTestCase {
                 flags: flags,
                 context: evaluationContext,
                 date: dateProvider.now,
-                assignmentAuthorized: false
+                assignmentAuthorized: false,
+                storageScope: FlagsRepository.storageScope(of: featureScope.contextMock, customFlagsEndpoint: nil)
             )
         )
     }
@@ -4785,17 +4786,22 @@ extension FlagsRepositoryTests {
         return FlagsEvaluationContext(targetingKey: refetchContext.targetingKey, attributes: attributes)
     }
 
+    /// The storage scope of `FeatureScopeMock`'s SDK context, without a custom flags endpoint.
+    private static let mockStorageScope = FlagsRepository.storageScope(of: FeatureScopeMock().contextMock, customFlagsEndpoint: nil)
+
     private func storedFlagsData(
         age: TimeInterval,
         now: Date,
         context: FlagsEvaluationContext = refetchContext,
-        assignmentAuthorized: Bool? = false
+        assignmentAuthorized: Bool? = false,
+        storageScope: String? = mockStorageScope
     ) -> FlagsData {
         FlagsData(
             flags: ["flag": .mockAnyBoolean()],
             context: context,
             date: now.addingTimeInterval(-age),
-            assignmentAuthorized: assignmentAuthorized
+            assignmentAuthorized: assignmentAuthorized,
+            storageScope: storageScope
         )
     }
 
@@ -4910,6 +4916,8 @@ extension FlagsRepositoryTests {
             ("different context", storedFlagsData(age: 10, now: now, context: other)),
             ("downloaded with a token", storedFlagsData(age: 10, now: now, assignmentAuthorized: true)),
             ("written before the marker", storedFlagsData(age: 10, now: now, assignmentAuthorized: nil)),
+            ("written before the storage scope", storedFlagsData(age: 10, now: now, storageScope: nil)),
+            ("another client token or env", storedFlagsData(age: 10, now: now, storageScope: "another-scope")),
         ]
         for (name, stored) in cases {
             let fetcher = successFetcher()
@@ -5254,6 +5262,43 @@ extension FlagsRepositoryTests {
             _ = FlagsFeature(configuration: configuration, featureScope: FeatureScopeMock(), core: FeatureRegistrationCoreMock())
             XCTAssertEqual(dd.logger.warnMessages, testCase.warning.map { [$0] } ?? [], "\(testCase)")
         }
+    }
+
+    func testRefetchAfterStorageScopeDependsOnTheClientTokenEnvSiteAndEndpoint() {
+        let context = FeatureScopeMock().contextMock
+        let scope = FlagsRepository.storageScope(of: context, customFlagsEndpoint: nil)
+        XCTAssertEqual(scope, FlagsRepository.storageScope(of: context, customFlagsEndpoint: nil))
+        XCTAssertFalse(scope.contains(context.clientToken))
+        let others = [
+            FlagsRepository.storageScope(of: .mockWith(site: context.site, clientToken: "other-token", env: context.env), customFlagsEndpoint: nil),
+            FlagsRepository.storageScope(of: .mockWith(site: context.site, clientToken: context.clientToken, env: "other-env"), customFlagsEndpoint: nil),
+            FlagsRepository.storageScope(of: .mockWith(site: context.site == .eu1 ? .us1 : .eu1, clientToken: context.clientToken, env: context.env), customFlagsEndpoint: nil),
+            FlagsRepository.storageScope(of: context, customFlagsEndpoint: URL(string: "https://flags.example.com")),
+        ]
+        XCTAssertFalse(others.contains(scope))
+    }
+
+    func testRefetchAfterDoesNotReuseFlagsFromAnotherCustomFlagsEndpoint() throws {
+        let now = Date()
+        let scope = FeatureScopeMock()
+        scope.dataStoreMock.setValue(try JSONEncoder().encode(storedFlagsData(age: 10, now: now)), forKey: "client")
+        let fetcher = successFetcher()
+        let repository = FlagsRepository(
+            clientName: "client",
+            flagAssignmentsFetcher: fetcher,
+            dateProvider: DateProviderMock(now: now),
+            featureScope: scope,
+            flagSelection: nil,
+            initializationTimeout: nil,
+            refetchAfter: 60,
+            customFlagsEndpoint: URL(string: "https://flags.example.com")
+        )
+        scope.dataStore.flush()
+        defer { repository.flush() }
+
+        _ = setContextAndWait(repository)
+
+        XCTAssertEqual(fetcher.assignmentTokens.count, 1)
     }
 
     func testRefetchAfterInfinityLogsAWarning() {

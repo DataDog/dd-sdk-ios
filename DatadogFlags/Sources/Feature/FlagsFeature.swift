@@ -27,6 +27,7 @@ internal struct FlagsFeature: DatadogRemoteFeature {
     let expireAfter: TimeInterval?
     /// Seconds, at least 0. 0: always fetch.
     let refetchAfter: TimeInterval
+    let customFlagsEndpoint: URL?
     let requestBuilder: any FeatureRequestBuilder
     let messageReceiver: any FeatureMessageReceiver
     let clientRegistry: FlagsClientRegistry
@@ -58,6 +59,7 @@ internal struct FlagsFeature: DatadogRemoteFeature {
         staleAfter = ageLimits.staleAfter
         expireAfter = ageLimits.expireAfter
         refetchAfter = configuration.refetchAfter > 0 ? configuration.refetchAfter : 0
+        customFlagsEndpoint = configuration.customFlagsEndpoint
         let ageLimit = min(ageLimits.staleAfter ?? .infinity, ageLimits.expireAfter ?? .infinity)
         if refetchAfter == .infinity && ageLimit == .infinity {
             DD.logger.warn(Self.refetchAfterNeverRefetchesWarning)

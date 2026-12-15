@@ -30,6 +30,9 @@ internal struct FlagsData: Equatable, Codable {
     /// Whether these assignments were downloaded with an assignment token, or kept after an authorization rejection.
     /// `nil` in snapshots written before this field; `refetchAfter` reuses only assignments marked `false`.
     var assignmentAuthorized: Bool?
+    /// A hash of the client token, env, site and custom flags endpoint that fetched these assignments.
+    /// `nil` in snapshots written before this field; `refetchAfter` reuses only assignments with the current scope.
+    var storageScope: String?
 
     init(
         flags: [String: FlagAssignment],
@@ -41,7 +44,8 @@ internal struct FlagsData: Equatable, Codable {
         observeFullEvaluationData: Bool = false,
         keySpellings: [FlagKeySpelling] = [],
         unparsedFlagKeys: [String] = [],
-        assignmentAuthorized: Bool? = nil
+        assignmentAuthorized: Bool? = nil,
+        storageScope: String? = nil
     ) {
         self.flags = flags.mapValues { assignment in
             var assignment = assignment
@@ -61,11 +65,12 @@ internal struct FlagsData: Equatable, Codable {
         self.observeFullEvaluationData = observeFullEvaluationData
         self.unparsedFlagKeys = unparsedFlagKeys
         self.assignmentAuthorized = assignmentAuthorized
+        self.storageScope = storageScope
     }
 
     private enum CodingKeys: String, CodingKey {
         case flags, keySpellings, context, date, obfuscation, flagSelection, experimentationOptOutPolicy, observeFullEvaluationData
-        case unparsedFlagKeys, assignmentAuthorized
+        case unparsedFlagKeys, assignmentAuthorized, storageScope
     }
 
     init(from decoder: any Decoder) throws {
@@ -81,7 +86,8 @@ internal struct FlagsData: Equatable, Codable {
             observeFullEvaluationData: (try? container.decode(Bool.self, forKey: .observeFullEvaluationData)) == true,
             keySpellings: try container.decodeIfPresent([FlagKeySpelling].self, forKey: .keySpellings) ?? [],
             unparsedFlagKeys: try container.decodeIfPresent([String].self, forKey: .unparsedFlagKeys) ?? [],
-            assignmentAuthorized: try? container.decodeIfPresent(Bool.self, forKey: .assignmentAuthorized)
+            assignmentAuthorized: try? container.decodeIfPresent(Bool.self, forKey: .assignmentAuthorized),
+            storageScope: try? container.decodeIfPresent(String.self, forKey: .storageScope)
         )
     }
 
@@ -101,6 +107,7 @@ internal struct FlagsData: Equatable, Codable {
             try container.encode(unparsedFlagKeys, forKey: .unparsedFlagKeys)
         }
         try container.encodeIfPresent(assignmentAuthorized, forKey: .assignmentAuthorized)
+        try container.encodeIfPresent(storageScope, forKey: .storageScope)
     }
 
     /// Every served flag key, including the spellings in `keySpellings`.
