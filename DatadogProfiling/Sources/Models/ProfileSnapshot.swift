@@ -26,6 +26,8 @@ internal struct ProfileSnapshot: @unchecked Sendable {
     var rumContext: RUMCoreContext? = nil
     /// Owned diagnostics travel with this capture, including through delayed writes.
     var memoryDiagnostics: MemoryDiagnostics? = nil
+    /// Original capture tags when recovering a profile from a previous process.
+    var tags: String? = nil
 }
 
 internal protocol ProfileSnapshotProvider: AnyObject, Sendable {

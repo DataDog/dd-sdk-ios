@@ -6,9 +6,20 @@
 
 import XCTest
 import DatadogInternal
+import TestUtilities
 @testable import DatadogRUM
 
 final class ProfilingContextRUMTests: XCTestCase {
+    func testSampledMemoryProfilingReportsRunningWithoutCPUProfiling() {
+        var context = DatadogContext.mockAny()
+        context.set(additionalContext: ProfilingContext(status: .stopped(reason: .notStarted)))
+        context.set(additionalContext: MemoryProfilingContext(isSampled: true))
+        XCTAssertEqual(context.ddProfiling?.status, .running)
+
+        context.set(additionalContext: MemoryProfilingContext(isSampled: false))
+        XCTAssertEqual(context.ddProfiling?.status, .stopped)
+    }
+
     func testDDProfiling_mapsRunningStatus() {
         let profiling = ProfilingContext(status: .running).ddProfiling
 

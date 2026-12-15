@@ -586,7 +586,7 @@ extension RUMViewScope {
 
         // Retrieve Session Replay config if any
         let sessionReplayConfig = context.sessionReplayConfiguration
-        let profiling = context.additionalContext(ofType: ProfilingContext.self)?.ddProfiling
+        let profiling = context.ddProfiling
 
         let viewEventDD: RUMViewEvent.DD = .init(
             browserSdkVersion: nil,

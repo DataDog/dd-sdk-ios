@@ -42,6 +42,36 @@ final class MemoryProfilerTests: XCTestCase {
         super.tearDown()
     }
 
+    func testPeriodicCaptureCheckpointsWithoutRUMEventsOnlyWhenSampledAndConsented() {
+        let storeQueue = DispatchQueue(label: "test.memory-checkpoint-store")
+        let dataStore = DataStoreMock()
+        core.dataStore = dataStore
+        let store = HeapProfileStore(
+            featureScope: core,
+            writer: ProfileWriter(featureScope: core),
+            isEnabled: true,
+            queue: storeQueue,
+            persistenceQueue: storeQueue
+        )
+        for (rate, consent) in [(SampleRate(0), TrackingConsent.granted), (100, .pending), (100, .granted)] {
+            var context = self.context(sampleRate: rate, consent: consent)
+            context.set(additionalContext: WatchdogTerminationContext.notDetected)
+            core.context = context
+            let profiler = makeRuntimeProfiler(heapProfileStore: store)
+            receive(context: context, on: profiler)
+            drain()
+            record()
+            profiler.captureWindow()
+            drain()
+            storeQueue.sync {}
+            storeQueue.sync {}
+
+            XCTAssertEqual(dataStore.storage[HeapProfileStore.Constants.key] != nil, rate == 100 && consent == .granted)
+            XCTAssertTrue(core.events.isEmpty, "Checkpointing must not require a separate profile upload")
+            profiler.flushAndStop()
+        }
+    }
+
     func testDisabledConfigurationDiscardsConstructorSampler() {
         XCTAssertTrue(dd_memory_profiler_start())
         record()
@@ -3206,6 +3236,7 @@ final class MemoryProfilerTests: XCTestCase {
         memorySampleRate: SampleRate = 100,
         profilingInterval: TimeInterval = 3_600,
         dateProvider: DateProvider = SystemDateProvider(),
+        heapProfileStore: HeapProfileStore? = nil,
         notificationCenter: NotificationCenter = NotificationCenter()
     ) -> MemoryProfiler {
         dd_memory_profiler_configure_for_testing(DD_MEMORY_TEST_HOOKS_SUCCEED)
@@ -3213,6 +3244,7 @@ final class MemoryProfilerTests: XCTestCase {
             memorySampleRate: memorySampleRate,
             profilingInterval: profilingInterval,
             dateProvider: dateProvider,
+            heapProfileStore: heapProfileStore,
             notificationCenter: notificationCenter
         )
     }
@@ -3222,6 +3254,7 @@ final class MemoryProfilerTests: XCTestCase {
         profilingInterval: TimeInterval = 3_600,
         dateProvider: DateProvider = SystemDateProvider(),
         monotonicClock: MonotonicClock = SystemMonotonicClock(),
+        heapProfileStore: HeapProfileStore? = nil,
         notificationCenter: NotificationCenter = NotificationCenter()
     ) -> MemoryProfiler {
         profilingSamplerProvider = ProfilingSamplerProvider(
@@ -3234,6 +3267,7 @@ final class MemoryProfilerTests: XCTestCase {
             profilingSamplerProvider: profilingSamplerProvider,
             writer: writer,
             scheduler: ProfilingScheduler(writer: writer, profilingInterval: profilingInterval),
+            heapProfileStore: heapProfileStore,
             telemetryController: telemetryController,
             queue: queue,
             dateProvider: dateProvider,

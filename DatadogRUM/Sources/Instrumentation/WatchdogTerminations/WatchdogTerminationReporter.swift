@@ -48,6 +48,7 @@ internal final class WatchdogTerminationReporter: WatchdogTerminationReporting {
     /// Sends the Watchdog Termination event to Datadog.
     func send(date: Date?, state: AppStateInfo, viewEvent: RUMViewEvent) {
         guard state.trackingConsent == .granted else { // consider the user consent from previous session
+            featureScope.set(context: { WatchdogTerminationContext.notDetected })
             DD.logger.debug("Skipped sending Watchdog Termination as it was recorded with \(state.trackingConsent) consent")
             return
         }
@@ -79,6 +80,25 @@ internal final class WatchdogTerminationReporter: WatchdogTerminationReporting {
             } else {
                 DD.logger.warn("errorEventMapper returned 'nil' for a Watchdog Termination. Discarding Watchdog Terminations is not supported. The unmodified event will be sent.")
                 error = self.sanitizer.sanitize(event: rumError)
+            }
+
+            let (errorStart, didOverflow) = error.date.multipliedReportingOverflow(by: 1_000_000)
+            if let errorID = error.error.id, !didOverflow {
+                self.featureScope.set(context: {
+                    WatchdogTerminationContext.detected(
+                        error: DurationEvent(
+                            id: errorID,
+                            type: .error,
+                            start: errorStart,
+                            duration: 0
+                        ),
+                        applicationID: error.application.id,
+                        sessionID: error.session.id,
+                        processLaunchDate: Date(timeIntervalSince1970: state.appLaunchTime)
+                    )
+                })
+            } else {
+                self.featureScope.set(context: { WatchdogTerminationContext.notDetected })
             }
 
             if realDateNow.timeIntervalSince(errorDate) < FatalErrorBuilder.Constants.viewEventAvailabilityThreshold {
