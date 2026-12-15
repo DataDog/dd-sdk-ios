@@ -273,7 +273,7 @@ The `ufc-protobuf-decoding` source in `ci/feature-flags-precomputed-fixtures.jso
 
 ## Shared rules evaluation tests
 
-`RulesSystemTestDataTests` runs the shared rules-based evaluation cases of [ffe-system-test-data](https://github.com/DataDog/ffe-system-test-data) against `RulesEvaluator`. The `rules-*` sources in `ci/feature-flags-precomputed-fixtures.json` pin them at the commit that the browser SDK uses, and `make feature-flags-fixtures-pull` fetches them into the git-ignored `DatadogFlags/Fixtures/rules` folder:
+`RulesSystemTestDataTests` runs the shared rules-based evaluation cases of [ffe-system-test-data](https://github.com/DataDog/ffe-system-test-data) against `RulesEvaluator`. The `rules-*` sources in `ci/feature-flags-precomputed-fixtures.json` pin them, and `make feature-flags-fixtures-pull` fetches them into the git-ignored `DatadogFlags/Fixtures/rules` folder. `rules-regex` is pinned at a newer commit than the others, which use the browser SDK's commit, because only that commit has the regex edge cases with the Rust crate's results:
 
 | Source | Upstream path | Use |
 | --- | --- | --- |
@@ -282,7 +282,7 @@ The `ufc-protobuf-decoding` source in `ci/feature-flags-precomputed-fixtures.jso
 | `rules-dependent-flags` | `evaluation-suites/dependent-flags/` | The dependent-flags suite, converted from JSON with `UFCTestConverter`. |
 | `rules-regex` | `evaluation-suites/regex/` | The regex suite, converted the same way. |
 
-The tests skip the cases that do not apply, with the reason for each one: flags that the backend converter leaves out of `ufc.pb` or changes, `test-case-disabled-flag.json`, `test-case-null-shard-range-isolation.json`, and the regex suite's `backtracking.json`, which needs a linear-time regex engine. Every other case runs. The counts are not fixed, so a pin update runs the new cases without a test change.
+The tests skip the cases that do not apply, with the reason for each one: flags that the backend converter leaves out of `ufc.pb` or changes, `test-case-disabled-flag.json`, `test-case-null-shard-range-isolation.json`, the regex suite's `backtracking.json`, which needs a linear-time regex engine, and the regex cases whose `_skip` names `ios`, with the reason in the case. Every other case runs. The counts are not fixed, so a pin update runs the new cases without a test change.
 
 ## Evaluation telemetry privacy
 
