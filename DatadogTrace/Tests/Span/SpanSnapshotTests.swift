@@ -117,8 +117,8 @@ class SpanSnapshotTests: XCTestCase {
         XCTAssertNil(snapshot.parentSpanID)
     }
 
-    func testEachSpanUsesItsOwnStartTimeDefaultService() throws {
-        let scope = FeatureScopeMock(context: .mockWith(service: "parent-default"), deferEventWriteContext: true)
+    func testDefaultServiceIsResolvedOncePerTracer() throws {
+        let scope = FeatureScopeMock(context: .mockWith(service: "core-default"), deferEventWriteContext: true)
         let capture = SpanSnapshotCapture()
         let builder = SpanEventBuilder(
             service: nil,
@@ -129,14 +129,37 @@ class SpanSnapshotTests: XCTestCase {
             telemetry: NOPTelemetry()
         )
         let tracer: DatadogTracer = .mockWith(featureScope: scope, spanEventBuilder: builder, onSpanFinished: capture.capture)
+        scope.contextMock = .mockWith(service: "later-default")
         let parent = tracer.startSpan(operationName: "parent")
-        scope.contextMock = .mockWith(service: "child-default")
-        let child = tracer.startSpan(operationName: "child", childOf: parent.context)
+        let child = tracer.startSpan(operationName: "child", childOf: parent.context, tags: [SpanTags.service: "core-default"])
         child.finish()
-        scope.contextMock = .mockWith(service: "upload-default")
         scope.flushDeferredEventWriteContexts()
-        XCTAssertEqual(capture.snapshot?.service, "child-default")
-        XCTAssertTrue(try XCTUnwrap(capture.snapshot).isTopLevel)
+        XCTAssertFalse(try XCTUnwrap(capture.snapshot).isTopLevel)
+    }
+
+    func testStartingSpansWithAnUnsetDefaultServiceDoesNotRequestEventWriteContext() throws {
+        let scope = FeatureScopeMock(context: .mockWith(service: "core-default"))
+        var eventWriteContextRequests = 0
+        scope.onEventWriteContext = { eventWriteContextRequests += 1 }
+        let builder = SpanEventBuilder(
+            service: nil,
+            networkInfoEnabled: false,
+            eventsMapper: nil,
+            bundleWithRUM: false,
+            computeClientSideStats: true,
+            telemetry: NOPTelemetry()
+        )
+        let capture = SpanSnapshotCapture()
+        let tracer: DatadogTracer = .mockWith(featureScope: scope, spanEventBuilder: builder, onSpanFinished: capture.capture)
+
+        let parent = tracer.startSpan(operationName: "parent")
+        let child = tracer.spanBuilder(spanName: "child").setNoParent().startSpan()
+        XCTAssertEqual(eventWriteContextRequests, 0)
+
+        child.end()
+        parent.finish()
+        XCTAssertEqual(eventWriteContextRequests, 2)
+        XCTAssertEqual(capture.snapshots.map(\.service), ["core-default", "core-default"])
     }
 
     func testDeploymentUsesTheTraceConfigurationServiceOverTheCoreService() throws {

@@ -47,18 +47,11 @@ internal final class DDSpan: OTSpan, @unchecked Sendable {
     ) {
         self.ddTracer = tracer
         var context = context
-        if tracer.onSpanFinished != nil {
-            let service = SpanService(
-                defaultService: eventBuilder.service,
+        if let defaultService = tracer.defaultServiceForStats {
+            context.serviceForStats = SpanService(
+                defaultService: defaultService,
                 serviceOverride: tags[SpanTags.service]?.dd.decode()
             )
-            context.serviceForStats = service
-            if eventBuilder.service == nil {
-                // Use this span's captured context, not the child's service or the upload-time context.
-                eventWriter.spanWriteContext { context, _ in
-                    service.defaultService = context.service
-                }
-            }
         }
         self.ddContext = context
         self.startTime = startTime

@@ -80,18 +80,17 @@ internal struct DDSpanContext: OTSpanContext {
 
 /// Retains a span's pre-mapper service without retaining the span or its ancestors.
 internal final class SpanService: @unchecked Sendable {
-    /// Captured once from the span's start-time context, before its finish callback executes.
-    @ReadWriteLock
-    var defaultService: String?
+    /// The default service of the tracer that created the span, shared by all its spans.
+    let defaultService: DefaultService
     @ReadWriteLock
     var serviceOverride: String?
 
-    init(defaultService: String?, serviceOverride: String?) {
+    init(defaultService: DefaultService, serviceOverride: String?) {
         self.defaultService = defaultService
         self.serviceOverride = serviceOverride
     }
 
-    /// Freezes the override at finish while allowing the queued start-time context to resolve.
+    /// Freezes the override at finish while allowing the queued tracer default to resolve.
     func snapshot() -> Snapshot {
         Snapshot(serviceOverride: serviceOverride, source: self)
     }
@@ -100,7 +99,20 @@ internal final class SpanService: @unchecked Sendable {
         let serviceOverride: String?
         let source: SpanService
 
-        var service: String? { serviceOverride ?? source.defaultService }
+        var service: String? { serviceOverride ?? source.defaultService.value }
+    }
+
+    /// The default service of a tracer's spans: `Trace.Configuration.service`, or the core service when it is unset.
+    ///
+    /// `DatadogContext.service` is fixed when the SDK starts, so the tracer reads it once from the core context queue.
+    /// Span finish callbacks run later on the same queue, so they always observe the resolved value.
+    final class DefaultService: @unchecked Sendable {
+        @ReadWriteLock
+        var value: String?
+
+        init(value: String?) {
+            self.value = value
+        }
     }
 }
 
