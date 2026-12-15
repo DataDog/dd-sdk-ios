@@ -363,6 +363,8 @@ public final class FlagsClient {
                 featureScope: featureScope,
                 flagSelection: feature.flagSelection,
                 initializationTimeout: feature.initializationTimeout,
+                staleAfter: feature.staleAfter,
+                expireAfter: feature.expireAfter,
                 refetchAfter: feature.refetchAfter,
                 experimentationOptOutMode: configuration.experimentationOptOutMode
             ),

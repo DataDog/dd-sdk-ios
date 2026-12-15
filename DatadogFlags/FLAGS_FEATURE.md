@@ -41,36 +41,36 @@ Datadog.initialize(
 )
 
 // Enable the feature once, before creating any client.
-var configuration = Flags.Configuration(
-    // `true` (default): API misuse logs a console warning in Debug builds; `false` crashes with `fatalError` in Debug builds.
-    // Release builds always log the issue via the SDK logger.
-    gracefulModeEnabled: true,
-    // Custom URL for fetching assignments, e.g. a proxy. Default: nil (Datadog endpoint for the configured site).
-    customFlagsEndpoint: URL(string: "https://flags-proxy.example.com/precompute-assignments"),
-    // Extra headers for requests to `customFlagsEndpoint`; ignored on the Datadog endpoint. Default: nil.
-    customFlagsHeaders: ["Authorization": "Bearer <token>"],
-    // Max seconds the first `setEvaluationContext` waits before failing with `.initializationTimedOut`. Default: 5.
-    // nil, zero, negative or non-finite disables it.
-    initializationTimeout: 5,
-    // Custom URL for exposure events. Default: nil (`<site intake>/api/v2/exposures`).
-    customExposureEndpoint: nil,
-    // Log exposures for allocations that request it. Default: true.
-    trackExposures: true,
-    // Custom URL for aggregated evaluation events. Default: nil (`<site intake>/api/v2/flagevaluation`).
-    customEvaluationEndpoint: nil,
-    // Aggregate and send flag evaluation counts. Default: true.
-    trackEvaluations: true,
-    // Seconds between evaluation flushes, clamped to 1...60. Default: 10.
-    evaluationFlushInterval: 10.0,
-    // Add evaluated flags to the active RUM view. Default: true.
-    rumIntegrationEnabled: true,
-    // Load only flags matching these tags or whole-key patterns (`*` wildcard). Default: nil (all flags).
-    flagSelection: Flags.FlagSelection(tags: ["checkout"], keyPatterns: ["checkout-*"])
+Flags.enable(
+    with: Flags.Configuration(
+        // `true` (default): API misuse logs a console warning in Debug builds; `false` crashes with `fatalError` in Debug builds.
+        // Release builds always log the issue via the SDK logger.
+        gracefulModeEnabled: true,
+        // Custom URL for fetching assignments, e.g. a proxy. Default: nil (Datadog endpoint for the configured site).
+        customFlagsEndpoint: URL(string: "https://flags-proxy.example.com/precompute-assignments"),
+        // Extra headers for requests to `customFlagsEndpoint`; ignored on the Datadog endpoint. Default: nil.
+        customFlagsHeaders: ["Authorization": "Bearer <token>"],
+        // Max seconds the first `setEvaluationContext` waits before failing with `.initializationTimedOut`. Default: 5.
+        // nil, zero, negative or non-finite disables it.
+        initializationTimeout: 5,
+        // Custom URL for exposure events. Default: nil (`<site intake>/api/v2/exposures`).
+        customExposureEndpoint: nil,
+        // Log exposures for allocations that request it. Default: true.
+        trackExposures: true,
+        // Custom URL for aggregated evaluation events. Default: nil (`<site intake>/api/v2/flagevaluation`).
+        customEvaluationEndpoint: nil,
+        // Aggregate and send flag evaluation counts. Default: true.
+        trackEvaluations: true,
+        // Seconds between evaluation flushes, clamped to 1...60. Default: 10.
+        evaluationFlushInterval: 10.0,
+        // Add evaluated flags to the active RUM view. Default: true.
+        rumIntegrationEnabled: true,
+        // Load only flags matching these tags or whole-key patterns (`*` wildcard). Default: nil (all flags).
+        flagSelection: Flags.FlagSelection(tags: ["checkout"], keyPatterns: ["checkout-*"]),
+        // Reuse stored flags for the same context until they are this many seconds old. Default: 0 (always fetch).
+        refetchAfter: 5 * 60
+    )
 )
-// Reuse stored flags for the same context until they are this many seconds old. Default: 0 (always fetch).
-// Set as a property; it is not an initializer parameter.
-configuration.refetchAfter = 5 * 60
-Flags.enable(with: configuration)
 
 // Create a client. Clients are retained by name; no need to keep a reference.
 let client = FlagsClient.create(
@@ -187,14 +187,17 @@ flowchart LR
 - Assignments are saved per client name after each successful fetch. On the next launch, the cached assignments load at client creation and can be evaluated **before** `setEvaluationContext` is called. Their `reason` is `"CACHED"`. With an experimentation opt-out mode enabled, cached assignments are served only after `setEvaluationContext` with the same context.
 - Startup cache selection and failed-refresh fallback normally require an identical context (same targeting key and attributes). An active subject-authorization boundary permits eligible assignments for the same targeting key when other attributes differ. Experimentation opt-out modes still require the full context and policy to match.
 - When a later context replaces a context that already has fresh assignments, the previous assignments stay readable while the new fetch is in flight (state `.reconciling`). An experimentation opt-out mode or an active subject-authorization boundary can make them ineligible.
-- `refetchAfter` (seconds, default `0`) lets `setEvaluationContext` skip the request. The client checks the in-memory assignments, then the disk cache, for the exact same context and opt-out policy. If they were received less than `refetchAfter` ago, it installs them, moves to `.ready`, and sends no request. It waits at most 100 ms for the initial disk read; after that it sends the request. Rules:
-  - The age counts from `FlagsData.date`, the time the response was received. A date in the future means fetch. For assignments received in this process, the age also counts on the monotonic clock, so setting the device clock back does not make them younger.
+- `refetchAfter` (seconds, default `0`) lets `setEvaluationContext` skip the request. The client checks the in-memory assignments, then the disk cache, for the exact same context and opt-out policy. If their request started less than `refetchAfter` ago, it installs them, moves to `.ready`, and sends no request. It waits at most 100 ms for the initial disk read; after that it sends the request. Rules:
+  - The age counts from `FlagsData.date`, the request start (with `refetchAfter`, `staleAfter` or `expireAfter` set). A date in the future means fetch. For assignments requested in this process, the age also counts on the monotonic clock (`requestUptime`), so setting the device clock back does not make them younger.
+  - The assignments must also be under `staleAfter` and `expireAfter`, so the reuse window is the smallest of the three. A finite `refetchAfter` that is not less than one of these limits logs a warning.
   - A context with a usable `dd_assignment_token` always fetches. An active subject-authorization boundary also always fetches.
   - `FlagsData.assignmentAuthorized` marks assignments downloaded with a token (persisted) or kept after an authorization rejection (in memory only). Marked assignments and snapshots without the marker (written by earlier versions) are not reused.
   - No refetch timer and no background refresh. Until the stored assignments reach the age, setting the same context again does not refresh them.
-  - `.infinity` logs a warning: the assignments are never fetched again for the same context. Zero, negative and NaN disable the option.
+  - `.infinity` reuses assignments until `staleAfter` or `expireAfter`. Without either limit, it logs a warning: the assignments are never fetched again for the same context. Zero, negative and NaN disable the option.
   - Reused disk assignments keep the `"CACHED"` reason.
 - `initializationTimeout` applies only to the first `setEvaluationContext` call. On timeout, the completion receives `.initializationTimedOut`. If that request is still current, the state becomes `.stale` (eligible retained assignments) or `.error`. The request continues and can still move the client to `.ready`.
+- `Flags.Configuration.expireAfter` (seconds, default `nil` = no limit) limits the age of served assignments from the start of their request. Fetches happen only on `setEvaluationContext`, so apps must call it more often than the limit. In-process flags are retired by a monotonic-clock timer; reads use only the wall clock. Cached flags count from their stored request time (a future time counts as 0; a missing or undecodable time loads nothing). Past the limit, the state becomes `.error`, evaluations return defaults, and a failed refresh completes with `FlagsError.flagsExpired` until a new response arrives. Negative values and NaN become 0.
+- `Flags.Configuration.staleAfter` (seconds, default `nil` = no limit) is the soft limit, with the same clock rules. Past it, the client still serves the assignments with reason `STALE` and no error, and a `.ready` client changes to `.stale` (one event per episode). The state stays `.reconciling` during a context update. A response in the `staleAfter` window installs, caches and succeeds with state `.stale`. A newer response younger than the limit returns to `.ready`. A `staleAfter` that is not less than `expireAfter` logs a warning and is ignored.
 
 ### Client State
 
@@ -203,8 +206,8 @@ flowchart LR
 | `.notReady` | No context set yet |
 | `.reconciling` | Fetch in progress; previous assignments may still be served |
 | `.ready` | Assignments for the latest context are loaded |
-| `.stale` | A fetch failed or initialization timed out; eligible retained assignments are served |
-| `.error` | Evaluations return defaults: `.invalidContext` for invalid context, `.general` when an active subject-authorization boundary has no readable assignments, or `.providerNotReady` for other failures without eligible assignments |
+| `.stale` | A fetch failed or initialization timed out, or the served assignments reached `staleAfter`; eligible retained assignments are served |
+| `.error` | Evaluations return defaults: `.invalidContext` for invalid context, `.general` when an active subject-authorization boundary has no readable assignments or the flags reached `expireAfter`, or `.providerNotReady` for other failures without eligible assignments |
 
 Listeners are held weakly and called with the current state when added. A state can be skipped if a newer one supersedes it.
 
@@ -271,7 +274,7 @@ See [the README](README.md#subject-authorization-for-assignment-downloads) for t
 ### "Every flag returns its default value"
 **Causes:** Check `details.error` and `client.state.currentState` to find which of these applies. Every error result has `details.reason` set to `"ERROR"`:
 - `.providerNotReady`: no context set yet and no cache, or no subject-authorization boundary is active and either the fetch is still running without readable assignments or an ordinary fetch failure has no eligible fallback.
-- `.general`: an active subject-authorization boundary has no readable assignments for the requested subject.
+- `.general`: an active subject-authorization boundary has no readable assignments for the requested subject, or the flags reached `expireAfter` after a context request, also while a refresh is in flight.
 - `.flagNotFound`: the key is not in the assignments. The flag is missing in this environment, not targeted at this subject, excluded by `flagSelection`, or the key is misspelled.
 - `.typeMismatch`: the getter type differs from the flag's type, or the numeric value has no valid read for the getter. `getIntegerValue` needs a whole value within `Int` range. `getDoubleValue` needs a fractional value or a whole value that `Double` represents exactly. Values that overflow `Double`, and nonzero values that round to zero, fail both. The served `integer`, `number`, or `float` label does not change the result.
 - Known limitation: with older `JSONDecoder` implementations (seen with Swift 5.4 corelibs Foundation; expected on iOS and tvOS 15–16 and macOS 12–13, not verified there), a number outside `Double` range such as `1e400` can make the whole response invalid instead of only that flag. Newer OS versions return `.typeMismatch` for that flag only.

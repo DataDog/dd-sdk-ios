@@ -10,6 +10,11 @@ import DatadogInternal
 internal struct FlagsFeature: DatadogRemoteFeature {
     static let name = "flags"
 
+    static let refetchAfterNeverRefetchesWarning =
+        "`refetchAfter` is infinite and neither `staleAfter` nor `expireAfter` sets a limit, so stored flags are never fetched again."
+    static let refetchAfterNotLessThanAgeLimitWarning =
+        "`refetchAfter` is not less than `staleAfter` or `expireAfter`, so stored flags past those limits are fetched again."
+
     private enum Constants {
         static let minEvaluationFlushInterval: TimeInterval = 1.0
         static let maxEvaluationFlushInterval: TimeInterval = 60.0
@@ -18,6 +23,8 @@ internal struct FlagsFeature: DatadogRemoteFeature {
     let flagAssignmentsFetcher: any FlagAssignmentsFetching
     let flagSelection: CanonicalFlagSelection?
     let initializationTimeout: TimeInterval?
+    let staleAfter: TimeInterval?
+    let expireAfter: TimeInterval?
     /// Seconds, at least 0. 0: always fetch.
     let refetchAfter: TimeInterval
     let requestBuilder: any FeatureRequestBuilder
@@ -44,9 +51,18 @@ internal struct FlagsFeature: DatadogRemoteFeature {
             featureScope: featureScope
         )
         initializationTimeout = configuration.initializationTimeout
+        let ageLimits = FlagsAgeLimits(staleAfter: configuration.staleAfter, expireAfter: configuration.expireAfter)
+        if ageLimits.staleAfterIsIgnored {
+            DD.logger.warn(FlagsAgeLimits.staleAfterNotLessThanExpireAfterWarning)
+        }
+        staleAfter = ageLimits.staleAfter
+        expireAfter = ageLimits.expireAfter
         refetchAfter = configuration.refetchAfter > 0 ? configuration.refetchAfter : 0
-        if refetchAfter == .infinity {
-            DD.logger.warn("`Flags.Configuration.refetchAfter` is infinite, so stored flags are never fetched again for the same context.")
+        let ageLimit = min(ageLimits.staleAfter ?? .infinity, ageLimits.expireAfter ?? .infinity)
+        if refetchAfter == .infinity && ageLimit == .infinity {
+            DD.logger.warn(Self.refetchAfterNeverRefetchesWarning)
+        } else if refetchAfter > 0 && refetchAfter != .infinity && refetchAfter >= ageLimit {
+            DD.logger.warn(Self.refetchAfterNotLessThanAgeLimitWarning)
         }
         requestBuilder = ExposureRequestBuilder(
             customIntakeURL: configuration.customExposureEndpoint,
