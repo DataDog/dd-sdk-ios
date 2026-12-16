@@ -129,6 +129,15 @@ final class RulesEvaluatorPlatformTests: XCTestCase {
         XCTAssertEqual(RulesPreparation.jsonNesting(#"{"a":[1,{"b":"]]"}]}"#), 3)
     }
 
+    func testJSONVariationsWithRawNULsFailWithoutDecoding() {
+        // `JSONDecoder` reads text with NUL bytes as UTF-16 or UTF-32, which the UTF-8 nesting check does not scan.
+        var builder = RulesTestConfiguration()
+        let utf16 = builder.json("[\u{0}1\u{0}]\u{0}")
+        builder.flag("utf16", type: .json, variations: [("v", .jsonStringIndex(utf16))], allocations: [.make("a", splits: [.make(variation: 0)])])
+
+        XCTAssertEqual(evaluate(builder, "utf16", defaultValue: AnyValue.null).error?.code, .parseError)
+    }
+
     func testIntegerVariationsAboveIntAreNotRoundedOn32BitWatches() {
         // On 32-bit watchOS, `Int` holds at most `Int32.max`. `Int32` stands in for that `Int` here.
         func reads(_ value: Int64) -> (variation: FlagAssignment.Variation, double: Double?) {
