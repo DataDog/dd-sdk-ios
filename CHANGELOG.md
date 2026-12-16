@@ -3,39 +3,30 @@
 # 3.24.0 / 16-12-2026
 
 - [FEATURE] Add macOS support for native AppKit and SwiftUI apps on macOS 12.0 and later, through Swift Package Manager. RUM, Logs, Trace, Crash Reporting, WebView Tracking, and Feature Flags are available. Session Replay and Profiling are not available on macOS, and Mac Catalyst apps are not supported. See [#3440][]
-- [FEATURE] Flags: Add `FlagDetails.flagMetadata`. It holds split features as `__dd_feature.<key>` entries. See [#3468][]
-- [FEATURE] Remote configuration can override `RUM.Configuration.URLSessionTracking.disallowList`. See [#3501][]
-- [FEATURE] Flags: Add `trackExposures` and `trackEvaluations` to `FlagsClient.Configuration`, so a client can evaluate flags without logging exposures or reporting evaluations to the evaluations intake and RUM, while other clients keep both. These settings only narrow the matching `Flags.Configuration` settings. See [#3510][]
-- [FEATURE] Flags: Add `Flags.Configuration.staleAfter` and `Flags.Configuration.expireAfter` to limit the age of served flags from the start of their request, until `setEvaluationContext` fetches new flags. Past `staleAfter`, the client still serves the flags with reason `STALE`, and the state becomes `.stale`. Past `expireAfter`, the client state becomes `.error` and evaluations return defaults until a new response arrives. Both are off by default. Adds `FlagsError.flagsExpired`; exhaustive switches need the new case. See [#3544][]
-- [IMPROVEMENT] Flatten dictionary values in span tags set through Swift APIs into one tag per leaf field (e.g. `context.foo`) instead of a single JSON string tag. See [#3067][]
-- [IMPROVEMENT] Flatten dictionary values in span tags set through Objective-C APIs, and add `setTag:dictionaryValue:` to `OTSpan`. See [#3392][]
-- [IMPROVEMENT] Flags: With `trackExposures` set to `false`, the SDK keeps deduplicating exposures. See [#3468][]
-- [IMPROVEMENT] Flags: `FlagDetails` equality compares the public fields. See [#3468][]
-- [IMPROVEMENT] Add `Trace.Configuration.computeClientSideStats` and `DDTraceConfiguration.computeClientSideStats` to enable client-side APM stats. `featureFlags[.clientSideStats]` and the Objective-C `client_side_stats` flag are deprecated and still work. See [#3518][]
-- [IMPROVEMENT] Session Replay: Allow cross-platform SDKs to mark their own text and image views for privacy masking in the composition tree recording pipeline. See [#3563][]
-- [IMPROVEMENT] Flags: Fetch precomputed flag assignments from the `compute.ff-cdn.<site>` host instead of `preview.ff-cdn.<site>`. See [#3582][]
-- [FIX] Flags: Return the default value from `Int` reads of numeric values with a fractional part, for example `4503599627370497.5`; details getters report `.typeMismatch`. Before, these reads could return a rounded value. See [#3397][]
-- [FIX] Flags: Return the default value from reads of numeric values that overflow `Double`, or of nonzero values that round to zero, for example `1e400` and `1e-400`. Before, one such value made the whole response invalid. See [#3397][]
-- [FIX] Flags: Return the default value from numeric reads of whole values that neither `Int` nor `Double` represents exactly, for example `100000000000000000001`. Before, reading `100000000000000000001` as `Double` returned `1e20`. `snapshot()` omits these assignments. See [#3397][]
-- [FIX] Flags: Keep flag keys that differ only in Unicode normalization separate in reads, exposures, and evaluations. See [#3397][]
-- [FIX] Provide response data to `resourceAttributesProvider` for `URLSession.data(for:)` and `data(from:)` async/await requests. See [#1680](https://github.com/DataDog/dd-sdk-ios/issues/1680) and [#3481][]
-- [FIX] Fix lost global RUM attribute updates when `addAttribute`, `addAttributes` or `removeAttribute` are called concurrently from multiple threads. See [#3488][]
-- [FIX] Fix outdated global RUM attributes in crash and fatal app hang reports when attributes are updated concurrently from multiple threads. See [#3490][]
-- [FIX] Fix malformed hex strings for session replay colors outside the sRGB gamut, such as Display P3 colors. Their channels are now clamped to sRGB. See [#3504][]
-- [FIX] Record matching flag exposures again after tracking consent is denied and later granted. See [#3538][]
-- [FIX] Fix `Datadog.clearAllData()` blocking the calling thread, and event writes stalling, while client-side APM stats are exported. See [#3539][]
-- [FIX] Stop native CPU sampling during profiling teardown. See [#3540][]
-- [FIX] Preserve global RUM attributes in the final view update when starting another view with the same key. See [#3552][]
-- [FIX] Fix composition tree recording in Session Replay dropping visible content inside SwiftUI views with effects such as shadows when the top of the view scrolls offscreen. See [#3576][]
-- [FIX] Fix SDK initialization failing on tvOS devices when `remoteConfiguration` is set. See [#3578][]
-- [FIX] Fix fatal App Hangs not marking their RUM view as crashed when the view was updated during the hang. See [#3581][]
-- [FIX] Apply `errorEventMapper` to fatal App Hangs and Watchdog Terminations. See [#3581][]
-- [FIX] Stop reporting Watchdog Terminations for apps killed while in the background after a background launch, or after moving to the background while RUM was starting. See [#3586][]
-- [FIX] Report Watchdog Terminations for apps killed while inactive in the foreground, such as a hang during launch. See [#3586][]
-- [FIX] RUM: Stop recording events under two sessions when a session stopped with `stopSession()` still has a pending resource when it times out or reaches its maximum duration. See [#3594][]
-- [FIX] Fix text masking in Session Replay composition tree recording leaving the first letter of some text visible when the text starts at the edge of its layer. See [#3596][]
-- [FIX] Fix a Session Replay crash when computing the font size of text with a non-finite frame. See [#3599][]
-- [FIX] Fix Session Replay recording a single gray shape instead of the screen when a `UISplitViewController` is collapsed on iOS 27. See [#3601][]
+- [FEATURE] RUM: Remote configuration can override `URLSessionTracking.disallowList`, so you can change which URLs are excluded from resource tracking without an app release. See [#3501][]
+- [FEATURE] Flags: Add `staleAfter` and `expireAfter` to `Flags.Configuration` to limit how long fetched flags are served. Past `staleAfter`, flags are still served with reason `STALE`. Past `expireAfter`, evaluations return default values until new flags are fetched. Both are off by default. Adds `FlagsError.flagsExpired`; exhaustive switches need the new case. See [#3544][]
+- [FEATURE] Flags: Add `trackExposures` and `trackEvaluations` to `FlagsClient.Configuration` to turn off exposure logging or evaluation reporting for a single client. See [#3510][]
+- [FEATURE] Flags: Add `FlagDetails.flagMetadata`, which holds the features of the selected split as `__dd_feature.<key>` entries. See [#3468][]
+- [IMPROVEMENT] Trace: Flatten dictionary values in span tags into one tag per field (for example `context.foo`) instead of a single JSON string. Adds `setTag:dictionaryValue:` to `OTSpan` for Objective-C. See [#3067][] and [#3392][]
+- [IMPROVEMENT] Trace: Add `computeClientSideStats` to `Trace.Configuration` and `DDTraceConfiguration` to enable client-side APM stats. It replaces the `clientSideStats` feature flag, which is deprecated but still works. See [#3518][]
+- [IMPROVEMENT] Flags: Fetch flag assignments from `compute.ff-cdn.<site>` instead of `preview.ff-cdn.<site>`. If your network allowlist includes the previous host, add the new one. See [#3582][]
+- [FIX] RUM: Fix lost or outdated global attributes when they are updated concurrently from multiple threads, including in crash and fatal App Hang reports. See [#3488][] and [#3490][]
+- [FIX] RUM: Keep global attributes in the final update of a view when another view starts with the same key. See [#3552][]
+- [FIX] RUM: Provide response data to `resourceAttributesProvider` for async/await `URLSession.data(for:)` and `data(from:)` requests. See [#1680](https://github.com/DataDog/dd-sdk-ios/issues/1680) and [#3481][]
+- [FIX] RUM: Fix fatal App Hangs not marking their view as crashed when the view was updated during the hang. See [#3581][]
+- [FIX] RUM: Apply `errorEventMapper` to fatal App Hangs and Watchdog Terminations. See [#3581][]
+- [FIX] RUM: Stop reporting Watchdog Terminations for apps killed in the background, and report them for apps killed while inactive in the foreground, such as during a hang at launch. See [#3586][]
+- [FIX] RUM: Fix events being recorded under two sessions when a session stopped with `stopSession()` still had a pending resource. See [#3594][]
+- [FIX] Fix SDK initialization failing on tvOS when `remoteConfiguration` is set. See [#3578][]
+- [FIX] Fix `Datadog.clearAllData()` blocking the calling thread while client-side APM stats are exported. See [#3539][]
+- [FIX] Flags: Numeric flag values that can't be read exactly return the default value with `.typeMismatch` instead of a rounded value, for example a fractional value read as `Int`. A single out-of-range value no longer invalidates the whole response. See [#3397][]
+- [FIX] Flags: Record exposures again after tracking consent is denied and later granted. See [#3538][]
+- [FIX] Profiling: Stop CPU sampling when profiling is torn down. See [#3540][]
+- [FIX] Session Replay: Fix a crash when computing the font size of text with a non-finite frame. See [#3599][]
+- [FIX] Session Replay: Fix the first letter of some masked text staying visible in composition tree recording. See [#3596][]
+- [FIX] Session Replay: Fix content disappearing in composition tree recording from SwiftUI views with effects such as shadows when the top of the view scrolls offscreen. See [#3576][]
+- [FIX] Session Replay: Fix recording a single gray shape instead of the screen when a `UISplitViewController` is collapsed on iOS 27. See [#3601][]
+- [FIX] Session Replay: Fix colors outside the sRGB gamut, such as Display P3 colors, being recorded incorrectly. See [#3504][]
 
 # 3.23.0 / 24-11-2026
 
@@ -1443,7 +1434,6 @@ Release `2.0` introduces breaking changes. Follow the [Migration Guide](MIGRATIO
 [#3067]: https://github.com/DataDog/dd-sdk-ios/pull/3067
 [#3392]: https://github.com/DataDog/dd-sdk-ios/pull/3392
 [#3518]: https://github.com/DataDog/dd-sdk-ios/pull/3518
-[#3563]: https://github.com/DataDog/dd-sdk-ios/pull/3563
 [#3582]: https://github.com/DataDog/dd-sdk-ios/pull/3582
 [#3397]: https://github.com/DataDog/dd-sdk-ios/pull/3397
 [#3481]: https://github.com/DataDog/dd-sdk-ios/pull/3481
