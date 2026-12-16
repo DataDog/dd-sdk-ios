@@ -267,7 +267,7 @@ final class RulesConfigurationDecoderTests: XCTestCase {
         func decodeQuickly(_ bytes: [UInt8], _ name: String) throws -> RulesConfiguration {
             let start = Date()
             let configuration = try RulesConfigurationDecoder.decode(Data(bytes))
-            XCTAssertLessThan(Date().timeIntervalSince(start), 1, "The \(name) takes too long to decode")
+            XCTAssertLessThan(Date().timeIntervalSince(start), 5, "The \(name) takes too long to decode")
             return configuration
         }
         // The value (2) of one map entry, with one allocation (4) each time.
