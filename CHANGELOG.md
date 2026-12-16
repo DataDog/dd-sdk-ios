@@ -17,6 +17,7 @@
 - [FIX] RUM: Apply `errorEventMapper` to fatal App Hangs and Watchdog Terminations. See [#3581][]
 - [FIX] RUM: Stop reporting Watchdog Terminations for apps killed in the background, and report them for apps killed while inactive in the foreground, such as during a hang at launch. See [#3586][]
 - [FIX] RUM: Fix events being recorded under two sessions when a session stopped with `stopSession()` still had a pending resource. See [#3594][]
+- [FIX] RUM: Omit the action loading time when an action ends before its start time, instead of reporting a negative value. See [#3513][]
 - [FIX] Fix SDK initialization failing on tvOS when `remoteConfiguration` is set. See [#3578][]
 - [FIX] Fix `Datadog.clearAllData()` blocking the calling thread while client-side APM stats are exported. See [#3539][]
 - [FIX] Flags: Numeric flag values that can't be read exactly return the default value with `.typeMismatch` instead of a rounded value, for example a fractional value read as `Int`. A single out-of-range value no longer invalidates the whole response. See [#3397][]
@@ -1452,6 +1453,7 @@ Release `2.0` introduces breaking changes. Follow the [Migration Guide](MIGRATIO
 [#3596]: https://github.com/DataDog/dd-sdk-ios/pull/3596
 [#3599]: https://github.com/DataDog/dd-sdk-ios/pull/3599
 [#3601]: https://github.com/DataDog/dd-sdk-ios/pull/3601
+[#3513]: https://github.com/DataDog/dd-sdk-ios/pull/3513
 
 [@00fa9a]: https://github.com/00FA9A
 [@britton-earnin]: https://github.com/Britton-Earnin
