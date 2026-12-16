@@ -109,6 +109,7 @@ internal final class RUMInstrumentation: RUMCommandPublisher {
         watchdogTermination: WatchdogTerminationMonitor?,
         memoryWarningMonitor: MemoryWarningMonitor?,
         uuidGenerator: RUMUUIDGenerator,
+        eventsMapper: RUMEventsMapper,
         heatmapIdentifierRegistry: any HeatmapIdentifierRegistry,
         reportsAppDisplayInitializedManually: Bool = false,
         isAppHangBacktraceEnabled: @escaping @Sendable () -> Bool = { true }
@@ -223,6 +224,7 @@ internal final class RUMInstrumentation: RUMCommandPublisher {
             fatalErrorContext: fatalErrorContext,
             processID: processID,
             uuidGenerator: uuidGenerator,
+            eventsMapper: eventsMapper,
             isAppHangBacktraceEnabled: isAppHangBacktraceEnabled
         )
         self.watchdogTermination = watchdogTermination
@@ -265,6 +267,7 @@ internal final class RUMInstrumentation: RUMCommandPublisher {
         watchdogTermination: WatchdogTerminationMonitor?,
         memoryWarningMonitor: MemoryWarningMonitor?,
         uuidGenerator: RUMUUIDGenerator,
+        eventsMapper: RUMEventsMapper,
         isAppHangBacktraceEnabled: @escaping @Sendable () -> Bool = { true }
     ) {
         // Always create views handler (we can't know if it will be used by manual instrumentation)
@@ -282,6 +285,7 @@ internal final class RUMInstrumentation: RUMCommandPublisher {
             fatalErrorContext: fatalErrorContext,
             processID: processID,
             uuidGenerator: uuidGenerator,
+            eventsMapper: eventsMapper,
             isAppHangBacktraceEnabled: isAppHangBacktraceEnabled
         )
         self.watchdogTermination = watchdogTermination
@@ -356,6 +360,7 @@ private extension AppHangsMonitor {
         fatalErrorContext: FatalErrorContextNotifying,
         processID: UUID,
         uuidGenerator: RUMUUIDGenerator,
+        eventsMapper: RUMEventsMapper,
         isAppHangBacktraceEnabled: @escaping @Sendable () -> Bool
     ) {
         guard bundleType == .iOSApp, var appHangThreshold = appHangThreshold else {
@@ -375,6 +380,7 @@ private extension AppHangsMonitor {
             fatalErrorContext: fatalErrorContext,
             dateProvider: dateProvider,
             uuidGenerator: uuidGenerator,
+            eventsMapper: eventsMapper,
             processID: processID,
             isAppHangBacktraceEnabled: isAppHangBacktraceEnabled
         )
