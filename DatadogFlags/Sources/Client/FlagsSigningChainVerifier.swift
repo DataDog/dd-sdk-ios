@@ -54,19 +54,21 @@ internal enum FlagsSigningChainVerifier {
     /// The longest leaf validity, `notAfter - notBefore`: 120 days and 5 minutes, as in the profile.
     static let maximumLeafLifetime: TimeInterval = 120 * 86_400 + 300
 
+    /// The sites with Datadog flags endpoints that serve signed assignments, as in the browser SDK.
+    static let signingSites = [
+        "datad0g.com", "ap1.datadoghq.com", "ap2.datadoghq.com", "uk1.datadoghq.com", "datadoghq.eu",
+        "us5.datadoghq.com", "us3.datadoghq.com", "datadoghq.com"
+    ]
+    /// The host prefixes of the flags endpoints of a site: the precompute host (the default) and the legacy host. They
+    /// share the signing leaf of their DC.
+    static let endpointPrefixes = ["compute.", "preview."]
+
     /// One entry for each Datadog flags endpoint that serves signed assignments, as in the browser SDK. Each one pins
     /// the Remote Config root R1. An environment can have more than one root, so a new root can be added before the
     /// old root is removed. A custom or proxy endpoint has no entry (fail closed).
-    static let environments: [Environment] = [
-        ("preview.ff-cdn.datad0g.com", "datad0g.com"),
-        ("preview.ff-cdn.ap1.datadoghq.com", "ap1.datadoghq.com"),
-        ("preview.ff-cdn.ap2.datadoghq.com", "ap2.datadoghq.com"),
-        ("preview.ff-cdn.uk1.datadoghq.com", "uk1.datadoghq.com"),
-        ("preview.ff-cdn.datadoghq.eu", "datadoghq.eu"),
-        ("preview.ff-cdn.us5.datadoghq.com", "us5.datadoghq.com"),
-        ("preview.ff-cdn.us3.datadoghq.com", "us3.datadoghq.com"),
-        ("preview.ff-cdn.datadoghq.com", "datadoghq.com")
-    ].map { Environment(endpointHost: $0.0, trust: Trust(roots: [remoteConfigRootR1], site: $0.1)) }
+    static let environments: [Environment] = signingSites.flatMap { site in
+        endpointPrefixes.map { Environment(endpointHost: $0 + "ff-cdn." + site, trust: Trust(roots: [remoteConfigRootR1], site: site)) }
+    }
 
     /// The trust of an `https` endpoint on the default port, with no user or password. `nil` for every other endpoint.
     static func trust(for endpoint: URL?) -> Trust? {
@@ -212,7 +214,7 @@ internal enum FlagsSigningChainVerifier {
     ) throws -> VerifiedChain {
         var leaf = try FlagsSigningCertificate(der: leafDER)
         try leaf.checkProfile(.leaf, index: 0)
-        var root = try FlagsSigningCertificate(der: rootDER)
+        var root = try FlagsSigningCertificate(der: rootDER, anchor: true)
         var cache: [Data: Data] = [:]
         var undecoded: Error?
         for data in intermediateDERs {
@@ -248,18 +250,17 @@ internal enum FlagsSigningChainVerifier {
         for index in 1..<path.count {
             try checkLink(path[index - 1], issuer: path[index], isRoot: index == path.count - 1)
         }
-        // Each name-constrained intermediate applies. Its permitted subtrees are a union.
-        for subtrees in intermediates.compactMap(\.permittedSubtrees) {
-            try signingCheck(
-                leaf.dnsNames.allSatisfy { name in subtrees.contains { FlagsSigningCertificate.isInside(name, subtree: $0) } },
-                .nameConstraintsPermitted
-            )
+        // The nameConstraints of each intermediate and of the pinned root apply, as in libdd-rc.
+        for constraints in (intermediates + [root]).compactMap(\.nameConstraints) {
+            try signingCheck(leaf.dnsNames.allSatisfy(constraints.permits), .nameConstraintsPermitted)
         }
         try signingCheck(leaf.dnsNames.contains(expectedHost.lowercased()), .leafSiteHost)
         try signingCheck(isAllowedLeafLifetime(notBefore: leaf.notBefore, notAfter: leaf.notAfter), .leafLifetime)
-        for certificate in path {
+        // webpki does not check the validity of the pinned root. RFC 5280 section 4.1.2.5: the validity includes
+        // notAfter.
+        for certificate in path.dropLast() {
             try signingCheck(
-                certificate.notBefore <= seconds && seconds < certificate.notAfter
+                certificate.notBefore <= seconds && seconds <= certificate.notAfter
                     && Double(created) >= certificate.notBefore && Double(expires) <= certificate.notAfter,
                 .certificateTime
             )
@@ -277,12 +278,12 @@ internal enum FlagsSigningChainVerifier {
         )
     }
 
-    /// The link rules of `child` and its issuer: the certificate signature, the names and the validity nesting. The
-    /// path follows the key identifiers, so they match. A signature or name failure at the pinned root is `chain-root`.
+    /// The link rules of `child` and its issuer: the certificate signature and the names. The path follows the key
+    /// identifiers, so they match. A signature or name failure at the pinned root is `chain-root`. libdd-rc does not
+    /// require that the validity periods nest.
     static func checkLink(_ child: FlagsSigningCertificate, issuer: FlagsSigningCertificate, isRoot: Bool) throws {
         try signingCheck(isSigned(child, by: issuer.publicKey), isRoot ? .chainRoot : .chainLink)
         try signingCheck(child.issuer == issuer.subject, isRoot ? .chainRoot : .chainName)
-        try signingCheck(issuer.notBefore <= child.notBefore && child.notAfter <= issuer.notAfter, .validityContainment)
     }
 
     /// `ecdsa-with-SHA256` over the TBS certificate of `child`, with a strict DER `Ecdsa-Sig-Value`.

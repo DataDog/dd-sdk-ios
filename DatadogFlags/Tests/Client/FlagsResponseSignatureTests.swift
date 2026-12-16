@@ -794,7 +794,7 @@ final class FlagsResponseSignatureCorpusTests: XCTestCase {
     ]
 
     /// The cases of the pinned corpus whose expected rejection is a chain rule. This verifier must accept them.
-    static let chainCases = 53
+    static let chainCases = 43
 
     /// The SDK's own request copy. `URLRequest` joins repeated lines with ",".
     private func request(_ message: Message) throws -> URLRequest {
@@ -914,8 +914,8 @@ final class FlagsResponseSignatureCorpusTests: XCTestCase {
         print("RFC 9421 corpus: \(accepted) accepted, \(rejected) rejected, \(chainCases.count) chain cases passed to the chain verifier")
         print("Chain cases: \(chainCases.joined(separator: " "))")
         XCTAssertEqual(differences, [], differences.joined(separator: "\n"))
-        XCTAssertEqual(accepted, 64)
-        XCTAssertEqual(rejected, 215 - Self.chainCases)
+        XCTAssertEqual(accepted, 73)
+        XCTAssertEqual(rejected, 205 - Self.chainCases)
         XCTAssertEqual(chainCases.count, Self.chainCases)
     }
 

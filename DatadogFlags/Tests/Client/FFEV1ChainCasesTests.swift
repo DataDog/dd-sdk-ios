@@ -46,9 +46,9 @@ final class FFEV1ChainCasesTests: XCTestCase {
             report.append("\(group.name): \(group.cases.count) cases, \(accepted) chains accepted, \(chainOnly) chain-only")
         }
         print("feature-flags-v1 chain cases:\n" + report.joined(separator: "\n") + "\ntotal: \(total) cases, \(differences.count) differences")
-        XCTAssertEqual(total, 1_152)
+        XCTAssertEqual(total, 718)
         XCTAssertEqual(leafSignatureCases, 262)
-        XCTAssertEqual(corpusAccepts, 210)
+        XCTAssertEqual(corpusAccepts, 268)
         XCTAssertEqual(differences, [:], differences.values.sorted().joined(separator: "\n"))
     }
 }
