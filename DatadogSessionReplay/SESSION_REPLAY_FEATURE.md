@@ -1,7 +1,7 @@
 ---
-last_updated: 2026-10-19
-sdk_version: 3.20.0
-verified_against_commit: 56ffa64c5
+last_updated: 2026-12-16
+sdk_version: 3.24.0
+verified_against_commit: 5fab4bfc7
 tracked_files:
   - DatadogSessionReplay/Sources/SessionReplay.swift
   - DatadogSessionReplay/Sources/SessionReplayConfiguration.swift
@@ -17,7 +17,9 @@ tracked_files:
 
 Session Replay records and replays user sessions as video-like reproductions. It captures the visual state of the app, user interactions, and navigation. Session Replay requires RUM to be enabled first.
 
-**Platform**: Recording is available only on iOS. The podspec also supports tvOS for package compatibility, but recording APIs are not compiled for tvOS. Recording is not available on macOS, watchOS, or visionOS.
+**Platform**: iOS, tvOS
+- Recording is available only on iOS. tvOS is declared in the podspec for package compatibility only: every Session Replay source is wrapped in `#if os(iOS)`, so no recording API is compiled for tvOS.
+- Session Replay is not available on macOS. The Swift package declares macOS, watchOS, and visionOS, but the module compiles no Session Replay API on those platforms.
 
 ## Quick Start Example
 
@@ -91,7 +93,7 @@ SessionReplay.enable(
         customEndpoint: nil,
         
         // Feature flags for experimental features
-        // Default: [.swiftui: false]
+        // Default: .defaults - every flag below set to false
         // Available flags:
         //   .swiftui                - Enable SwiftUI recording (experimental)
         //   .heatmaps               - Enable heatmap identifier computation (experimental)
@@ -163,6 +165,7 @@ SessionReplayPrivacyView(
 
 ### Implementation
 - **`DatadogSessionReplay/Sources/Feature/SessionReplayFeature.swift`** - Internal feature implementation
+- **`DatadogSessionReplay/WebP/`** - Vendored WebP encoder (`DatadogWebP` SPM target, iOS and Mac Catalyst only; compiled into the pod on iOS) used to encode composition tree image resources
 
 ## Configuration Categories
 
@@ -247,7 +250,7 @@ When `Datadog.Configuration.remoteConfiguration` is set, Core fetches and caches
 2. Note: Session Replay SwiftUI is experimental, and some components are not supported
 
 ### Available feature flags
-`FeatureFlags` is a `[FeatureFlag: Bool]` dictionary with `.defaults` currently equal to `[.swiftui: false]`. An omitted flag falls back to its entry in `.defaults`, or `false` if no default is declared.
+`FeatureFlags` is a `[FeatureFlag: Bool]` dictionary. `.defaults` has an entry for every flag, including the deprecated `.screenChangeScheduling`, all set to `false`. An omitted flag falls back to its entry in `.defaults`, or `false` if no default is declared. Every flag and its resolved value is reported in Session Replay configuration telemetry as `sr.<flag>:<value>`. Only enabled flags are reported in RUM events.
 
 - `.swiftui` — Enable SwiftUI recording (experimental, default: `false`)
 - `.heatmaps` — Enable heatmap identifier computation (experimental, default: `false`)
@@ -271,3 +274,4 @@ When `Datadog.Configuration.remoteConfiguration` is set, Core fetches and caches
 - Per-view overrides inherit from parent views if not explicitly set
 - `hide = true` renders view as opaque wireframe in replay and hide subviews as well
 - Multiple Session Replay instances are not supported - only one can be enabled
+- `SessionReplay.Configuration` also has `@_spi(Internal)` hooks for cross-platform SDKs. They are not customer API: `setAdditionalNodeRecorders(_:)` adds custom node recorders. `setCustomTextViewClasses(_:)` and `setCustomImageSemantics(_:)` (a `@MainActor (UIView) -> CustomImageSemantics?` closure; `CustomImageSemantics(hasContent:isBundled:)`) mark a cross-platform SDK's own text and image views for privacy masking in the composition tree recording pipeline (`.compositionTreeRecording`).
