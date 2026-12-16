@@ -365,6 +365,8 @@ public final class FlagsClient {
                 initializationTimeout: feature.initializationTimeout,
                 staleAfter: feature.staleAfter,
                 expireAfter: feature.expireAfter,
+                refetchAfter: feature.refetchAfter,
+                customFlagsEndpoint: feature.customFlagsEndpoint,
                 experimentationOptOutMode: configuration.experimentationOptOutMode
             ),
             // Per-client settings only narrow the SDK-wide ones. A client with a setting turned off gets a no-op logger,

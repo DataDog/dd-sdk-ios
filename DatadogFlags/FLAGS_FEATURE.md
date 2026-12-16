@@ -66,7 +66,9 @@ Flags.enable(
         // Add evaluated flags to the active RUM view. Default: true.
         rumIntegrationEnabled: true,
         // Load only flags matching these tags or whole-key patterns (`*` wildcard). Default: nil (all flags).
-        flagSelection: Flags.FlagSelection(tags: ["checkout"], keyPatterns: ["checkout-*"])
+        flagSelection: Flags.FlagSelection(tags: ["checkout"], keyPatterns: ["checkout-*"]),
+        // Reuse stored flags for the same context until they are this many seconds old. Default: 0 (always fetch).
+        refetchAfter: 5 * 60
     )
 )
 
@@ -136,7 +138,7 @@ flowchart LR
 ```
 
 - `Flags.enable()` registers `FlagsFeature` and, when `trackEvaluations` is `true`, a separate `FlagsEvaluationFeature` for evaluation uploads. Both run on the main thread synchronously.
-- `setEvaluationContext` sends one request with the targeting key, attributes, `env`, SDK version, the optional flag selection, and the opt-out policy. When RUM is enabled, the RUM application ID is sent as the `dd-application-id` header. The service is sent as the `dd-service` header: the same value RUM reports, which is `Datadog.Configuration.service` or else the bundle identifier (or `ios`).
+- `setEvaluationContext` sends one request (unless `refetchAfter` reuses stored flags, see Startup and Caching) with the targeting key, attributes, `env`, SDK version, the optional flag selection, and the opt-out policy. When RUM is enabled, the RUM application ID is sent as the `dd-application-id` header. The service is sent as the `dd-service` header: the same value RUM reports, which is `Datadog.Configuration.service` or else the bundle identifier (or `ios`).
 - The reserved `dd_assignment_token` attribute is removed before the context enters targeting, storage, or telemetry. A usable token is sent only in the `DD-Assignment-Token` request header.
 - `getDetails` reads the in-memory assignment for the key. Until the initial disk cache read finishes, each call waits up to 100 ms for it.
 
@@ -185,6 +187,16 @@ flowchart LR
 - Assignments are saved per client name after each successful fetch. On the next launch, the cached assignments load at client creation and can be evaluated **before** `setEvaluationContext` is called. Their `reason` is `"CACHED"`. With an experimentation opt-out mode enabled, cached assignments are served only after `setEvaluationContext` with the same context.
 - Startup cache selection and failed-refresh fallback normally require an identical context (same targeting key and attributes). An active subject-authorization boundary permits eligible assignments for the same targeting key when other attributes differ. Experimentation opt-out modes still require the full context and policy to match.
 - When a later context replaces a context that already has fresh assignments, the previous assignments stay readable while the new fetch is in flight (state `.reconciling`). An experimentation opt-out mode or an active subject-authorization boundary can make them ineligible.
+- `refetchAfter` (seconds, default `0`) lets `setEvaluationContext` skip the request. The client checks the in-memory assignments, then the disk cache, for the exact same context and opt-out policy. If their request started less than `refetchAfter` ago, it installs them, moves to `.ready`, and sends no request. It waits at most 100 ms for the initial disk read; after that it sends the request. Rules:
+  - The age counts from `FlagsData.date`, the request start (with `refetchAfter`, `staleAfter` or `expireAfter` set). A date in the future means fetch. For assignments requested in this process, the age also counts on the monotonic clock (`requestUptime`), so setting the device clock back does not make them younger.
+  - The assignments must also be under `staleAfter` and `expireAfter`, so the reuse window is the smallest of the three. A finite `refetchAfter` that is not less than one of these limits logs a warning.
+  - A context with a usable `dd_assignment_token` always fetches. An active subject-authorization boundary also always fetches.
+  - `FlagsData.assignmentAuthorized` marks assignments downloaded with a token (persisted) or kept after an authorization rejection (in memory only). Marked assignments and snapshots without the marker (written by earlier versions) are not reused.
+  - `FlagsData.storageScope` is a SHA-256 hash of the client token, `env`, site and `customFlagsEndpoint` (persisted). Only assignments with the scope of the current SDK context are reused, so an app update that changes one of these values fetches. Snapshots without a scope, and requests before the SDK context is known, are not reused.
+  - A reuse takes no request sequence number in the request diagnostics, so the first sent request keeps `trigger: initialization`. A reuse logs a console debug message. No telemetry records it.
+  - No refetch timer and no background refresh. Until the stored assignments reach the age, setting the same context again does not refresh them.
+  - `.infinity` reuses assignments until `staleAfter` or `expireAfter`. Without either limit, it logs a warning: the assignments are never fetched again for the same context. Zero, negative and NaN disable the option.
+  - Reused disk assignments keep the `"CACHED"` reason.
 - `initializationTimeout` applies only to the first `setEvaluationContext` call. On timeout, the completion receives `.initializationTimedOut`. If that request is still current, the state becomes `.stale` (eligible retained assignments) or `.error`. The request continues and can still move the client to `.ready`.
 - `Flags.Configuration.expireAfter` (seconds, default `nil` = no limit) limits the age of served assignments from the start of their request. Fetches happen only on `setEvaluationContext`, so apps must call it more often than the limit. In-process flags are retired by a monotonic-clock timer; reads use only the wall clock. Cached flags count from their stored request time (a future time counts as 0; a missing or undecodable time loads nothing). Past the limit, the state becomes `.error`, evaluations return defaults, and a failed refresh completes with `FlagsError.flagsExpired` until a new response arrives. Negative values and NaN become 0.
 - `Flags.Configuration.staleAfter` (seconds, default `nil` = no limit) is the soft limit, with the same clock rules. Past it, the client still serves the assignments with reason `STALE` and no error, and a `.ready` client changes to `.stale` (one event per episode). The state stays `.reconciling` during a context update. A response in the `staleAfter` window installs, caches and succeeds with state `.stale`. A newer response younger than the limit returns to `.ready`. A `staleAfter` that is not less than `expireAfter` logs a warning and is ignored.

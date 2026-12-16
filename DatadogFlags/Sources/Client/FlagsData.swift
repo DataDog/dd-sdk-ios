@@ -27,6 +27,12 @@ internal struct FlagsData: Equatable, Codable {
     /// Served keys whose assignment the SDK cannot parse. Their evaluations report a parse error, not a missing flag.
     /// An earlier reader ignores this field and reports these keys as missing, as it did before.
     var unparsedFlagKeys: [String]
+    /// Whether these assignments were downloaded with an assignment token, or kept after an authorization rejection.
+    /// `nil` in snapshots written before this field; `refetchAfter` reuses only assignments marked `false`.
+    var assignmentAuthorized: Bool?
+    /// A hash of the client token, env, site and custom flags endpoint that fetched these assignments.
+    /// `nil` in snapshots written before this field; `refetchAfter` reuses only assignments with the current scope.
+    var storageScope: String?
 
     init(
         flags: [String: FlagAssignment],
@@ -37,7 +43,9 @@ internal struct FlagsData: Equatable, Codable {
         experimentationOptOutPolicy: ExperimentationOptOut? = nil,
         observeFullEvaluationData: Bool = false,
         keySpellings: [FlagKeySpelling] = [],
-        unparsedFlagKeys: [String] = []
+        unparsedFlagKeys: [String] = [],
+        assignmentAuthorized: Bool? = nil,
+        storageScope: String? = nil
     ) {
         self.flags = flags.mapValues { assignment in
             var assignment = assignment
@@ -56,11 +64,13 @@ internal struct FlagsData: Equatable, Codable {
         self.experimentationOptOutPolicy = experimentationOptOutPolicy
         self.observeFullEvaluationData = observeFullEvaluationData
         self.unparsedFlagKeys = unparsedFlagKeys
+        self.assignmentAuthorized = assignmentAuthorized
+        self.storageScope = storageScope
     }
 
     private enum CodingKeys: String, CodingKey {
         case flags, keySpellings, context, date, obfuscation, flagSelection, experimentationOptOutPolicy, observeFullEvaluationData
-        case unparsedFlagKeys
+        case unparsedFlagKeys, assignmentAuthorized, storageScope
     }
 
     init(from decoder: any Decoder) throws {
@@ -75,7 +85,9 @@ internal struct FlagsData: Equatable, Codable {
             experimentationOptOutPolicy: try container.decodeIfPresent(ExperimentationOptOut.self, forKey: .experimentationOptOutPolicy),
             observeFullEvaluationData: (try? container.decode(Bool.self, forKey: .observeFullEvaluationData)) == true,
             keySpellings: try container.decodeIfPresent([FlagKeySpelling].self, forKey: .keySpellings) ?? [],
-            unparsedFlagKeys: try container.decodeIfPresent([String].self, forKey: .unparsedFlagKeys) ?? []
+            unparsedFlagKeys: try container.decodeIfPresent([String].self, forKey: .unparsedFlagKeys) ?? [],
+            assignmentAuthorized: try? container.decodeIfPresent(Bool.self, forKey: .assignmentAuthorized),
+            storageScope: try? container.decodeIfPresent(String.self, forKey: .storageScope)
         )
     }
 
@@ -94,6 +106,8 @@ internal struct FlagsData: Equatable, Codable {
         if !unparsedFlagKeys.isEmpty {
             try container.encode(unparsedFlagKeys, forKey: .unparsedFlagKeys)
         }
+        try container.encodeIfPresent(assignmentAuthorized, forKey: .assignmentAuthorized)
+        try container.encodeIfPresent(storageScope, forKey: .storageScope)
     }
 
     /// Every served flag key, including the spellings in `keySpellings`.

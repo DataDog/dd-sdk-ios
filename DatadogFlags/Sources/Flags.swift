@@ -173,6 +173,36 @@ public enum Flags {
         /// Default: `nil` (every flag is loaded).
         public var flagSelection: FlagSelection?
 
+        /// The age in seconds at which stored flags are fetched again.
+        ///
+        /// By default, every ``FlagsClientProtocol/setEvaluationContext(_:completion:)`` call sends a flag request.
+        /// With a positive value, the client first checks the flags it already has for the exact same context:
+        /// flags in memory, otherwise the flags cached on disk. If they were fetched less than `refetchAfter` ago,
+        /// the client uses them, moves to ``FlagsClientState/ready``, and sends no request. Otherwise it fetches as usual.
+        ///
+        /// - The client checks the age only when the evaluation context is set. It does not refetch on a timer.
+        ///   Flag changes made on the server reach the application at the first context update after the stored flags
+        ///   reach this age. Until then, setting the same context again does not refresh the flags.
+        /// - The age counts from the start of the request that fetched the flags. Flags with a request time in the future
+        ///   are fetched again. For flags fetched in this process, setting the device clock back does not make them younger.
+        /// - The flags must also be younger than ``staleAfter`` and ``expireAfter``, so the reuse window is the smallest
+        ///   of the three. The SDK logs a warning when a finite value is not less than one of these limits.
+        /// - The client waits at most 100 ms for the disk cache before it sends the request.
+        /// - A context with a usable assignment token always fetches. After an authorization rejection, the client
+        ///   always fetches until a fallback or a response re-establishes usable assignments.
+        /// - Flags downloaded with an assignment token are not reused this way.
+        /// - Flags fetched with another client token, `env`, site or ``customFlagsEndpoint`` are not reused this way,
+        ///   for example after an app update that changes one of them.
+        /// - Flags kept in memory after an authorization rejection are not reused this way. After a restart,
+        ///   the same flags read from disk can be reused.
+        /// - `.infinity` reuses stored flags until they reach ``staleAfter`` or ``expireAfter``. Without either limit,
+        ///   they are never fetched again while the context stays the same, and the SDK logs a warning.
+        ///
+        /// Zero, negative, and NaN values disable the check.
+        ///
+        /// Default: `0` (always fetch).
+        public var refetchAfter: TimeInterval
+
         /// Creates a configuration for the Datadog Flags feature.
         ///
         /// - Parameters:
@@ -189,6 +219,7 @@ public enum Flags {
         ///   - flagSelection: Loads only the flags that match these tags or key patterns. Default: `nil`.
         ///   - staleAfter: The age after which served flags have reason `STALE`, in seconds. Default: `nil` (no limit).
         ///   - expireAfter: The maximum age of served flags from the start of their request, in seconds. Default: `nil` (no limit).
+        ///   - refetchAfter: The age in seconds at which stored flags are fetched again. Default: `0` (always fetch).
         public init(
             gracefulModeEnabled: Bool = true,
             customFlagsEndpoint: URL? = nil,
@@ -202,7 +233,8 @@ public enum Flags {
             rumIntegrationEnabled: Bool = true,
             flagSelection: FlagSelection? = nil,
             staleAfter: TimeInterval? = nil,
-            expireAfter: TimeInterval? = nil
+            expireAfter: TimeInterval? = nil,
+            refetchAfter: TimeInterval = 0
         ) {
             self.gracefulModeEnabled = gracefulModeEnabled
             self.customFlagsEndpoint = customFlagsEndpoint
@@ -217,6 +249,7 @@ public enum Flags {
             self.flagSelection = flagSelection
             self.staleAfter = staleAfter
             self.expireAfter = expireAfter
+            self.refetchAfter = refetchAfter
         }
 
         // Kept so binaries built against earlier releases still link.

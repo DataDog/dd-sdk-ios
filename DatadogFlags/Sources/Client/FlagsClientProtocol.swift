@@ -63,6 +63,8 @@ public protocol FlagsClientProtocol: AnyObject {
     ///
     /// This method fetches flag assignments from the server asynchronously. The completion handler
     /// is called when the operation completes or fails.
+    /// When ``Flags/Configuration/refetchAfter`` is set, the call can reuse stored flags for the same
+    /// context instead and send no request.
     /// In an environment that requires subject authorization, include a current opaque JWT in the
     /// reserved `dd_assignment_token` string attribute. The SDK sends it only in the
     /// `DD-Assignment-Token` assignment-request header.
@@ -164,6 +166,8 @@ extension FlagsClientProtocol {
     /// Sets the evaluation context for flag targeting asynchronously.
     ///
     /// This method fetches flag assignments from the server and suspends until the operation completes.
+    /// When ``Flags/Configuration/refetchAfter`` is set, the call can reuse stored flags for the same
+    /// context instead and send no request.
     /// Use this async/await version when working in an async context.
     ///
     /// ```swift
