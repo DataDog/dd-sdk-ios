@@ -281,6 +281,39 @@ final class PrecomputedConfigurationFetcherTests: XCTestCase {
         XCTAssertEqual(requestCount, 0)
     }
 
+    func testFetchRejectsAContextThatNoSavedEntryCouldMatchWithoutARequest() {
+        // A NaN or an infinite number never equals itself, and the saved context replaces a custom `targetingKey`
+        // attribute with the targeting key. `FlagsClient` still sends such values, a non-finite number as `null`.
+        let unmatchable: [[String: AnyValue]] = [
+            ["score": .double(.nan)], ["score": .double(.infinity)], ["list": .array([.double(-.infinity)])],
+            ["prefs": .dictionary(["ratio": .double(.nan)])], ["targetingKey": .string("other-user")],
+        ]
+        for attributes in unmatchable {
+            // Given
+            var requestCount = 0
+            let fetcher = makeFetcher(onRequest: { _ in requestCount += 1 })
+
+            // When
+            let result = fetch(fetcher, context: FlagsEvaluationContext(targetingKey: "user-1", attributes: attributes))
+
+            // Then
+            guard case .failure(.invalidContext) = result else {
+                return XCTFail("Expected invalidContext for \(attributes), got \(String(describing: result))")
+            }
+            XCTAssertEqual(requestCount, 0, "\(attributes)")
+        }
+
+        var requestCount = 0
+        let result = fetch(
+            makeFetcher(onRequest: { _ in requestCount += 1 }),
+            context: FlagsEvaluationContext(targetingKey: "user-1", attributes: ["score": .double(1.5), "list": .array([.double(-0.0)])])
+        )
+        guard case .success = result else {
+            return XCTFail("Expected a configuration, got \(String(describing: result))")
+        }
+        XCTAssertEqual(requestCount, 1)
+    }
+
     func testFetchRejectsAContextTooDeepToSaveWithoutARequest() {
         // The saved string can hold 97 levels in a context value, below the 3 levels of the envelope, the entry and the context.
         func nested(_ depth: Int) -> AnyValue { (1..<depth).reduce(AnyValue.array([])) { inner, _ in .array([inner]) } }

@@ -80,6 +80,10 @@ internal final class FlagsCoreEvaluator {
         var context: FlagsEvaluationContext?
         /// How many installed configurations had no identity, for the browser's fallback ID.
         var fallbackIDCount = 0
+        /// Events of installs, in install order, that `onEvent` has not received yet.
+        var pendingEvents: [Event] = []
+        /// Whether a thread is delivering `pendingEvents`.
+        var isDelivering = false
     }
 
     /// What `select` chose to serve a context.
@@ -107,7 +111,8 @@ internal final class FlagsCoreEvaluator {
     ///   - experimentationOptOutMode: How the context's `dd_experimentation_opt_out_at` applies, like the option of the
     ///     browser's `DatadogCoreProvider`. The default is `.disabled`.
     ///   - dateProvider: The clock of rules evaluations.
-    ///   - onEvent: Receives events on the thread that installs the configuration, after the lock is released.
+    ///   - onEvent: Receives events in install order, without the lock, on a thread that installs a configuration. While
+    ///     it runs, the events of other installs, also on other threads, wait for it and follow on its thread.
     init(
         experimentationOptOutMode: FlagsClient.ExperimentationOptOutMode = .disabled,
         dateProvider: any DateProvider = SystemDateProvider(),
@@ -128,8 +133,18 @@ internal final class FlagsCoreEvaluator {
     func setConfiguration(_ wire: String) {
         let configuration = PortableFlagsConfiguration.fromString(wire)
         let configurationID = Self.configurationID(identity: try? configuration.identityString())
-        var events: [Event] = []
+        var delivers = false
         _state.mutate { state in
+            var events: [Event] = []
+            defer {
+                // Queued with the install, so that events reach `onEvent` in install order. One thread delivers at a
+                // time, without the lock: the events of an install during delivery, on any thread, follow.
+                state.pendingEvents += events
+                if !state.isDelivering && !state.pendingEvents.isEmpty {
+                    state.isDelivering = true
+                    delivers = true
+                }
+            }
             let couldEvaluate = state.context.map { configurationError(state.configuration, for: $0) == nil } ?? false
             state.configuration = configuration
             if let configurationID {
@@ -148,7 +163,24 @@ internal final class FlagsCoreEvaluator {
                 events = couldEvaluate ? [.configurationChanged] : [.ready, .configurationChanged]
             }
         }
-        events.forEach(onEvent)
+        if delivers {
+            deliverPendingEvents()
+        }
+    }
+
+    private func deliverPendingEvents() {
+        while true {
+            var batch: [Event] = []
+            _state.mutate { state in
+                batch = state.pendingEvents
+                state.pendingEvents = []
+                state.isDelivering = !batch.isEmpty
+            }
+            guard !batch.isEmpty else {
+                return
+            }
+            batch.forEach(onEvent)
+        }
     }
 
     /// Sets the evaluation context, like the browser's `initialize` and `onContextChange`. Sends no events.
@@ -467,7 +499,13 @@ internal final class FlagsCoreEvaluator {
         }
         // The saved shape: the targeting key replaces an attribute with the same name. Like the browser, leave out the
         // `dd_assignment_token` credential, so that a context with a new token still matches.
-        return contextValuesEqual(.dictionary(saved), .dictionary(context.portableContext))
+        var requested = context.portableContext
+        // OpenFeature Swift has no unset targeting key, only an empty one. As on Android, a context saved without
+        // `targetingKey` (the browser's anonymous context) matches an empty one. A saved empty key still needs one.
+        if saved["targetingKey"] == nil, case .string("")? = requested["targetingKey"] {
+            requested.removeValue(forKey: "targetingKey")
+        }
+        return contextValuesEqual(.dictionary(saved), .dictionary(requested))
     }
 
     /// The deep equality of the browser's `valuesEqual`, for JSON values:
