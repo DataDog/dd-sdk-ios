@@ -32,6 +32,9 @@ public final class FeatureScopeMock: FeatureScope, @unchecked Sendable {
     @ReadWriteLock
     private var deferredEventWriteContexts: [DeferredEventWriteContext] = []
     private let shouldDeferEventWriteContext: Bool
+    @ReadWriteLock
+    private var deferredContexts: [(DatadogContext) -> Void] = []
+    private let shouldDeferContext: Bool
     public let dataStore: DataStore
     /// Called when an event write context is requested, before its block runs.
     public var onEventWriteContext: (() -> Void)?
@@ -39,11 +42,13 @@ public final class FeatureScopeMock: FeatureScope, @unchecked Sendable {
     public init(
         context: DatadogContext = .mockAny(),
         dataStore: DataStore = DataStoreMock(),
-        deferEventWriteContext: Bool = false
+        deferEventWriteContext: Bool = false,
+        deferContext: Bool = false
     ) {
         self.contextMock = context
         self.dataStore = dataStore
         self.shouldDeferEventWriteContext = deferEventWriteContext
+        self.shouldDeferContext = deferContext
     }
 
     public func eventWriteContext(bypassConsent: Bool, _ block: @escaping (DatadogContext, Writer) -> Void) {
@@ -66,7 +71,19 @@ public final class FeatureScopeMock: FeatureScope, @unchecked Sendable {
     }
 
     public func context(_ block: @escaping (DatadogContext) -> Void) {
-        block(contextMock)
+        guard shouldDeferContext else {
+            block(contextMock)
+            return
+        }
+
+        deferredContexts.append(block)
+    }
+
+    public func flushDeferredContexts() {
+        let deferredContexts = self.deferredContexts
+        self.deferredContexts.removeAll()
+
+        deferredContexts.forEach { $0(contextMock) }
     }
 
     public var telemetry: Telemetry { telemetryMock }

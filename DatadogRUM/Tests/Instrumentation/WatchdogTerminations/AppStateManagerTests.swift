@@ -71,6 +71,104 @@ final class AppStateManagerTests: XCTestCase {
         wait(for: [appStateExpectation], timeout: 0.1)
     }
 
+    func testWhenTrackingConsentChanges_itSavesTheLatestConsent() {
+        // Given
+        let dataStore = DataStoreAsyncMock()
+        let featureScope = FeatureScopeMock(dataStore: dataStore)
+        featureScope.contextMock.trackingConsent = .granted
+        let initialStateQueue = DispatchQueue(label: "com.datadoghq.tests.initial-state-update")
+        let appStateManager = AppStateManager(
+            featureScope: featureScope,
+            processId: .init(),
+            syntheticsEnvironment: false,
+            queue: initialStateQueue
+        )
+        waitForInitialState(of: appStateManager)
+
+        for trackingConsent in [TrackingConsent.notGranted, .pending, .granted] {
+            // When
+            appStateManager.updateTrackingConsent(trackingConsent)
+            initialStateQueue.sync {}
+            dataStore.flush()
+
+            // Then
+            XCTAssertEqual(storedAppState(in: featureScope)?.trackingConsent, trackingConsent)
+        }
+    }
+
+    func testWhenAppStateAndTrackingConsentChangeTogether_itSavesBoth() {
+        // Given
+        let dataStore = DataStoreAsyncMock()
+        let featureScope = FeatureScopeMock(dataStore: dataStore)
+        featureScope.contextMock.trackingConsent = .granted
+        let initialStateQueue = DispatchQueue(label: "com.datadoghq.tests.initial-state-update")
+        let appStateManager = AppStateManager(
+            featureScope: featureScope,
+            processId: .init(),
+            syntheticsEnvironment: false,
+            queue: initialStateQueue
+        )
+        waitForInitialState(of: appStateManager)
+        #if os(macOS)
+        let inactiveState: AppState = .hidden
+        #else
+        let inactiveState: AppState = .background
+        #endif
+
+        // When
+        appStateManager.updateAppState(state: inactiveState)
+        appStateManager.updateTrackingConsent(.notGranted)
+        initialStateQueue.sync {}
+        dataStore.flush()
+
+        // Then
+        let appState = storedAppState(in: featureScope)
+        XCTAssertEqual(appState?.isActive, false)
+        XCTAssertEqual(appState?.trackingConsent, .notGranted)
+    }
+
+    func testWhenTrackingConsentChangesBeforeInitialStateIsStored_itSavesTheLatestConsent() {
+        // Given
+        let dataStore = DataStoreAsyncMock()
+        let featureScope = FeatureScopeMock(dataStore: dataStore, deferContext: true)
+        featureScope.contextMock.trackingConsent = .granted
+        let initialStateQueue = DispatchQueue(label: "com.datadoghq.tests.initial-state-update")
+        let appStateManager = AppStateManager(
+            featureScope: featureScope,
+            processId: .init(),
+            syntheticsEnvironment: false,
+            queue: initialStateQueue
+        )
+        dataStore.flush()
+
+        // When
+        appStateManager.updateTrackingConsent(.notGranted)
+        initialStateQueue.sync {}
+        featureScope.flushDeferredContexts()
+        initialStateQueue.sync {}
+        dataStore.flush()
+
+        // Then
+        XCTAssertEqual(storedAppState(in: featureScope)?.trackingConsent, .notGranted)
+    }
+
+    private func waitForInitialState(of appStateManager: AppStateManager) {
+        let initialStateExpectation = expectation(description: "Initial state is loaded")
+        appStateManager.previousAppStateInfo { _ in initialStateExpectation.fulfill() }
+        wait(for: [initialStateExpectation], timeout: 1)
+    }
+
+    private func storedAppState(in featureScope: FeatureScopeMock) -> AppStateInfo? {
+        var appState: AppStateInfo?
+        let readExpectation = expectation(description: "App state is read")
+        featureScope.rumDataStore.value(forKey: .appStateKey) { (value: AppStateInfo?) in
+            appState = value
+            readExpectation.fulfill()
+        }
+        wait(for: [readExpectation], timeout: 1)
+        return appState
+    }
+
     #if os(macOS)
     func testUpdateAppState_itUpdatesCorrectly() {
         // Given

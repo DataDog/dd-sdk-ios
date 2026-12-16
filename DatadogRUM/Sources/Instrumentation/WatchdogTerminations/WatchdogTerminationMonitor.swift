@@ -246,6 +246,11 @@ extension WatchdogTerminationMonitor: FeatureMessageReceiver {
             return false
         }
 
+        // The consent is saved from the start, so a termination during startup is reported with the latest consent.
+        if currentState != .stopped {
+            appStateManager.updateTrackingConsent(context.trackingConsent)
+        }
+
         if currentState == .initialized {
             guard let launchReport = context.additionalContext(ofType: LaunchReport.self) else {
                 return false

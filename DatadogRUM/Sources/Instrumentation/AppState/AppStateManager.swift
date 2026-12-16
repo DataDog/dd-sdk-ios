@@ -31,9 +31,17 @@ internal final class AppStateManager: AppStateManaging {
     @ReadWriteLock
     private var lastAppState: AppState?
 
+    /// The last tracking consent saved in the app state.
+    @ReadWriteLock
+    private var lastTrackingConsent: TrackingConsent?
+
     /// The app state information of the last application run.
     @ReadWriteLock
     private var previousAppStateInfo: AppStateInfo?
+
+    /// The app state information of this application run, as last written to the data store.
+    @ReadWriteLock
+    private var currentAppState: AppStateInfo?
 
     /// The process identifier of the app whose state is being monitored.
     let processId: UUID
@@ -59,8 +67,10 @@ internal final class AppStateManager: AppStateManaging {
         initialStateGroup.enter()
         self.readAppState { [weak self] in
             self?.previousAppStateInfo = $0
-            self?.storeCurrentAppState()
-            self?.initialStateGroup.leave()
+            // Updates wait for the current app state, so they apply to it.
+            self?.storeCurrentAppState {
+                self?.initialStateGroup.leave()
+            }
         }
     }
 
@@ -122,15 +132,42 @@ internal final class AppStateManager: AppStateManaging {
     }
     #endif
 
+    /// Saves the given tracking consent in the app state, so the Watchdog Termination reported on next launch
+    /// follows the consent the app had when it was terminated.
+    ///
+    /// - Parameter trackingConsent: The current tracking consent.
+    func updateTrackingConsent(_ trackingConsent: TrackingConsent) {
+        var didChange = false
+        _lastTrackingConsent.mutate { lastTrackingConsent in
+            didChange = lastTrackingConsent != trackingConsent
+            lastTrackingConsent = trackingConsent
+        }
+        guard didChange else {
+            return
+        }
+        updateAppState { stateInfo in
+            stateInfo?.trackingConsent = trackingConsent
+        }
+    }
+
     /// Updates the app state in the data store with the given block.
+    ///
+    /// The update applies to the app state kept in memory, so concurrent updates of different fields
+    /// do not overwrite each other, and the data store receives the writes in the same order.
+    ///
     /// - Parameter block: The block to update the app state.
     private func updateAppState(block: @escaping (inout AppStateInfo?) -> Void) {
         onInitialStateLoaded { [weak self] in
-            self?.featureScope.rumDataStore.value(forKey: .appStateKey) { (appState: AppStateInfo?) in
-                var appState = appState
+            guard let self = self else {
+                return
+            }
+            self._currentAppState.mutate { appState in
+                guard appState != nil else {
+                    return
+                }
                 block(&appState)
                 DD.logger.debug("Updating app state in data store")
-                self?.featureScope.rumDataStore.setValue(appState, forKey: .appStateKey)
+                self.featureScope.rumDataStore.setValue(appState, forKey: .appStateKey)
             }
         }
     }
@@ -165,9 +202,14 @@ internal final class AppStateManager: AppStateManaging {
     }
 
     /// Builds the current app state and stores it in the data store.
-    func storeCurrentAppState() {
+    /// - Parameter completion: The completion block called once the app state is stored.
+    func storeCurrentAppState(completion: @escaping () -> Void = {}) {
         currentAppStateInfo { [self] appState in
-            featureScope.rumDataStore.setValue(appState, forKey: .appStateKey)
+            _currentAppState.mutate { currentAppState in
+                currentAppState = appState
+                featureScope.rumDataStore.setValue(appState, forKey: .appStateKey)
+            }
+            completion()
         }
     }
 
@@ -193,6 +235,9 @@ extension AppStateManager {
     /// Used for testing only.
     func deleteAppState() {
         DD.logger.debug("Deleting app state from data store")
-        featureScope.rumDataStore.removeValue(forKey: .appStateKey)
+        _currentAppState.mutate { currentAppState in
+            currentAppState = nil
+            featureScope.rumDataStore.removeValue(forKey: .appStateKey)
+        }
     }
 }
