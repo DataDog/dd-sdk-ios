@@ -30,7 +30,7 @@
           "name" : "DatadogTrace"
         },
         {
-          "containerPath" : "container:Datadog.xcodeproj",
+          "containerPath" : "container:../DatadogFlags/DatadogFlags.xcodeproj",
           "identifier" : "5BA8C2EC2E784B3C00B1DA80",
           "name" : "DatadogFlags"
         },
@@ -197,7 +197,7 @@
     },
     {
       "target" : {
-        "containerPath" : "container:Datadog.xcodeproj",
+        "containerPath" : "container:../DatadogFlags/DatadogFlags.xcodeproj",
         "identifier" : "5BF228272E795D6500D79E8A",
         "name" : "DatadogFlagsTests"
       }

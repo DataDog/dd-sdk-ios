@@ -87,7 +87,7 @@
                BlueprintIdentifier = "5BF228272E795D6500D79E8A"
                BuildableName = "DatadogFlagsTests.xctest"
                BlueprintName = "DatadogFlagsTests"
-               ReferencedContainer = "container:Datadog.xcodeproj">
+               ReferencedContainer = "container:../DatadogFlags/DatadogFlags.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
          <BuildActionEntry

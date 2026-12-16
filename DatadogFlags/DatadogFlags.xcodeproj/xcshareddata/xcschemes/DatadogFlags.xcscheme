@@ -17,7 +17,7 @@
                BlueprintIdentifier = "5BA8C2EC2E784B3C00B1DA80"
                BuildableName = "DatadogFlags.framework"
                BlueprintName = "DatadogFlags"
-               ReferencedContainer = "container:Datadog.xcodeproj">
+               ReferencedContainer = "container:DatadogFlags.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
          <BuildActionEntry
@@ -31,7 +31,7 @@
                BlueprintIdentifier = "5BF228272E795D6500D79E8A"
                BuildableName = "DatadogFlagsTests.xctest"
                BlueprintName = "DatadogFlagsTests"
-               ReferencedContainer = "container:Datadog.xcodeproj">
+               ReferencedContainer = "container:DatadogFlags.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -49,7 +49,7 @@
             BlueprintIdentifier = "5BA8C2EC2E784B3C00B1DA80"
             BuildableName = "DatadogFlags.framework"
             BlueprintName = "DatadogFlags"
-            ReferencedContainer = "container:Datadog.xcodeproj">
+            ReferencedContainer = "container:DatadogFlags.xcodeproj">
          </BuildableReference>
       </MacroExpansion>
       <EnvironmentVariables>
@@ -200,7 +200,7 @@
             BlueprintIdentifier = "5BA8C2EC2E784B3C00B1DA80"
             BuildableName = "DatadogFlags.framework"
             BlueprintName = "DatadogFlags"
-            ReferencedContainer = "container:Datadog.xcodeproj">
+            ReferencedContainer = "container:DatadogFlags.xcodeproj">
          </BuildableReference>
       </CodeCoverageTargets>
       <Testables>
@@ -211,7 +211,7 @@
                BlueprintIdentifier = "5BF228272E795D6500D79E8A"
                BuildableName = "DatadogFlagsTests.xctest"
                BlueprintName = "DatadogFlagsTests"
-               ReferencedContainer = "container:Datadog.xcodeproj">
+               ReferencedContainer = "container:DatadogFlags.xcodeproj">
             </BuildableReference>
          </TestableReference>
       </Testables>
@@ -239,7 +239,7 @@
             BlueprintIdentifier = "5BA8C2EC2E784B3C00B1DA80"
             BuildableName = "DatadogFlags.framework"
             BlueprintName = "DatadogFlags"
-            ReferencedContainer = "container:Datadog.xcodeproj">
+            ReferencedContainer = "container:DatadogFlags.xcodeproj">
          </BuildableReference>
       </MacroExpansion>
    </ProfileAction>
