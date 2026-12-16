@@ -18,7 +18,8 @@ extension Flags {
         case off
         /// Accept otherwise-valid assignments when verification fails. Intended for initial rollout.
         case observe
-        /// Require verification. Verified flags stay in memory only; see expireVerifiedFlags for proof expiry.
+        /// Require verification. Verified flags stay in memory only. When the proof of the last verified response
+        /// expires, the client state changes to `error` and evaluations return defaults.
         case required
     }
 
@@ -26,24 +27,18 @@ extension Flags {
     ///
     /// Optional response signing.
     ///
-    /// The SDK pins the Remote Config root R1 for the Datadog flags endpoint of each site (`https://preview.ff-cdn.<site>`),
+    /// The SDK pins the Remote Config root R1 for the Datadog flags endpoint of each site (`https://compute.ff-cdn.<site>`),
     /// the default endpoint when `customFlagsEndpoint` is not set.
     /// For a custom or proxy endpoint, `observe` has no effect: the SDK logs a warning and sends the ordinary request.
     /// For a custom or proxy endpoint, `required` fails closed: the SDK logs an error, sends no assignment request,
     /// and returns `FlagsError.responseSigningFailed(reason: .unsupportedSite)` on every fetch.
+    ///
+    /// A proof is valid for at most 5 minutes, and the SDK does not refresh on its own: set the evaluation context more
+    /// often than that. In `required` mode, when a proof expires, the client state changes to `error` and evaluations
+    /// return defaults. When a refresh of the same context fails while its verified flags are still current, the
+    /// client keeps them and its state changes to `stale`. A new verified response returns the state to `ready`.
     public struct ResponseSigningConfiguration {
         public var mode: ResponseSigningMode
-        /// Experimental. Controls what `required` mode does when the proof of the last verified response expires.
-        ///
-        /// - `false` (default): the client keeps serving the last verified flags, and its state changes to `stale`.
-        ///   A network attacker can block refreshes and keep the flags at their last verified values. The attacker
-        ///   cannot forge values. The guarantee is "verified once", not "fresh". To limit this time, set
-        ///   `Flags.Configuration.expireAfter`: it applies from the start of the request that fetched the flags.
-        /// - `true`: the client state changes to `error`, and evaluations return defaults. This is the strict guarantee.
-        ///
-        /// A new verified response returns the state to `ready` in both settings. `required` mode persists no flag data,
-        /// so after a restart evaluations return defaults until the first verified response. No effect in `observe` or `off`.
-        public var expireVerifiedFlags: Bool
         /// Test-only trust anchors in DER form. Production code never sets them, and a response never supplies them.
         internal var trustedRootCertificates: [Data]
         /// Test-only site of `trustedRootCertificates`. The expected leaf SAN host is `ff-cdn.` + this site.
@@ -51,14 +46,10 @@ extension Flags {
         /// The lowest time, in Unix seconds, that the verifier uses as the device clock. See `FlagsResponseVerifier.buildFloor`.
         internal var buildFloor: UInt64
 
-        public init(
-            mode: ResponseSigningMode = .off,
-            expireVerifiedFlags: Bool = false
-        ) {
+        public init(mode: ResponseSigningMode = .off) {
             self.init(
                 mode: mode,
                 trustedRootCertificates: [],
-                expireVerifiedFlags: expireVerifiedFlags,
                 buildFloor: FlagsResponseVerifier.buildFloor
             )
         }
@@ -69,11 +60,9 @@ extension Flags {
             mode: ResponseSigningMode,
             trustedRootCertificates: [Data],
             trustedSite: String = "datad0g.com",
-            expireVerifiedFlags: Bool = false,
             buildFloor: UInt64 = 0
         ) {
             self.mode = mode
-            self.expireVerifiedFlags = expireVerifiedFlags
             self.trustedRootCertificates = trustedRootCertificates
             self.trustedSite = trustedSite
             self.buildFloor = buildFloor
@@ -95,7 +84,7 @@ extension Flags {
             if mode == .required {
                 DD.logger.error(
                     """
-                    Flags response signing is supported only on the Datadog flags endpoints (`https://preview.ff-cdn.<site>`). \
+                    Flags response signing is supported only on the Datadog flags endpoints (`https://compute.ff-cdn.<site>`). \
                     A custom or proxy `customFlagsEndpoint` has no built-in root. \
                     The `required` mode fails closed: the SDK sends no assignment request and evaluations return defaults. \
                     Remove `required`, or use `observe`.
@@ -105,22 +94,12 @@ extension Flags {
             }
             DD.logger.warn(
                 """
-                Flags response signing is supported only on the Datadog flags endpoints (`https://preview.ff-cdn.<site>`). \
+                Flags response signing is supported only on the Datadog flags endpoints (`https://compute.ff-cdn.<site>`). \
                 A custom or proxy `customFlagsEndpoint` has no built-in root. \
                 Response signing is disabled for this configuration, and flags are not verified.
                 """
             )
             return ResponseSigningConfiguration()
-        }
-
-        /// The time after proof expiry that `required` mode serves the last verified flags: no limit, unless
-        /// `expireVerifiedFlags` is set. 0 in `observe` and `off`. `Flags.Configuration.expireAfter` and `staleAfter`
-        /// are separate limits from the request start, which the repository applies in every mode.
-        internal var effectiveStaleAge: TimeInterval {
-            guard mode == .required, !expireVerifiedFlags else {
-                return 0
-            }
-            return .infinity
         }
 
         /// The pinned roots and the site of `endpoint`: the test roots when a test sets them, else the built-in trust
@@ -229,19 +208,16 @@ internal struct FlagsResponseVerification: Equatable {
     /// A larger backward step is handled as expiry. The 30 s allowance applies to the device clock only. It never
     /// lowers the effective time.
     ///
-    /// `staleAge` keeps a proof that is not fresh usable until `expiresAt + staleAge` at its effective time: it was
-    /// verified once in this scope, but it is not fresh. The effective time includes the monotonic time since the
-    /// verification, so a wall clock step back cannot extend the stale period.
+    /// The effective time includes the monotonic time since the verification, so a wall clock step back cannot
+    /// extend the proof window.
     func isValid(
         at now: Date,
         scope: UUID,
-        staleAge: TimeInterval = 0,
         uptime: TimeInterval = FlagsMonotonicClock.now()
     ) -> Bool {
         let time = effectiveTime(at: now, uptime: uptime)
         let fresh = verifiedAt - Self.backwardClockTolerance <= now.timeIntervalSince1970 && expiresAt > time
-        let usableStale = staleAge > 0 && expiresAt + staleAge > time
-        return self.scope == scope && (fresh || usableStale)
+        return self.scope == scope && fresh
     }
 }
 
@@ -525,13 +501,16 @@ internal final class KeychainSigningFloorStore: FlagsSigningFloorStore {
 
     private func storeInFile(_ value: UInt64, forKey key: String) {
         // The file is the store. Write it only after its value was read, so a lower value never replaces it.
-        // `observe` waits for that read at most the short read timeout.
-        if case .some = fileStore?.read(forKey: key, waitForRead: false) {
-            fileStore?.store(value, forKey: key)
-        }
+        // `observe` waits for that read at most the short read timeout. The write is the maximum in memory, so a floor
+        // that only memory kept after a read timeout is not lost.
+        let read = fileStore?.read(forKey: key, waitForRead: false)
         keychainLock.lock()
-        values[key] = max(values[key] ?? 0, value)
-        keychainLock.unlock()
+        defer { keychainLock.unlock() }
+        let target = max(values[key] ?? 0, value)
+        values[key] = target
+        if case .some = read {
+            fileStore?.store(target, forKey: key)
+        }
     }
 
     private static func encode(_ value: UInt64) -> Data { Data(String(value).utf8) }

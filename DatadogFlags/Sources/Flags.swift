@@ -68,7 +68,7 @@ public enum Flags {
         /// Optional assignment response verification. Default: off.
         /// It works on the Datadog flags endpoint of each site, the default when `customFlagsEndpoint` is not set.
         /// On a custom or proxy endpoint, `observe` is ignored with a warning, and `required` fails closed with an error.
-        /// Required mode keeps verified flags in memory only and returns defaults after a restart. At proof expiry it keeps them as stale, unless expireVerifiedFlags is true.
+        /// Required mode keeps verified flags in memory only and returns defaults after a restart and after proof expiry.
         public var experimentalResponseSigning: ResponseSigningConfiguration
 
         /// The maximum time to wait for the first evaluation context to become ready.

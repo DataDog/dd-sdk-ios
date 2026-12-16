@@ -10,11 +10,9 @@ import DatadogInternal
 internal protocol FlagAssignmentsFetching {
     var responseSigningMode: Flags.ResponseSigningMode { get }
     var responseSigningCacheScope: String? { get }
-    /// The time after proof expiry that an expired proof stays trusted. `.infinity` in `required` mode without `expireVerifiedFlags`.
-    var responseSigningStaleAge: TimeInterval { get }
     func resolveResponseSigningCacheScope(_ completion: @escaping (String?) -> Void)
     func isVerified(_ proof: FlagsResponseVerification?, at now: Date) -> Bool
-    /// Like `isVerified`, but in `required` mode an expired proof stays usable for `responseSigningStaleAge`.
+    /// Like `isVerified`, and the proof must also belong to the current signing cache scope.
     func isTrusted(_ proof: FlagsResponseVerification?, at now: Date) -> Bool
     /// Logs and reports `expired-proof` for a verified response that the repository rejects or stops serving because
     /// of its proof time. It uses the telemetry context of the request of that response, not of the last request.
@@ -31,7 +29,6 @@ internal protocol FlagAssignmentsFetching {
 internal extension FlagAssignmentsFetching {
     var responseSigningMode: Flags.ResponseSigningMode { .off }
     var responseSigningCacheScope: String? { nil }
-    var responseSigningStaleAge: TimeInterval { 0 }
     func resolveResponseSigningCacheScope(_ completion: @escaping (String?) -> Void) {
         completion(responseSigningCacheScope)
     }
@@ -96,8 +93,6 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
     private var signingState = SigningLifecycleState()
 
     var responseSigningMode: Flags.ResponseSigningMode { verifier?.configuration.mode ?? .off }
-
-    var responseSigningStaleAge: TimeInterval { verifier?.configuration.effectiveStaleAge ?? 0 }
 
     var responseSigningCacheScope: String? { signingState.cacheScope }
 
@@ -187,8 +182,8 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
         guard let current = responseSigningCacheScope, proof?.cacheScope == current else {
             return false
         }
-        // `expireVerifiedFlags` is a required-mode setting. Observe never trusts an expired proof.
-        return proof?.isValid(at: now, scope: verifier.scope, staleAge: responseSigningStaleAge) == true
+        // No mode trusts an expired proof, as in the browser SDK.
+        return proof?.isValid(at: now, scope: verifier.scope) == true
     }
 
     convenience init(
@@ -505,8 +500,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
     /// so telemetry never carries a URL.
     static func signingSite(_ url: URL?) -> String {
         let host = url?.host?.lowercased() ?? ""
-        let prefix = "preview.ff-cdn."
-        guard host.hasPrefix(prefix) else {
+        guard let prefix = FlagsSigningChainVerifier.endpointPrefixes.map({ $0 + "ff-cdn." }).first(where: host.hasPrefix) else {
             return "custom"
         }
         let site = String(host.dropFirst(prefix.count))

@@ -631,26 +631,32 @@ internal final class FlagsRepository {
         return flagAssignmentsFetcher.isTrusted(data.verification, at: now ?? dateProvider.now)
     }
 
-    /// Required mode only. When the installed proof expires, `ready` becomes `stale`, or `ready` and `stale`
-    /// become `error` when `expireVerifiedFlags` is set. `expireAfter` and `staleAfter` are separate rules.
+    /// Required mode only. When the installed proof expires, `ready`, `reconciling` and `stale` become `error`, as in the
+    /// browser SDK. `expireAfter` and `staleAfter` are separate rules.
     /// Reads and two expiry timers call this.
     ///
     /// It also applies while a refresh is reconciling, and keeps the pending request. When the clock returns into
     /// the proof window, the client gets back the state from before this rule changed it, if nothing else changed
     /// the state in between. Otherwise a client in `error` recovers to `ready` (or `stale` when not fresh).
     private func applyVerifiedExpiry() {
+        applyVerifiedExpiryWithoutNotifying()?()
+    }
+
+    /// The state change of `applyVerifiedExpiry`. It returns the listener delivery, so a context completion can run
+    /// before the listeners, as `complete` orders them.
+    private func applyVerifiedExpiryWithoutNotifying() -> (() -> Void)? {
         guard flagAssignmentsFetcher.responseSigningMode == .required else {
-            return
+            return nil
         }
         let now = dateProvider.now
         // Most reads change nothing: decide under the read lock first, and take the write lock only for a change.
         let snapshot = repositoryState
         if let data = snapshot.flagsData, data.verification != nil {
             guard needsVerifiedExpiryUpdate(snapshot, data: data, now: now) else {
-                return
+                return nil
             }
         } else {
-            return
+            return nil
         }
         var notifyListeners: (() -> Void)?
         var expiredState: FlagsClientState?
@@ -712,7 +718,7 @@ internal final class FlagsRepository {
         if let expiredState {
             DD.logger.warn("Flag response signing: the verified proof is no longer valid. The client is now \(expiredState).")
         }
-        notifyListeners?()
+        return notifyListeners
     }
 
     /// A read-only test for `applyVerifiedExpiry`: `true` when its write-lock pass can change something.
@@ -746,7 +752,7 @@ internal final class FlagsRepository {
     }
 
     /// Required mode: `true` when the installed proof of the still-current update is no longer trusted because of its
-    /// time (with `expireVerifiedFlags`). A changed signing scope is not proof expiry.
+    /// time. A changed signing scope is not proof expiry.
     private func hasProofExpiredSinceInstall(_ data: FlagsData, contextUpdateID: UInt64, version: UInt64) -> Bool {
         let fetcher = flagAssignmentsFetcher
         guard fetcher.responseSigningMode == .required,
@@ -1238,9 +1244,11 @@ internal final class FlagsRepository {
 
             // Only use cached flags if they match the requested context to avoid
             // serving flags from a different user/context.
+            // A verified response that is past `expireAfter` does not win, so it cannot hide newer usable flags.
             let verified = state.verifiedFlagsData.flatMap { data in
                 data.context.hasSameWireIdentity(as: context)
                     && data.experimentationOptOutPolicy == state.requestedOptOut
+                    && canServe(data) && !isPastExpirationDeadline(data)
                     && flagAssignmentsFetcher.isTrusted(data.verification, at: dateProvider.now)
                     ? data : nil
             }
@@ -1537,7 +1545,7 @@ extension FlagsRepository: FlagsRepositoryProtocol {
             }
             let admittedResult: Result<FlagAssignmentsResponse, FlagsError>
             // One clock read decides admission. Required mode: a response that verified but crossed `expires-at` is
-            // still trusted when `expireVerifiedFlags` is off, so it is admitted. The install step decides its state.
+            // not trusted, so it is not admitted.
             // Only required mode reads the clock here: a success claims its completion before any other clock read.
             let required = self.flagAssignmentsFetcher.responseSigningMode == .required
             let admissionNow = required ? self.dateProvider.now : Date.distantPast
@@ -1639,7 +1647,7 @@ extension FlagsRepository: FlagsRepositoryProtocol {
                         isServingRequestedContext = state.readableFlagsData?.context == context
                         return
                     }
-                    // One clock read decides the install. With `expireVerifiedFlags`, a proof that expired after admission
+                    // One clock read decides the install. A proof that expired after admission
                     // installs nothing and changes no state: the fetch fails with `expired-proof`, as before admission.
                     let installNow = self.dateProvider.now
                     let fetcher = self.flagAssignmentsFetcher
@@ -1749,15 +1757,17 @@ extension FlagsRepository: FlagsRepositoryProtocol {
                 Self.publishFirstFlags(publish)
                 self.scheduleVerifiedExpiry(for: flagsData)
                 self.writeState(flagsData, version: versionAfterSuccess, contextUpdateID: contextUpdateID)
-                // With `expireVerifiedFlags`, the proof can expire after the install and before this completion, and
+                // The proof can expire after the install and before this completion, and
                 // the expiry timer can already have moved the client to `error`. Check the still-current update again.
                 if self.hasProofExpiredSinceInstall(flagsData, contextUpdateID: contextUpdateID, version: versionAfterSuccess) {
                     self.flagAssignmentsFetcher.reportExpiredProof(flagsData.verification)
-                    notifyListeners?()
-                    self.applyVerifiedExpiry()
+                    let notifyExpiry = self.applyVerifiedExpiryWithoutNotifying()
                     complete(
                         .failure(.responseSigningFailed(reason: .expiredProof)),
-                        notifyListeners: {},
+                        notifyListeners: {
+                            notifyListeners?()
+                            notifyExpiry?()
+                        },
                         completion: operationCompletion,
                         pendingCompletions: pendingCompletions
                     )

@@ -80,7 +80,6 @@ final class FlagsResponseSigningTests: XCTestCase {
         mode: Flags.ResponseSigningMode = .required,
         endpoint: URL? = signingTestEndpoint,
         roots: [Data]? = nil,
-        expireVerifiedFlags: Bool = false,
         flagSelection: CanonicalFlagSelection? = nil,
         customHeaders: [String: String]? = nil,
         scope: FeatureScopeMock = FeatureScopeMock(context: .mockWith(source: "ios")),
@@ -96,8 +95,7 @@ final class FlagsResponseSigningTests: XCTestCase {
             featureScope: scope,
             responseSigning: .init(
                 mode: mode,
-                trustedRootCertificates: try roots ?? [SigningChainFixture.root("root-a")],
-                expireVerifiedFlags: expireVerifiedFlags
+                trustedRootCertificates: try roots ?? [SigningChainFixture.root("root-a")]
             ),
             dateProvider: clock,
             floorStore: floorStore,
@@ -935,10 +933,10 @@ final class FlagsResponseSigningTests: XCTestCase {
         XCTAssertEqual(fetcher?.isVerified(response.verification, at: clock.now), true)
     }
 
-    // MARK: - Proof expiry (`expireVerifiedFlags`)
+    // MARK: - Proof expiry
 
-    /// The time rules of `FlagsResponseVerification.isValid` and the stale age of each mode. One row for each rule.
-    func testProofValidityAndStaleAge() throws {
+    /// The time rules of `FlagsResponseVerification.isValid`. One row for each rule.
+    func testProofValidity() throws {
         let scope = UUID()
         func proof(_ verifiedAt: TimeInterval, _ expiresAt: TimeInterval, monotonic: (baseline: TimeInterval, uptime: TimeInterval)? = nil) -> FlagsResponseVerification {
             var proof = FlagsResponseVerification(scope: scope, verifiedAt: verifiedAt, expiresAt: expiresAt)
@@ -951,7 +949,6 @@ final class FlagsResponseSigningTests: XCTestCase {
             let proof: FlagsResponseVerification
             let at: TimeInterval
             var uptime: TimeInterval = 0
-            var staleAge: TimeInterval = 0
             var otherScope = false
             let valid: Bool
         }
@@ -961,20 +958,11 @@ final class FlagsResponseSigningTests: XCTestCase {
         let lateVerification = proof(1_290, 1_300, monotonic: (1_290, 50))
         let rows = [
             Row(name: "at expires-at the proof is not fresh", proof: wallClock, at: 200, valid: false),
-            Row(name: "a stale age keeps an expired proof", proof: wallClock, at: 200, staleAge: .infinity, valid: true),
-            Row(name: "another scope never", proof: wallClock, at: 200, staleAge: .infinity, otherScope: true, valid: false),
             Row(name: "a 30 s step back keeps the proof fresh", proof: wallClock, at: 70, valid: true),
             Row(name: "a larger step back is expiry", proof: wallClock, at: 69, valid: false),
-            Row(name: "a larger step back keeps a stale proof", proof: wallClock, at: 69, staleAge: .infinity, valid: true),
-            Row(name: "40 s into a stale age of 50 s", proof: monotonic, at: 240, uptime: 1_140, staleAge: 50, valid: true),
-            Row(name: "a wall clock step back does not extend the stale age", proof: monotonic, at: 100, uptime: 1_160, staleAge: 50, valid: false),
-            Row(name: "a wall clock step forward ends the stale age", proof: monotonic, at: 250, uptime: 1_100, staleAge: 50, valid: false),
             Row(name: "a stale age of 0 trusts a fresh proof only", proof: monotonic, at: 201, uptime: 1_101, valid: false),
-            Row(name: "no stale limit", proof: monotonic, at: 201, uptime: 1_101, staleAge: .infinity, valid: true),
-            Row(name: "no stale limit, another scope", proof: monotonic, at: 201, uptime: 1_101, staleAge: .infinity, otherScope: true, valid: false),
             Row(name: "before 300 monotonic seconds", proof: stepBack, at: 1_270, uptime: 340, valid: true),
             Row(name: "301 monotonic seconds and a 21 s wall step back", proof: stepBack, at: 1_280, uptime: 351, valid: false),
-            Row(name: "301 monotonic seconds with no stale limit", proof: stepBack, at: 1_280, uptime: 351, staleAge: .infinity, valid: true),
             Row(name: "no monotonic start: the wall clock decides", proof: proof(1_000, 1_300), at: 1_280, uptime: 351, valid: true),
             Row(name: "the baseline keeps the age at verification", proof: lateVerification, at: 1_290, uptime: 70, valid: false),
             Row(name: "a later step back does not restore the proof", proof: lateVerification, at: 1_280, uptime: 90, valid: false),
@@ -984,34 +972,12 @@ final class FlagsResponseSigningTests: XCTestCase {
             let valid = row.proof.isValid(
                 at: Date(timeIntervalSince1970: row.at),
                 scope: row.otherScope ? UUID() : scope,
-                staleAge: row.staleAge,
                 uptime: row.uptime
             )
             XCTAssertEqual(valid, row.valid, row.name)
         }
         XCTAssertEqual(stepBack.effectiveTime(at: Date(timeIntervalSince1970: 1_280), uptime: 351), 1_301)
         XCTAssertEqual(lateVerification.effectiveTime(at: Date(timeIntervalSince1970: 1_290), uptime: 70), 1_310)
-
-        // `required` keeps the expired verified flags with no limit, unless `expireVerifiedFlags` is set. The stale age
-        // of `Flags.Configuration.expireAfter` counts from the request, in every mode.
-        XCTAssertFalse(Flags.ResponseSigningConfiguration(mode: .required).expireVerifiedFlags)
-        let staleAges: [(Flags.ResponseSigningConfiguration, TimeInterval)] = [
-            (.init(mode: .required), .infinity),
-            (.init(mode: .required, expireVerifiedFlags: true), 0),
-            (.init(mode: .observe), 0),
-            (.init(mode: .off), 0)
-        ]
-        for (configuration, staleAge) in staleAges {
-            XCTAssertEqual(configuration.effectiveStaleAge, staleAge, "\(configuration.mode)")
-            let fetcher = FlagAssignmentsFetcher(
-                customEndpoint: stagingEndpoint,
-                customHeaders: nil,
-                flagSelection: nil,
-                featureScope: FeatureScopeMock(),
-                responseSigning: configuration
-            )
-            XCTAssertEqual(fetcher.responseSigningStaleAge, staleAge, "\(configuration.mode)")
-        }
 
         // The verifier records the monotonic time of the verification.
         let verified = try verify(try makeVerifier(uptime: { 77 }))
@@ -1031,8 +997,7 @@ final class FlagsResponseSigningTests: XCTestCase {
         var fireTimersAt: TimeInterval?
         lazy var repository: FlagsRepository = makeRepository()
 
-        init(strict: Bool) {
-            fetcher.trustExpired = !strict
+        init() {
             repository.state.addListener(states)
         }
 
@@ -1065,12 +1030,12 @@ final class FlagsResponseSigningTests: XCTestCase {
         var state: FlagsClientState { repository.state.currentState }
     }
 
-    /// The proof of a verified response expires at `expires-at`. By default `required` keeps the last verified flags as
-    /// `stale`. With `expireVerifiedFlags` (strict) the state is `error` and evaluations return defaults.
+    /// The proof of a verified response expires at `expires-at`. Then `required` changes the state to `error`, and
+    /// evaluations return defaults, as in the browser SDK.
     func testRequiredProofExpiry() {
         /// A failed refresh serves the verified flags as `stale`. Then the timer or a read expires the proof.
-        func afterAFailedRefresh(viaTimer: Bool) -> (name: String, run: (ExpiryHarness, Bool) -> Void) {
-            ("after a failed refresh, \(viaTimer ? "the timer" : "a read") expires the stale proof", { h, strict in
+        func afterAFailedRefresh(viaTimer: Bool) -> (name: String, run: (ExpiryHarness) -> Void) {
+            ("after a failed refresh, \(viaTimer ? "the timer" : "a read") expires the stale proof", { h in
                 h.set()
                 h.fetcher.completeVerified(index: 0, expiry: 200)
                 h.set()
@@ -1081,25 +1046,25 @@ final class FlagsResponseSigningTests: XCTestCase {
                 if viaTimer {
                     h.fireTimers()
                 }
-                XCTAssertEqual(h.hasFlag, !strict)
-                XCTAssertEqual(h.state, strict ? .error : .stale)
+                XCTAssertFalse(h.hasFlag)
+                XCTAssertEqual(h.state, .error)
                 // The listener gets the error event once, and no event when the state stays stale.
-                XCTAssertEqual(h.states.states.last, strict ? .error : .stale)
-                XCTAssertEqual(h.states.states.filter { $0 == .error }.count, strict ? 1 : 0)
+                XCTAssertEqual(h.states.states.last, .error)
+                XCTAssertEqual(h.states.states.filter { $0 == .error }.count, 1)
             })
         }
-        let scenarios: [(name: String, run: (ExpiryHarness, Bool) -> Void)] = [
+        let scenarios: [(name: String, run: (ExpiryHarness) -> Void)] = [
             afterAFailedRefresh(viaTimer: true),
             afterAFailedRefresh(viaTimer: false),
-            ("the timer fires at expires-at, and a new verified response restores ready", { h, strict in
+            ("the timer fires at expires-at, and a new verified response restores ready", { h in
                 h.set()
                 h.fetcher.completeVerified(index: 0, expiry: 200)
                 XCTAssertEqual(h.state, .ready)
                 XCTAssertEqual(h.timers.map(\.delay), [100])
                 h.at(200)
                 h.fireTimers()
-                XCTAssertEqual(h.state, strict ? .error : .stale)
-                XCTAssertEqual(h.hasFlag, !strict, "The last verified flags stay in use")
+                XCTAssertEqual(h.state, .error)
+                XCTAssertFalse(h.hasFlag, "The verified flags stop at proof expiry")
                 h.set()
                 h.fetcher.completeVerified(index: 1, expiry: 500)
                 XCTAssertEqual(h.state, .ready)
@@ -1112,134 +1077,84 @@ final class FlagsResponseSigningTests: XCTestCase {
                 XCTAssertNil(restarted.flagAssignment(for: "flag"))
                 restarted.flush()
             }),
-            ("a read after expires-at applies the expiry without the timer", { h, strict in
+            ("a read after expires-at applies the expiry without the timer", { h in
                 h.set()
                 h.fetcher.completeVerified(index: 0, expiry: 200)
                 h.at(250)
-                XCTAssertEqual(h.hasFlag, !strict)
-                XCTAssertEqual(h.state, strict ? .error : .stale)
+                XCTAssertFalse(h.hasFlag)
+                XCTAssertEqual(h.state, .error)
             }),
-            ("without expireAfter, the stale flags have no limit", { h, strict in
+            ("without expireAfter, the stale flags have no limit", { h in
                 h.set()
                 h.fetcher.completeVerified(index: 0, expiry: 200)
                 h.at(100 + 365 * 24 * 60 * 60)
                 h.fireTimers()
-                XCTAssertEqual(h.hasFlag, !strict)
-                XCTAssertEqual(h.state, strict ? .error : .stale)
+                XCTAssertFalse(h.hasFlag)
+                XCTAssertEqual(h.state, .error)
             }),
-            ("the proof expires after the install and before the completion", { h, strict in
+            ("the proof expires after the install and before the completion", { h in
                 // The timer fires first. Strict: the completion gets `expired-proof`, and the repository reports it.
                 h.at(150)
                 h.fireTimersAt = 200
                 h.set()
                 h.fetcher.completeVerified(index: 0, expiry: 200)
                 XCTAssertEqual(h.results.count, 1)
-                XCTAssertEqual(signingReason(h.results.last), strict ? Flags.ResponseSigningFailureReason.expiredProof : nil)
-                XCTAssertEqual(h.state, strict ? .error : .stale)
-                XCTAssertEqual(h.hasFlag, !strict)
-                XCTAssertEqual(h.fetcher.expiredProofReports, strict ? 1 : 0)
+                XCTAssertEqual(signingReason(h.results.last), Flags.ResponseSigningFailureReason.expiredProof)
+                XCTAssertEqual(h.state, .error)
+                XCTAssertFalse(h.hasFlag)
+                XCTAssertEqual(h.fetcher.expiredProofReports, 1)
             }),
-            ("a 30 s clock step back keeps the proof fresh, a larger step is expiry, and the return restores ready", { h, strict in
+            ("a 30 s clock step back keeps the proof fresh, a larger step is expiry, and the return restores ready", { h in
                 h.set()
                 h.fetcher.completeVerified(index: 0, expiry: 200) // verified at 100
                 h.at(70)
                 XCTAssertTrue(h.hasFlag)
                 XCTAssertEqual(h.state, .ready)
                 h.at(69)
-                XCTAssertEqual(h.hasFlag, !strict)
-                XCTAssertEqual(h.state, strict ? .error : .stale)
+                XCTAssertFalse(h.hasFlag)
+                XCTAssertEqual(h.state, .error)
                 h.at(150)
                 XCTAssertTrue(h.hasFlag)
                 XCTAssertEqual(h.state, .ready)
             }),
-            ("a failed refresh between the clock step and the return wins: the client stays stale", { h, strict in
-                guard !strict else {
-                    return
-                }
-                h.set()
-                h.fetcher.completeVerified(index: 0, expiry: 200)
-                h.at(69)
-                XCTAssertTrue(h.hasFlag)
-                XCTAssertEqual(h.state, .stale)
-                h.set()
-                h.failRefresh(index: 1)
-                XCTAssertEqual(h.state, .stale)
-                h.at(150)
-                XCTAssertTrue(h.hasFlag)
-                XCTAssertEqual(h.state, .stale)
-            }),
-            ("the proof expires while a refresh reconciles, and the pending request is kept", { h, strict in
+            ("the proof expires while a refresh reconciles, and the pending request is kept", { h in
                 h.set("a")
                 h.fetcher.completeVerified(index: 0, expiry: 200)
                 h.set("b")
                 XCTAssertEqual(h.state, .reconciling)
                 h.at(200)
                 h.fireTimers()
-                XCTAssertEqual(h.state, strict ? .error : .stale)
+                XCTAssertEqual(h.state, .error)
                 XCTAssertEqual(h.results.count, 1, "The request for `b` is kept")
                 h.fetcher.completeVerified(index: 1, expiry: 500)
                 XCTAssertEqual(h.state, .ready)
                 XCTAssertTrue(h.hasFlag)
             })
         ]
-        for strict in [false, true] {
-            for scenario in scenarios {
-                XCTContext.runActivity(named: "\(scenario.name), strict: \(strict)") { _ in
-                    let harness = ExpiryHarness(strict: strict)
-                    scenario.run(harness, strict)
-                    harness.repository.flush()
-                }
+        for scenario in scenarios {
+            XCTContext.runActivity(named: scenario.name) { _ in
+                let harness = ExpiryHarness()
+                scenario.run(harness)
+                harness.repository.flush()
             }
         }
     }
 
-    /// `Flags.Configuration.expireAfter` also ends the stale verified flags in `required`. It counts from the request.
-    func testExpireAfterEndsTheStaleVerifiedFlagsInRequired() {
-        let fetcher = SigningLifecycleFetcher(mode: .required)
-        fetcher.trustExpired = true
-        let clock = DateProviderMock(now: Date(timeIntervalSince1970: 100))
-        var uptime: TimeInterval = 0
-        var proofTimers: [() -> Void] = []
-        var ageChecks: [(delay: TimeInterval, work: () -> Void)] = []
-        let repository = makeRepository(
-            fetcher,
-            clock: clock,
-            expireAfter: 150,
-            uptime: { uptime },
-            scheduleExpirationCheck: { ageChecks.append(($0, $1)); return {} },
-            scheduleExpiry: { proofTimers.append($1) }
-        )
-        defer { repository.flush() }
-        repository.setEvaluationContext(FlagsEvaluationContext(targetingKey: "subject")) { _ in }
-        fetcher.completeVerified(index: 0, expiry: 200)
-        XCTAssertEqual(ageChecks.map(\.delay), [150])
-        clock.now = Date(timeIntervalSince1970: 200)
-        uptime = 100
-        proofTimers.forEach { $0() }
-        XCTAssertEqual(repository.state.currentState, .stale)
-        XCTAssertNotNil(repository.flagAssignment(for: "flag"))
-        clock.now = Date(timeIntervalSince1970: 250)
-        uptime = 150
-        ageChecks[0].work()
-        XCTAssertEqual(repository.state.currentState, .error)
-        XCTAssertNil(repository.flagAssignment(for: "flag"))
-    }
-
     /// The real fetcher verifies a fixture proof that expires 300 s after it was issued. Each point moves the clock of
     /// the repository past `expires-at` at another time: after the install, before the admission, or between the
-    /// admission and the install, where one clock read decides. The default installs the flags as `stale`. Strict
-    /// policy (`expireVerifiedFlags`) fails a response that is not installed yet with `expired-proof`.
-    func testRealFetcherAppliesExpireVerifiedFlagsAtEachPointOfTheFetch() throws {
+    /// admission and the install, where one clock read decides. A response that is not installed yet fails with
+    /// `expired-proof`. An installed response changes the state to `error`.
+    func testRealFetcherAppliesProofExpiryAtEachPointOfTheFetch() throws {
         enum Point: CaseIterable { case afterInstall, beforeAdmission, betweenAdmissionAndInstall }
         let now = SigningChainFixture.now
         for point in Point.allCases {
-            for strict in [false, true] {
-                let label = "\(point), strict: \(strict)"
+            do {
+                let label = "\(point)"
                 let clock = SteppingDateProvider(Date(timeIntervalSince1970: point == .beforeAdmission ? now + 400 : now))
                 let scope = FeatureScopeMock(context: .mockWith(source: "ios"))
                 var offline = false
                 let reply = try signed()
-                let fetcher = try signingFetcher(expireVerifiedFlags: strict, scope: scope, floorStore: MinimumNotBeforeStoreMock(), signingFetch: { request, complete in
+                let fetcher = try signingFetcher(scope: scope, floorStore: MinimumNotBeforeStoreMock(), signingFetch: { request, complete in
                     guard !offline else {
                         return complete(.failure(URLError(.notConnectedToInternet)))
                     }
@@ -1255,7 +1170,7 @@ final class FlagsResponseSigningTests: XCTestCase {
                 let listener = SigningStateRecorder()
                 repository.state.addListener(listener)
                 defer { repository.state.removeListener(listener) }
-                let failed = strict && point != .afterInstall
+                let failed = point != .afterInstall
                 XCTAssertEqual(signingReason(try setContext(repository)), failed ? Flags.ResponseSigningFailureReason.expiredProof : nil, label)
                 if failed {
                     XCTAssertNil(repository.flagAssignments(), label)
@@ -1276,9 +1191,9 @@ final class FlagsResponseSigningTests: XCTestCase {
                     XCTAssertEqual(repository.state.currentState, .ready, label)
                     clock.set(Date(timeIntervalSince1970: now + 300))
                     XCTAssertFalse(fetcher.isVerified(proof, at: clock.now), label)
-                    XCTAssertEqual(fetcher.isTrusted(proof, at: clock.now), !strict, label)
-                    XCTAssertEqual(repository.flagAssignments().map { !$0.isEmpty } ?? false, !strict, label)
-                    XCTAssertEqual(repository.state.currentState, strict ? .error : .stale, label)
+                    XCTAssertFalse(fetcher.isTrusted(proof, at: clock.now), label)
+                    XCTAssertNil(repository.flagAssignments(), label)
+                    XCTAssertEqual(repository.state.currentState, .error, label)
                 case .betweenAdmissionAndInstall:
                     XCTAssertEqual(repository.state.currentState, .stale, label)
                     XCTAssertFalse(listener.states.contains(.ready), "\(listener.states)")
@@ -1296,7 +1211,7 @@ final class FlagsResponseSigningTests: XCTestCase {
         }
     }
 
-    /// `expireVerifiedFlags` applies to `required` only. In `observe`, an expired proof must not make older verified
+    /// In `observe`, an expired proof must not make older verified
     /// flags win the failure fallback over newer unverified flags.
     func testObserveFallbackDoesNotPreferAnExpiredVerifiedResponse() throws {
         let clock = DateProviderMock(now: Date(timeIntervalSince1970: SigningChainFixture.now))
@@ -1324,6 +1239,74 @@ final class FlagsResponseSigningTests: XCTestCase {
         XCTAssertEqual(calls, 3)
         XCTAssertEqual(repository.state.currentState, .stale)
         XCTAssertNotNil(repository.flagAssignment(for: "new"), "observe restored the expired verified flags")
+        XCTAssertNil(repository.flagAssignment(for: "old"))
+    }
+
+    /// With an initialization timeout, the first completion runs before the listeners. That order holds when the proof
+    /// expires after the install and before the completion, and its timer has not fired yet.
+    func testLateProofExpiryKeepsTheCompletionBeforeTheListeners() {
+        let fetcher = SigningLifecycleFetcher(mode: .required)
+        let clock = DateProviderMock(now: Date(timeIntervalSince1970: 100))
+        let repository = FlagsRepository(
+            clientName: "late-expiry",
+            flagAssignmentsFetcher: fetcher,
+            dateProvider: clock,
+            featureScope: FeatureScopeMock(dataStore: DataStoreMock()),
+            flagSelection: nil,
+            initializationTimeout: 10,
+            scheduleInitializationTimeout: { _, _ in {} },
+            // The proof expires when its timer is scheduled, after the install. The timer does not fire.
+            scheduleExpiry: { _, _ in clock.now = Date(timeIntervalSince1970: 200) }
+        )
+        defer { repository.flush() }
+        var events: [String] = []
+        let listener = SigningStateRecorder { events.append("\($0)") }
+        repository.state.addListener(listener)
+        defer { repository.state.removeListener(listener) }
+        repository.setEvaluationContext(FlagsEvaluationContext(targetingKey: "subject")) { result in
+            events.append("completion \(signingReason(result)?.rawValue ?? "success")")
+        }
+        let start = events.count
+        fetcher.completeVerified(index: 0, expiry: 200)
+        let delivered = Array(events[start...])
+        XCTAssertEqual(delivered.first, "completion expired-proof", "\(delivered)")
+        XCTAssertEqual(delivered.last, "error", "\(delivered)")
+        XCTAssertEqual(repository.state.currentState, .error)
+    }
+
+    /// In `observe`, a verified response that is past `expireAfter` must not win the failure fallback over newer
+    /// unverified flags that are still within the limit. The verified proof is still fresh.
+    func testObserveFallbackDoesNotPreferAVerifiedResponsePastExpireAfter() throws {
+        let clock = DateProviderMock(now: Date(timeIntervalSince1970: SigningChainFixture.now))
+        let verified = try signed(try JSONEncoder().encode(FlagAssignmentsResponse(flags: ["old": .mockAnyBoolean()])))
+        let unverified = respond(try JSONEncoder().encode(FlagAssignmentsResponse(flags: ["new": .mockAnyBoolean()])))
+        var calls = 0
+        let fetcher = try signingFetcher(mode: .observe, clock: clock, floorStore: MinimumNotBeforeStoreMock(), signingFetch: { request, complete in
+            calls += 1
+            switch calls {
+            case 1: verified(request, complete)
+            case 2: unverified(request, complete)
+            default: complete(.failure(URLError(.notConnectedToInternet)))
+            }
+        })
+        let repository = makeRepository(
+            fetcher,
+            clock: clock,
+            name: "observe-expire-after",
+            expireAfter: 50,
+            uptime: { clock.now.timeIntervalSince1970 },
+            scheduleExpirationCheck: { _, _ in {} },
+            scheduleExpiry: { _, _ in }
+        )
+        defer { repository.flush() }
+        // Verified at 0 s, unverified at 30 s, then a failed refresh at 60 s.
+        for offset: TimeInterval in [0, 30, 60] {
+            clock.now = Date(timeIntervalSince1970: SigningChainFixture.now + offset)
+            try setContext(repository)
+        }
+        XCTAssertEqual(calls, 3)
+        XCTAssertEqual(repository.state.currentState, .stale)
+        XCTAssertNotNil(repository.flagAssignment(for: "new"), "The 30 s old unverified flags are within the limit")
         XCTAssertNil(repository.flagAssignment(for: "old"))
     }
 
@@ -1575,6 +1558,22 @@ final class FlagsResponseSigningTests: XCTestCase {
         XCTAssertEqual(restarted.value(forKey: try floorKey(), waitForRead: true), 100)
     }
 
+    func testMissingEntitlementFallbackPersistsTheFloorThatOnlyMemoryKept() throws {
+        let keychain = KeychainMock()
+        keychain.fails = true
+        keychain.failureStatus = errSecMissingEntitlement
+        let persisted = DataStoreMock()
+        let slow = SlowDataStore(wrapping: persisted, delay: 0.5)
+        let store = KeychainSigningFloorStore(fileStore: DataStoreSigningFloorStore(dataStore: slow, readTimeout: 0.1), keychain: keychain)
+        // The file read times out, so 200 stays in memory only.
+        store.store(200, forKey: try floorKey())
+        slow.delay = 0
+        // The file read finishes now. A lower value writes the maximum in memory.
+        store.store(100, forKey: try floorKey())
+        let restarted = KeychainSigningFloorStore(fileStore: DataStoreSigningFloorStore(dataStore: persisted), keychain: keychain)
+        XCTAssertEqual(restarted.value(forKey: try floorKey(), waitForRead: true), 200)
+    }
+
     func testSystemKeychainRoundTrip() throws {
         let keychain = SystemFlagsKeychain()
         let account = "test-round-trip"
@@ -1729,6 +1728,8 @@ final class FlagsResponseSigningTests: XCTestCase {
             ("https://preview.ff-cdn.evildatad0g.com/x", "custom"),
             ("https://preview.ff-cdn.datadoghq.com.example.test/x", "custom"),
             ("https://preview.ff-cdn.ap1.datadoghq.com/x", "ap1.datadoghq.com"),
+            ("https://compute.ff-cdn.datadoghq.com/x", "datadoghq.com"),
+            ("https://compute.ff-cdn.evildatadoghq.com/x", "custom"),
             (nil, "custom"),
         ]
         for (url, site) in cases {
@@ -1949,7 +1950,8 @@ internal struct SigningChainFixture {
 /// Answers reads after a delay on another queue, like a slow disk.
 private final class SlowDataStore: DataStore {
     private let wrapped: DataStoreMock
-    private let delay: TimeInterval
+    /// The delay of each later read.
+    var delay: TimeInterval
 
     init(wrapping wrapped: DataStoreMock, delay: TimeInterval) {
         self.wrapped = wrapped
@@ -1974,6 +1976,8 @@ private final class SlowDataStore: DataStore {
 private final class SigningStateRecorder: FlagsStateListener {
     private let lock = NSLock()
     private var recorded: [FlagsClientState] = []
+    private let onChange: ((FlagsClientState) -> Void)?
+    init(onChange: ((FlagsClientState) -> Void)? = nil) { self.onChange = onChange }
     var states: [FlagsClientState] {
         lock.lock()
         defer { lock.unlock() }
@@ -1983,6 +1987,7 @@ private final class SigningStateRecorder: FlagsStateListener {
         lock.lock()
         recorded.append(newState)
         lock.unlock()
+        onChange?(newState)
     }
 }
 
@@ -2074,13 +2079,6 @@ private final class SigningLifecycleFetcher: FlagAssignmentsFetching {
     var responseSigningCacheScope: String? = "scope-a"
     var completions: [(Result<FlagAssignmentsResponse, FlagsError>) -> Void] = []
     init(mode: Flags.ResponseSigningMode) { responseSigningMode = mode }
-    /// `true` is a stale age with no limit.
-    var trustExpired: Bool {
-        get { staleAge > 0 }
-        set { staleAge = newValue ? .infinity : 0 }
-    }
-    var staleAge: TimeInterval = 0
-    var responseSigningStaleAge: TimeInterval { staleAge }
     var expiredProofReports = 0
     func reportExpiredProof(_ proof: FlagsResponseVerification?) { expiredProofReports += 1 }
     func isVerified(_ proof: FlagsResponseVerification?, at now: Date) -> Bool {
@@ -2088,7 +2086,7 @@ private final class SigningLifecycleFetcher: FlagAssignmentsFetching {
     }
     func isTrusted(_ proof: FlagsResponseVerification?, at now: Date) -> Bool {
         proof?.cacheScope == responseSigningCacheScope
-            && proof?.isValid(at: now, scope: scope, staleAge: staleAge) == true
+            && proof?.isValid(at: now, scope: scope) == true
     }
     func flagAssignments(
         for evaluationContext: FlagsEvaluationContext,

@@ -1698,8 +1698,7 @@ public enum FlagsClientState: Sendable
         case required
     public struct ResponseSigningConfiguration
         public var mode: ResponseSigningMode
-        public var expireVerifiedFlags: Bool
-        public init(mode: ResponseSigningMode = .off,expireVerifiedFlags: Bool = false)
+        public init(mode: ResponseSigningMode = .off)
 public protocol FlagsStateListener: AnyObject
     func flagsStateDidChange(_ newState: FlagsClientState)
 public protocol FlagsStateObservable: AnyObject
