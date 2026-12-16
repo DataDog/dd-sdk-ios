@@ -84,6 +84,27 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         XCTAssertNil(evaluator.details(key: "flag", defaultValue: false).error)
     }
 
+    func testAContextSavedWithoutATargetingKeyMatchesAnEmptyOne() throws {
+        // The browser saves an anonymous context with no `targetingKey`. OpenFeature Swift has only an empty key, so,
+        // as on Android, an empty key matches a saved context without one.
+        let cases: [(saved: [String: Any], targetingKey: String, matches: Bool)] = [
+            (["plan": "pro"], "", true),
+            (["plan": "pro"], "u", false),
+            (["targetingKey": "", "plan": "pro"], "", true),
+            (["targetingKey": "u", "plan": "pro"], "", false),
+        ]
+        for (saved, targetingKey, matches) in cases {
+            let evaluator = FlagsCoreEvaluator { _ in }
+            try evaluator.setConfiguration(wire(context: saved))
+            let context = FlagsEvaluationContext(targetingKey: targetingKey, attributes: ["plan": .string("pro")])
+            if matches {
+                XCTAssertNoThrow(try evaluator.setContext(context), "\(saved) with \"\(targetingKey)\"")
+            } else {
+                XCTAssertThrowsError(try evaluator.setContext(context), "\(saved) with \"\(targetingKey)\"")
+            }
+        }
+    }
+
     func testTargetingKeyReplacesAttributeWithSameName() throws {
         let evaluator = FlagsCoreEvaluator { _ in }
         try evaluator.setConfiguration(wire(context: ["targetingKey": "user"]))

@@ -219,7 +219,13 @@ internal final class FlagsCoreEvaluator {
         }
         // The saved shape: the targeting key replaces an attribute with the same name. Like the browser, leave out the
         // `dd_assignment_token` credential, so that a context with a new token still matches.
-        return contextValuesEqual(.dictionary(saved), .dictionary(context.portableContext))
+        var requested = context.portableContext
+        // OpenFeature Swift has no unset targeting key, only an empty one. As on Android, a context saved without
+        // `targetingKey` (the browser's anonymous context) matches an empty one. A saved empty key still needs one.
+        if saved["targetingKey"] == nil, case .string("")? = requested["targetingKey"] {
+            requested.removeValue(forKey: "targetingKey")
+        }
+        return contextValuesEqual(.dictionary(saved), .dictionary(requested))
     }
 
     /// The deep equality of the browser's `valuesEqual`, for JSON values:
