@@ -598,6 +598,33 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         XCTAssertEqual(evaluator.details(key: "root", defaultValue: false).error, .parseError)
     }
 
+    func testDependencyBindingFailuresHaveTheBrowserMessages() throws {
+        // The messages of the browser's `bindPrecomputedDependencyEvaluations`, for each case.
+        func message(_ evaluator: FlagsCoreEvaluator, _ key: String = "root") -> String? {
+            evaluator.evaluate(key: key, defaultValue: false, context: user).errorMessage
+        }
+        let failed = flag(dependencies: [["flagKey": "parent", "reason": "ERROR", "errorCode": "FLAG_NOT_FOUND"]])
+        let evaluated = flag(dependencies: [["flagKey": "parent", "isPresentInAssignment": true]])
+        let record: [String: Any] = [
+            "reason": "ERROR", "errorCode": "GENERAL",
+            "dependencyEvaluations": [["flagKey": "parent", "reason": "ERROR", "errorCode": "GENERAL"]],
+        ]
+
+        XCTAssertEqual(message(try evaluator(flags: ["root": failed, "parent": flag()])), "Successful root assignment contains a failed dependency evaluation")
+        XCTAssertEqual(message(try evaluator(flags: ["root": evaluated])), "Successful dependency evaluation is missing its top-level assignment")
+        XCTAssertEqual(
+            message(try evaluator(flags: ["root": evaluated, "parent": flag(value: "not-a-boolean")])),
+            PortableFlagsConfiguration.invalidFlagMessage,
+            "A top-level flag that the codec rejected gives its own message"
+        )
+        XCTAssertEqual(message(try evaluator(errors: ["root": record, "parent": NSNull()])), PortableFlagsConfiguration.invalidEvaluationErrorMessage)
+        XCTAssertEqual(
+            message(try evaluator(flags: ["root": failed], errors: ["parent": NSNull()])),
+            PortableFlagsConfiguration.invalidEvaluationErrorMessage,
+            "An invalid top-level error record comes first"
+        )
+    }
+
     func testDependenciesThatAgreeKeepTheServedValueAndTheTypeMismatch() throws {
         let evaluator = try evaluator(flags: ["root": flag(dependencies: [["flagKey": "parent", "isPresentInAssignment": true]]), "parent": flag()])
 

@@ -256,8 +256,10 @@ public final class FlagsCoreEvaluator {
         }
         // A flag that the server could not evaluate returns the server's reason and error code, as in the browser.
         if let evaluationError = precomputed.evaluationError(for: lookupKey) {
-            guard let dependencies = Self.dependencies(of: lookupKey, in: precomputed, allowingFailures: true) else {
-                return failure(key: key, defaultValue: defaultValue, error: .parseError, message: PortableFlagsConfiguration.invalidFlagMessage)
+            let dependencies: [Dependency]
+            switch Self.dependencies(of: lookupKey, in: precomputed, allowingFailures: true) {
+            case .success(let bound): dependencies = bound
+            case .failure(let error): return failure(key: key, defaultValue: defaultValue, error: .parseError, message: error.message)
             }
             return failure(
                 key: key,
@@ -270,8 +272,10 @@ public final class FlagsCoreEvaluator {
         guard let assignment = assignments.assignment(forExactKey: lookupKey) else {
             return failure(key: key, defaultValue: defaultValue, error: .flagNotFound, message: nil)
         }
-        guard let dependencies = Self.dependencies(of: lookupKey, in: precomputed, allowingFailures: false) else {
-            return failure(key: key, defaultValue: defaultValue, error: .parseError, message: PortableFlagsConfiguration.invalidFlagMessage)
+        let dependencies: [Dependency]
+        switch Self.dependencies(of: lookupKey, in: precomputed, allowingFailures: false) {
+        case .success(let bound): dependencies = bound
+        case .failure(let error): return failure(key: key, defaultValue: defaultValue, error: .parseError, message: error.message)
         }
         guard let details = FlagDetails<T>(key: key, assignment: assignment) else {
             // A type mismatch serves no value, so no prerequisite is on the served path.
@@ -280,9 +284,18 @@ public final class FlagsCoreEvaluator {
         return served(details, by: assignment, dependencies: dependencies)
     }
 
+    /// Why the dependency evaluations of a flag do not agree with the other flags, with the browser's message.
+    private struct DependencyBindingError: Error {
+        let message: String
+
+        static let failedDependency = DependencyBindingError(message: "Successful root assignment contains a failed dependency evaluation")
+        static let missingAssignment = DependencyBindingError(message: "Successful dependency evaluation is missing its top-level assignment")
+        static let invalidEvaluationError = DependencyBindingError(message: PortableFlagsConfiguration.invalidEvaluationErrorMessage)
+    }
+
     /// The browser's `bindPrecomputedDependencyEvaluations`, without the telemetry: the prerequisites of a flag, in the
-    /// server's order, each with its top-level assignment or its error code. It returns `nil` when the dependency
-    /// evaluations of a flag do not agree with the other flags, and the flag then reads as a parse error:
+    /// server's order, each with its top-level assignment or its error code. It fails with the browser's message when the
+    /// dependency evaluations of a flag do not agree with the other flags, and the flag then reads as a parse error:
     /// - A served flag cannot have a failed dependency (`allowingFailures` is `true` only for a server error record).
     /// - A successful dependency must have its own top-level assignment.
     /// - A failed dependency must not have an invalid top-level error record.
@@ -296,21 +309,22 @@ public final class FlagsCoreEvaluator {
         of key: String,
         in precomputed: PortableFlagsConfiguration.Precomputed,
         allowingFailures: Bool
-    ) -> [Dependency]? {
+    ) -> Result<[Dependency], DependencyBindingError> {
         let assignments = precomputed.assignments
         let isEncoded = assignments.obfuscation != nil
         var dependencies: [Dependency] = []
         for dependency in precomputed.dependencyEvaluations(of: key) {
             switch dependency {
             case let .failed(flagKey, errorCode, _):
+                // As in the browser, an invalid top-level error record gives its own message first.
+                guard isEncoded || !precomputed.hasInvalidEvaluationError(flagKey) else {
+                    return .failure(.invalidEvaluationError)
+                }
                 guard allowingFailures else {
-                    return nil
+                    return .failure(.failedDependency)
                 }
                 guard !isEncoded else {
                     continue
-                }
-                guard !precomputed.hasInvalidEvaluationError(flagKey) else {
-                    return nil
                 }
                 dependencies.append(Dependency(key: flagKey, assignment: nil, errorCode: errorCode, isPresentInAssignment: false))
             case let .evaluated(flagKey, isPresentInAssignment):
@@ -318,7 +332,12 @@ public final class FlagsCoreEvaluator {
                     continue
                 }
                 guard let assignment = assignments.assignment(forExactKey: flagKey) else {
-                    return nil
+                    // As in the browser, an invalid top-level error record, then a top-level flag that the codec
+                    // rejected, gives its own message.
+                    if precomputed.hasInvalidEvaluationError(flagKey) {
+                        return .failure(.invalidEvaluationError)
+                    }
+                    return .failure(assignments.failureDescription(forExactKey: flagKey).map { DependencyBindingError(message: $0) } ?? .missingAssignment)
                 }
                 let dependency = Dependency(
                     key: flagKey,
@@ -329,7 +348,7 @@ public final class FlagsCoreEvaluator {
                 dependencies.append(dependency)
             }
         }
-        return dependencies
+        return .success(dependencies)
     }
 
     /// The error of a server error record. The browser accepts only `GENERAL` in a valid record, and the codec
