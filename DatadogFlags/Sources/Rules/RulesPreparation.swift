@@ -564,12 +564,44 @@ internal final class RulesPreparation {
     }
 
     /// Parses a JSON variation value. Integers stay exact, as `AnyValue` decoding keeps them.
+    /// `JSONDecoder` and `AnyValue` recurse once per level, so a deeply nested value can overflow a thread stack. A deeper
+    /// variation fails only the evaluations that select it, as libdatadog rejects one deeper than serde_json's 127 levels.
+    static let maxJSONNesting = 100
+
+    /// The deepest nesting of arrays and objects in JSON text, outside strings.
+    static func jsonNesting(_ json: String) -> Int {
+        var depth = 0, deepest = 0, inString = false, escaped = false
+        for byte in json.utf8 {
+            if inString {
+                if escaped {
+                    escaped = false
+                } else if byte == UInt8(ascii: "\\") {
+                    escaped = true
+                } else if byte == UInt8(ascii: "\"") {
+                    inString = false
+                }
+                continue
+            }
+            switch byte {
+            case UInt8(ascii: "\""): inString = true
+            case UInt8(ascii: "["), UInt8(ascii: "{"):
+                depth += 1
+                deepest = max(deepest, depth)
+            case UInt8(ascii: "]"), UInt8(ascii: "}"): depth -= 1
+            default: break
+            }
+        }
+        return deepest
+    }
+
     private func jsonValue(at index: UInt32) throws -> AnyValue {
         if let cached = jsonValues[index] {
             return try cached.get()
         }
         let result: Result<AnyValue, Invalid>
-        if index < configuration.jsonStrings.count, let value = try? JSONDecoder().decode(AnyValue.self, from: Data(configuration.jsonStrings[Int(index)].utf8)) {
+        if index < configuration.jsonStrings.count,
+           Self.jsonNesting(configuration.jsonStrings[Int(index)]) <= Self.maxJSONNesting,
+           let value = try? JSONDecoder().decode(AnyValue.self, from: Data(configuration.jsonStrings[Int(index)].utf8)) {
             result = .success(value)
         } else {
             result = .failure(Invalid(message: index < configuration.jsonStrings.count ? "JSON variation value is invalid" : "Invalid JSON variation value index"))
