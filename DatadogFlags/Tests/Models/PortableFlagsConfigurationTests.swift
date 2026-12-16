@@ -296,6 +296,20 @@ final class PortableFlagsConfigurationTests: XCTestCase {
         }
     }
 
+    func testRejectsAPrecomputedResponseWithRawNULs() throws {
+        // This UTF-16LE text is valid UTF-8 made of ASCII and NUL bytes, and the decoder reads it as UTF-16. The key
+        // U+5C41 (bytes 41 5C) makes a UTF-8 scan read the next quote as escaped, hiding the nesting.
+        let value = String(repeating: "[", count: 150) + String(repeating: "]", count: 150)
+        let text = #"{"\#u{5C41}":0,"data":{"attributes":{"createdAt":0,"flags":{"flag":{"allocationKey":"a","variationKey":"v","variationType":"object","variationValue":"#
+            + value + #","reason":"STATIC","doLog":false}}}}}"#
+        let response = String(decoding: text.utf16.flatMap { [UInt8($0 & 0xFF), UInt8($0 >> 8)] }, as: UTF8.self)
+
+        let configuration = PortableFlagsConfiguration.fromString(try wire(entry: ["response": response]))
+
+        XCTAssertNil(configuration.precomputed)
+        XCTAssertEqual(configuration.failure, .invalidPrecomputed)
+    }
+
     func testRejectsAContextThatWouldNotReload() throws {
         // The envelope, the entry and the context add 3 levels to the 100 that the reader accepts.
         func nested(_ depth: Int) -> AnyValue { (0..<depth).reduce(AnyValue.array([])) { inner, _ in .array([inner]) } }

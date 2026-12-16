@@ -442,6 +442,11 @@ internal struct PortableFlagsConfiguration {
 
     /// The deepest nesting of arrays and objects in `json`. Brackets inside strings do not count.
     static func nestingDepth(_ json: String) -> Int {
+        // JSON text has no raw NUL. With one, `JSONDecoder` can read the text as UTF-16 or UTF-32, which this scan of
+        // UTF-8 bytes does not see.
+        guard !json.utf8.contains(0) else {
+            return .max
+        }
         var depth = 0, deepest = 0, inString = false, escaped = false
         for byte in json.utf8 {
             if inString {
