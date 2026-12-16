@@ -2,7 +2,7 @@
 
 # 3.24.0 / 16-12-2026
 
-- [FEATURE] Add macOS support for native AppKit and SwiftUI apps on macOS 12.0 and later, through Swift Package Manager. RUM, Logs, Trace, Crash Reporting, WebView Tracking, and Feature Flags are available. Session Replay and Profiling are not available on macOS, and Mac Catalyst apps are not supported. Available since 3.23.0. See [#3440][]
+- [FEATURE] Add macOS support for native AppKit and SwiftUI apps on macOS 12.0 and later, through Swift Package Manager. RUM, Logs, Trace, Crash Reporting, WebView Tracking, and Feature Flags are available. Session Replay and Profiling are not available on macOS, and Mac Catalyst apps are not supported. See [#3440][]
 - [FEATURE] Flags: Add `FlagDetails.flagMetadata`. It holds split features as `__dd_feature.<key>` entries. See [#3468][]
 - [FEATURE] Remote configuration can override `RUM.Configuration.URLSessionTracking.disallowList`. See [#3501][]
 - [FEATURE] Flags: Add `trackExposures` and `trackEvaluations` to `FlagsClient.Configuration`, so a client can evaluate flags without logging exposures or reporting evaluations to the evaluations intake and RUM, while other clients keep both. These settings only narrow the matching `Flags.Configuration` settings. See [#3510][]
