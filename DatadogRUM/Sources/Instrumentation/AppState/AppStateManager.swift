@@ -83,7 +83,10 @@ internal final class AppStateManager: AppStateManaging {
             updateAppState { stateInfo in
                 stateInfo?.isActive = true
             }
-        case .inactive, .background:
+        case .inactive:
+            // The app is still in the foreground, e.g. while it launches or under a system overlay.
+            break
+        case .background:
             updateAppState { stateInfo in
                 stateInfo?.isActive = false
             }
