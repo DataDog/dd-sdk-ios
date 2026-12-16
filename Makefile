@@ -441,15 +441,23 @@ sr-snapshot-tests-open:
 # Define default paths for API output files
 SWIFT_OUTPUT_PATH ?= api-surface-swift
 OBJC_OUTPUT_PATH ?= api-surface-objc
+FLAGS_SWIFT_OUTPUT_PATH ?= DatadogFlags/api-surface-swift
+FLAGS_OBJC_OUTPUT_PATH ?= DatadogFlags/api-surface-objc
 
 # Use different paths when running in CI
 ifeq ($(ENV),ci)
   SWIFT_OUTPUT_PATH := api-surface-swift-generated
   OBJC_OUTPUT_PATH := api-surface-objc-generated
+  FLAGS_SWIFT_OUTPUT_PATH := DatadogFlags/api-surface-swift-generated
+  FLAGS_OBJC_OUTPUT_PATH := DatadogFlags/api-surface-objc-generated
 endif
 
 # Define the list of Datadog modules for API surface generation
-DATADOG_MODULES := DatadogCore DatadogLogs DatadogTrace DatadogRUM DatadogCrashReporting DatadogWebViewTracking DatadogSessionReplay DatadogFlags DatadogProfiling
+DATADOG_MODULES := DatadogCore DatadogLogs DatadogTrace DatadogRUM DatadogCrashReporting DatadogWebViewTracking DatadogSessionReplay DatadogProfiling
+
+# DatadogFlags keeps its API surface files in `DatadogFlags/`. Flags API changes
+# then edit only files that the Flags owners can approve.
+FLAGS_MODULES := DatadogFlags
 
 # Generate api-surface files for Datadog APIs.
 # Builds and parses each module once, emitting both the Swift and ObjC surfaces in a single run.
@@ -461,7 +469,12 @@ api-surface:
 		--path ../../ \
 		$(foreach module,$(DATADOG_MODULES),--library-name $(module)) \
 		--language swift --output-file ../../$(SWIFT_OUTPUT_PATH) \
-		--language objc --output-file ../../$(OBJC_OUTPUT_PATH)
+		--language objc --output-file ../../$(OBJC_OUTPUT_PATH) && \
+		swift run api-surface generate \
+		--path ../../ \
+		$(foreach module,$(FLAGS_MODULES),--library-name $(module)) \
+		--language swift --output-file ../../$(FLAGS_SWIFT_OUTPUT_PATH) \
+		--language objc --output-file ../../$(FLAGS_OBJC_OUTPUT_PATH)
 
 # Verify API surface files for Datadog APIs (Swift + ObjC) in a single run.
 api-surface-verify:
@@ -472,7 +485,12 @@ api-surface-verify:
 		--path ../../ \
 		$(foreach module,$(DATADOG_MODULES),--library-name $(module)) \
 		--language swift --output-file /tmp/api-surface-swift-generated --reference-file ../../api-surface-swift \
-		--language objc --output-file /tmp/api-surface-objc-generated --reference-file ../../api-surface-objc
+		--language objc --output-file /tmp/api-surface-objc-generated --reference-file ../../api-surface-objc && \
+		swift run api-surface verify \
+		--path ../../ \
+		$(foreach module,$(FLAGS_MODULES),--library-name $(module)) \
+		--language swift --output-file /tmp/api-surface-flags-swift-generated --reference-file ../../DatadogFlags/api-surface-swift \
+		--language objc --output-file /tmp/api-surface-flags-objc-generated --reference-file ../../DatadogFlags/api-surface-objc
 
 # Verify feature doc files are up to date
 feature-docs-verify:

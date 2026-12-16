@@ -4322,12 +4322,6 @@ public final class objc_SessionReplayPrivacyOverrides: NSObject
     @objc public var hide: NSNumber?
 
 # ----------------------------------
-# API surface for DatadogFlags:
-# ----------------------------------
-
-
-
-# ----------------------------------
 # API surface for DatadogProfiling:
 # ----------------------------------
 
