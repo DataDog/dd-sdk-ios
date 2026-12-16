@@ -14,7 +14,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ucontext.h>
-#include <unistd.h>
 
 // Same approach as dd-sdk-android (RUM-19503, `signal-monitor.c`): when the handler that KSCrash replaced belongs
 // to Mono, the faults Mono can recover from go to Mono first. If Mono recovers (it moved PC or SP to throw a
@@ -28,21 +27,21 @@
 // .NET MAUI SDK) has to export them.
 
 _Static_assert(ATOMIC_BOOL_LOCK_FREE == 2, "atomic bools must be lock-free in a signal handler");
-_Static_assert(ATOMIC_POINTER_LOCK_FREE == 2, "atomic pointers must be lock-free in a signal handler");
 
 /// SIGFPE isn't forwarded: integer division by zero doesn't trap on arm64, so Mono doesn't rely on it there.
 static const int forwarded_signals[] = { SIGSEGV, SIGBUS };
 #define FORWARDED_SIGNALS_COUNT (sizeof(forwarded_signals) / sizeof(forwarded_signals[0]))
 
-/// Mono's and KSCrash's actions for each forwarded signal. Written before `forwarding_enabled` is published and
-/// before our handler is installed, and never changed while it's installed.
+/// Mono's and KSCrash's actions for each forwarded signal, and Mono's API. Written before `forwarding_enabled` is
+/// published and before our handler is installed, and never changed while it's installed.
 static struct sigaction mono_actions[FORWARDED_SIGNALS_COUNT];
 static struct sigaction kscrash_actions[FORWARDED_SIGNALS_COUNT];
-static atomic_bool forwarding_enabled[FORWARDED_SIGNALS_COUNT];
+static dd_mono_find_managed_code_fn find_managed_code = NULL;
+static dd_mono_get_current_domain_fn get_current_domain = NULL;
 
-/// Set by `dd_mono_forwarding_capture_previous_handlers` when the previous handlers belong to Mono.
-static _Atomic(dd_mono_find_managed_code_fn) find_managed_code = NULL;
-static _Atomic(dd_mono_get_current_domain_fn) get_current_domain = NULL;
+/// Whether the forwarding handler is installed, for both signals. Crash Reporting can be enabled more than once, and by
+/// then the current handlers are the forwarding handler itself: capturing them again would make it forward to itself.
+static atomic_bool forwarding_enabled = false;
 
 /// Mono's implicit null checks only cover addresses up to 4 KB, whatever the system page size (16 KB on iOS arm64):
 /// `mono_is_addr_implicit_null_check` compares with `mono_target_pagesize()`, which is 4 KB on all targets. Faults above
@@ -58,15 +57,8 @@ static int signal_index(int signum) {
     return -1;
 }
 
-/// Whether the forwarding handler is installed. Crash Reporting can be enabled more than once, and by then the current
-/// handlers are the forwarding handler itself: capturing them again would make it forward to itself.
 static bool forwarding_installed(void) {
-    for (size_t i = 0; i < FORWARDED_SIGNALS_COUNT; i++) {
-        if (atomic_load_explicit(&forwarding_enabled[i], memory_order_acquire)) {
-            return true;
-        }
-    }
-    return false;
+    return atomic_load_explicit(&forwarding_enabled, memory_order_acquire);
 }
 
 static void *handler_address(const struct sigaction *action) {
@@ -177,16 +169,11 @@ bool dd_mono_forwarding_capture_previous_handlers(void) {
     if (!has_mono_handler_layout(previous)) {
         return false;
     }
-    dd_mono_find_managed_code_fn find = NULL;
-    dd_mono_get_current_domain_fn get_domain = NULL;
-    for (size_t i = 0; i < FORWARDED_SIGNALS_COUNT; i++) {
-        if (!find_mono_api(&previous[i], &find, &get_domain)) {
-            return false;
-        }
+    // The layout guarantees SIGSEGV and SIGBUS share one handler, so checking one of them is enough.
+    if (!find_mono_api(&previous[0], &find_managed_code, &get_current_domain)) {
+        return false;
     }
     memcpy(mono_actions, previous, sizeof(mono_actions));
-    atomic_store_explicit(&find_managed_code, find, memory_order_relaxed);
-    atomic_store_explicit(&get_current_domain, get_domain, memory_order_relaxed);
     return true;
 }
 
@@ -194,7 +181,7 @@ bool dd_mono_forwarding_install(void) {
     if (forwarding_installed()) {
         return true;
     }
-    if (atomic_load_explicit(&find_managed_code, memory_order_relaxed) == NULL) {
+    if (find_managed_code == NULL) {
         return false;
     }
     struct sigaction current[FORWARDED_SIGNALS_COUNT];
@@ -208,10 +195,9 @@ bool dd_mono_forwarding_install(void) {
             return false;
         }
     }
+    memcpy(kscrash_actions, current, sizeof(kscrash_actions));
+    atomic_store_explicit(&forwarding_enabled, true, memory_order_release);
     for (size_t i = 0; i < FORWARDED_SIGNALS_COUNT; i++) {
-        kscrash_actions[i] = current[i];
-        atomic_store_explicit(&forwarding_enabled[i], true, memory_order_release);
-
         // Same flags and mask as KSCrash's handler, so KSCrash runs as if the kernel called it.
         struct sigaction forwarding = current[i];
         forwarding.sa_sigaction = dd_mono_forwarding_handle_signal;
@@ -227,56 +213,36 @@ bool dd_mono_forwarding_install(void) {
 
 /// Whether Mono can recover from the fault by throwing a managed exception, with the same tests as Mono's handler:
 /// a data access at an address up to 4 KB (an implicit null check), in managed code.
-static bool mono_may_recover(const siginfo_t *info, void *context) {
-    uintptr_t pc = 0;
-    uintptr_t sp = 0;
-    if (info == NULL || !read_registers(context, &pc, &sp)) {
-        return false;
-    }
+static bool mono_may_recover(const siginfo_t *info, uintptr_t pc) {
     const uintptr_t fault_address = (uintptr_t)info->si_addr;
     // A fault at PC is a jump to a bad address, not a data access.
     if (fault_address == pc || fault_address > implicit_null_check_limit) {
         return false;
     }
-    const dd_mono_find_managed_code_fn find = atomic_load_explicit(&find_managed_code, memory_order_relaxed);
-    const dd_mono_get_current_domain_fn get_domain = atomic_load_explicit(&get_current_domain, memory_order_relaxed);
-    if (find == NULL || get_domain == NULL) {
-        return false;
-    }
     // As in Mono's handler: a thread without a current domain isn't running managed code.
-    void *domain = get_domain();
-    return domain != NULL && find(domain, (void *)pc) != NULL;
-}
-
-static void call_action(const struct sigaction *action, int signum, siginfo_t *info, void *context) {
-    if (action->sa_flags & SA_SIGINFO) {
-        if (action->sa_sigaction != NULL) {
-            action->sa_sigaction(signum, info, context);
-        }
-    } else if (action->sa_handler != SIG_DFL && action->sa_handler != SIG_IGN) {
-        action->sa_handler(signum);
-    }
+    void *domain = get_current_domain();
+    return domain != NULL && find_managed_code(domain, (void *)pc) != NULL;
 }
 
 void dd_mono_forwarding_handle_signal(int signum, siginfo_t *info, void *context) {
     const int i = signal_index(signum);
-    if (i < 0 || !atomic_load_explicit(&forwarding_enabled[i], memory_order_acquire)) {
+    if (i < 0 || !forwarding_installed()) {
         return;
     }
-    if (mono_may_recover(info, context)) {
-        uintptr_t pc_before = 0;
-        uintptr_t sp_before = 0;
+    // Both handlers are `SA_SIGINFO` ones: capture and install reject any other.
+    uintptr_t pc = 0;
+    uintptr_t sp = 0;
+    if (info != NULL && read_registers(context, &pc, &sp) && mono_may_recover(info, pc)) {
+        mono_actions[i].sa_sigaction(signum, info, context);
         uintptr_t pc_after = 0;
         uintptr_t sp_after = 0;
-        read_registers(context, &pc_before, &sp_before);
-        call_action(&mono_actions[i], signum, info, context);
         read_registers(context, &pc_after, &sp_after);
-        if (pc_after != pc_before || sp_after != sp_before) {
+        if (pc_after != pc || sp_after != sp) {
             // Execution resumes where Mono redirected the context: this isn't a crash.
             return;
         }
     }
-    call_action(&kscrash_actions[i], signum, info, context);
+    kscrash_actions[i].sa_sigaction(signum, info, context);
 }
 
 // MARK: - Testing
@@ -292,19 +258,17 @@ void dd_mono_forwarding_set_for_testing(int signum,
     }
     mono_actions[i] = *mono;
     kscrash_actions[i] = *kscrash;
-    atomic_store_explicit(&find_managed_code, find, memory_order_relaxed);
-    atomic_store_explicit(&get_current_domain, get_domain, memory_order_relaxed);
-    atomic_store_explicit(&forwarding_enabled[i], true, memory_order_release);
+    find_managed_code = find;
+    get_current_domain = get_domain;
+    atomic_store_explicit(&forwarding_enabled, true, memory_order_release);
 }
 
 void dd_mono_forwarding_reset_for_testing(void) {
-    for (size_t i = 0; i < FORWARDED_SIGNALS_COUNT; i++) {
-        atomic_store_explicit(&forwarding_enabled[i], false, memory_order_release);
-    }
+    atomic_store_explicit(&forwarding_enabled, false, memory_order_release);
     memset(mono_actions, 0, sizeof(mono_actions));
     memset(kscrash_actions, 0, sizeof(kscrash_actions));
-    atomic_store_explicit(&find_managed_code, NULL, memory_order_relaxed);
-    atomic_store_explicit(&get_current_domain, NULL, memory_order_relaxed);
+    find_managed_code = NULL;
+    get_current_domain = NULL;
 }
 
 typedef struct {
