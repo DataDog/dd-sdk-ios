@@ -315,7 +315,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
 }
 
 extension DatadogSite {
-    internal func flagsEndpoint(subdomain: String = "preview") -> URL {
+    internal func flagsEndpoint(subdomain: String = "compute") -> URL {
         switch self {
         // swiftlint:disable force_unwrapping
         case .us1: return URL(string: "https://\(subdomain).ff-cdn.datadoghq.com")!
