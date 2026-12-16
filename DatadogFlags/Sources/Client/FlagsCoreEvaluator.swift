@@ -19,6 +19,10 @@ internal final class FlagsCoreEvaluator {
     private struct State {
         var configuration: PortableFlagsConfiguration?
         var context: FlagsEvaluationContext?
+        /// Events of installs, in install order, that `onEvent` has not received yet.
+        var pendingEvents: [Event] = []
+        /// Whether a thread is delivering `pendingEvents`.
+        var isDelivering = false
     }
 
     private let experimentationOptOutMode: FlagsClient.ExperimentationOptOutMode
@@ -30,7 +34,8 @@ internal final class FlagsCoreEvaluator {
     /// - Parameters:
     ///   - experimentationOptOutMode: How the context's `dd_experimentation_opt_out_at` applies, like the option of the
     ///     browser's `DatadogCoreProvider`. The default is `.disabled`.
-    ///   - onEvent: Receives events on the thread that installs the configuration, after the lock is released.
+    ///   - onEvent: Receives events in install order, without the lock, on a thread that installs a configuration. While
+    ///     it runs, the events of other installs, also on other threads, wait for it and follow on its thread.
     init(experimentationOptOutMode: FlagsClient.ExperimentationOptOutMode = .disabled, onEvent: @escaping (Event) -> Void) {
         self.experimentationOptOutMode = experimentationOptOutMode
         self.onEvent = onEvent
@@ -43,8 +48,18 @@ internal final class FlagsCoreEvaluator {
     /// like any other configuration error: with an `.error` event if a context is set, and from `setContext(_:)`.
     func setConfiguration(_ wire: String) {
         let configuration = PortableFlagsConfiguration.fromString(wire)
-        var events: [Event] = []
+        var delivers = false
         _state.mutate { state in
+            var events: [Event] = []
+            defer {
+                // Queued with the install, so that events reach `onEvent` in install order. One thread delivers at a
+                // time, without the lock: the events of an install during delivery, on any thread, follow.
+                state.pendingEvents += events
+                if !state.isDelivering && !state.pendingEvents.isEmpty {
+                    state.isDelivering = true
+                    delivers = true
+                }
+            }
             let couldEvaluate = state.context.map { configurationError(state.configuration, for: $0) == nil } ?? false
             state.configuration = configuration
             guard let context = state.context else {
@@ -56,7 +71,24 @@ internal final class FlagsCoreEvaluator {
                 events = couldEvaluate ? [.configurationChanged] : [.ready, .configurationChanged]
             }
         }
-        events.forEach(onEvent)
+        if delivers {
+            deliverPendingEvents()
+        }
+    }
+
+    private func deliverPendingEvents() {
+        while true {
+            var batch: [Event] = []
+            _state.mutate { state in
+                batch = state.pendingEvents
+                state.pendingEvents = []
+                state.isDelivering = !batch.isEmpty
+            }
+            guard !batch.isEmpty else {
+                return
+            }
+            batch.forEach(onEvent)
+        }
     }
 
     /// Sets the evaluation context, like the browser's `initialize` and `onContextChange`. Sends no events.

@@ -84,6 +84,53 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         XCTAssertNil(evaluator.details(key: "flag", defaultValue: false).error)
     }
 
+    func testEventsOfConcurrentInstallsArriveInInstallOrder() throws {
+        // Thread A installs an unusable configuration, and its `.error` handler is still running when thread B
+        // installs a usable one. B's events must follow A's, or the provider ends with an error while it serves values.
+        let inHandler = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let finished = EventRecorder()
+        let evaluator = FlagsCoreEvaluator { event in
+            if case .error = event {
+                inHandler.signal()
+                release.wait()
+            }
+            finished.append(Self.label(event))
+        }
+        _ = try? evaluator.setContext(user)
+        let installedUnusable = expectation(description: "A installed")
+        DispatchQueue.global().async {
+            evaluator.setConfiguration("not a configuration")
+            installedUnusable.fulfill()
+        }
+        inHandler.wait()
+
+        try evaluator.setConfiguration(wire(context: savedUser))
+        release.signal()
+        wait(for: [installedUnusable], timeout: 5)
+
+        XCTAssertEqual(finished.events, ["error", "ready", "configurationChanged"])
+    }
+
+    func testAHandlerCanInstallAConfigurationAndItsEventsFollow() throws {
+        let received = EventRecorder()
+        var evaluator: FlagsCoreEvaluator?
+        var installedFromHandler = false
+        evaluator = FlagsCoreEvaluator { event in
+            received.append(Self.label(event))
+            if case .error = event, !installedFromHandler {
+                installedFromHandler = true
+                // Delivered after this handler returns, on this thread, not nested inside it.
+                try? evaluator?.setConfiguration(self.wire(context: self.savedUser))
+                XCTAssertEqual(received.events.count, 1)
+            }
+        }
+        _ = try? evaluator?.setContext(user)
+        evaluator?.setConfiguration("not a configuration")
+
+        XCTAssertEqual(received.events, ["error", "ready", "configurationChanged"])
+    }
+
     func testAContextSavedWithoutATargetingKeyMatchesAnEmptyOne() throws {
         // The browser saves an anonymous context with no `targetingKey`. OpenFeature Swift has only an empty key, so,
         // as on Android, an empty key matches a saved context without one.
@@ -807,6 +854,14 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
         return evaluator
     }
 
+    private static func label(_ event: FlagsCoreEvaluator.Event) -> String {
+        switch event {
+        case .ready: return "ready"
+        case .configurationChanged: return "configurationChanged"
+        case .error: return "error"
+        }
+    }
+
     private func wire(
         version: Int = 1,
         flags: [String: Any]? = nil,
@@ -834,5 +889,23 @@ final class FlagsCoreEvaluatorTests: XCTestCase {
 
     private func string(_ object: [String: Any]) throws -> String {
         String(decoding: try JSONSerialization.data(withJSONObject: object, options: .sortedKeys), as: UTF8.self)
+    }
+}
+
+/// The event labels that a handler received, safe to append from any thread.
+private final class EventRecorder {
+    private let lock = NSLock()
+    private var recorded: [String] = []
+
+    var events: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return recorded
+    }
+
+    func append(_ event: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        recorded.append(event)
     }
 }
