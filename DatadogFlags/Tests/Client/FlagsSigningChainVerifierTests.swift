@@ -120,7 +120,9 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
     /// A chain that a Datadog edge serves (`DatadogFlags/Fixtures/datadog-chains`): the leaf, then A1 and S1.
     private func datadogChain(_ name: String) throws -> (leaf: Data, intermediates: [Data]) {
         let url = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent() // Client
+            .deletingLastPathComponent() // Tests
+            .deletingLastPathComponent() // DatadogFlags
             .appendingPathComponent("Fixtures/datadog-chains/\(name)-chain.json")
         guard FileManager.default.fileExists(atPath: url.path) else {
             throw XCTSkip("A physical device cannot read the build machine's checkout through `#filePath`.")
