@@ -17,7 +17,7 @@ internal final class FatalAppHangsHandler {
     /// Device date provider.
     private let dateProvider: DateProvider
     private let uuidGenerator: RUMUUIDGenerator
-    /// Applies the view and error event mappers to the fatal App Hang events.
+    /// Applies the error event mapper to the fatal App Hang error.
     private let eventsMapper: RUMEventsMapper
     private let sanitizer = RUMEventSanitizer()
     /// The App Hang saved in the data store while the main thread hangs.

@@ -29,7 +29,7 @@ internal final class WatchdogTerminationReporter: WatchdogTerminationReporting {
 
     private let dateProvider: DateProvider
     private let uuidGenerator: RUMUUIDGenerator
-    /// Applies the view and error event mappers to the Watchdog Termination events.
+    /// Applies the error event mapper to the Watchdog Termination error.
     private let eventsMapper: RUMEventsMapper
     private let sanitizer = RUMEventSanitizer()
 
