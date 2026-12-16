@@ -54,7 +54,11 @@ internal final class PrecomputedConfigurationFetcher {
         }
         let savedContext = targetingContext.portableContext
         // The entry could not hold this context, so no response could be saved and read again. Fail before the request.
-        guard PortableFlagsConfiguration.Precomputed.fitsInString(savedContext) else {
+        // A NaN or an infinite number never equals itself, and the saved context replaces a custom `targetingKey`
+        // attribute with the targeting key, so an entry fetched for either context would never match it.
+        guard PortableFlagsConfiguration.Precomputed.fitsInString(savedContext),
+              targetingContext.attributes["targetingKey"] == nil,
+              !targetingContext.attributes.values.contains(where: Self.hasNonFiniteNumber) else {
             DispatchQueue.global(qos: .utility).async { completion(.failure(.invalidContext)) }
             return
         }
@@ -80,6 +84,15 @@ internal final class PrecomputedConfigurationFetcher {
 
     /// Reads the body with the codec only, as the browser's fetch reads it with the parser of a saved string. So a fetched
     /// entry and the same entry loaded from a string behave the same, and a malformed flag fails only that flag.
+    private static func hasNonFiniteNumber(_ value: AnyValue) -> Bool {
+        switch value {
+        case .double(let number): return !number.isFinite
+        case .array(let values): return values.contains(where: hasNonFiniteNumber)
+        case .dictionary(let values): return values.values.contains(where: hasNonFiniteNumber)
+        case .string, .int, .bool, .null: return false
+        }
+    }
+
     private static func portableReader(
         context: [String: AnyValue],
         fetchedAt: Double
