@@ -412,7 +412,12 @@ internal struct PortableFlagsConfiguration {
     /// True when the value at `path`, or an object at any depth inside it, has two keys with different bytes that Swift
     /// `String` equality treats as equal. `JSONSerialization` keeps both keys, as the browser does.
     private static func hasEquivalentKeys(at path: [String], in json: String) -> Bool {
-        var value = try? JSONSerialization.jsonObject(with: Data(json.utf8))
+        // `JSONDecoder` skips a member that `JSONSerialization` cannot read, such as a number out of range. Without the
+        // scan, the context could keep only one of two keys, so text that the scan cannot read counts as a collision.
+        guard let object = try? JSONSerialization.jsonObject(with: Data(json.utf8)) else {
+            return true
+        }
+        var value: Any? = object
         for key in path {
             value = (value as? NSDictionary)?[key]
         }

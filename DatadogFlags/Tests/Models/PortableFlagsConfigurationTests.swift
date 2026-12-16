@@ -538,6 +538,21 @@ final class PortableFlagsConfigurationTests: XCTestCase {
         }
     }
 
+    func testRejectsTwoSpellingsOfAnAttributeNameWhenTheScanCannotReadTheEnvelope() throws {
+        // `JSONDecoder` skips an unknown member such as `"extra":1e400`, but `JSONSerialization`, which looks for the
+        // two spellings, cannot read the number. The entry is rejected instead of keeping one of the two attributes.
+        let single = try json(wire(entry: ["context": ["targetingKey": "user", "caf\u{00E9}": "a"]]))
+        let precomputed = try XCTUnwrap(single["precomputed"] as? [String: Any])
+        let response = String(decoding: try JSONEncoder().encode(try XCTUnwrap(precomputed["response"] as? String)), as: UTF8.self)
+        let input = #"{"version":1,"extra":1e400,"precomputed":{"response":"# + response
+            + #","context":{"targetingKey":"user","caf\u00e9":"a","cafe\u0301":"b"}}}"#
+
+        let configuration = PortableFlagsConfiguration.fromString(input)
+
+        XCTAssertEqual(configuration.failure, .invalidPrecomputed)
+        XCTAssertNil(configuration.precomputed)
+    }
+
     func testKeepsDistinctUnicodeKeysAcrossAssignmentsAndEvaluationErrors() throws {
         // Swift `String` equality treats these two spellings as equal, but they are different flag keys.
         let composed = "caf\u{00E9}", decomposed = "cafe\u{0301}"
