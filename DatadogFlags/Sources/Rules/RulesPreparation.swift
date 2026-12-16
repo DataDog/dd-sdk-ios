@@ -599,7 +599,10 @@ internal final class RulesPreparation {
             return try cached.get()
         }
         let result: Result<AnyValue, Invalid>
+        // A raw NUL is invalid in JSON text, and it makes `JSONDecoder` read the bytes as UTF-16 or UTF-32, which the
+        // nesting check does not scan.
         if index < configuration.jsonStrings.count,
+           !configuration.jsonStrings[Int(index)].utf8.contains(0),
            Self.jsonNesting(configuration.jsonStrings[Int(index)]) <= Self.maxJSONNesting,
            let value = try? JSONDecoder().decode(AnyValue.self, from: Data(configuration.jsonStrings[Int(index)].utf8)) {
             result = .success(value)
