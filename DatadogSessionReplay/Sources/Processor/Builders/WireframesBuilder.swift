@@ -163,13 +163,8 @@ extension SessionReplayWireframesBuilder {
         )
 
         var fontSize = Int64.ddWithNoOverflow( fontOverride?.size ?? font?.pointSize ?? Fallback.fontSize)
-        if text.count > 0, fontScalingEnabled {
-            // Calculates the approximate font size for available text area √(frameArea / numberOfCharacters)
-            let area = textFrame.width * textFrame.height
-            let calculatedFontSize = Int64(sqrt(area / CGFloat(text.count)))
-            if calculatedFontSize < fontSize {
-                fontSize = calculatedFontSize
-            }
+        if fontScalingEnabled, let fittingFontSize = textFrame.fittingFontSize(for: text) {
+            fontSize = min(fontSize, fittingFontSize)
         }
 
         // TODO: RUMM-2452 Better recognize the font:
