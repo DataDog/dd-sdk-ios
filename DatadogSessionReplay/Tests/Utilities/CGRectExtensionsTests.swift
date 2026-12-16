@@ -9,6 +9,21 @@ import XCTest
 @testable import DatadogSessionReplay
 
 class CGRectExtensionsTests: XCTestCase {
+    func testFittingFontSize() {
+        // Given
+        let frame = CGRect(x: 0, y: 0, width: 100, height: 20)
+
+        // Then
+        XCTAssertEqual(frame.fittingFontSize(for: "Hello"), 20) // √(100 * 20 / 5)
+        XCTAssertNil(frame.fittingFontSize(for: ""))
+    }
+
+    func testFittingFontSizeIsNilForUnrepresentableGeometry() {
+        XCTAssertNil(CGRect.infinite.fittingFontSize(for: "Hello"))
+        XCTAssertNil(CGRect(x: 0, y: 0, width: CGFloat.nan, height: 20).fittingFontSize(for: "Hello"))
+        XCTAssertNil(CGRect(x: 0, y: 0, width: 1e100, height: 1e100).fittingFontSize(for: "Hello"))
+    }
+
     func testPutInside() {
         // Given
         let container = CGRect(x: 10, y: 20, width: 100, height: 200)
