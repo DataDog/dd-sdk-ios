@@ -53,6 +53,10 @@ internal struct ViewTreeRecorder {
         // Convert the frame in root view space
         let frame = view.convert(view.bounds, to: context.coordinateSpace)
 
+        guard frame.isFinite else {
+            return
+        }
+
         if view.clipsToBounds {
             // Propagate view's clipping intersection when clipsToBounds is
             // enabled.

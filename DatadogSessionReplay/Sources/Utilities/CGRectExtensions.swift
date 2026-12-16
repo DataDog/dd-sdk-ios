@@ -9,6 +9,11 @@ import Foundation
 import CoreGraphics
 
 internal extension CGRect {
+    /// Whether every edge of this rect is a finite value. `false` for `CGRect.infinite` and `CGRect.null`.
+    var isFinite: Bool {
+        !isInfinite && minX.isFinite && minY.isFinite && maxX.isFinite && maxY.isFinite
+    }
+
     enum HorizontalAlignment {
         case left, right, center
     }
