@@ -12,6 +12,11 @@ import TestUtilities
 
 internal class AppWindowObserverMock: AppWindowObserver {
     var relevantWindow: UIWindow? = UIWindow(frame: .mockRandom(minWidth: 100, minHeight: 100))
+    var relevantWindowsOverride: [UIWindow]?
+
+    var relevantWindows: [UIWindow] {
+        relevantWindowsOverride ?? (relevantWindow.map { [$0] } ?? [])
+    }
 }
 
 class WindowTouchSnapshotProducerTests: XCTestCase {
@@ -266,6 +271,42 @@ class WindowTouchSnapshotProducerTests: XCTestCase {
 
         // Then
         XCTAssertEqual(touch.touchPrivacyOverride, expectedOverride, "The associated touchPrivacyOverride should be correctly set and retrieved")
+    }
+
+    func testWhenTouchOccursInOverlayWindow_itIsRecorded() throws {
+        final class PerWindowTouchEventMock: UIEvent {
+            private let touchesByWindow: [UIWindow: Set<UITouch>]
+
+            init(touchesByWindow: [UIWindow: Set<UITouch>]) {
+                self.touchesByWindow = touchesByWindow
+            }
+
+            override var type: UIEvent.EventType { .touches }
+
+            override func touches(for window: UIWindow) -> Set<UITouch>? {
+                return touchesByWindow[window]
+            }
+        }
+
+        // Given
+        let keyWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+        let overlayWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+        mockWindowObserver.relevantWindow = keyWindow
+        mockWindowObserver.relevantWindowsOverride = [keyWindow, overlayWindow]
+
+        let overlayTouch = UITouchMock(phase: .began, location: CGPoint(x: 160, y: 240))
+        let event = PerWindowTouchEventMock(touchesByWindow: [overlayWindow: [overlayTouch]])
+
+        let producer = WindowTouchSnapshotProducer(
+            windowObserver: mockWindowObserver
+        )
+
+        // When
+        producer.notify_sendEvent(application: mockApplication, event: event)
+        let snapshot = try XCTUnwrap(producer.takeSnapshot(context: .mockAny()))
+
+        // Then
+        XCTAssertEqual(snapshot.touches.count, 1)
     }
 }
 #endif

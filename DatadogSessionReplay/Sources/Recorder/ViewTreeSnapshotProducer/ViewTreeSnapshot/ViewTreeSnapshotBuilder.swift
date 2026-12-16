@@ -37,21 +37,32 @@ internal struct ViewTreeSnapshotBuilder {
     /// are computed relatively to the `rootView` (e.g. the `x` and `y` position of all descendant nodes  is given
     /// as its position in the root, no matter of nesting level).
     func createSnapshot(of rootView: UIView, with recorderContext: Recorder.Context) -> ViewTreeSnapshot {
+        return createSnapshot(of: [rootView], viewportView: rootView, with: recorderContext)
+    }
+
+    /// Builds a single `ViewTreeSnapshot` across multiple root views (e.g. stacked `UIWindow`s) ordered back-to-front.
+    ///
+    /// - Parameters:
+    ///   - rootViews: root views ordered from back to front.
+    ///   - viewportView: view defining the viewport size and shared coordinate space.
+    ///   - recorderContext: the context of the Recorder from the moment of requesting this snapshot.
+    /// - Returns: snapshot combining all recorded nodes in back-to-front order.
+    func createSnapshot(of rootViews: [UIView], viewportView: UIView, with recorderContext: Recorder.Context) -> ViewTreeSnapshot {
         let heatmapCache: HeatmapCache? = featureFlags[.heatmaps] ? HeatmapCache() : nil
         let context = ViewTreeRecordingContext(
             recorder: recorderContext,
-            coordinateSpace: rootView,
+            coordinateSpace: viewportView,
             ids: idsGenerator,
             webViewCache: webViewCache,
             embeddedContentViewCache: embeddedContentViewCache,
             heatmapCache: heatmapCache,
-            clip: rootView.bounds
+            clip: viewportView.bounds
         )
-        let nodes = viewTreeRecorder.record(rootView, in: context)
+        let nodes = rootViews.flatMap { viewTreeRecorder.record($0, in: context) }
         let snapshot = ViewTreeSnapshot(
             date: recorderContext.date.addingTimeInterval(recorderContext.viewServerTimeOffset ?? 0),
             context: recorderContext,
-            viewportSize: rootView.bounds.size,
+            viewportSize: viewportView.bounds.size,
             nodes: nodes,
             webViewSlotIDs: Set(webViewCache.allObjects.map(\.hash)),
             embeddedContentSlots: embeddedContentSlots()
