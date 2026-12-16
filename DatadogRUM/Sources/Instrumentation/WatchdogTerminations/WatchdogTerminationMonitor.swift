@@ -107,12 +107,6 @@ internal final class WatchdogTerminationMonitor {
             }
             if let state = tracking.pendingAppState {
                 tracking.pendingAppState = nil
-                #if !os(macOS)
-                // A UIKit app can still be in the foreground before it becomes active.
-                guard state != .inactive else {
-                    return
-                }
-                #endif
                 appStateManager.updateAppState(state: state)
             }
         }

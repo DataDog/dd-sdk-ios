@@ -269,6 +269,8 @@ final class WatchdogTerminationMonitorTests: XCTestCase {
         firstSessionQueue.sync {} // the monitor starts
         firstSessionQueue.sync {} // the app state is updated
         XCTAssertEqual(sut.currentState, .started)
+        _ = sut.receive(message: .context(featureScope.contextMock), from: NOPDatadogCore()) // a later context update
+        firstSessionQueue.sync {} // the app state is updated
 
         // watchdog termination happens here which causes app launch
         givenDefaultApp(didSend: didSend)

@@ -173,5 +173,35 @@ final class AppStateManagerTests: XCTestCase {
 
         wait(for: [isBackgroundedExpectation], timeout: 0.1)
     }
+
+    func testUpdateAppState_whenAppBecomesInactive_itIsStillActive() {
+        // Given
+        let dataStore = DataStoreAsyncMock()
+        let featureScope = FeatureScopeMock(dataStore: dataStore)
+        let initialStateQueue = DispatchQueue(label: "com.datadoghq.tests.initial-state-update")
+        let appStateManager = AppStateManager(
+            featureScope: featureScope,
+            processId: .init(),
+            syntheticsEnvironment: false,
+            queue: initialStateQueue
+        )
+        let initialStateExpectation = expectation(description: "Initial state is loaded")
+        appStateManager.previousAppStateInfo { _ in initialStateExpectation.fulfill() }
+        wait(for: [initialStateExpectation], timeout: 0.1)
+        appStateManager.updateAppState(state: .active)
+
+        // When
+        appStateManager.updateAppState(state: .inactive)
+        initialStateQueue.sync {}
+        dataStore.flush()
+
+        // Then
+        let isActiveExpectation = expectation(description: "isActive is still true")
+        featureScope.rumDataStore.value(forKey: .appStateKey) { (appState: AppStateInfo?) in
+            XCTAssertEqual(appState?.isActive, true, "An inactive app is still in the foreground")
+            isActiveExpectation.fulfill()
+        }
+        wait(for: [isActiveExpectation], timeout: 0.1)
+    }
     #endif
 }
