@@ -33,8 +33,9 @@ function files {
 		-not -path "*/DatadogProfiling/Mach/include/protobuf-c.h" \
 		-not -path "*/DatadogSessionReplay/WebP/src/*" \
 		-not -path "*/DatadogSessionReplay/WebP/sharpyuv/*" \
-		-not -path "./DatadogFlags/Fixtures/*" \
-		-not -name "__init__.py"
+		-not -name "__init__.py" \
+	| git check-ignore --stdin --non-matching --verbose \
+	| sed -n 's/^::\t//p' # Skip git-ignored files, such as fetched test fixtures.
 }
 
 FILES_WITH_MISSING_LICENSE=""
