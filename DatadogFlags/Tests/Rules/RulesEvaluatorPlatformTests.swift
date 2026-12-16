@@ -112,6 +112,23 @@ final class RulesEvaluatorPlatformTests: XCTestCase {
         XCTAssertEqual(evaluate(builder, "json", defaultValue: AnyValue.null).value, .dictionary(["id": .int(9_007_199_254_740_993), "min": .int(.min)]))
     }
 
+    func testJSONVariationsNestedDeeperThan100LevelsFailWithoutDecoding() {
+        // `JSONDecoder` and `AnyValue` recurse once per level: a 400-deep array overflowed a 512 KB thread in Debug.
+        func nested(_ depth: Int) -> String { String(repeating: "[", count: depth) + String(repeating: "]", count: depth) }
+        var builder = RulesTestConfiguration()
+        let allowed = builder.json(nested(100))
+        let tooDeep = builder.json(nested(101))
+        let inString = builder.json("[\"" + String(repeating: "[", count: 200) + "\"]")
+        builder.flag("allowed", type: .json, variations: [("v", .jsonStringIndex(allowed))], allocations: [.make("a", splits: [.make(variation: 0)])])
+        builder.flag("too-deep", type: .json, variations: [("v", .jsonStringIndex(tooDeep))], allocations: [.make("a", splits: [.make(variation: 0)])])
+        builder.flag("in-string", type: .json, variations: [("v", .jsonStringIndex(inString))], allocations: [.make("a", splits: [.make(variation: 0)])])
+
+        XCTAssertNil(evaluate(builder, "allowed", defaultValue: AnyValue.null).error)
+        XCTAssertEqual(evaluate(builder, "too-deep", defaultValue: AnyValue.null).error?.code, .parseError)
+        XCTAssertNil(evaluate(builder, "in-string", defaultValue: AnyValue.null).error, "Brackets in a string are not nesting")
+        XCTAssertEqual(RulesPreparation.jsonNesting(#"{"a":[1,{"b":"]]"}]}"#), 3)
+    }
+
     func testIntegerVariationsAboveIntAreNotRoundedOn32BitWatches() {
         // On 32-bit watchOS, `Int` holds at most `Int32.max`. `Int32` stands in for that `Int` here.
         func reads(_ value: Int64) -> (variation: FlagAssignment.Variation, double: Double?) {
