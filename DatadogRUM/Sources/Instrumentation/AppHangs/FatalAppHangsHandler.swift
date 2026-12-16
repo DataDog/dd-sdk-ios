@@ -136,6 +136,10 @@ internal final class FatalAppHangsHandler {
     }
 
     /// Returns `true` if `view` is a later update of the same view as `pendingView`.
+    ///
+    /// Updates sent after the view becomes inactive aren't received, because `RUMViewScope` only updates the fatal error
+    /// context for the active view. If the view is stopped during the hang (only possible off the main thread), the saved
+    /// view can still be older than the last uploaded one. Crash Reporting has the same limitation.
     private static func isLaterUpdate(_ view: RUMViewEvent, of pendingView: RUMViewEvent) -> Bool {
         return view.view.id == pendingView.view.id && view.dd.documentVersion > pendingView.dd.documentVersion
     }
