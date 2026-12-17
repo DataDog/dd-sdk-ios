@@ -217,12 +217,8 @@ extension SRTextStyle {
     ) {
         var fontSize = Int64.ddWithNoOverflow(label.font?.pointSize ?? .fallbackFontSize)
 
-        if let text = label.text, !text.isEmpty, label.adjustsFontSizeToFitWidth {
-            let calculatedFontSize = Int64(sqrt(frame.width * frame.height / CGFloat(text.count)))
-
-            if calculatedFontSize < fontSize {
-                fontSize = calculatedFontSize
-            }
+        if label.adjustsFontSizeToFitWidth, let text = label.text, let fittingFontSize = frame.fittingFontSize(for: text) {
+            fontSize = min(fontSize, fittingFontSize)
         }
 
         self.init(
