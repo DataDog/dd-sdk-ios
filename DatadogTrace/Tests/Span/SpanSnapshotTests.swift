@@ -457,13 +457,37 @@ class SpanSnapshotTests: XCTestCase {
     func testLocalSpanServicesDoNotRetainSpansAndDropReleasedUnfinishedSpans() throws {
         let tracer: DatadogTracer = .mockWith(core: PassthroughCoreMock(), onSpanFinished: { _ in })
         let services = try XCTUnwrap(tracer.localSpanServices)
-        var span: OTSpan? = tracer.startSpan(operationName: "unfinished")
-        weak var spanReference = span?.dd
-        let context = try XCTUnwrap(span).context.dd
+        var span: OTelSpan? = tracer.spanBuilder(spanName: "unfinished").setNoParent().startSpan() as? OTelSpan
+        weak var spanReference = span?.ddSpan
+        let context = try XCTUnwrap(span).ddSpan.ddContext
         XCTAssertNotNil(services.service(traceID: context.traceID, spanID: context.spanID))
         span = nil
         XCTAssertNil(spanReference)
         XCTAssertNil(services.service(traceID: context.traceID, spanID: context.spanID))
+    }
+
+    func testLocalSpanServicesDoNotKeepOpenTracingSpans() throws {
+        let tracer: DatadogTracer = .mockWith(core: PassthroughCoreMock(), onSpanFinished: { _ in })
+        let services = try XCTUnwrap(tracer.localSpanServices)
+        let span = tracer.startSpan(operationName: "open-tracing")
+        let context = span.context.dd
+        XCTAssertNotNil(span.dd.ddContext.serviceForStats)
+        XCTAssertNil(services.service(traceID: context.traceID, spanID: context.spanID))
+        span.finish()
+    }
+
+    func testLocalSpanServicesRemoveOnlyTheEntryOfTheGivenService() {
+        let services = LocalSpanServices()
+        let traceID = TraceID.mockRandom()
+        let spanID = SpanID.mockRandom()
+        let first = SpanService(defaultService: .init(value: "default"), serviceOverride: "first")
+        let second = SpanService(defaultService: .init(value: "default"), serviceOverride: "second")
+        services.insert(first, traceID: traceID, spanID: spanID)
+        services.insert(second, traceID: traceID, spanID: spanID)
+        services.remove(first, for: spanID)
+        XCTAssertTrue(services.service(traceID: traceID, spanID: spanID) === second)
+        services.remove(second, for: spanID)
+        XCTAssertNil(services.service(traceID: traceID, spanID: spanID))
     }
 
     func testLocalSpanServicesAreEmptyAfterConcurrentSpansFinish() throws {

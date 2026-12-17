@@ -116,7 +116,7 @@ internal final class SpanService: @unchecked Sendable {
     }
 }
 
-/// Services of a tracer's unfinished local spans, by span ID, so a child started from a bare local `SpanContext`
+/// Services of a tracer's unfinished OpenTelemetry spans, by span ID, so a child started from a bare local `SpanContext`
 /// can compare its service with its parent's.
 ///
 /// It retains only `SpanService`, never spans. An entry is removed when its span finishes, or when the span is
