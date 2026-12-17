@@ -1,7 +1,7 @@
 ---
-last_updated: 2026-11-23
-sdk_version: 3.22.0
-verified_against_commit: 09b11caf0
+last_updated: 2026-12-16
+sdk_version: 3.24.0
+verified_against_commit: 5fab4bfc7
 tracked_files:
   - DatadogCore/Sources/Datadog.swift
   - DatadogCore/Sources/DatadogConfiguration.swift
@@ -222,7 +222,7 @@ By default the SDK computes a server time offset with Datadog NTP pools (`0-3.da
 | `Library/Caches/com.datadoghq/v2/<hash>/` | Instance folder. `<hash>` is the SHA-256 of the instance name and site. |
 | `.../<hash>/<feature>/v2/` | Batches ready for upload (consent `.granted`). |
 | `.../<hash>/<feature>/intermediate-v2/` | Batches waiting for consent (`.pending`). |
-| `Library/Application Support/com.datadoghq/v2/<hash>/<id>.json` | Cached remote configuration document. Stored outside Caches so purges don't remove it, except on tvOS, where apps can't write to Application Support. If the folder can't be created, the document goes in the core directory under Caches. |
+| `Library/Application Support/com.datadoghq/v2/<hash>/<id>.json` | Cached remote configuration document. Stored outside Caches so purges don't remove it, except on tvOS, where apps can't write to Application Support. If the folder can't be created, the document goes in the core directory under Caches. A later launch that can create the folder doesn't read that fallback copy: it starts from the in-code configuration, as on a first launch, until a fetch caches a new document. |
 
 - `<feature>` is the feature name, for example `rum`, `logging`, `tracing`, `session-replay`, `session-replay-resources`.
 - Batch file names are their creation time in milliseconds since the reference date (2001-01-01). Files are TLV-encoded, and encrypted per event when `encryption` is set.

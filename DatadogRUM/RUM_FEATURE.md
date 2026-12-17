@@ -1,7 +1,7 @@
 ---
-last_updated: 2026-11-26
-sdk_version: 3.22.0
-verified_against_commit: 20a1f2356
+last_updated: 2026-12-16
+sdk_version: 3.24.0
+verified_against_commit: 5fab4bfc7
 tracked_files:
   - DatadogRUM/Sources/RUM.swift
   - DatadogRUM/Sources/RUMConfiguration.swift
@@ -287,6 +287,8 @@ Event mappers allow modifying or dropping events before upload:
 
 **Note**: To filter views, use view predicates instead of the mapper.
 
+`errorEventMapper` also applies to fatal App Hangs and watchdog terminations, which are sent on the next app launch. Dropping them is not supported: if `errorEventMapper` returns `nil`, the unmodified error is sent and a warning is logged. Their view update is built from the last view, which `viewEventMapper` already mapped, so the mapper isn't applied again.
+
 Keep mappers fast and make no assumptions about the thread they run on. Do not dispatch to other queues from a mapper: dispatching synchronously to the main queue (e.g. `DispatchQueue.main.sync`) may cause a deadlock.
 
 ### Feature Flags
@@ -369,6 +371,7 @@ WebView RUM events are linked to the most recent native view with Session Replay
 - All automatic tracking can be disabled by not setting predicates; manual tracking always available via `RUMMonitor.shared()`
 - If an automatically tracked URLSession transfer fails after receiving HTTP headers, RUM reports one network Error with the received status and no completed Resource. Complete responses, including empty HEAD/204 and HTTP error-status responses without a transport error, keep the Resource path. Use `errorEventMapper` to modify or drop the failed-transfer Error.
 - A tracked Resource completion updates action counters only in its owning view. Within that view, it still updates the current eligible action; it does not bind the completion to the action that was active when the request started.
-- A manual Resource still pending when its session expires (timeout or max duration) is dropped: its later stop sends no event and doesn't update actions in the new session. After `stopSession()`, pending Resources still complete.
+- A manual Resource still pending when its session expires (timeout or max duration) is dropped: its later stop sends no event and doesn't update actions in the new session. After `stopSession()`, pending Resources still complete, unless the stopped session times out or reaches its maximum duration first: it is then dropped with its pending Resources in the same way, and no new session is started from it.
 - After `stopSession()`, a watchdog termination is not reported until a view of a new session is tracked.
+- A watchdog termination is reported only if the app was in the foreground when it was killed: active, or inactive in the foreground (e.g. a hang during launch, or under a system overlay). Apps killed in the background are not reported, including after a background launch or after moving to the background while RUM was starting. Detection is also skipped on simulators, with a debugger attached, and after an app or OS update, a reboot, a crash, or a normal termination.
 - For completed Resources, URLSession metrics populate `delivery_type` and `transfer_size` when available.

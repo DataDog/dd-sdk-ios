@@ -1,7 +1,7 @@
 ---
-last_updated: 2026-11-20
-sdk_version: 3.22.0
-verified_against_commit: 015b4aa9b
+last_updated: 2026-12-16
+sdk_version: 3.24.0
+verified_against_commit: 5fab4bfc7
 tracked_files:
   - DatadogFlags/Sources/Flags.swift
   - DatadogFlags/Sources/Client/FlagsClient.swift
@@ -66,7 +66,13 @@ Flags.enable(
         // Add evaluated flags to the active RUM view. Default: true.
         rumIntegrationEnabled: true,
         // Load only flags matching these tags or whole-key patterns (`*` wildcard). Default: nil (all flags).
-        flagSelection: Flags.FlagSelection(tags: ["checkout"], keyPatterns: ["checkout-*"])
+        flagSelection: Flags.FlagSelection(tags: ["checkout"], keyPatterns: ["checkout-*"]),
+        // Age (seconds from the start of their request) after which flags are served with reason `STALE`
+        // and a `.ready` client becomes `.stale`. Default: nil (no limit).
+        staleAfter: 3_600,
+        // Max age (seconds from the start of their request) of served flags; past it the client is `.error`
+        // and evaluations return defaults until a new response arrives. Default: nil (no limit).
+        expireAfter: 86_400
     )
 )
 
@@ -114,11 +120,11 @@ All methods are on `FlagsClientProtocol`:
 | `setEvaluationContext(_:)` / `setEvaluationContext(_:completion:)` / `try await setEvaluationContext(_:)` | Fire-and-forget, callback, or async throwing |
 | `state` | `FlagsStateObservable`: `currentState`, `addListener(_:)`, `removeListener(_:)` |
 | `onFirstFlags(_:)` | One-shot listener for the first accepted configuration; returns a `FlagsSubscription` to `cancel()` |
-| `snapshot()` | **Preview API**: side-effect-free `FlagsSnapshot` of cached assignments; records no exposure, evaluation or RUM annotation. Returns `nil` when no assignments are readable (no context or cache, `.error` state, fallback client) or when assignments use obfuscated flag keys. Numeric assignments with no valid `Int` or `Double` value are left out, so a readable snapshot can have no assignments; it is still not `nil`. |
+| `snapshot()` | **Preview API**: `FlagsSnapshot` of cached assignments; records no exposure, evaluation or RUM annotation. It applies `staleAfter` and `expireAfter`, so it can change the client state and write a log message; stale assignments have reason `STALE`. Returns `nil` when no assignments are readable (no context or cache, `.error` state, fallback client) or when assignments use obfuscated flag keys. Numeric assignments with no valid `Int` or `Double` value are left out, so a readable snapshot can have no assignments; it is still not `nil`. |
 
 Object flags use `AnyValue` (`.string`, `.bool`, `.int`, `.double`, `.dictionary`, `.array`, `.null`). Context attributes use the same type.
 
-Numeric flags convert between `Int` and `Double` only when the conversion is exact. A whole value such as `5` can be read as either type. A fractional value such as `1.2` can be read only as `Double`. A failed conversion returns the default with `.typeMismatch`.
+Numeric getters validate the original JSON number. `Int` reads require a whole value within `Int` range. `Double` reads round fractional values to the nearest finite value and require whole values to remain exact. A whole value such as `5` can be read as either type; a fractional value such as `1.2` only as `Double`. Overflow and nonzero underflow (for example `1e400`, `1e-400`) fail both. A failed read returns the default with `.typeMismatch`.
 
 ## Architecture Overview
 
@@ -175,7 +181,7 @@ flowchart LR
 ## Configuration Categories
 
 ### Endpoints
-- Assignments are fetched from `https://preview.ff-cdn.<site domain>/precompute-assignments` (for example `preview.ff-cdn.datadoghq.eu` for EU1). Government sites (`us1_fed`, `us2_fed`) are not supported: the SDK logs a warning and uses the US1 endpoint.
+- Assignments are fetched from `https://compute.ff-cdn.<site domain>/precompute-assignments` (for example `compute.ff-cdn.datadoghq.eu` for EU1). Government sites (`us1_fed`, `us2_fed`) are not supported: the SDK logs a warning and uses the US1 endpoint.
 - `customFlagsEndpoint` replaces the full assignments URL.
 - `customFlagsHeaders` are sent only with requests to `customFlagsEndpoint`. They are ignored when using the default Datadog endpoint, so proxy credentials never reach the Datadog CDN.
 - A custom `DD-Assignment-Token` header is ignored, in any letter case. Only `dd_assignment_token` supplies this credential, for both default and custom assignment endpoints. A custom proxy must forward the header.
@@ -186,8 +192,8 @@ flowchart LR
 - Startup cache selection and failed-refresh fallback normally require an identical context (same targeting key and attributes). An active subject-authorization boundary permits eligible assignments for the same targeting key when other attributes differ. Experimentation opt-out modes still require the full context and policy to match.
 - When a later context replaces a context that already has fresh assignments, the previous assignments stay readable while the new fetch is in flight (state `.reconciling`). An experimentation opt-out mode or an active subject-authorization boundary can make them ineligible.
 - `initializationTimeout` applies only to the first `setEvaluationContext` call. On timeout, the completion receives `.initializationTimedOut`. If that request is still current, the state becomes `.stale` (eligible retained assignments) or `.error`. The request continues and can still move the client to `.ready`.
-- `Flags.Configuration.expireAfter` (seconds, default `nil` = no limit) limits the age of served assignments from the start of their request. Fetches happen only on `setEvaluationContext`, so apps must call it more often than the limit. In-process flags are retired by a monotonic-clock timer; reads use only the wall clock. Cached flags count from their stored request time (a future time counts as 0; a missing or undecodable time loads nothing). Past the limit, the state becomes `.error`, evaluations return defaults, and a failed refresh completes with `FlagsError.flagsExpired` until a new response arrives. Negative values and NaN become 0.
-- `Flags.Configuration.staleAfter` (seconds, default `nil` = no limit) is the soft limit, with the same clock rules. Past it, the client still serves the assignments with reason `STALE` and no error, and a `.ready` client changes to `.stale` (one event per episode). The state stays `.reconciling` during a context update. A response in the `staleAfter` window installs, caches and succeeds with state `.stale`. A newer response younger than the limit returns to `.ready`. A `staleAfter` that is not less than `expireAfter` logs a warning and is ignored.
+- `Flags.Configuration.expireAfter` (seconds, default `nil` = no limit) limits the age of served assignments from the start of their request. Fetches happen only on `setEvaluationContext`, so apps must call it more often than the limit. In-process flags are retired by a monotonic-clock timer; reads use only the wall clock. Cached flags count from their stored request time (a future time counts as 0; a missing or undecodable time loads nothing). Past the limit, the state becomes `.error` (before the first context update it stays `.notReady`) and evaluations return defaults until a new response arrives. A context update completes with `FlagsError.flagsExpired` when its response is already over the limit, or when it fails after the limit retired the flags of the same context; a failure for another context, and `.assignmentAuthorizationFailed`, keep their own error. `nil` or `.infinity` is no limit; negative values and NaN become 0.
+- `Flags.Configuration.staleAfter` (seconds, default `nil` = no limit) is the soft limit, with the same clock rules. Past it, the client still serves the assignments with reason `STALE` and no error, and a `.ready` client changes to `.stale` (one event per episode). The state stays `.reconciling` during a context update. Cached flags already past the limit load with reason `STALE` while the client stays `.notReady`. A response in the `staleAfter` window installs, caches and succeeds with state `.stale`. A newer response younger than the limit returns to `.ready`. A `staleAfter` that is not less than `expireAfter` logs a warning and is ignored. `nil` or `.infinity` is no limit; a negative value or NaN is 0, so every served value has reason `STALE`.
 
 ### Client State
 
@@ -196,7 +202,7 @@ flowchart LR
 | `.notReady` | No context set yet |
 | `.reconciling` | Fetch in progress; previous assignments may still be served |
 | `.ready` | Assignments for the latest context are loaded |
-| `.stale` | A fetch failed or initialization timed out, or the served assignments reached `staleAfter`; eligible retained assignments are served |
+| `.stale` | A fetch failed or initialization timed out, or the served assignments reached `staleAfter` (including a response that arrives past it); eligible retained assignments are served |
 | `.error` | Evaluations return defaults: `.invalidContext` for invalid context, `.general` when an active subject-authorization boundary has no readable assignments or the flags reached `expireAfter`, or `.providerNotReady` for other failures without eligible assignments |
 
 Listeners are held weakly and called with the current state when added. A state can be skipped if a newer one supersedes it.
@@ -323,12 +329,13 @@ See [the README](README.md#subject-authorization-for-assignment-downloads) for t
 
 - **RUM**: optional. With `rumIntegrationEnabled`, each successful evaluation adds `feature_flags.<key> = <variant key>` to the active view, except through a client with `FlagsClient.Configuration.trackEvaluations` set to `false`. RUM must be enabled for this; without it, messages are ignored. When RUM is enabled before the fetch, the request also carries the RUM application ID.
 - **Tracking consent**: exposures and evaluation events follow the SDK's storage and upload consent. Clients with exposure tracking enabled deduplicate in memory under every consent state. When Flags observes a change from denied to pending or granted, it clears each client's exposure cache so the next evaluation can record the exposure again. A direct change from pending to granted preserves the cache. Assignment fetching does not depend on consent.
-- **Cross-platform SDKs**: React Native and other bridges use `@_spi(Internal)` methods (`getFlagAssignments`, `getFlagAssignmentsWithConsent`, `sendFlagEvaluation`, `sendFlagExposure`, `sendFlagEvaluationEvent`, `sendFlagRUMEvaluation`). Bridges that replay evaluations use the consent-aware snapshot and evaluation overload so each event keeps the privacy policy captured with its assignments. `FlagAssignment.snapshotFeatures` and the matching initializer carry split features across the bridge with the same normalization as a decoded response. Obfuscated flag keys are supported only when the SDK source is `ios`. `getFlagAssignments` and `getFlagAssignmentsWithConsent` omit numeric assignments with no valid `Int` or `Double` value.
+- **Cross-platform SDKs**: React Native and other bridges use `@_spi(Internal)` methods (`getFlagAssignments`, `getFlagAssignmentsWithConsent`, `sendFlagEvaluation`, `sendFlagExposure`, `sendFlagEvaluationEvent`, `sendFlagRUMEvaluation`). Bridges that replay evaluations use the consent-aware snapshot and evaluation overload so each event keeps the privacy policy captured with its assignments. `FlagAssignment.snapshotFeatures` and the matching initializer carry split features across the bridge with the same normalization as a decoded response. Obfuscated flag keys are supported only when the SDK source is `ios`. `getFlagAssignments` and `getFlagAssignmentsWithConsent` omit numeric assignments with no valid `Int` or `Double` value. Like `snapshot()`, they apply `staleAfter` and `expireAfter`: stale assignments have reason `STALE`, and past `expireAfter` they return `nil`.
 - **OpenFeature**: `dd-openfeature-provider-swift` wraps `FlagsClient` and reads `state` to map provider status. Exposures are recorded when the native client resolves the flag, so an OpenFeature `MultiProvider` records exposures for every evaluation of the Datadog provider. The provider's `ExposureHook` reads the decision through `getDetailsWithExposure(key:defaultValue:)`.
 
 ## Additional Context
 
-- `FlagsClient.Configuration` keeps `init(enableEvaluationTelemetryOptOutParameter:)` and `init(enableEvaluationTelemetryOptOutParameter:experimentationOptOutMode:)` for binary compatibility. `Flags.Configuration` also keeps an initializer without `flagSelection`.
+- `FlagsClient.Configuration` keeps `init(enableEvaluationTelemetryOptOutParameter:)` and `init(enableEvaluationTelemetryOptOutParameter:experimentationOptOutMode:)` for binary compatibility. `Flags.Configuration` also keeps initializers without `staleAfter`/`expireAfter` and without `flagSelection`.
+- `FlagDetails` equality compares the public fields: key, value, variant, reason, error, allocation key and `flagMetadata`.
 - `FlagsSnapshot`, `FlagSnapshot` and `snapshot()` are marked as preview and may change.
 - `FlagsClientState` documentation mentions `reset()`, but reset is internal and not available to apps.
 - `onFirstFlags` listeners run on a background queue, or on the calling thread if the first configuration was already published. `flagsChanged` lists configuration keys, which may be obfuscated rather than plaintext names. The no-op fallback client calls the listener immediately with an empty list.
