@@ -40,7 +40,7 @@
       "kind": "files",
       "prefix": "response-signing/chain/",
       "destination": "DatadogFlags/Fixtures/response-signing-chain",
-      "commit": "823bc89f6127e34c89d442df485617482cfe8edd",
+      "commit": "4d8f2153aa83fe380380cbc393c0181692bda9e2",
       "files": {
         "LICENSE": "LICENSE",
         "NOTICE": "NOTICE"
