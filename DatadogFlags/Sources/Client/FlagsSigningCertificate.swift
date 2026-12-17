@@ -149,16 +149,18 @@ internal struct FlagsSigningDER {
     }
 
     /// Parses the content of this node as exactly one element. With `checksTimes` false, a UTCTime or
-    /// GeneralizedTime is not checked: libdd-rc does not read the time form inside an extension value.
-    func parseContent(checksTimes: Bool = true) throws -> FlagsSigningDER {
-        try Self.parse(bytes, contentStart, end, checksTimes: checksTimes)
+    /// GeneralizedTime is not checked: libdd-rc does not read the time form inside an extension value. With
+    /// `checksIntegers` false, an INTEGER can be non-minimal: libdd-rc does not read an INTEGER that it does not use.
+    func parseContent(checksTimes: Bool = true, checksIntegers: Bool = true) throws -> FlagsSigningDER {
+        try Self.parse(bytes, contentStart, end, checksTimes: checksTimes, checksIntegers: checksIntegers)
     }
 
-    /// With `isCertificate`, the serial number INTEGER (item 1 of the TBSCertificate) may have a redundant leading
-    /// octet: webpki and x509-parser accept that.
-    static func parse(_ data: Data, checksTimes: Bool = true, isCertificate: Bool = false) throws -> FlagsSigningDER {
+    /// With `checksIntegers` false, an INTEGER can have a redundant leading octet. The certificate parse uses it:
+    /// webpki and x509-parser accept that in the serial number, and libdd-rc does not read the other INTEGERs of the
+    /// TBSCertificate (the version has fixed bytes).
+    static func parse(_ data: Data, checksTimes: Bool = true, checksIntegers: Bool = true) throws -> FlagsSigningDER {
         let bytes = [UInt8](data)
-        return try parse(bytes, 0, bytes.count, checksTimes: checksTimes, isCertificate: isCertificate)
+        return try parse(bytes, 0, bytes.count, checksTimes: checksTimes, checksIntegers: checksIntegers)
     }
 
     /// Parses exactly one element from `bytes[from..<to]`. Node indexes refer to `bytes`.
@@ -167,13 +169,13 @@ internal struct FlagsSigningDER {
         _ from: Int,
         _ to: Int,
         checksTimes: Bool = true,
-        isCertificate: Bool = false
+        checksIntegers: Bool = true
     ) throws -> FlagsSigningDER {
         guard from >= 0, from < to, to <= bytes.count, to - from <= maximumSize else {
             throw FlagsSigningRuleFailure(.certificateEncoding)
         }
-        var parser = Parser(bytes: bytes, offset: from, checksTimes: checksTimes, isCertificate: isCertificate)
-        let result = try parser.read(limit: to, depth: 0, position: .root)
+        var parser = Parser(bytes: bytes, offset: from, checksTimes: checksTimes, checksIntegers: checksIntegers)
+        let result = try parser.read(limit: to, depth: 0)
         guard parser.offset == to else {
             throw FlagsSigningRuleFailure(.certificateEncoding)
         }
@@ -181,23 +183,20 @@ internal struct FlagsSigningDER {
     }
 
     private struct Parser {
-        /// The place of a node in a certificate, to find the serial number.
-        enum Position { case root, tbs, serial, other }
-
         let bytes: [UInt8]
         var offset: Int
         var nodes = 0
         let checksTimes: Bool
-        let isCertificate: Bool
+        let checksIntegers: Bool
 
-        init(bytes: [UInt8], offset: Int, checksTimes: Bool, isCertificate: Bool) {
+        init(bytes: [UInt8], offset: Int, checksTimes: Bool, checksIntegers: Bool) {
             self.bytes = bytes
             self.offset = offset
             self.checksTimes = checksTimes
-            self.isCertificate = isCertificate
+            self.checksIntegers = checksIntegers
         }
 
-        mutating func read(limit: Int, depth: Int, position: Position) throws -> FlagsSigningDER {
+        mutating func read(limit: Int, depth: Int) throws -> FlagsSigningDER {
             // `limit - offset` never overflows: 0 <= offset <= limit <= bytes.count.
             guard depth <= FlagsSigningDER.maximumDepth, nodes < FlagsSigningDER.maximumNodes, limit - offset >= 2 else {
                 throw FlagsSigningRuleFailure(.certificateEncoding)
@@ -239,13 +238,7 @@ internal struct FlagsSigningDER {
                     throw FlagsSigningRuleFailure(.certificateEncoding)
                 }
                 while offset < end {
-                    let child: Position
-                    switch (position, children.count) {
-                    case (.root, 0): child = .tbs
-                    case (.tbs, 1): child = .serial
-                    default: child = .other
-                    }
-                    children.append(try read(limit: end, depth: depth + 1, position: child))
+                    children.append(try read(limit: end, depth: depth + 1))
                 }
                 if tag == 49 {
                     var index = 1
@@ -259,12 +252,12 @@ internal struct FlagsSigningDER {
                 }
             } else {
                 offset = end
-                try checkPrimitive(tag: tag, start: start, end: end, isSerial: isCertificate && position == .serial)
+                try checkPrimitive(tag: tag, start: start, end: end)
             }
             return FlagsSigningDER(tag: tag, bytes: bytes, start: beginning, contentStart: start, end: end, children: children)
         }
 
-        private func checkPrimitive(tag: UInt8, start: Int, end: Int, isSerial: Bool) throws {
+        private func checkPrimitive(tag: UInt8, start: Int, end: Int) throws {
             let length = end - start
             switch tag {
             case 1:
@@ -275,7 +268,7 @@ internal struct FlagsSigningDER {
                 guard length > 0 else {
                     throw FlagsSigningRuleFailure(.certificateEncoding)
                 }
-                if length > 1 && !isSerial {
+                if length > 1 && checksIntegers {
                     guard !(bytes[start] == 0 && bytes[start + 1] & 128 == 0),
                         !(bytes[start] == 255 && bytes[start + 1] & 128 != 0)
                     else {
@@ -409,7 +402,7 @@ internal struct FlagsSigningCertificate {
     /// checked and the validity is not read: webpki does not check the validity of a trust anchor.
     init(der: Data, anchor: Bool = false) throws {
         try signingCheck((1...FlagsSigningDER.maximumSize).contains(der.count), .certificateSize)
-        let outer = try FlagsSigningDER.parse(der, checksTimes: !anchor, isCertificate: true)
+        let outer = try FlagsSigningDER.parse(der, checksTimes: !anchor, checksIntegers: false)
         try signingCheck(outer.tag == 48 && outer.children.count == 3, .certificateEncoding)
         let body = outer.children[0]
         let fields = body.children
@@ -485,9 +478,10 @@ internal struct FlagsSigningCertificate {
             try signingCheck(!seen.contains(item.oid), .certificateEncoding)
             seen.append(item.oid)
             // Extension values are DER. libdd-rc reads only the start of the AKI (see `authorityKeyIdentifier(_:)`),
-            // so its other bytes have no DER rule, and it does not read the time form inside an extension value.
+            // so its other bytes have no DER rule. It does not read the time form or an unused INTEGER inside an
+            // extension value. The readers below parse the values they use again, with every rule.
             if item.id != Self.authorityKeyIdentifierID {
-                _ = try item.value.parseContent(checksTimes: false)
+                _ = try item.value.parseContent(checksTimes: false, checksIntegers: false)
             }
             try signingCheck(!item.critical || !(item.id.map(Self.rejectedIDs.contains) ?? false), .unsupportedConstraint)
             try signingCheck(!item.critical || (item.id.map(Self.understoodIDs.contains) ?? false), .criticalExtension)
