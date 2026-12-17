@@ -101,7 +101,10 @@ internal final class ImageSnapshotter: ImageSnapshotting {
 
             switch request {
             case .content(let request):
-                contentSnapshots[request.replayID] = takeContentSnapshot(for: request)
+                contentSnapshots[request.replayID] = takeContentSnapshot(
+                    for: request,
+                    excludingMask: excludesMask(for: request, maskSnapshots: maskSnapshots)
+                )
             case .mask(let request):
                 maskSnapshots[request.replayID] = takeMaskSnapshot(for: request)
             }
@@ -135,9 +138,27 @@ internal final class ImageSnapshotter: ImageSnapshotting {
         return .init(contentSnapshots: contentSnapshots, maskSnapshots: maskSnapshots)
     }
 
-    private func takeContentSnapshot(for request: ContentSnapshotRequest) -> ContentSnapshotResult {
+    /// Whether to render the content without its deferred mask.
+    ///
+    /// The replay can apply the mask after the filters only if the mask's snapshot succeeded. The
+    /// mask request comes before the content request, so its result for this pass is already known.
+    private func excludesMask(
+        for request: ContentSnapshotRequest,
+        maskSnapshots: [Int64: MaskSnapshotResult]
+    ) -> Bool {
+        guard
+            let maskReplayID = request.deferredMaskReplayID,
+            case .success = maskSnapshots[maskReplayID]
+        else {
+            return false
+        }
+
+        return true
+    }
+
+    private func takeContentSnapshot(for request: ContentSnapshotRequest, excludingMask: Bool) -> ContentSnapshotResult {
         do {
-            let resolvedRequest = try request.resolved()
+            let resolvedRequest = try request.resolved(excludingMask: excludingMask)
             let snapshot: ContentSnapshot
 
             if !resolvedRequest.needsSnapshot, let cachedSnapshot = request.previousSnapshotData?.snapshot {
@@ -155,7 +176,8 @@ internal final class ImageSnapshotter: ImageSnapshotting {
                     image: try renderImage(
                         for: resolvedRequest.layer,
                         in: resolvedRequest.geometry.localRect,
-                        opaque: request.isOpaque && resolvedRequest.geometry.renderBounds.equalTo(request.bounds)
+                        opaque: request.isOpaque && resolvedRequest.geometry.renderBounds.equalTo(request.bounds),
+                        excludingMask: excludingMask
                     ),
                     frame: resolvedRequest.geometry.frame,
                     layerClass: request.layerClass,
@@ -172,7 +194,8 @@ internal final class ImageSnapshotter: ImageSnapshotting {
                     localRect: resolvedRequest.geometry.localRect,
                     renderBounds: resolvedRequest.geometry.renderBounds,
                     bounds: request.bounds,
-                    dependencies: request.dependencies
+                    dependencies: request.dependencies,
+                    excludesMask: excludingMask
                 ),
                 forReplayID: request.replayID
             )
@@ -234,7 +257,44 @@ internal final class ImageSnapshotter: ImageSnapshotting {
         }
     }
 
-    private func renderImage(for layer: CALayer, in rect: CGRect, opaque: Bool) throws -> UIImage {
+    private func renderImage(
+        for layer: CALayer,
+        in rect: CGRect,
+        opaque: Bool,
+        excludingMask: Bool
+    ) throws -> UIImage {
+        let renderer = UIGraphicsImageRenderer(size: rect.size, opaque: opaque, scale: scale)
+        let origin = CGPoint(x: -rect.origin.x, y: -rect.origin.y)
+
+        return try screenChangeFilter.ignoringChanges {
+            try layer.withoutMask(if: excludingMask) {
+                try renderer.image(of: layer, at: origin)
+            }
+        }
+    }
+
+    private func renderMaskImage(for layer: CALayer, in bounds: CGRect, frame: CGRect) throws -> UIImage {
+        let renderer = UIGraphicsImageRenderer(size: bounds.size, opaque: false, scale: scale)
+
+        // Render in owner coordinates.
+        // Offset masks are supported, but transformed masks are out of scope.
+        let origin = CGPoint(x: frame.minX - bounds.minX, y: frame.minY - bounds.minY)
+
+        return try screenChangeFilter.ignoringChanges {
+            try renderer.image(of: layer, at: origin)
+        }
+    }
+}
+
+extension UIGraphicsImageRenderer {
+    /// Creates a renderer for layer snapshots.
+    ///
+    /// - Parameters:
+    ///   - size: The size of the images, in points.
+    ///   - opaque: Whether the images have no transparent pixels.
+    ///   - scale: The scale of the images, or `nil` to keep the default format's scale, the device's
+    ///     main screen scale.
+    fileprivate convenience init(size: CGSize, opaque: Bool, scale: CGFloat?) {
         let format = UIGraphicsImageRendererFormat.default()
         format.opaque = opaque
 
@@ -247,44 +307,45 @@ internal final class ImageSnapshotter: ImageSnapshotting {
             format.scale = scale
         }
 
-        let renderer = UIGraphicsImageRenderer(size: rect.size, format: format)
-        return try screenChangeFilter.ignoringChanges {
-            try objc_rethrow {
-                renderer.image { context in
-                    context.cgContext.translateBy(x: -rect.origin.x, y: -rect.origin.y)
-                    layer.render(in: context.cgContext)
-                }
+        self.init(size: size, format: format)
+    }
+
+    /// Renders `layer` into a new image, with the layer's origin at `origin`.
+    ///
+    /// An Objective-C exception raised while rendering is thrown as a Swift error.
+    @MainActor
+    fileprivate func image(of layer: CALayer, at origin: CGPoint) throws -> UIImage {
+        try objc_rethrow {
+            image { context in
+                context.cgContext.translateBy(x: origin.x, y: origin.y)
+                layer.render(in: context.cgContext)
             }
         }
     }
+}
 
-    private func renderMaskImage(for layer: CALayer, in bounds: CGRect, frame: CGRect) throws -> UIImage {
-        let format = UIGraphicsImageRendererFormat.default()
-        format.opaque = false
-
-        // RUM-19081: Automatic preferred range can crash when rendering certain SwiftUI layers before iOS 18
-        if #unavailable(iOS 18.0) {
-            format.preferredRange = .standard
+extension CALayer {
+    /// Calls `body` with this layer's mask removed if `condition` is true, then puts the mask back.
+    ///
+    /// The mask is removed and put back inside one transaction with actions disabled, so the change
+    /// never reaches the screen and the mask's order-in and order-out actions don't run. Rendering
+    /// the layer inside `body` captures its content without the mask.
+    @MainActor
+    fileprivate func withoutMask<T>(if condition: Bool, _ body: () throws -> T) rethrows -> T {
+        guard condition, let mask else {
+            return try body()
         }
 
-        if let scale {
-            format.scale = scale
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        self.mask = nil
+
+        defer {
+            self.mask = mask
+            CATransaction.commit()
         }
 
-        let renderer = UIGraphicsImageRenderer(size: bounds.size, format: format)
-        return try screenChangeFilter.ignoringChanges {
-            try objc_rethrow {
-                renderer.image { context in
-                    // Render in owner coordinates.
-                    // Offset masks are supported, but transformed masks are out of scope.
-                    context.cgContext.translateBy(
-                        x: frame.minX - bounds.minX,
-                        y: frame.minY - bounds.minY
-                    )
-                    layer.render(in: context.cgContext)
-                }
-            }
-        }
+        return try body()
     }
 }
 #endif

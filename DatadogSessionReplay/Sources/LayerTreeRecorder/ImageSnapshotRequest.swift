@@ -45,6 +45,13 @@ internal struct ContentSnapshotRequest: Sendable {
     let geometry: CALayerSnapshot.ContentGeometry
     let isOpaque: Bool
     let hasContents: Bool
+
+    /// The replay ID of the layer's deferred mask, which the replay applies after the filters.
+    ///
+    /// The content is rendered without this mask only when the mask's snapshot succeeds, since the
+    /// replay can't apply the mask otherwise.
+    let deferredMaskReplayID: Int64?
+
     let dependencies: [CALayerReference]
     let hasChanges: Bool
     let textAndInputPrivacyLevel: TextAndInputPrivacyLevel
@@ -61,6 +68,7 @@ internal struct ContentSnapshotRequest: Sendable {
         geometry: CALayerSnapshot.ContentGeometry,
         isOpaque: Bool,
         hasContents: Bool,
+        deferredMaskReplayID: Int64?,
         dependencies: [CALayerReference],
         hasChanges: Bool,
         textAndInputPrivacyLevel: TextAndInputPrivacyLevel,
@@ -76,6 +84,7 @@ internal struct ContentSnapshotRequest: Sendable {
         self.geometry = geometry
         self.isOpaque = isOpaque
         self.hasContents = hasContents
+        self.deferredMaskReplayID = deferredMaskReplayID
         self.dependencies = dependencies
         self.hasChanges = hasChanges
         self.textAndInputPrivacyLevel = textAndInputPrivacyLevel
@@ -140,7 +149,7 @@ internal enum ImageSnapshotRequestResolutionError: Error {
 
 extension ContentSnapshotRequest {
     @MainActor
-    func resolved() throws -> ResolvedContentSnapshotRequest {
+    func resolved(excludingMask: Bool) throws -> ResolvedContentSnapshotRequest {
         guard let layer = layer.resolve() else {
             throw ImageSnapshotRequestResolutionError.missingLayer
         }
@@ -164,9 +173,13 @@ extension ContentSnapshotRequest {
         // Plain layers need contents or collapsed dependencies to produce pixels on first capture
         let shouldCaptureInitialSnapshot = layerClass != CALayer.self || hasContents || !dependencies.isEmpty
 
+        // A snapshot rendered with the mask can't stand in for one without it, or the other way around
+        let excludesMaskDidChange = previousSnapshotData.map { $0.excludesMask != excludingMask } ?? false
+
         // Render when there is no reusable snapshot or when tracked inputs changed
         let needsSnapshot = (isNewSnapshot && shouldCaptureInitialSnapshot) ||
             hasChanges ||
+            excludesMaskDidChange ||
             partialSnapshotHasChanges ||
             snapshotBoundsDidChange ||
             renderBoundsDidChange
