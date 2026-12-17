@@ -6,6 +6,7 @@
 
 import XCTest
 import CryptoKit
+import DatadogInternal
 @testable import DatadogFlags
 
 final class FlagsSigningChainVerifierTests: XCTestCase {
@@ -128,9 +129,11 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
     func testStagingRootIsAValidAnchor() throws {
         XCTAssertEqual(hex(Data(SHA256.hash(data: Verifier.stagingRoot))), "0e469f3cecc9cd51fd64373879636540512d56e99eecd70361c78b98c47ea934")
         let root = try FlagsSigningCertificate(der: Verifier.stagingRoot, role: .anchor)
-        XCTAssertEqual(root.pathLength, 2)
+        // libdd-rc does not read the basicConstraints of a trust anchor.
+        XCTAssertNil(root.pathLength)
         XCTAssertEqual(root.subjectKeyID.map(hex), "aa5e91e52cdb130d175eed1010a501c0ef45d60d")
-        XCTAssertEqual(root.notAfter, try FlagsSigningCertificate.time(tag: 23, content: Data("361116235709Z".utf8)))
+        // webpki does not read the validity of a trust anchor, but the dates are valid.
+        XCTAssertEqual(try FlagsSigningCertificate(der: Verifier.stagingRoot).notAfter, try FlagsSigningCertificate.time(tag: 23, content: Data("361116235709Z".utf8)))
     }
 
     // MARK: - Signing request header
@@ -193,7 +196,8 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
         XCTAssertNotNil(try verify(c).get())
         XCTAssertEqual(failure(verify(c, intermediates: [])), FlagsSigningRuleFailure(.chainCount))
         XCTAssertEqual(
-            failure(verify(c, intermediates: c.intermediates + [c.intermediates[0]])),
+            // Seven entries: one more than libdd-rc `MAX_INTERMEDIATES`.
+            failure(verify(c, intermediates: c.intermediates + Array(repeating: c.intermediates[0], count: 7 - c.intermediates.count))),
             FlagsSigningRuleFailure(.chainCount)
         )
         XCTAssertEqual(
@@ -228,17 +232,22 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
     func testAChainOutsideItsValidityIsAnExpiredProof() throws {
         let c = try FFEV1ChainCorpus.case("v1-rules.json", "v1_valid")
         let leaf = try FlagsSigningCertificate(der: c.leaf, role: .leaf)
-        let root = try FlagsSigningCertificate(der: c.root, role: .anchor)
-        XCTAssertEqual(failure(verify(c, now: UInt64(leaf.notAfter))), FlagsSigningRuleFailure(.certificateTime))
-        XCTAssertEqual(failure(verify(c, now: UInt64(root.notBefore) - 1)), FlagsSigningRuleFailure(.certificateTime))
+        // RFC 5280 section 4.1.2.5: the validity includes notAfter, as in libdd-rc.
+        XCTAssertEqual(failure(verify(c, now: UInt64(leaf.notAfter) + 1)), FlagsSigningRuleFailure(.certificateTime))
+        XCTAssertEqual(failure(verify(c, now: UInt64(leaf.notBefore) - 1)), FlagsSigningRuleFailure(.certificateTime))
+        // webpki does not read the validity of a trust anchor.
+        XCTAssertEqual(try FlagsSigningCertificate(der: c.root, role: .anchor).notBefore, -.infinity)
+        XCTAssertNotEqual(try FlagsSigningCertificate(der: c.root).notBefore, -.infinity)
         XCTAssertEqual(FlagsSigningRuleFailure(.certificateTime).reason, .expiredProof)
     }
 
-    func testAnUnrelatedRootIsAChainRootFailure() throws {
+    /// The path follows each AKI to the pinned root, as libdd-rc builds it. Under an unrelated root, the top AKI has no
+    /// certificate, so the result is `key-identifier`.
+    func testAnUnrelatedRootIsAKeyIdentifierFailure() throws {
         let c = try FFEV1ChainCorpus.case("v1-rules.json", "v1_valid")
         XCTAssertEqual(
             failure(verify(c, trust: .init(roots: [Verifier.stagingRoot], site: c.site))),
-            FlagsSigningRuleFailure(.chainRoot)
+            FlagsSigningRuleFailure(.keyIdentifier)
         )
         // A second root that issued the chain anchors it, in any order.
         XCTAssertEqual(try verify(c, trust: .init(roots: [Verifier.stagingRoot, c.root], site: c.site)).get().anchor, c.root)
@@ -246,12 +255,12 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
 
     // MARK: - Chain rules
 
-    func testLeafLifetimeLimitIs72HoursAnd5Minutes() throws {
-        XCTAssertEqual(Verifier.maximumLeafLifetime, 259_500)
+    func testLeafLifetimeLimitIs120DaysAnd5Minutes() throws {
+        XCTAssertEqual(Verifier.maximumLeafLifetime, 10_368_300)
         let notBefore: TimeInterval = 1_795_564_800
-        XCTAssertTrue(Verifier.isAllowedLeafLifetime(notBefore: notBefore, notAfter: notBefore + 259_500))
-        XCTAssertFalse(Verifier.isAllowedLeafLifetime(notBefore: notBefore, notAfter: notBefore + 259_501))
-        let c = try FFEV1ChainCorpus.case("v1-rules.json", "leaf_lifetime_259500")
+        XCTAssertTrue(Verifier.isAllowedLeafLifetime(notBefore: notBefore, notAfter: notBefore + 10_368_300))
+        XCTAssertFalse(Verifier.isAllowedLeafLifetime(notBefore: notBefore, notAfter: notBefore + 10_368_301))
+        let c = try FFEV1ChainCorpus.case("v1-rules.json", "leaf_lifetime_10368300")
         XCTAssertNotNil(try verify(c).get())
     }
 
@@ -317,12 +326,11 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
         for (file, name) in [("v1-rules.json", "leaf_eku_missing"), ("v1-rc-profile.json", "rc_leaf_eku_missing")] {
             XCTAssertNoThrow(try verify(FFEV1ChainCorpus.case(file, name)).get(), name)
         }
-        // The sample OID 1.3.6.1.4.1.99999.1.1 alone does not satisfy the root EKU rule.
-        let c = try FFEV1ChainCorpus.case("v1-rules.json", "root_eku_ffe")
-        XCTAssertEqual(failure(verify(c))?.rule, .rootEKU)
+        // libdd-rc does not check the EKU of the pinned root: the sample OID 1.3.6.1.4.1.99999.1.1 alone is accepted.
+        XCTAssertNoThrow(try verify(FFEV1ChainCorpus.case("v1-rules.json", "root_eku_ffe")).get())
     }
 
-    func testLeafKeyUsageMustBeCanonicalNamedBitList() throws {
+    func testLibddRCDoesNotCheckTheLeafKeyUsage() throws {
         let leaf = try FFEV1ChainCorpus.case("v1-rules.json", "v1_valid").leaf
         XCTAssertNoThrow(try FlagsSigningCertificate(der: leaf, role: .leaf))
         let keyUsage = Data([6, 3, 85, 29, 15])
@@ -335,9 +343,7 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
             return tlv(48, items.reduce(Data(), +))
         }
         XCTAssertNotEqual(mutated, leaf)
-        XCTAssertThrowsError(try FlagsSigningCertificate(der: mutated, role: .leaf)) {
-            XCTAssertEqual($0 as? FlagsSigningRuleFailure, FlagsSigningRuleFailure(.leafKeyUsage))
-        }
+        XCTAssertNoThrow(try FlagsSigningCertificate(der: mutated, role: .leaf))
         // The rebuild itself is exact: an identity transform returns the original bytes.
         XCTAssertEqual(rebuild(try FlagsSigningDER.parse(leaf)) { _ in nil }, leaf)
     }
@@ -354,6 +360,8 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
             (24, "2026112100000+Z"), (23, "691231235959Z"), (24, "19691231235959Z")
         ] {
             XCTAssertThrowsError(try FlagsSigningDER.parse(sequence(tag, value)), value)
+            // libdd-rc does not read the time form inside an extension value or in the pinned root.
+            XCTAssertNoThrow(try FlagsSigningDER.parse(sequence(tag, value), checksTimes: false), value)
         }
     }
 
@@ -367,7 +375,7 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
         return rebuild(outer) { $0.start == list.start && $0.tag == 48 ? tlv(48, (kept + [item]).reduce(Data(), +)) : nil }
     }
 
-    func testARootAKIHas16To64BytesWhenPresent() throws {
+    func testARootAKIHas16To64Bytes() throws {
         let root = Verifier.stagingRoot
         func aki(_ count: Int) throws -> Data {
             try withExtension(root, id: 35, critical: false, value: tlv(48, tlv(0x80, Data(repeating: 1, count: count))))
@@ -382,7 +390,7 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
         }
     }
 
-    func testARootEKUContainsCodeSigningOrAnyExtendedKeyUsage() throws {
+    func testLibddRCDoesNotCheckTheRootEKU() throws {
         func eku(_ oids: [Data]) throws -> Data {
             let value = tlv(48, oids.map { tlv(6, $0) }.reduce(Data(), +))
             return try withExtension(Verifier.stagingRoot, id: 37, critical: false, value: value)
@@ -391,44 +399,49 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
         // The sample OID 1.3.6.1.4.1.99999.1.1.
         let sample = Data([43, 6, 1, 4, 1, 134, 141, 31, 1, 1])
         let codeSigning = FlagsSigningCertificate.codeSigningUsage, any = FlagsSigningCertificate.anyExtendedKeyUsage
-        // Other OIDs are allowed next to codeSigning or anyExtendedKeyUsage.
-        for oids in [[codeSigning, sample], [serverAuth, any], [any]] {
+        for oids in [[codeSigning, sample], [serverAuth, any], [any], [serverAuth], [sample], [serverAuth, sample]] {
             XCTAssertNoThrow(try FlagsSigningCertificate(der: eku(oids), role: .anchor), "\(oids)")
         }
-        for oids in [[serverAuth], [sample], [serverAuth, sample]] {
-            XCTAssertThrowsError(try FlagsSigningCertificate(der: eku(oids), role: .anchor), "\(oids)") {
-                XCTAssertEqual($0 as? FlagsSigningRuleFailure, FlagsSigningRuleFailure(.rootEKU))
-            }
+        // The EKU is still DER with at least one OID.
+        XCTAssertThrowsError(try FlagsSigningCertificate(der: eku([]), role: .anchor)) {
+            XCTAssertEqual($0 as? FlagsSigningRuleFailure, FlagsSigningRuleFailure(.rootEKU))
         }
     }
 
-    func testAnIntermediateKeyUsageIsExactlyKeyCertSignAndCRLSign() throws {
+    func testLibddRCDoesNotCheckTheIntermediateKeyUsage() throws {
         let intermediate = try XCTUnwrap(FFEV1ChainCorpus.case("v1-rules.json", "v1_valid").intermediates.first)
         func keyUsage(_ bits: [UInt8]) throws -> Data { try withExtension(intermediate, id: 15, critical: true, value: Data(bits)) }
         XCTAssertNoThrow(try FlagsSigningCertificate(der: keyUsage([3, 2, 1, 6]), role: .intermediate))
-        for bits: [UInt8] in [[3, 2, 0, 6], [3, 3, 1, 6, 0], [3, 2, 1, 0x86], [3, 2, 2, 4], [3, 2, 1, 2]] {
-            XCTAssertThrowsError(try FlagsSigningCertificate(der: keyUsage(bits), role: .intermediate), "\(bits)") {
-                XCTAssertEqual($0 as? FlagsSigningRuleFailure, FlagsSigningRuleFailure(.intermediateKeyUsage))
-            }
+        for bits: [UInt8] in [[3, 2, 0, 6], [3, 2, 2, 4], [3, 2, 1, 2]] {
+            XCTAssertNoThrow(try FlagsSigningCertificate(der: keyUsage(bits), role: .intermediate), "\(bits)")
         }
     }
 
-    func testDNSNamesUseRFC5280Syntax() {
+    func testDNSNamesUseTheWebpkiSyntax() {
         let label63 = String(repeating: "a", count: 63)
         let name253 = [label63, label63, label63, String(repeating: "b", count: 61)].joined(separator: ".")
         XCTAssertEqual(name253.utf8.count, 253)
-        for valid in ["ff-cdn.datad0g.com", "a", "A-1.b", "0.0", label63, name253] {
+        for valid in ["ff-cdn.datad0g.com", "a", "A-1.b", "0.0", "a_b.com", "*.datad0g.com", label63, name253] {
             XCTAssertTrue(FlagsSigningCertificate.isDNSName(valid), valid)
         }
         for invalid in [
-            "", "*.datad0g.com", "ff-cdn.datad0g.com.", ".datad0g.com", "a..b", "-a.com", "a-.com", "a_b.com",
+            "", "ff-cdn.datad0g.com.", ".datad0g.com", "a..b", "-a.com", "a-.com", "a*.com", "*",
             "a b.com", "\u{e9}.com", label63 + "a.com", name253 + "b"
         ] {
             XCTAssertFalse(FlagsSigningCertificate.isDNSName(invalid), invalid)
         }
+        // A nameConstraints subtree can be empty or start with a dot, but cannot have a wildcard.
+        for valid in ["", ".datad0g.com", "datad0g.com"] {
+            XCTAssertTrue(FlagsSigningCertificate.isDNSName(valid, constraint: true), valid)
+        }
+        XCTAssertFalse(FlagsSigningCertificate.isDNSName("*.datad0g.com", constraint: true))
+        XCTAssertTrue(FlagsSigningCertificate.isInside("a.datad0g.com", subtree: ""))
+        XCTAssertTrue(FlagsSigningCertificate.isInside("a.datad0g.com", subtree: ".datad0g.com"))
+        XCTAssertFalse(FlagsSigningCertificate.isInside("datad0g.com", subtree: ".datad0g.com"))
+        XCTAssertTrue(FlagsSigningCertificate.isInside("datad0g.com", subtree: "datad0g.com"))
     }
 
-    func testAnIntermediateWithASubjectAltNameIsRejected() throws {
+    func testAnIntermediateWithASubjectAltNameIsAccepted() throws {
         let intermediate = try XCTUnwrap(FFEV1ChainCorpus.case("v1-rules.json", "v1_valid").intermediates.first)
         XCTAssertNoThrow(try FlagsSigningCertificate(der: intermediate, role: .intermediate))
         func adding(_ extensionItem: Data) throws -> Data {
@@ -440,12 +453,10 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
             }
         }
         let names = tlv(48, tlv(0x82, Data("ff-cdn.datad0g.com".utf8)))
-        // A SAN of dNSName entries or a DER NULL, critical or not.
+        // libdd-rc does not read the SAN of a CA, critical or not.
         for (critical, value) in [(Data(), names), (Data([1, 1, 255]), names), (Data([1, 1, 255]), Data([5, 0]))] {
             let mutated = try adding(tlv(48, Data([6, 3, 85, 29, 17]) + critical + tlv(4, value)))
-            XCTAssertThrowsError(try FlagsSigningCertificate(der: mutated, role: .intermediate)) {
-                XCTAssertEqual($0 as? FlagsSigningRuleFailure, FlagsSigningRuleFailure(.intermediateSAN))
-            }
+            XCTAssertNoThrow(try FlagsSigningCertificate(der: mutated, role: .intermediate))
         }
         // DER omits a DEFAULT FALSE, so an explicit `critical FALSE` is not DER.
         let explicitFalse = try adding(tlv(48, Data([6, 3, 85, 29, 99, 1, 1, 0]) + tlv(4, Data([5, 0]))))
@@ -455,7 +466,7 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
         XCTAssertNoThrow(try FlagsSigningCertificate(der: try adding(tlv(48, Data([6, 3, 85, 29, 99]) + tlv(4, Data([5, 0])))), role: .intermediate))
     }
 
-    func testNameConstraintsRunBeforeTheLeafSubjectAltName() throws {
+    func testALeafWildcardSANAndALeafNameConstraintsAreAccepted() throws {
         let leaf = try FFEV1ChainCorpus.case("v1-rules.json", "v1_valid").leaf
         let sanOID = Data([6, 3, 85, 29, 17])
         let wildcard = tlv(48, sanOID + tlv(4, tlv(48, tlv(0x82, Data("*.datad0g.com".utf8)))))
@@ -469,11 +480,11 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
                 return tlv(0xA3, tlv(48, items.reduce(Data(), +) + (addingConstraints ? constraints : Data())))
             }
         }
-        XCTAssertThrowsError(try FlagsSigningCertificate(der: mutate(addingConstraints: false), role: .leaf)) {
-            XCTAssertEqual($0 as? FlagsSigningRuleFailure, FlagsSigningRuleFailure(.leafSAN))
-        }
-        XCTAssertThrowsError(try FlagsSigningCertificate(der: mutate(addingConstraints: true), role: .leaf)) {
-            XCTAssertEqual($0 as? FlagsSigningRuleFailure, FlagsSigningRuleFailure(.nameConstraints))
+        // libdd-rc does not apply the nameConstraints of the leaf.
+        for addingConstraints in [false, true] {
+            let leaf = try FlagsSigningCertificate(der: mutate(addingConstraints: addingConstraints), role: .leaf)
+            XCTAssertEqual(leaf.dnsNames, ["*.datad0g.com"])
+            XCTAssertNil(leaf.nameConstraints)
         }
     }
 
