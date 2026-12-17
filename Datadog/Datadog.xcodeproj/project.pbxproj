@@ -1593,10 +1593,6 @@
 		F2479E7A9C00D7906E5F4648 /* upsampling_sse41.c in Sources */ = {isa = PBXBuildFile; fileRef = 87A068EF61D809AFBC598B20 /* upsampling_sse41.c */; };
 		F310BA51AD1CBE6A72B63010 /* sharpyuv_gamma.c in Sources */ = {isa = PBXBuildFile; fileRef = CE86C5BE4C86E7B783C4F5EB /* sharpyuv_gamma.c */; };
 		F3A03120261203000000B001 /* FlagsSigningCertificate.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3A03120261203000000A001 /* FlagsSigningCertificate.swift */; };
-		F3A031202610270000000011 /* FlagsResponseSigning.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3A031202610270000000001 /* FlagsResponseSigning.swift */; };
-		F3A031202612010000000012 /* FlagsResponseSigningProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3A031202612010000000002 /* FlagsResponseSigningProfile.swift */; };
-		F3A031202610270000000013 /* FlagsResponseSigningTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3A031202610270000000003 /* FlagsResponseSigningTests.swift */; };
-		F3A031202612010000000014 /* FlagsResponseSigningProfileTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3A031202612010000000004 /* FlagsResponseSigningProfileTests.swift */; };
 		F3A03120261203000000B002 /* FlagsSigningChainVerifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3A03120261203000000A002 /* FlagsSigningChainVerifier.swift */; };
 		F3A03120261203000000B003 /* FFEV1ChainCasesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3A03120261203000000A003 /* FFEV1ChainCasesTests.swift */; };
 		F3A03120261203000000B004 /* FlagsSigningChainVerifierTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3A03120261203000000A004 /* FlagsSigningChainVerifierTests.swift */; };
@@ -3737,10 +3733,6 @@
 		FD79ACE51DB3E61FDD829786 /* random_utils.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = random_utils.h; sourceTree = "<group>"; };
 		FDDC501DA710A686413A156F /* backward_references_enc.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = backward_references_enc.h; sourceTree = "<group>"; };
 		FF72612C40D11804DA4522FB /* quant_levels_dec_utils.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = quant_levels_dec_utils.h; sourceTree = "<group>"; };
-		F3A031202610270000000001 /* FlagsResponseSigning.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlagsResponseSigning.swift; sourceTree = "<group>"; };
-		F3A031202612010000000002 /* FlagsResponseSigningProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlagsResponseSigningProfile.swift; sourceTree = "<group>"; };
-		F3A031202610270000000003 /* FlagsResponseSigningTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlagsResponseSigningTests.swift; sourceTree = "<group>"; };
-		F3A031202612010000000004 /* FlagsResponseSigningProfileTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlagsResponseSigningProfileTests.swift; sourceTree = "<group>"; };
 		FFE000000000000000000002 /* CanonicalPrecomputedTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanonicalPrecomputedTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -4726,8 +4718,6 @@
 				F3A03120261203000000A003 /* FFEV1ChainCasesTests.swift */,
 				F3A03120261203000000A004 /* FlagsSigningChainVerifierTests.swift */,
 				F3A03120261203000000A005 /* FlagsSigningCertificateHardeningTests.swift */,
-				F3A031202610270000000003 /* FlagsResponseSigningTests.swift */,
-				F3A031202612010000000004 /* FlagsResponseSigningProfileTests.swift */,
 				1A692E3C6902F57D114FF8CA /* FlagsResponseSignatureTests.swift */,
 				D1A600001000000000000003 /* FlagsRequestDiagnosticsTests.swift */,
 				5B1D02782E8D6DE400AB2391 /* FlagAssignmentsFetcherTests.swift */,
@@ -4820,8 +4810,6 @@
 				5B1D027B2E8D896300AB2391 /* FlagAssignmentsRequest.swift */,
 				F3A03120261203000000A001 /* FlagsSigningCertificate.swift */,
 				F3A03120261203000000A002 /* FlagsSigningChainVerifier.swift */,
-				F3A031202610270000000001 /* FlagsResponseSigning.swift */,
-				F3A031202612010000000002 /* FlagsResponseSigningProfile.swift */,
 				0275AFFC18390001D8070B86 /* FlagsStructuredFields.swift */,
 				E113CB918D87216D34446AF7 /* FlagsResponseSignature.swift */,
 				D1A600001000000000000001 /* FlagsRequestDiagnostics.swift */,
@@ -9298,8 +9286,6 @@
 				62FAD0013000000000000001 /* FlagKeyObfuscation.swift in Sources */,
 				F3A03120261203000000B001 /* FlagsSigningCertificate.swift in Sources */,
 				F3A03120261203000000B002 /* FlagsSigningChainVerifier.swift in Sources */,
-				F3A031202610270000000011 /* FlagsResponseSigning.swift in Sources */,
-				F3A031202612010000000012 /* FlagsResponseSigningProfile.swift in Sources */,
 				5B1D027D2E8D896300AB2391 /* FlagAssignmentsFetcher.swift in Sources */,
 				5B1D027E2E8D896300AB2391 /* FlagAssignmentsRequest.swift in Sources */,
 				1E79E229F6B1C7CDD2BEF55C /* FlagsStructuredFields.swift in Sources */,
@@ -9334,8 +9320,6 @@
 				F3A03120261203000000B003 /* FFEV1ChainCasesTests.swift in Sources */,
 				F3A03120261203000000B004 /* FlagsSigningChainVerifierTests.swift in Sources */,
 				F3A03120261203000000B005 /* FlagsSigningCertificateHardeningTests.swift in Sources */,
-				F3A031202610270000000013 /* FlagsResponseSigningTests.swift in Sources */,
-				F3A031202612010000000014 /* FlagsResponseSigningProfileTests.swift in Sources */,
 				5B1D027A2E8D6DE700AB2391 /* FlagAssignmentsFetcherTests.swift in Sources */,
 				B47730C1EEE863DAF5AE4298 /* FlagsResponseSignatureTests.swift in Sources */,
 				5B16A3732E8434200046A863 /* ExposureMocks.swift in Sources */,

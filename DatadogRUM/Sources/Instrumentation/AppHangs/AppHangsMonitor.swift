@@ -36,6 +36,7 @@ internal final class AppHangsMonitor {
         fatalErrorContext: FatalErrorContextNotifying,
         dateProvider: DateProvider,
         uuidGenerator: RUMUUIDGenerator,
+        eventsMapper: RUMEventsMapper,
         processID: UUID,
         isAppHangBacktraceEnabled: @escaping @Sendable () -> Bool = { true }
     ) {
@@ -52,7 +53,8 @@ internal final class AppHangsMonitor {
             fatalErrorContext: fatalErrorContext,
             processID: processID,
             dateProvider: dateProvider,
-            uuidGenerator: uuidGenerator
+            uuidGenerator: uuidGenerator,
+            eventsMapper: eventsMapper
         )
     }
 
@@ -62,7 +64,8 @@ internal final class AppHangsMonitor {
         fatalErrorContext: FatalErrorContextNotifying,
         processID: UUID,
         dateProvider: DateProvider,
-        uuidGenerator: RUMUUIDGenerator
+        uuidGenerator: RUMUUIDGenerator,
+        eventsMapper: RUMEventsMapper
     ) {
         self.watchdogThread = watchdogThread
         self.nonFatalHangsHandler = NonFatalAppHangsHandler()
@@ -71,7 +74,8 @@ internal final class AppHangsMonitor {
             fatalErrorContext: fatalErrorContext,
             processID: processID,
             dateProvider: dateProvider,
-            uuidGenerator: uuidGenerator
+            uuidGenerator: uuidGenerator,
+            eventsMapper: eventsMapper
         )
     }
 
@@ -97,6 +101,21 @@ extension AppHangsMonitor: AppHangsObservingThreadDelegate {
     func hangEnded(_ hang: AppHang, duration: TimeInterval) {
         fatalHangsHandler.endHang()
         nonFatalHangsHandler.endHang(appHang: hang, duration: duration)
+    }
+}
+
+extension AppHangsMonitor: FeatureMessageReceiver {
+    /// Receives the active RUM view sent by `FatalErrorContextNotifier` and updates the pending fatal App Hang with it.
+    /// Other messages are ignored.
+    /// - Parameters:
+    ///   - message: The feature message.
+    ///   - core: The core instance.
+    /// - Returns: Always `false`, because it doesn't block the message propagation.
+    func receive(message: FeatureMessage, from core: DatadogCoreProtocol) -> Bool {
+        if case let .payload(view as RUMViewEvent) = message {
+            fatalHangsHandler.update(view: view)
+        }
+        return false
     }
 }
 
