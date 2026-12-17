@@ -20,7 +20,7 @@
       "update": false,
       "note": "update false keeps this pin in the weekly --update run, because main has no feature-flags-v1 folder before ffe-system-test-data#95 merges. Remove it when the pin moves to the #95 merge commit.",
       "destination": "DatadogFlags/Fixtures/feature-flags-v1-chain",
-      "commit": "97dbcf6c9a042de4ab6740ee95daffdff44d10ab",
+      "commit": "823bc89f6127e34c89d442df485617482cfe8edd",
       "files": {
         "LICENSE": "LICENSE",
         "NOTICE": "NOTICE"
@@ -31,7 +31,7 @@
       "kind": "files",
       "prefix": "response-signing/v1/",
       "destination": "DatadogFlags/Fixtures/response-signing-v1",
-      "commit": "97dbcf6c9a042de4ab6740ee95daffdff44d10ab",
+      "commit": "823bc89f6127e34c89d442df485617482cfe8edd",
       "files": {
         "LICENSE": "LICENSE",
         "NOTICE": "NOTICE"
