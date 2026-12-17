@@ -54,6 +54,10 @@ internal enum FlagsSigningChainVerifier {
     /// The longest leaf validity, `notAfter - notBefore`: 120 days and 5 minutes, as in the profile.
     static let maximumLeafLifetime: TimeInterval = 120 * 86_400 + 300
 
+    /// The host prefixes of the flags endpoints of a site: the precompute host (the default) and the legacy host. They
+    /// share the signing leaf of their DC.
+    static let endpointPrefixes = ["compute.", "preview."]
+
     /// One entry for each environment. Only staging (`datad0g.com`) serves signed assignments. An environment can
     /// have more than one root, so a new root can be added before the old root is removed.
     static let environments: [Environment] = [
