@@ -35,6 +35,7 @@ internal final class ImageSnapshotCache {
         let renderBounds: CGRect
         let bounds: CGRect
         let dependencies: [CALayerReference]
+        let excludesMask: Bool
         var lastFrameNumber: UInt64
     }
 
@@ -102,7 +103,8 @@ internal final class ImageSnapshotCache {
             localRect: metadata.localRect,
             renderBounds: metadata.renderBounds,
             bounds: metadata.bounds,
-            dependencies: metadata.dependencies
+            dependencies: metadata.dependencies,
+            excludesMask: metadata.excludesMask
         )
     }
 
@@ -120,6 +122,7 @@ internal final class ImageSnapshotCache {
             renderBounds: snapshotData.renderBounds,
             bounds: snapshotData.bounds,
             dependencies: snapshotData.dependencies,
+            excludesMask: snapshotData.excludesMask,
             lastFrameNumber: frameNumber
         )
     }
