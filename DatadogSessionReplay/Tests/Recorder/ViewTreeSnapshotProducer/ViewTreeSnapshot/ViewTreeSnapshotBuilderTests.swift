@@ -261,12 +261,14 @@ class ViewTreeSnapshotBuilderTests: XCTestCase {
     func testWhenCreatingSnapshotOfMultipleRootViews_itRecordsAllInBackToFrontOrder() throws {
         // Given
         let baseWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+        baseWindow.isHidden = false
         baseWindow.backgroundColor = .white
         let baseLabel = UILabel(frame: CGRect(x: 10, y: 10, width: 100, height: 20))
         baseLabel.text = "Base"
         baseWindow.addSubview(baseLabel)
 
         let overlayWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+        overlayWindow.isHidden = false
         let alertLabel = UILabel(frame: CGRect(x: 40, y: 200, width: 240, height: 40))
         alertLabel.text = "Cancel your flight"
         overlayWindow.addSubview(alertLabel)
