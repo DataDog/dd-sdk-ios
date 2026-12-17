@@ -63,9 +63,13 @@ public enum Flags {
         /// Default: `nil`.
         public var customFlagsHeaders: [String: String]?
 
-        /// Optional assignment response verification. Internal in this SDK version: no public option sets it, so it
-        /// is always off in apps. Default: off.
-        internal var experimentalResponseSigning = ResponseSigningConfiguration()
+        /// Experimental. The API can change or be removed in a minor release, based on customer feedback.
+        ///
+        /// Optional assignment response verification. Default: off.
+        /// It works on the Datadog flags endpoint of each site, the default when `customFlagsEndpoint` is not set.
+        /// On a custom or proxy endpoint, `observe` is ignored with a warning, and `required` fails closed with an error.
+        /// Required mode keeps verified flags in memory only and returns defaults after a restart and after proof expiry.
+        public var experimentalResponseSigning: ResponseSigningConfiguration
 
         /// The maximum time to wait for the first evaluation context to become ready.
         ///
@@ -193,6 +197,7 @@ public enum Flags {
         ///   - flagSelection: Loads only the flags that match these tags or key patterns. Default: `nil`.
         ///   - staleAfter: The age after which served flags have reason `STALE`, in seconds. Default: `nil` (no limit).
         ///   - expireAfter: The maximum age of served flags from the start of their request, in seconds. Default: `nil` (no limit).
+        ///   - experimentalResponseSigning: Experimental. Optional verification on the Datadog flags endpoints. Default: off.
         public init(
             gracefulModeEnabled: Bool = true,
             customFlagsEndpoint: URL? = nil,
@@ -206,7 +211,8 @@ public enum Flags {
             rumIntegrationEnabled: Bool = true,
             flagSelection: FlagSelection? = nil,
             staleAfter: TimeInterval? = nil,
-            expireAfter: TimeInterval? = nil
+            expireAfter: TimeInterval? = nil,
+            experimentalResponseSigning: ResponseSigningConfiguration = .init()
         ) {
             self.gracefulModeEnabled = gracefulModeEnabled
             self.customFlagsEndpoint = customFlagsEndpoint
@@ -218,6 +224,7 @@ public enum Flags {
             self.trackEvaluations = trackEvaluations
             self.evaluationFlushInterval = evaluationFlushInterval
             self.rumIntegrationEnabled = rumIntegrationEnabled
+            self.experimentalResponseSigning = experimentalResponseSigning
             self.flagSelection = flagSelection
             self.staleAfter = staleAfter
             self.expireAfter = expireAfter

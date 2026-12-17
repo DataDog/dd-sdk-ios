@@ -1157,13 +1157,12 @@ final class FlagsResponseSigningCorpusTests: XCTestCase {
 // MARK: - Response signing in the fetch and the repository
 
 extension FlagsError {
-    /// The reason of a response signing failure, or `nil` for another error. Response signing is internal in this SDK
-    /// version, so the reason is the underlying error of `networkError` (see `FlagsError.responseSigningFailed(_:)`).
-    var responseSigningFailureReason: FlagsSigningError? {
-        guard case .networkError(let error) = self else {
+    /// The reason of `responseSigningFailed(reason:)`, or `nil` for another error.
+    var responseSigningFailureReason: Flags.ResponseSigningFailureReason? {
+        guard case .responseSigningFailed(let reason) = self else {
             return nil
         }
-        return error as? FlagsSigningError
+        return reason
     }
 }
 
@@ -1180,7 +1179,7 @@ private typealias Transport = (URLRequest, @escaping (Result<(Data, HTTPURLRespo
 private let signingTestEndpoint = URL(string: "https://flags.example.test/precompute-assignments")!
 private let stagingEndpoint = URL(string: "https://preview.ff-cdn.datad0g.com/precompute-assignments")!
 
-private func signingReason<T>(_ result: Result<T, FlagsError>?) -> FlagsSigningError? {
+private func signingReason<T>(_ result: Result<T, FlagsError>?) -> Flags.ResponseSigningFailureReason? {
     guard case .failure(let error)? = result else {
         return nil
     }
@@ -1651,26 +1650,28 @@ final class FlagsResponseSigningTests: XCTestCase {
         }
     }
 
-    func testEveryReasonCodeIsKebabCaseWithALogMessageAndAnErrorReason() {
-        let codes: [(FlagsSigningError, String)] = [
-            (.unsupportedRequest, "unsupported-request"),
-            (.unavailableCrypto, "unavailable-crypto"),
-            (.missingAnchor, "missing-anchor"),
-            (.missingProof, "missing-proof"),
-            (.invalidProof, "invalid-proof"),
-            (.responseTooLarge, "response-too-large"),
-            (.invalidCertificate, "invalid-certificate"),
-            (.invalidSignature, "invalid-signature"),
-            (.expiredProof, "expired-proof"),
-            (.unsupportedSite, "unsupported-site"),
-            (.revokedCertificate, "revoked-certificate")
+    func testEveryReasonCodeIsKebabCaseWithALogMessageAndAPublicReason() {
+        let codes: [(FlagsSigningError, Flags.ResponseSigningFailureReason, String)] = [
+            (.unsupportedRequest, .unsupportedRequest, "unsupported-request"),
+            (.unavailableCrypto, .unavailableCrypto, "unavailable-crypto"),
+            (.missingAnchor, .missingAnchor, "missing-anchor"),
+            (.missingProof, .missingProof, "missing-proof"),
+            (.invalidProof, .invalidProof, "invalid-proof"),
+            (.responseTooLarge, .responseTooLarge, "response-too-large"),
+            (.invalidCertificate, .invalidCertificate, "invalid-certificate"),
+            (.invalidSignature, .invalidSignature, "invalid-signature"),
+            (.expiredProof, .expiredProof, "expired-proof"),
+            (.unsupportedSite, .unsupportedSite, "unsupported-site"),
+            (.revokedCertificate, .revokedCertificate, "revoked-certificate")
         ]
-        for (code, raw) in codes {
+        for (code, publicReason, raw) in codes {
             XCTAssertEqual(code.rawValue, raw)
-            XCTAssertEqual(FlagsError.responseSigningFailed(code).responseSigningFailureReason, code, raw)
+            XCTAssertEqual(code.publicReason, publicReason, raw)
+            XCTAssertEqual(publicReason.rawValue, raw)
             XCTAssertTrue(code.logMessage.hasPrefix("Flag response signing failed (\(raw)): "), raw)
             XCTAssertTrue(code.logMessage.hasSuffix("."), raw)
         }
+        XCTAssertEqual(Flags.ResponseSigningFailureReason(rawValue: "missing-proof"), .missingProof)
         XCTAssertEqual(
             FlagsSigningError.missingProof.logMessage,
             "Flag response signing failed (missing-proof): the response has no signature headers. A proxy, CDN or custom endpoint removed the signature headers, or the organization is not enrolled."
@@ -2231,7 +2232,7 @@ final class FlagsResponseSigningTests: XCTestCase {
                 h.set()
                 h.fetcher.completeVerified(index: 0, expiry: 200)
                 XCTAssertEqual(h.results.count, 1)
-                XCTAssertEqual(signingReason(h.results.last), FlagsSigningError.expiredProof)
+                XCTAssertEqual(signingReason(h.results.last), Flags.ResponseSigningFailureReason.expiredProof)
                 XCTAssertEqual(h.state, .error)
                 XCTAssertFalse(h.hasFlag)
                 XCTAssertEqual(h.fetcher.expiredProofReports, 1)
@@ -2303,7 +2304,7 @@ final class FlagsResponseSigningTests: XCTestCase {
                 repository.state.addListener(listener)
                 defer { repository.state.removeListener(listener) }
                 let failed = point != .afterInstall
-                XCTAssertEqual(signingReason(try setContext(repository)), failed ? FlagsSigningError.expiredProof : nil, label)
+                XCTAssertEqual(signingReason(try setContext(repository)), failed ? Flags.ResponseSigningFailureReason.expiredProof : nil, label)
                 if failed {
                     XCTAssertNil(repository.flagAssignments(), label)
                     XCTAssertEqual(repository.state.currentState, .error, label)

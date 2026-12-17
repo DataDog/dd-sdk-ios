@@ -695,7 +695,7 @@ extension Flags {
     /// Experimental. The API can change or be removed in a minor release, based on customer feedback.
     ///
     /// Controls optional verification of assignment responses.
-    internal enum ResponseSigningMode {
+    public enum ResponseSigningMode {
         /// Preserve ordinary request and cache behavior without signing work.
         case off
         /// Accept otherwise-valid assignments when verification fails. Intended for initial rollout.
@@ -719,8 +719,8 @@ extension Flags {
     /// often than that. In `required` mode, when a proof expires, the client state changes to `error` and evaluations
     /// return defaults. When a refresh of the same context fails while its verified flags are still current, the
     /// client keeps them and its state changes to `stale`. A new verified response returns the state to `ready`.
-    internal struct ResponseSigningConfiguration {
-        var mode: ResponseSigningMode
+    public struct ResponseSigningConfiguration {
+        public var mode: ResponseSigningMode
         /// Test-only trust anchors in DER form. Production code never sets them, and a response never supplies them.
         internal var trustedRootCertificates: [Data]
         /// Test-only site of `trustedRootCertificates`. The expected leaf SAN host is `ff-cdn.` + this site.
@@ -728,7 +728,7 @@ extension Flags {
         /// The lowest time, in Unix seconds, that the verifier uses as the device clock. See `FlagsResponseVerifier.buildFloor`.
         internal var buildFloor: UInt64
 
-        init(mode: ResponseSigningMode = .off) {
+        public init(mode: ResponseSigningMode = .off) {
             self.init(
                 mode: mode,
                 trustedRootCertificates: [],
@@ -837,6 +837,9 @@ extension FlagsSigningError {
         case .revokedCertificate: return "The draft revocation rule rejected this certificate"
         }
     }
+
+    /// The public reason of `FlagsError.responseSigningFailed`, with the same code.
+    var publicReason: Flags.ResponseSigningFailureReason { .init(rawValue: rawValue) }
 
     /// `Flag response signing failed (<code>): <what failed>. <fix hint>.`
     var logMessage: String { "Flag response signing failed (\(rawValue)): \(failure). \(hint)." }

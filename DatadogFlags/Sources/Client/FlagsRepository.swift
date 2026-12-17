@@ -1570,7 +1570,7 @@ extension FlagsRepository: FlagsRepositoryProtocol {
                     self.flagAssignmentsFetcher.reportExpiredProof(response.verification)
                 }
                 admittedResult = .failure(
-                    expired ? .responseSigningFailed(.expiredProof) : .invalidResponse
+                    expired ? .responseSigningFailed(reason: .expiredProof) : .invalidResponse
                 )
             } else {
                 admittedResult = validated
@@ -1740,7 +1740,7 @@ extension FlagsRepository: FlagsRepositoryProtocol {
                 }
                 if expiredAtInstall {
                     self.flagAssignmentsFetcher.reportExpiredProof(flagsData.verification)
-                    fail(.responseSigningFailed(.expiredProof)) { operationCompletion }
+                    fail(.responseSigningFailed(reason: .expiredProof)) { operationCompletion }
                     return
                 }
                 guard let versionAfterSuccess else {
@@ -1763,7 +1763,7 @@ extension FlagsRepository: FlagsRepositoryProtocol {
                     self.flagAssignmentsFetcher.reportExpiredProof(flagsData.verification)
                     let notifyExpiry = self.applyVerifiedExpiryWithoutNotifying()
                     complete(
-                        .failure(.responseSigningFailed(.expiredProof)),
+                        .failure(.responseSigningFailed(reason: .expiredProof)),
                         notifyListeners: {
                             notifyListeners?()
                             notifyExpiry?()
