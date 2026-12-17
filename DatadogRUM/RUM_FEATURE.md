@@ -1,7 +1,7 @@
 ---
-last_updated: 2026-11-24
-sdk_version: 3.23.0
-verified_against_commit: 1f00346a6
+last_updated: 2026-12-16
+sdk_version: 3.24.0
+verified_against_commit: 5fab4bfc7
 tracked_files:
   - DatadogRUM/Sources/RUM.swift
   - DatadogRUM/Sources/RUMConfiguration.swift
@@ -82,6 +82,7 @@ RUM.enable(
             // Note: in registered-delegate mode (enableDurationBreakdown), `data` is:
             //   - nil for media types (image/*, video/*, audio/*, application/octet-stream)
             //   - nil for responses over 512 KB (all other types)
+            // For async/await, `data` is provided for `data(for:)` / `data(from:)` but nil for async upload/download/bytes.
             resourceAttributesProvider: { request, response, data, error in
                 return ["custom.attribute": "value"]
             },
@@ -286,6 +287,8 @@ Event mappers allow modifying or dropping events before upload:
 
 **Note**: To filter views, use view predicates instead of the mapper.
 
+`errorEventMapper` also applies to fatal App Hangs and watchdog terminations, which are sent on the next app launch. Dropping them is not supported: if `errorEventMapper` returns `nil`, the unmodified error is sent and a warning is logged. Their view update is built from the last view, which `viewEventMapper` already mapped, so the mapper isn't applied again.
+
 Keep mappers fast and make no assumptions about the thread they run on. Do not dispatch to other queues from a mapper: dispatching synchronously to the main queue (e.g. `DispatchQueue.main.sync`) may cause a deadlock.
 
 ### Feature Flags
@@ -318,6 +321,7 @@ Keep mappers fast and make no assumptions about the thread they run on. Do not d
 When `Datadog.Configuration.remoteConfiguration` is set, Core fetches and caches a configuration document from the Datadog CDN. If one is available (from cache or from the initial fetch) when `RUM.enable(with:)` runs, it is merged onto the in-code `RUM.Configuration` **once**, before the feature starts — not applied live afterward, so a later CDN refresh during the same session has no effect until the next process launch.
 
 - **`rum` namespace** overrides: `telemetrySampleRate`, `trackAnonymousUser`, `trackFrustrations`, `longTaskThreshold`/`appHangThreshold` (an explicit `enabled: false` disables the feature regardless of threshold), `vitalsUpdateFrequency`, `trackBackgroundEvents`/`trackSlowFrames`/`trackWatchdogTerminations` (except on macOS), `trackUserInteractions` (except on watchOS), and `trackMemoryWarnings` (except on watchOS and macOS). `trackResources` and `trackUserInteractions` have no direct stored property — they toggle whether `urlSessionTracking` / the action predicates are present, installing a default implementation only if the developer left them unset.
+- **`rum.disallowList`** replaces the in-code `urlSessionTracking.disallowList` (an empty list clears it). It is applied after the `trace` namespace, so it also covers instrumentation enabled by `trace`, but it never enables URLSession instrumentation on its own. The remote document is served from a public CDN, so patterns should not contain sensitive paths.
 - **`trace` namespace** configures distributed tracing on RUM's own URLSession instrumentation (traced hosts, sample rate, header/propagator types, injection strategy), merged field by field onto any in-code `urlSessionTracking.firstPartyHostsTracing`. An explicit `rum.trackResources == false` disables that instrumentation and suppresses `trace` entirely, regardless of the hosts it declares.
 - A parameter the remote configuration omits keeps its in-code value. Passing `nil` (no remote configuration fetched) leaves the configuration unchanged.
 - See `RUMConfiguration+RemoteConfiguration.swift` for the full merge rules, and `DatadogTrace/TRACE_FEATURE.md#remote-configuration` for how Trace's own remote `trace.sampleRate` differs from this one (RUM owns propagation enablement; Trace only owns its default tracer's span sample rate).
@@ -366,6 +370,7 @@ WebView RUM events are linked to the most recent native view with Session Replay
 - All automatic tracking can be disabled by not setting predicates; manual tracking always available via `RUMMonitor.shared()`
 - If an automatically tracked URLSession transfer fails after receiving HTTP headers, RUM reports one network Error with the received status and no completed Resource. Complete responses, including empty HEAD/204 and HTTP error-status responses without a transport error, keep the Resource path. Use `errorEventMapper` to modify or drop the failed-transfer Error.
 - A tracked Resource completion updates action counters only in its owning view. Within that view, it still updates the current eligible action; it does not bind the completion to the action that was active when the request started.
-- A manual Resource still pending when its session expires (timeout or max duration) is dropped: its later stop sends no event and doesn't update actions in the new session. After `stopSession()`, pending Resources still complete.
+- A manual Resource still pending when its session expires (timeout or max duration) is dropped: its later stop sends no event and doesn't update actions in the new session. After `stopSession()`, pending Resources still complete, unless the stopped session times out or reaches its maximum duration first: it is then dropped with its pending Resources in the same way, and no new session is started from it.
 - After `stopSession()`, a watchdog termination is not reported until a view of a new session is tracked.
+- A watchdog termination is reported only if the app was in the foreground when it was killed: active, or inactive in the foreground (e.g. a hang during launch, or under a system overlay). Apps killed in the background are not reported, including after a background launch or after moving to the background while RUM was starting. Detection is also skipped on simulators, with a debugger attached, and after an app or OS update, a reboot, a crash, or a normal termination.
 - For completed Resources, URLSession metrics populate `delivery_type` and `transfer_size` when available.

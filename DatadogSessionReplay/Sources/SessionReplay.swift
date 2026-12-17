@@ -109,6 +109,7 @@ public enum SessionReplay {
         )
 
         core.telemetry.configuration(
+            experimentalFeatures: configuration.featureFlags.telemetryValues,
             defaultPrivacyLevel: nil,
             textAndInputPrivacyLevel: configuration.textAndInputPrivacyLevel.rawValue,
             imagePrivacyLevel: configuration.imagePrivacyLevel.rawValue,

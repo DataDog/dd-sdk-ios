@@ -18,6 +18,8 @@ internal struct FlagsFeature: DatadogRemoteFeature {
     let flagAssignmentsFetcher: any FlagAssignmentsFetching
     let flagSelection: CanonicalFlagSelection?
     let initializationTimeout: TimeInterval?
+    let staleAfter: TimeInterval?
+    let expireAfter: TimeInterval?
     let requestBuilder: any FeatureRequestBuilder
     let messageReceiver: any FeatureMessageReceiver
     let clientRegistry: FlagsClientRegistry
@@ -42,19 +44,27 @@ internal struct FlagsFeature: DatadogRemoteFeature {
             featureScope: featureScope
         )
         initializationTimeout = configuration.initializationTimeout
+        let ageLimits = FlagsAgeLimits(staleAfter: configuration.staleAfter, expireAfter: configuration.expireAfter)
+        if ageLimits.staleAfterIsIgnored {
+            DD.logger.warn(FlagsAgeLimits.staleAfterNotLessThanExpireAfterWarning)
+        }
+        staleAfter = ageLimits.staleAfter
+        expireAfter = ageLimits.expireAfter
         requestBuilder = ExposureRequestBuilder(
             customIntakeURL: configuration.customExposureEndpoint,
             telemetry: featureScope.telemetry
         )
-        messageReceiver = NOPFeatureMessageReceiver()
+        let consent = ExposureTrackingConsent()
+        messageReceiver = consent
         clientRegistry = FlagsClientRegistry()
         makeExposureLogger = { featureScope in
-            guard configuration.trackExposures else {
-                return NOPExposureLogger()
-            }
+            let tracker = ExposureTracker()
+            consent.register(tracker)
             return ExposureLogger(
                 dateProvider: SystemDateProvider(),
-                featureScope: featureScope
+                featureScope: featureScope,
+                sendsExposures: configuration.trackExposures,
+                loggedExposures: tracker
             )
         }
 
@@ -91,6 +101,36 @@ internal struct FlagsFeature: DatadogRemoteFeature {
         performanceOverride = PerformancePresetOverride(maxObjectsInFile: 50)
 
         issueReporter = IssueReporter.default(isGracefulModeEnabled: configuration.gracefulModeEnabled)
+    }
+}
+
+internal final class ExposureTrackingConsent: FeatureMessageReceiver {
+    private struct State {
+        let trackers = NSHashTable<ExposureTracker>.weakObjects()
+        // Evaluations can briefly use the previous cache while the core consent update is in transit.
+        var consent: TrackingConsent = .pending
+    }
+
+    @ReadWriteLock
+    private var state = State()
+
+    func register(_ tracker: ExposureTracker) {
+        _state.mutate { $0.trackers.add(tracker) }
+    }
+
+    func receive(message: FeatureMessage, from core: DatadogCoreProtocol) -> Bool {
+        guard case .context(let context) = message else {
+            return false
+        }
+        var trackers: [ExposureTracker] = []
+        _state.mutate { state in
+            if state.consent == .notGranted, context.trackingConsent != .notGranted {
+                trackers = state.trackers.allObjects
+            }
+            state.consent = context.trackingConsent
+        }
+        trackers.forEach { $0.clear() }
+        return true
     }
 }
 

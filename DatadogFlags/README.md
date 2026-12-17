@@ -30,6 +30,79 @@ Each client keeps its own configuration and current policy. If a client name alr
 
 This option controls evaluation telemetry only. Exposure events can still contain subject data. It does not replace the SDK tracking-consent API.
 
+## Evaluating flags without tracking
+
+Create a separate client with tracking turned off to read a flag without recording it, for example to choose notification content when the notification is sent. Record the exposure later by evaluating the flag through a client that tracks it:
+
+```swift
+// In an async throwing context.
+Flags.enable()
+let peekClient = FlagsClient.create(
+    configuration: .init(trackExposures: false, trackEvaluations: false),
+    name: "peek"
+)
+let client = FlagsClient.create()
+
+// Give both clients the same context, and wait for each fetch before reading flags.
+let context = FlagsEvaluationContext(targetingKey: "user-123")
+try await peekClient.setEvaluationContext(context)
+try await client.setEvaluationContext(context)
+
+let variant = peekClient.getStringValue(key: "notification-copy", defaultValue: "control")
+
+// Later, when the user opens the notification:
+_ = client.getStringValue(key: "notification-copy", defaultValue: "control")
+```
+
+- `trackExposures: false`: the client's evaluations are not exposures. It sends no exposure events, gives the OpenFeature provider's `ExposureHook` no exposure, and records nothing in its exposure cache, so a later evaluation of the same flag and subject through another client still counts as a new exposure, if the allocation logs exposures.
+- `trackEvaluations: false`: the client sends no evaluation events and adds no feature flag evaluations to RUM.
+
+Both default to `true` and can only narrow the SDK-wide `Flags.Configuration` settings `trackExposures`, `trackEvaluations` and `rumIntegrationEnabled`; they never re-enable tracking turned off there. Flag values and assignments are unchanged. Each client fetches its own assignments, so give both clients the same evaluation context. The second client makes one more request, and its variant can differ if the flag changes between the two fetches. If a client name already exists, `create` returns that client and keeps its original configuration.
+
+## Flag age limits
+
+Two optional limits control how long a client serves flags without a fresh response. Both are in seconds (`TimeInterval`), and both count from the start of the request that fetched the flags:
+
+- `staleAfter`: past this age, the client still serves the flags. Evaluations return the flag value and variant with reason `STALE`, and the state changes from `.ready` to `.stale`.
+- `expireAfter`: past this age, the client stops serving the flags. Evaluations return the defaults. This protects against a freeze attack: an attacker who blocks or drops fresh flag responses cannot make the client use old flags without limit.
+
+```swift
+Flags.enable(with: Flags.Configuration(
+    staleAfter: 60 * 60,         // 1 hour: serve with reason STALE
+    expireAfter: 24 * 60 * 60    // 24 hours: serve defaults
+))
+```
+
+`staleAfter` rules:
+
+- The default is `nil`: no limit. `.infinity` is also no limit. A negative value or NaN is 0: every served value has reason `STALE`.
+- `STALE` replaces the server reason and `CACHED`. The evaluation has no error. The SDK still records exposures and evaluations for these values.
+- Only a `.ready` client changes to `.stale` because of the age. The OpenFeature provider then sends one stale event. A client that is already `.stale` after a failed refresh stays `.stale`, and its served values get reason `STALE`.
+- While a context update is in progress, the state stays `.reconciling`. Evaluations of the served flags can still return reason `STALE`.
+- If a response arrives when its request is already past `staleAfter` but not past `expireAfter`, the client serves and caches it. The state is `.stale`, and the context update succeeds.
+- A new response that is younger than `staleAfter` returns the client to `.ready`.
+- Cached flags past `staleAfter` load with reason `STALE`. Before the first `setEvaluationContext` call, the state stays `.notReady`.
+- The SDK logs a debug message once each time the flags reach `staleAfter`.
+- If `staleAfter` is not less than `expireAfter`, the SDK logs a warning at configuration, and the flags expire without a stale period.
+- The same clock rules as for `expireAfter` apply: a timer on the monotonic clock, a check on each evaluation, and the stored request time for cached flags.
+
+`expireAfter` rules:
+
+- The unit is seconds (`TimeInterval`). The default is `nil`: no limit. `.infinity` is also no limit. A negative value or NaN is 0, and the client serves no flags.
+- The client fetches flags only when the app calls `setEvaluationContext`. Past the limit, every flag returns its default until the app calls `setEvaluationContext` again and the fetch succeeds. Call it more often than the limit, for example when the app comes to the foreground.
+- The age counts from the start of the request that fetched the flags.
+- For flags fetched in this process, a timer on the monotonic clock retires them. A step back of the device clock cannot extend their age. When the device clock changes, the client sets the timer again from the monotonic clock.
+- A step forward of the device clock can retire flags early, at the next evaluation.
+- For flags loaded from the local cache, the age uses the stored request time on the device clock. The client keeps only the rest of the limit. A stored time after now (a device clock set back) counts as age 0. Cached flags with no stored time, or with a stored time that does not decode, do not load.
+- A step back of the device clock before a restart can extend the age of cached flags by the size of the step. This occurs again at each launch until a fetch succeeds. The client accepts this risk.
+- The limit applies to every fetch path: fresh flags, failed-refresh fallback, and flags loaded at startup. After a context change, the client never serves the cached flags of the new context when they are over the limit.
+- When the age reaches the limit, the client state becomes `.error`, evaluations return the application defaults, and the SDK logs a warning. The `dd_evaluation_telemetry_opt_out` decision of the retired flags stays until the app requests a context. A failed refresh does not bring the old flags back. A new successful response returns the state to `.ready` and starts a new limit.
+- Past the limit, each evaluation returns the default value with reason `ERROR` and `FlagEvaluationError.general`, also while a refresh is in flight. Before the first `setEvaluationContext` call, the error is `FlagEvaluationError.providerNotReady`. A cache that was already over the limit at launch was never served, so it reports `FlagEvaluationError.general` only for its own context.
+- Before the first `setEvaluationContext` call, the state stays `.notReady`. The client serves no flags that are over the limit.
+- A context update completes with `FlagsError.flagsExpired` when its response is already over the limit (for example, with a limit of 0), or when it fails after the limit retired the flags of the same context. A failure for another context reports its own error. A `FlagsError.assignmentAuthorizationFailed` failure keeps its own error, so the app can renew its token.
+- A response over the limit is not stored. The previously stored flags stay on disk, and the client does not serve them until a new response arrives. This also applies to stored flags with a stored time after now, and to a startup cache read that finishes after the response.
+- State listeners, and the OpenFeature provider events that they drive, can see `.error` more than once while the flags are over the limit. For example, each failed refresh moves the state from `.reconciling` back to `.error`. The `.error` provider event has no error code.
+
 ## Subject authorization for assignment downloads
 
 Subject authorization prevents the SDK from returning retained assignments for one subject while the app requests assignments for another subject. If your environment requires subject authorization, obtain a JWT for the subject from your backend and include it in the complete evaluation context update:
@@ -126,10 +199,10 @@ A later `setEvaluationContext` call can fetch assignments again.
 
 With either enabled mode, context isolation also applies when the timestamp attribute is absent.
 Before the first context update, evaluations return defaults with `providerNotReady`. During a valid context update or after a fetch failure,
-evaluations without readable assignments return `general` when a subject-authorization boundary is active and `providerNotReady` otherwise.
+evaluations without readable assignments return `general` when a subject-authorization boundary is active or the flags reached `expireAfter`, and `providerNotReady` otherwise.
 A malformed timestamp returns `invalidContext`. Disabled mode keeps previous assignments available while a refresh is pending.
 An invalid context does not overwrite or delete the last successful disk snapshot.
-Snapshots with an opt-out policy use cache version 3. Older SDKs that support only versions 1 or 2 cannot restore them.
+Snapshots with an opt-out policy use cache version 3, or version 4 when they also need original numeric tokens. Older SDKs that support only versions 1 or 2 cannot restore them.
 The current SDK still reads unfiltered snapshots in versions 1 and 2. Filtered snapshots from earlier development builds using those versions are rejected.
 
 Experimentation opt-out does not disable evaluation telemetry or RUM flag annotations.
@@ -140,15 +213,87 @@ Immediate withdrawal can change an enrolled subject's experience. Account for th
 
 Client configuration is fixed for each client name. Creating a client with an existing name returns the existing client, which keeps its original configuration.
 
+## Shared precomputed response tests
+
+The Flags module uses the JSON contract from [ffe-system-test-data](https://github.com/DataDog/ffe-system-test-data/tree/main/precomputed-assignments).
+This keeps response behavior consistent across mobile SDKs. The snapshot is test data only.
+It adds no runtime dependency and requires no Git submodule.
+
+`ci/feature-flags-precomputed-fixtures.json` lists the fixture sources. Each source has its own upstream path prefix, destination folder, commit pin and file map, so later fixture sets reuse the same pipeline. The `precomputed-assignments` source pins an upstream commit. Tests read the snapshot from the git-ignored `DatadogFlags/Fixtures/precomputed` folder, outside every SwiftPM target, so fixtures never reach a customer checkout. `SOURCE.json` records the source commit, the source prefix and file map, and the file digests. If the prefix or file map changes, the next run imports the source again.
+The runner discovers all nested JSON cases.
+Adding a case requires an upstream fixture change and a pin update. It requires no runner or filename-list change.
+Missing or empty fixtures fail the suite. Shared `_include` and `_skip` fields describe API applicability.
+Do not add local exclusions to hide failures.
+
+Diagnostic snapshots and native bridge exports omit numeric assignments with no representable Integer or Double value.
+Native typed getters still report `TYPE_MISMATCH` for these assignments. Valid zero values remain present.
+Caches that require original numeric metadata use version 4. Older readers ignore these caches and must refetch assignments;
+getters use application defaults until assignments become available. Other caches keep their existing versions.
+
+Numeric behavior follows the [shared numeric contract](https://github.com/DataDog/ffe-system-test-data/blob/main/precomputed-assignments/README.md#mobile-conformance-and-numeric-types).
+The native context API requires a string targeting key. Fixtures with `targetingKey: null` must declare this platform in `_skip` upstream; the runner reports an actionable fixture error if an applicable case violates that requirement.
+
+Upstream CI requires a generated obfuscated companion for each applicable plain fixture. It rejects missing, stale, or orphaned companions. Edit the plain case upstream and regenerate; do not maintain two sets of expectations. Dedicated malformed-encoding cases and fixed digest vectors remain separate.
+
+Cases cover values, defaults, errors, reasons, variants, emission gates, duplicate evaluations, and numeric boundaries.
+Obfuscation cases cover fixed digests, salts, Unicode, whitespace, malformed metadata, and plaintext event identity.
+The suite tests network decoding and serialized state. It checks real exposure and evaluation records. UTF-8 flag identity remains distinct during deduplication.
+
+Run from the repository root:
+
+```sh
+make feature-flags-fixtures-pull
+xcodebuild -workspace Datadog.xcworkspace -scheme DatadogFlags -destination '<installed simulator>' -only-testing:DatadogFlagsTests/CanonicalPrecomputedTests test
+```
+
+`make feature-flags-fixtures-pull` fetches the pinned commit of each source and records file digests in its `SOURCE.json`. When a local snapshot already matches its pin, it only verifies, without networking. `make test` runs it first for the `DatadogFlags` and `UnitTests-*` schemes, whose test plans include `DatadogFlagsTests`. The fetch has a time limit and retries 3 times.
+
+Move the pins to a reviewed upstream commit. A source keeps its pin when the new commit changes none of its files:
+
+```sh
+python3 ci/sync-feature-flags-precomputed-fixtures.py --update --ref <full-upstream-sha>
+```
+
+The importer copies committed bytes, regenerates the index, and removes deleted cases.
+It preserves Unity asset GUIDs where applicable. Do not edit fetched JSON or its checksums.
+Use `--update --source <local-checkout> --ref <commit>` to test an upstream fixture branch before publication.
+`--verify` checks that the local snapshot matches the pin without networking.
+
+The weekly `Feature flags precomputed fixtures` workflow opens a draft update PR that proposes the latest ffe-system-test-data `main` commit.
+It uses a short-lived token restricted to the default branch and this workflow.
+It waits when an update PR is already open. Normal SDK CI must pass before merge.
+If PR creation fails, the workflow retains the signed update branch for inspection and recovery.
+Merge the upstream fixture contract before merging its consumer PRs.
+The update workflow never merges or publishes an SDK release.
+
 ## Evaluation telemetry privacy
 
-Evaluation telemetry is protected by default. Each event sends the targeting key as `sha256_` followed by the lowercase hex SHA-256 of its UTF-8 bytes, and omits the evaluation context. An empty targeting key is sent as an empty string. Evaluations made before any context is set have no targeting key. A targeting key that is not valid UTF-16 is omitted, and the evaluation is still counted.
+Evaluation telemetry is protected by default. Each event sends the targeting key as `sha256_` followed by the lowercase hex SHA-256 of its UTF-8 bytes, and omits the evaluation context. An empty targeting key is sent as an empty string. With the default experimentation opt-out mode (`.disabled`), an evaluation made before a flags configuration is available sends its event with the targeting key omitted. With `.immediate` or `.futureExperimentsOnly`, an evaluation for a requested context whose configuration is still loading sends that context's targeting key in protected form. In both consent modes, the SDK omits a targeting key that fails strict UTF-8 encoding, such as one with an unpaired UTF-16 surrogate, and still counts the evaluation.
 
 The raw targeting key and the evaluation context are sent only when the flags configuration for the evaluated context enables full evaluation data. The SDK keeps that setting with the configuration it applies to, including when the configuration is restored from disk. A refresh changes later evaluations only. Events that are waiting to be sent keep the setting that applied when the flag was evaluated.
 
 Evaluation errors are reported only as `PROVIDER_NOT_READY`, `PROVIDER_FATAL`, `FLAG_NOT_FOUND`, `PARSE_ERROR`, `TYPE_MISMATCH`, `TARGETING_KEY_MISSING`, `INVALID_CONTEXT`, or `GENERAL`. Any other error is reported as `GENERAL`.
 
 These rules apply to evaluation telemetry only. They do not change assignment requests, targeting, or exposure events. The [evaluation telemetry control](#evaluation-telemetry-control) still suppresses evaluation telemetry for opted-out subjects.
+
+## Split features and exposures
+
+The flags configuration can carry `features` for the split that serves a flag. Each feature has a key, a value (string, number or boolean) and destinations:
+
+| Destination | Where the SDK puts the feature |
+| --- | --- |
+| `HOOK` | `FlagDetails.flagMetadata`, as `__dd_feature.<key>` (for example `__dd_feature.holdout.key`), and the exposure hook of the Datadog OpenFeature provider |
+| `EXPOSURE` | A `features` object on the exposure event |
+| `EVALUATION` | The evaluation-count bucket and its row |
+
+- Values in `flagMetadata` are `.string`, `.double` or `.bool`. The `__dd_feature.` prefix is the stable contract. A failed evaluation has an empty dictionary.
+- To record exposures in your own data store, use the `ExposureHook` of the Datadog OpenFeature provider ([dd-openfeature-provider-swift](https://github.com/DataDog/dd-openfeature-provider-swift)). It receives each evaluation with the exposure decision that the SDK uses for Datadog.
+- The SDK makes one exposure decision for each evaluation. An exposure is a successful evaluation of an allocation that logs exposures. The provider's hook also requires a non-blank allocation key and variant.
+- Each client deduplicates exposures in memory, for up to 5,000 subject and flag pairs. The cache keeps the latest assignment for each subject and flag. After an exposure of another assignment, an eviction, or an app restart, the next exposure is new. Clients keep deduplicating while tracking consent is denied. Once Flags observes consent changing from denied to pending or granted, each client starts with an empty cache.
+- With `trackExposures` set to `false`, the SDK stops sending exposures to Datadog and keeps deduplicating them, so the provider's hook keeps correct decisions. `FlagsClient.Configuration.trackExposures` set to `false` goes further for one client: its evaluations are not exposures, for Datadog or for the hook. Evaluation counts keep their usual behaviour.
+- The SDK records an exposure when the flag resolves in the native client. OpenFeature Swift hooks are non-throwing, so the result that the provider returns is final. Inside an OpenFeature `MultiProvider`, the SDK records exposures for every evaluation of the Datadog provider. A strategy that evaluates every provider and picks one, such as a comparison strategy, can make the SDK record an exposure for a result that the app discards.
+- Evaluations through the internal bridge (React Native) record exposures in the same cache.
+- Evaluations made directly through `FlagsClient` on the same client also record exposures in this cache and skip the provider's `ExposureHook`. When you use the hook, evaluate those flags through OpenFeature.
 
 ## Usage attribution
 

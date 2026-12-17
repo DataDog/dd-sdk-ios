@@ -1,5 +1,34 @@
 # Unreleased
 
+# 3.24.0 / 17-12-2026
+
+- [FEATURE] Add macOS support for native AppKit and SwiftUI apps on macOS 12.0 and later, through Swift Package Manager. RUM, Logs, Trace, Crash Reporting, WebView Tracking, and Feature Flags are available. Session Replay and Profiling are not available on macOS, and Mac Catalyst apps are not supported. See [#3440][]
+- [FEATURE] RUM: Remote configuration can override `URLSessionTracking.disallowList`, so you can change which URLs are excluded from resource tracking without an app release. See [#3501][]
+- [FEATURE] Flags: Add `staleAfter` and `expireAfter` to `Flags.Configuration` to limit how long flags are served without being refreshed. Both are off by default. Adds `FlagsError.flagsExpired`; exhaustive switches need the new case. See [#3544][]
+- [FEATURE] Flags: Add `trackExposures` and `trackEvaluations` to `FlagsClient.Configuration` to turn off exposure logging or evaluation reporting for a single client. See [#3510][]
+- [FEATURE] Flags: Add `FlagDetails.flagMetadata` to read the metadata attached to an evaluated flag. See [#3468][]
+- [IMPROVEMENT] Trace: Flatten dictionary values in span tags into one tag per field (for example `context.foo`) instead of a single JSON string. Adds `setTag:dictionaryValue:` to `OTSpan` for Objective-C. See [#3067][] and [#3392][]
+- [IMPROVEMENT] Trace: Add `computeClientSideStats` to `Trace.Configuration` and `DDTraceConfiguration` to enable client-side APM stats. It replaces the `clientSideStats` feature flag, which is deprecated but still works. See [#3518][]
+- [IMPROVEMENT] Flags: Fetch flag assignments from `compute.ff-cdn.<site>` instead of `preview.ff-cdn.<site>`. If your network allowlist includes the previous host, add the new one. See [#3582][]
+- [FIX] RUM: Fix lost or outdated global attributes when they are updated concurrently from multiple threads, including in crash and fatal App Hang reports. See [#3488][] and [#3490][]
+- [FIX] RUM: Keep global attributes in the final update of a view when another view starts with the same key. See [#3552][]
+- [FIX] RUM: Provide response data to `resourceAttributesProvider` for async/await `URLSession.data(for:)` and `data(from:)` requests. See [#1680](https://github.com/DataDog/dd-sdk-ios/issues/1680) and [#3481][]
+- [FIX] RUM: Fix fatal App Hangs not marking their view as crashed when the view was updated during the hang. See [#3581][]
+- [FIX] RUM: Apply `errorEventMapper` to fatal App Hangs and Watchdog Terminations. See [#3581][]
+- [FIX] RUM: Stop reporting Watchdog Terminations for apps killed in the background, and report them for apps killed while inactive in the foreground, such as during a hang at launch. See [#3586][]
+- [FIX] RUM: Fix events being recorded under two sessions when a session stopped with `stopSession()` still had a pending resource. See [#3594][]
+- [FIX] RUM: Omit the action loading time when an action ends before its start time, instead of reporting a negative value. See [#3513][]
+- [FIX] Fix SDK initialization failing on tvOS when `remoteConfiguration` is set. See [#3578][]
+- [FIX] Fix `Datadog.clearAllData()` blocking the calling thread while client-side APM stats are exported. See [#3539][]
+- [FIX] Flags: Return the default value instead of a rounded value when a numeric flag can't be read exactly in the requested type. One invalid value no longer invalidates the other flags in the response. See [#3397][]
+- [FIX] Flags: Record exposures again after tracking consent is denied and later granted. See [#3538][]
+- [FIX] Profiling: Fix CPU sampling continuing after profiling stops. See [#3540][]
+- [FIX] Session Replay: Fix a crash when recording text with an invalid layout. See [#3599][]
+- [FIX] Session Replay: Fix the first letter of some masked text staying visible in composition tree recording. See [#3596][]
+- [FIX] Session Replay: Fix some SwiftUI content, such as views with a shadow, disappearing from replays while scrolling in composition tree recording. See [#3576][]
+- [FIX] Session Replay: Fix recording a single gray shape instead of the screen when a `UISplitViewController` is collapsed on iOS 27. See [#3601][]
+- [FIX] Session Replay: Fix colors outside the sRGB gamut, such as Display P3 colors, being recorded incorrectly. See [#3504][]
+
 # 3.23.0 / 24-11-2026
 
 - [FEATURE] Add the anonymous user ID to Trace spans as `meta.usr.anonymous_id`. See [#3480][]
@@ -1398,6 +1427,33 @@ Release `2.0` introduces breaking changes. Follow the [Migration Guide](MIGRATIO
 [#3489]: https://github.com/DataDog/dd-sdk-ios/pull/3489
 [#3492]: https://github.com/DataDog/dd-sdk-ios/pull/3492
 [#3463]: https://github.com/DataDog/dd-sdk-ios/pull/3463
+[#3544]: https://github.com/DataDog/dd-sdk-ios/pull/3544
+[#3440]: https://github.com/DataDog/dd-sdk-ios/pull/3440
+[#3468]: https://github.com/DataDog/dd-sdk-ios/pull/3468
+[#3501]: https://github.com/DataDog/dd-sdk-ios/pull/3501
+[#3510]: https://github.com/DataDog/dd-sdk-ios/pull/3510
+[#3067]: https://github.com/DataDog/dd-sdk-ios/pull/3067
+[#3392]: https://github.com/DataDog/dd-sdk-ios/pull/3392
+[#3518]: https://github.com/DataDog/dd-sdk-ios/pull/3518
+[#3582]: https://github.com/DataDog/dd-sdk-ios/pull/3582
+[#3397]: https://github.com/DataDog/dd-sdk-ios/pull/3397
+[#3481]: https://github.com/DataDog/dd-sdk-ios/pull/3481
+[#3488]: https://github.com/DataDog/dd-sdk-ios/pull/3488
+[#3490]: https://github.com/DataDog/dd-sdk-ios/pull/3490
+[#3504]: https://github.com/DataDog/dd-sdk-ios/pull/3504
+[#3538]: https://github.com/DataDog/dd-sdk-ios/pull/3538
+[#3539]: https://github.com/DataDog/dd-sdk-ios/pull/3539
+[#3540]: https://github.com/DataDog/dd-sdk-ios/pull/3540
+[#3552]: https://github.com/DataDog/dd-sdk-ios/pull/3552
+[#3576]: https://github.com/DataDog/dd-sdk-ios/pull/3576
+[#3578]: https://github.com/DataDog/dd-sdk-ios/pull/3578
+[#3581]: https://github.com/DataDog/dd-sdk-ios/pull/3581
+[#3586]: https://github.com/DataDog/dd-sdk-ios/pull/3586
+[#3594]: https://github.com/DataDog/dd-sdk-ios/pull/3594
+[#3596]: https://github.com/DataDog/dd-sdk-ios/pull/3596
+[#3599]: https://github.com/DataDog/dd-sdk-ios/pull/3599
+[#3601]: https://github.com/DataDog/dd-sdk-ios/pull/3601
+[#3513]: https://github.com/DataDog/dd-sdk-ios/pull/3513
 
 [@00fa9a]: https://github.com/00FA9A
 [@britton-earnin]: https://github.com/Britton-Earnin

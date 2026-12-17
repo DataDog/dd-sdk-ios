@@ -63,6 +63,10 @@
     XCTAssertNil(config.customEndpoint);
     config.customEndpoint = [NSURL new];
     XCTAssertNotNil(config.customEndpoint);
+
+    XCTAssertFalse(config.computeClientSideStats);
+    config.computeClientSideStats = YES;
+    XCTAssertTrue(config.computeClientSideStats);
 }
 
 - (void)testDDTracerAPI {
@@ -72,6 +76,7 @@
     [[DDTracer shared] startSpan:@"" tags:@{}];
     [[DDTracer shared] startSpan:@"" childOf:NULL];
     id<OTSpan> span = [[DDTracer shared] startSpan:@"" childOf:NULL tags:NULL startTime:NULL];
+    [span setTag:@"" dictionaryValue:@{}];
     [span finish];
     [span finishWithTime:NULL];
 }

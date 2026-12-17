@@ -102,7 +102,8 @@ internal final class RUMFeature: DatadogRemoteFeature, SessionSampler {
                 reporter: WatchdogTerminationReporter(
                     featureScope: featureScope,
                     dateProvider: configuration.dateProvider,
-                    uuidGenerator: configuration.uuidGenerator
+                    uuidGenerator: configuration.uuidGenerator,
+                    eventsMapper: eventsMapper
                 )
             )
             watchdogTermination = monitor
@@ -356,6 +357,7 @@ internal final class RUMFeature: DatadogRemoteFeature, SessionSampler {
             watchdogTermination: watchdogTermination,
             memoryWarningMonitor: nil,
             uuidGenerator: configuration.uuidGenerator,
+            eventsMapper: eventsMapper,
             heatmapIdentifierRegistry: heatmapIdentifierStore,
             reportsAppDisplayInitializedManually: configuration.reportsAppDisplayInitializedManually,
             isAppHangBacktraceEnabled: isAppHangBacktraceEnabled
@@ -375,6 +377,7 @@ internal final class RUMFeature: DatadogRemoteFeature, SessionSampler {
             watchdogTermination: watchdogTermination,
             memoryWarningMonitor: nil,
             uuidGenerator: configuration.uuidGenerator,
+            eventsMapper: eventsMapper,
             isAppHangBacktraceEnabled: isAppHangBacktraceEnabled
         )
         #else
@@ -411,6 +414,7 @@ internal final class RUMFeature: DatadogRemoteFeature, SessionSampler {
             watchdogTermination: watchdogTermination,
             memoryWarningMonitor: memoryWarningMonitor,
             uuidGenerator: configuration.uuidGenerator,
+            eventsMapper: eventsMapper,
             heatmapIdentifierRegistry: heatmapIdentifierStore,
             isAppHangBacktraceEnabled: isAppHangBacktraceEnabled
         )
@@ -465,6 +469,10 @@ internal final class RUMFeature: DatadogRemoteFeature, SessionSampler {
             messageReceivers.append(watchdogTermination)
         }
 
+        if let appHangs = instrumentation.appHangs {
+            messageReceivers.append(appHangs)
+        }
+
         if let replayState = replayState {
             messageReceivers.append(replayState)
         }
@@ -507,6 +515,7 @@ internal final class RUMFeature: DatadogRemoteFeature, SessionSampler {
 
         core.telemetry.configuration(
             appHangThreshold: configuration.appHangThreshold?.dd.toInt64Milliseconds,
+            experimentalFeatures: configuration.featureFlags.telemetryValues,
             invTimeThresholdMs: configuration.nextViewActionPredicate?.invTimeThresholdMs,
             mobileVitalsUpdatePeriod: configuration.vitalsUpdateFrequency?.timeInterval.dd.toInt64Milliseconds,
             sessionSampleRate: Int64.ddWithNoOverflow(configuration.debugSDK ? 100 : configuration.sessionSampleRate),

@@ -167,10 +167,4 @@ internal struct OcclusionMap {
         )
     }
 }
-
-extension CGRect {
-    fileprivate var isFinite: Bool {
-        !isInfinite && minX.isFinite && minY.isFinite && maxX.isFinite && maxY.isFinite
-    }
-}
 #endif

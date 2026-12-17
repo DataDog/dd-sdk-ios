@@ -20,6 +20,7 @@ Use these skills (via `/skill-name`) for common workflows:
 | `dd-sdk-ios:open-pr` | Opening development PRs |
 | `dd-sdk-ios:generate-changelog` | Generating release notes from author-provided PR metadata |
 | `dd-sdk-ios:prepare-release` | Preparing a release through opening PRs to `master` and `develop` |
+| `dd-sdk-ios:verify-telemetry` | Verifying end to end that new or changed SDK internal telemetry (any module) arrives in Datadog, or inspecting what telemetry a feature sends, via the Example app and the Datadog MCP |
 | `dd-sdk-ios:running-tests` | Running unit, module, or integration tests |
 | `dd-sdk-ios:xcode-file-management` | Adding, removing, moving, or renaming Swift source files |
 | `dd-sdk-ios:update-feature-docs` | Review and update all `*_FEATURE.md` docs after public API changes |

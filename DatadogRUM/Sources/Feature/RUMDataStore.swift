@@ -31,6 +31,8 @@ internal struct RUMDataStore {
         /// References pending App Hang information.
         /// If found during app start it is considered a fatal hang in previous process.
         case fatalAppHangKey = "fatal-app-hang"
+        /// References the latest update of the pending App Hang's view, saved while the hang lasts.
+        case fatalAppHangViewKey = "fatal-app-hang-view"
         case appStateKey = "app-state"
         case watchdogRUMViewEvent = "watchdog-rum-view-event"
         case anonymousId = "rum-anonymous-id"

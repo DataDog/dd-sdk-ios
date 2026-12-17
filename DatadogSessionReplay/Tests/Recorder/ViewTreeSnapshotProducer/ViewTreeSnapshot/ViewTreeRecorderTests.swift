@@ -151,6 +151,26 @@ class ViewTreeRecorderTests: XCTestCase {
         expectedSkippedViews.forEach { XCTAssertFalse(nodeRecorder.queriedViews.contains($0)) }
     }
 
+    func testItSkipsViewsWithNonFiniteFrame() {
+        // Given
+        let rootView = UIView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        let nonFiniteView = UIView(frame: CGRect(x: CGFloat.infinity, y: .infinity, width: 0, height: 0))
+        let nonFiniteViewChild = UIView(frame: .mockRandom())
+        let siblingView = UIView(frame: CGRect(x: 10, y: 10, width: 50, height: 50))
+        nonFiniteView.addSubview(nonFiniteViewChild)
+        rootView.addSubview(nonFiniteView)
+        rootView.addSubview(siblingView)
+
+        let nodeRecorder = NodeRecorderMock(resultForView: { _ in nil })
+        let recorder = ViewTreeRecorder(nodeRecorders: [nodeRecorder])
+
+        // When
+        _ = recorder.record(rootView, in: .mockWith(coordinateSpace: rootView))
+
+        // Then
+        XCTAssertEqual(nodeRecorder.queriedViews, [rootView, siblingView])
+    }
+
     // MARK: - Recording Certain Node Semantics
 
     func testItRecordsInvisibleViews() {

@@ -344,6 +344,7 @@ class TelemetryReceiverTests: XCTestCase {
         let batchSize: Int64? = .mockRandom()
         let batchUploadFrequency: Int64? = .mockRandom()
         let dartVersion: String? = .mockRandom()
+        let experimentalFeatures: [String]? = ["rum.viewUpdates:true", "sr.swiftui:false"]
         let mobileVitalsUpdatePeriod: Int64? = .mockRandom()
         let sessionSampleRate: Int64? = .mockRandom()
         let telemetrySampleRate: Int64? = .mockRandom()
@@ -377,6 +378,7 @@ class TelemetryReceiverTests: XCTestCase {
             batchSize: batchSize,
             batchUploadFrequency: batchUploadFrequency,
             dartVersion: dartVersion,
+            experimentalFeatures: experimentalFeatures,
             mobileVitalsUpdatePeriod: mobileVitalsUpdatePeriod,
             sessionSampleRate: sessionSampleRate,
             telemetrySampleRate: telemetrySampleRate,
@@ -415,6 +417,7 @@ class TelemetryReceiverTests: XCTestCase {
         XCTAssertEqual(event?.telemetry.configuration.batchSize, batchSize)
         XCTAssertEqual(event?.telemetry.configuration.batchUploadFrequency, batchUploadFrequency)
         XCTAssertEqual(event?.telemetry.configuration.dartVersion, dartVersion)
+        XCTAssertEqual(event?.experimentalFeatures, experimentalFeatures)
         XCTAssertEqual(event?.telemetry.configuration.mobileVitalsUpdatePeriod, mobileVitalsUpdatePeriod)
         XCTAssertNil(event?.telemetry.configuration.profilingApplicationLaunchSampleRate)
         XCTAssertNil(event?.telemetry.configuration.profilingSampleRate)

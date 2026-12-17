@@ -250,7 +250,7 @@ internal final class TelemetryReceiver: FeatureMessageReceiver {
                 application: .init(id: self.applicationID),
                 date: date.addingTimeInterval(context.serverTimeOffset).timeIntervalSince1970.dd.toInt64Milliseconds,
                 effectiveSampleRate: Double(self.configurationExtraSampler.samplingRate.composed(with: self.sampler.samplingRate)),
-                experimentalFeatures: nil,
+                experimentalFeatures: configuration.experimentalFeatures,
                 service: "dd-sdk-ios",
                 session: rum.map { .init(id: $0.sessionID) },
                 source: .init(rawValue: context.source) ?? .ios,

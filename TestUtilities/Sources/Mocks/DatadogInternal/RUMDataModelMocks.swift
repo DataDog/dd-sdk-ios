@@ -349,6 +349,7 @@ extension RUMViewEvent: RandomMockable {
     public static func mockRandomWith(
         sessionID: UUID = .mockRandom(),
         viewID: String = .mockRandom(),
+        documentVersion: Int64 = .mockRandom(),
         date: Int64 = .mockRandom(),
         viewIsActive: Bool? = .random(),
         viewTimeSpent: Int64 = .mockRandom(),
@@ -365,7 +366,7 @@ extension RUMViewEvent: RandomMockable {
                 browserSdkVersion: .mockRandom(),
                 cls: .init(devicePixelRatio: .mockRandom()),
                 configuration: .mockRandom(),
-                documentVersion: .mockRandom(),
+                documentVersion: documentVersion,
                 pageStates: [.init(start: .mockRandom(), state: .active)],
                 profiling: .mockRandom(),
                 replayStats: .init(recordsCount: .mockRandom(), segmentsCount: .mockRandom(), segmentsTotalRawSize: .mockRandom()),
