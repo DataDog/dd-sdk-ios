@@ -403,7 +403,8 @@ internal struct PortableFlagsConfiguration {
         }
         // A browser context can hold two keys that Swift compares as equal, such as `caf\u{00E9}` and `cafe\u{0301}`, in
         // any of its objects. `[String: AnyValue]` keeps one of them, and the context could then match another context.
-        if envelope.precomputed != nil, hasEquivalentKeys(at: ["precomputed", "context"], in: wire) {
+        // A context without keys has no object that could hold both, so it is not scanned.
+        if envelope.precomputed?.context?.isEmpty == false, hasEquivalentKeys(at: ["precomputed", "context"], in: wire) {
             return .init(precomputed: nil, failure: .invalidPrecomputed)
         }
         return .init(precomputed: envelope.precomputed, failure: envelope.failure)

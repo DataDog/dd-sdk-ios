@@ -553,6 +553,20 @@ final class PortableFlagsConfigurationTests: XCTestCase {
         XCTAssertNil(configuration.precomputed)
     }
 
+    func testKeepsAnEntryWithoutContextKeysWhenTheScanCannotReadTheEnvelope() throws {
+        // Without context keys there is nothing to scan, so a member that `JSONSerialization` cannot read does not
+        // reject the entry.
+        let single = try json(wire(entry: ["context": ["targetingKey": "user"]]))
+        let precomputed = try XCTUnwrap(single["precomputed"] as? [String: Any])
+        let response = String(decoding: try JSONEncoder().encode(try XCTUnwrap(precomputed["response"] as? String)), as: UTF8.self)
+        for entry in [#""response":"# + response, #""response":"# + response + #","context":{}"#] {
+            let configuration = PortableFlagsConfiguration.fromString(#"{"version":1,"extra":1e400,"precomputed":{"# + entry + "}}")
+
+            XCTAssertNil(configuration.failure, entry)
+            XCTAssertNotNil(configuration.precomputed, entry)
+        }
+    }
+
     func testKeepsDistinctUnicodeKeysAcrossAssignmentsAndEvaluationErrors() throws {
         // Swift `String` equality treats these two spellings as equal, but they are different flag keys.
         let composed = "caf\u{00E9}", decomposed = "cafe\u{0301}"
