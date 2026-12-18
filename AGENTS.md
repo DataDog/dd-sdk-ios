@@ -69,6 +69,9 @@ Feature-specific docs (in each module directory):
 
 ## Critical Rules (always apply)
 
+- **Read `docs/ARCHITECTURE.md` and `docs/CONVENTIONS.md` before you write code.** Their thread-safety, naming and lint rules apply to every module. `CLAUDE.md` imports both files; other agents must open them.
+- **When nearby code and `docs/` disagree, follow `docs/`.** Some module code is older than the current rules (for example `NSLock` outside the swizzling code). Do not copy a pattern only because a file near your change uses it.
+- **Look for an existing helper before you add one.** Before you add a lock, queue, property wrapper, extension or utility, search `DatadogInternal/Sources` for one that does the same job and use it. For shared mutable state, that is `@ReadWriteLock`.
 - **Never crash customer apps.** Use NOP implementations when the SDK is not initialized.
 - **Feature modules must not import each other.** Only `DatadogCore` orchestrates.
 - **Always search for usages across the entire codebase** before considering a change complete — update call sites in `DatadogCore`, `DatadogInternal`, encoders, ObjC bridges, and `.pbxproj`.
