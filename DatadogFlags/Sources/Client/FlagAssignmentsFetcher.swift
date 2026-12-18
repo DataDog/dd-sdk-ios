@@ -32,6 +32,54 @@ extension FlagAssignmentsFetching {
     }
 }
 
+/// Verifies a signed assignments payload. PROTOTYPE seam, not wired to public configuration.
+///
+/// The libdd-rc implementation is `SignedPayloadVerifier` in `DatadogFlags/LibddRC` (module `DatadogFlagsLibddRC`).
+/// It verifies `rc.x509.signature.v1.DetachedSignature` envelopes with libdd-rc `TrustStore::verify`.
+internal protocol FlagsSignedPayloadVerifying {
+    /// Adds untrusted certificates (leaf and intermediates, DER) that the response carries.
+    func addCertificates(_ certificatesDER: [Data]) throws
+    /// Returns `nil` when the payload is accepted, or the libdd-rc reject kind (for example `ChainVerify:CertExpired`).
+    func rejection(payload: Data, detachedSignature: Data) -> String?
+}
+
+/// Applies a `FlagsSignedPayloadVerifying` to an assignments response before decoding.
+/// The modes use the names of `Flags.ResponseSigningMode` on the response signing branches.
+internal struct FlagsSignedPayloadCheck {
+    internal enum Mode {
+        /// Verify and report, but accept the response when verification fails.
+        case observe
+        /// Reject the response when verification fails.
+        case required
+    }
+
+    // PROTOTYPE transport. The server API is not final.
+    /// Base64 of the serialized `DetachedSignature` envelope.
+    static let signatureHeader = "x-datadog-feature-flags-detached-signature"
+    /// Comma-separated base64 DER certificates: the leaf first, then intermediates. No root.
+    static let certificateChainHeader = "x-datadog-feature-flags-certificate-chain"
+
+    let mode: Mode
+    let verifier: any FlagsSignedPayloadVerifying
+
+    /// Returns `nil` when verification passes, or the failure kind.
+    func verificationFailure(body: Data, response: HTTPURLResponse) -> String? {
+        guard let envelopeValue = response.value(forHTTPHeaderField: Self.signatureHeader),
+              let envelope = Data(base64Encoded: envelopeValue) else {
+            return "MissingSignature"
+        }
+        let chain = (response.value(forHTTPHeaderField: Self.certificateChainHeader) ?? "")
+            .split(separator: ",")
+            .compactMap { Data(base64Encoded: String($0).trimmingCharacters(in: .whitespaces)) }
+        do {
+            try verifier.addCertificates(chain)
+        } catch {
+            return "InvalidCertificate"
+        }
+        return verifier.rejection(payload: body, detachedSignature: envelope)
+    }
+}
+
 internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
     let customEndpoint: URL?
     let customHeaders: [String: String]?
@@ -41,6 +89,8 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
     private let assignmentFetchQueue: DispatchQueue
     private let fetch: (URLRequest, @escaping (Result<(Data, HTTPURLResponse), Error>) -> Void) -> Void
     private let unknownDestinationWarnings = UnknownFeatureDestinationWarnings()
+    /// PROTOTYPE: `nil` (no verification) unless a test or an experiment sets it.
+    private let signedPayloadCheck: FlagsSignedPayloadCheck?
 
     private static let flagSelectionIgnoredHeader = "DD-Flag-Selection-Ignored"
     // The reasons the server sends in `DD-Flag-Selection-Ignored`. Any other value, for example one set by a proxy
@@ -83,8 +133,10 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
             qos: .utility,
             autoreleaseFrequency: .workItem
         ),
-        fetch: @escaping (URLRequest, @escaping (Result<(Data, HTTPURLResponse), Error>) -> Void) -> Void
+        fetch: @escaping (URLRequest, @escaping (Result<(Data, HTTPURLResponse), Error>) -> Void) -> Void,
+        signedPayloadCheck: FlagsSignedPayloadCheck? = nil
     ) {
+        self.signedPayloadCheck = signedPayloadCheck
         self.customEndpoint = customEndpoint
         self.customHeaders = customHeaders
         self.flagSelection = flagSelection
@@ -152,10 +204,11 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
                 diagnostics: diagnostics,
                 assignmentToken: assignmentToken
             )
-            fetch(request) { [assignmentFetchQueue, featureScope, flagSelection, unknownDestinationWarnings] result in
+            fetch(request) { [assignmentFetchQueue, featureScope, flagSelection, unknownDestinationWarnings, signedPayloadCheck] result in
                 assignmentFetchQueue.async {
                     Self.handleFetchResult(
                         result,
+                        signedPayloadCheck: signedPayloadCheck,
                         experimentationOptOut: experimentationOptOut,
                         supportsObfuscation: FlagKeyObfuscation.isSupported(source: context.source),
                         requestCarriedFlagSelection: flagSelection != nil,
@@ -191,6 +244,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
 
     private static func handleFetchResult(
         _ result: Result<(Data, HTTPURLResponse), Error>,
+        signedPayloadCheck: FlagsSignedPayloadCheck?,
         experimentationOptOut: ExperimentationOptOut?,
         supportsObfuscation: Bool,
         requestCarriedFlagSelection: Bool,
@@ -221,6 +275,21 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
                 }
                 completion(.failure(.networkError(error)))
                 return
+            }
+            // PROTOTYPE: verify the signed payload bytes before any decoding.
+            if let signedPayloadCheck {
+                if let failure = signedPayloadCheck.verificationFailure(body: data, response: httpResponse) {
+                    featureScope.telemetry.debug(
+                        id: "flags:signed-payload:\(failure)",
+                        message: "Signed payload verification failed",
+                        attributes: ["kind": failure]
+                    )
+                    if signedPayloadCheck.mode == .required {
+                        DD.logger.warn("Flag assignments rejected: signed payload verification failed (\(failure)).")
+                        completion(.failure(.invalidResponse))
+                        return
+                    }
+                }
             }
             do {
                 let response = try FlagsNumericJSON.decode(FlagAssignmentsResponse.self, from: data).addingKeySpellings(from: data)
