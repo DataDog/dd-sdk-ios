@@ -17,6 +17,7 @@ internal struct FlagsFeature: DatadogRemoteFeature {
 
     let flagAssignmentsFetcher: any FlagAssignmentsFetching
     let flagSelection: CanonicalFlagSelection?
+    let configurationLoadingPolicy: Flags.ConfigurationLoadingPolicy
     let initializationTimeout: TimeInterval?
     let staleAfter: TimeInterval?
     let expireAfter: TimeInterval?
@@ -43,6 +44,7 @@ internal struct FlagsFeature: DatadogRemoteFeature {
             flagSelection: flagSelection,
             featureScope: featureScope
         )
+        configurationLoadingPolicy = configuration.configurationLoadingPolicy
         initializationTimeout = configuration.initializationTimeout
         let ageLimits = FlagsAgeLimits(staleAfter: configuration.staleAfter, expireAfter: configuration.expireAfter)
         if ageLimits.staleAfterIsIgnored {

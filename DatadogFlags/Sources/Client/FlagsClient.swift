@@ -363,6 +363,7 @@ public final class FlagsClient {
                 featureScope: featureScope,
                 flagSelection: feature.flagSelection,
                 initializationTimeout: feature.initializationTimeout,
+                configurationLoadingPolicy: feature.configurationLoadingPolicy,
                 staleAfter: feature.staleAfter,
                 expireAfter: feature.expireAfter,
                 experimentationOptOutMode: configuration.experimentationOptOutMode
@@ -391,6 +392,24 @@ extension FlagsClient: FlagsClientProtocol {
 
     public var state: FlagsStateObservable {
         repository.state
+    }
+
+    @_spi(Internal)
+    public func setEvaluationContextWithConfigurationUpdates(
+        _ context: FlagsEvaluationContext,
+        onConfigurationFetched: @escaping ([String: FlagAssignment]) -> Void,
+        completion: @escaping (Result<Void, FlagsError>) -> Void
+    ) {
+        repository.setEvaluationContext(
+            context,
+            onConfigurationFetched: { data in
+                guard data.obfuscation == nil else {
+                    return
+                }
+                onConfigurationFetched(data.flags.filter { $0.value.hasRepresentableValue })
+            },
+            completion: completion
+        )
     }
 
     public func setEvaluationContext(
@@ -572,6 +591,15 @@ extension FlagsClient: FlagsClientInternal {
     @_spi(Internal)
     public func getFlagAssignments() -> [String: FlagAssignment]? {
         return repository.flagAssignments()?.filter { $0.value.hasRepresentableValue }
+    }
+
+    @_spi(Internal)
+    public func getFlagAssignments(for context: FlagsEvaluationContext) -> [String: FlagAssignment]? {
+        guard let snapshot = repository.assignmentsSnapshot(),
+              snapshot.context == context.extractingAssignmentAuthorization().context else {
+            return nil
+        }
+        return snapshot.flags.filter { $0.value.hasRepresentableValue }
     }
 
     @_spi(Internal)

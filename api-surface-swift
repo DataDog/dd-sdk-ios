@@ -1618,11 +1618,13 @@ public final class FlagsClient
 [?] extension FlagsClient: FlagsClientProtocol
     public func onFirstFlags(_ listener: @escaping FlagsClientEventListener) -> any FlagsSubscription
     public var state: FlagsStateObservable
+    public func setEvaluationContextWithConfigurationUpdates(_ context: FlagsEvaluationContext,onConfigurationFetched: @escaping ([String: FlagAssignment]) -> Void,completion: @escaping (Result<Void, FlagsError>) -> Void)
     public func setEvaluationContext(_ context: FlagsEvaluationContext,completion: @escaping (Result<Void, FlagsError>) -> Void)
     public func getDetails<T>(key: String, defaultValue: T) -> FlagDetails<T> where T: Equatable, T: FlagValue
 [?] extension FlagsClient: FlagsClientInternal
     public func getDetailsWithExposure<T>(key: String, defaultValue: T) -> FlagDetailsWithExposure<T>? where T: Equatable, T: FlagValue
     public func getFlagAssignments() -> [String: FlagAssignment]?
+    public func getFlagAssignments(for context: FlagsEvaluationContext) -> [String: FlagAssignment]?
     public func sendFlagEvaluation(key: String, assignment: FlagAssignment, context: FlagsEvaluationContext)
     public func sendFlagExposure(key: String, assignment: FlagAssignment, context: FlagsEvaluationContext)
     public func sendFlagEvaluationEvent(key: String, assignment: FlagAssignment?, context: FlagsEvaluationContext, errorCode: String?)
@@ -1632,7 +1634,9 @@ public final class FlagsClient
     public func getFlagAssignmentsWithConsent() -> (assignments: [String: FlagAssignment], observeFullEvaluationData: Bool)?
 public protocol FlagsClientInternal: AnyObject
     func getDetailsWithExposure<T>(key: String, defaultValue: T) -> FlagDetailsWithExposure<T>? where T: Equatable, T: FlagValue
+    func setEvaluationContextWithConfigurationUpdates(_ context: FlagsEvaluationContext,onConfigurationFetched: @escaping ([String: FlagAssignment]) -> Void,completion: @escaping (Result<Void, FlagsError>) -> Void)
     func getFlagAssignments() -> [String: FlagAssignment]?
+    func getFlagAssignments(for context: FlagsEvaluationContext) -> [String: FlagAssignment]?
     func getFlagAssignmentsWithConsent() -> (assignments: [String: FlagAssignment], observeFullEvaluationData: Bool)?
     func sendFlagEvaluation(key: String, assignment: FlagAssignment, context: FlagsEvaluationContext)
     func sendFlagExposure(key: String, assignment: FlagAssignment, context: FlagsEvaluationContext)
@@ -1640,8 +1644,10 @@ public protocol FlagsClientInternal: AnyObject
     func sendFlagEvaluationEvent(key: String,assignment: FlagAssignment?,context: FlagsEvaluationContext,telemetryTargetingKey: String?,observeFullEvaluationData: Bool,errorCode: String?)
     func sendFlagRUMEvaluation(key: String, variant: String, context: FlagsEvaluationContext)
 [?] extension FlagsClientInternal
+    public func setEvaluationContextWithConfigurationUpdates(_ context: FlagsEvaluationContext,onConfigurationFetched: @escaping ([String: FlagAssignment]) -> Void,completion: @escaping (Result<Void, FlagsError>) -> Void)
     public func getDetailsWithExposure<T>(key: String, defaultValue: T) -> FlagDetailsWithExposure<T>? where T: Equatable, T: FlagValue
     public func getFlagAssignments() -> [String: FlagAssignment]?
+    public func getFlagAssignments(for context: FlagsEvaluationContext) -> [String: FlagAssignment]?
     public func sendFlagEvaluation(key: String, assignment: FlagAssignment, context: FlagsEvaluationContext)
     public func sendFlagExposure(key: String, assignment: FlagAssignment, context: FlagsEvaluationContext)
     public func sendFlagEvaluationEvent(key: String, assignment: FlagAssignment?, context: FlagsEvaluationContext, errorCode: String?)
@@ -1698,6 +1704,13 @@ public protocol FlagsStateObservable: AnyObject
     func addListener(_ listener: FlagsStateListener)
     func removeListener(_ listener: FlagsStateListener)
 public enum Flags
+    public struct ConfigurationLoadingPolicy: Equatable
+        public enum ClientReadyOn
+            case fetch
+            case configuration
+        public let clientReadyOn: ClientReadyOn
+        public init(clientReadyOn: ClientReadyOn = .fetch)
+        public static let `default` = ConfigurationLoadingPolicy()
     public struct Configuration
         public var gracefulModeEnabled: Bool
         public var customFlagsEndpoint: URL?
@@ -1712,6 +1725,7 @@ public enum Flags
         public var evaluationFlushInterval: TimeInterval
         public var rumIntegrationEnabled: Bool
         public var flagSelection: FlagSelection?
+        public var configurationLoadingPolicy: ConfigurationLoadingPolicy = .default
         public init(gracefulModeEnabled: Bool = true,customFlagsEndpoint: URL? = nil,customFlagsHeaders: [String: String]? = nil,initializationTimeout: TimeInterval? = 5,customExposureEndpoint: URL? = nil,trackExposures: Bool = true,customEvaluationEndpoint: URL? = nil,trackEvaluations: Bool = true,evaluationFlushInterval: TimeInterval = 10.0,rumIntegrationEnabled: Bool = true,flagSelection: FlagSelection? = nil,staleAfter: TimeInterval? = nil,expireAfter: TimeInterval? = nil)
         public init(gracefulModeEnabled: Bool,customFlagsEndpoint: URL?,customFlagsHeaders: [String: String]?,initializationTimeout: TimeInterval?,customExposureEndpoint: URL?,trackExposures: Bool,customEvaluationEndpoint: URL?,trackEvaluations: Bool,evaluationFlushInterval: TimeInterval,rumIntegrationEnabled: Bool,flagSelection: FlagSelection?)
         public init(gracefulModeEnabled: Bool,customFlagsEndpoint: URL?,customFlagsHeaders: [String: String]?,initializationTimeout: TimeInterval?,customExposureEndpoint: URL?,trackExposures: Bool,customEvaluationEndpoint: URL?,trackEvaluations: Bool,evaluationFlushInterval: TimeInterval,rumIntegrationEnabled: Bool)

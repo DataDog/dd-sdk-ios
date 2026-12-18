@@ -10,6 +10,15 @@ import DatadogInternal
 @testable import DatadogFlags
 
 final class FlagsTests: XCTestCase {
+    func testConfigurationLoadingPolicyDefaultsAndOption() {
+        XCTAssertEqual(Flags.ConfigurationLoadingPolicy().clientReadyOn, .fetch)
+        XCTAssertEqual(Flags.ConfigurationLoadingPolicy.default.clientReadyOn, .fetch)
+        var configuration = Flags.Configuration()
+        XCTAssertEqual(configuration.configurationLoadingPolicy.clientReadyOn, .fetch)
+        configuration.configurationLoadingPolicy = .init(clientReadyOn: .configuration)
+        XCTAssertEqual(configuration.configurationLoadingPolicy.clientReadyOn, .configuration)
+    }
+
     func testDefaultConfiguration() {
         // Given
         let config = Flags.Configuration()

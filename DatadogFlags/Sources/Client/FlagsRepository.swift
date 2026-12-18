@@ -19,6 +19,12 @@ internal protocol FlagsRepositoryProtocol {
         completion: @escaping (Result<Void, FlagsError>) -> Void
     )
 
+    func setEvaluationContext(
+        _ context: FlagsEvaluationContext,
+        onConfigurationFetched: ((FlagsData) -> Void)?,
+        completion: @escaping (Result<Void, FlagsError>) -> Void
+    )
+
     func flagAssignment(for key: String) -> FlagAssignment?
 
     func evaluationSnapshot(for key: String) -> FlagEvaluationSnapshot
@@ -31,6 +37,16 @@ internal protocol FlagsRepositoryProtocol {
     func reset()
 
     func flush()
+}
+
+extension FlagsRepositoryProtocol {
+    func setEvaluationContext(
+        _ context: FlagsEvaluationContext,
+        onConfigurationFetched: ((FlagsData) -> Void)?,
+        completion: @escaping (Result<Void, FlagsError>) -> Void
+    ) {
+        setEvaluationContext(context, completion: completion)
+    }
 }
 
 /// The age limits of served flags, normalized. `nil` or `.infinity` is no limit, and a negative value or NaN is 0.
@@ -207,6 +223,7 @@ internal final class FlagsRepository {
         autoreleaseFrequency: .workItem,
         target: .global(qos: .utility)
     )
+    private let readyOnConfiguration: Bool
     private let initializationTimeout: TimeInterval?
     /// `Flags.Configuration.expireAfter`, normalized by `FlagsAgeLimits`. `nil` is no limit.
     private let expireAfter: TimeInterval?
@@ -429,6 +446,7 @@ internal final class FlagsRepository {
         flagSelection: CanonicalFlagSelection?,
         readTimeout: TimeInterval = 0.1,
         initializationTimeout: TimeInterval? = Flags.Configuration.defaultInitializationTimeout,
+        configurationLoadingPolicy: Flags.ConfigurationLoadingPolicy = .default,
         staleAfter: TimeInterval? = nil,
         expireAfter: TimeInterval? = nil,
         uptime: @escaping () -> TimeInterval = FlagsMonotonicClock.now,
@@ -444,6 +462,7 @@ internal final class FlagsRepository {
         self.flagSelection = flagSelection
         self.readTimeout = readTimeout
         self.initializationTimeout = initializationTimeout
+        self.readyOnConfiguration = configurationLoadingPolicy.clientReadyOn == .configuration
         let ageLimits = FlagsAgeLimits(staleAfter: staleAfter, expireAfter: expireAfter)
         self.staleAfter = ageLimits.staleAfter
         self.expireAfter = ageLimits.expireAfter
@@ -533,15 +552,16 @@ internal final class FlagsRepository {
     private func makeInitializationCompletion(
         _ completion: @escaping (Result<Void, FlagsError>) -> Void,
         context: FlagsEvaluationContext,
-        contextUpdateID: UInt64
+        contextUpdateID: UInt64,
+        isFirstContextUpdate: Bool
     ) -> InitializationCompletion? {
-        guard let initializationTimeout,
+        let initializationCompletion = InitializationCompletion(completion: completion)
+        guard isFirstContextUpdate, let initializationTimeout,
               initializationTimeout.isFinite,
               initializationTimeout > 0 else {
-            return nil
+            return readyOnConfiguration ? initializationCompletion : nil
         }
 
-        let initializationCompletion = InitializationCompletion(completion: completion)
         let cancelTimeout = scheduleInitializationTimeout(initializationTimeout) { [weak self, initializationCompletion] in
             guard let completion = initializationCompletion.take() else {
                 return
@@ -1177,6 +1197,14 @@ extension FlagsRepository: FlagsRepositoryProtocol {
         _ context: FlagsEvaluationContext,
         completion: @escaping (Result<Void, FlagsError>) -> Void
     ) {
+        setEvaluationContext(context, onConfigurationFetched: nil, completion: completion)
+    }
+
+    func setEvaluationContext(
+        _ context: FlagsEvaluationContext,
+        onConfigurationFetched: ((FlagsData) -> Void)?,
+        completion: @escaping (Result<Void, FlagsError>) -> Void
+    ) {
         let authorization = context.extractingAssignmentAuthorization()
         let context = authorization.context
         if authorization.shouldWarn {
@@ -1236,9 +1264,9 @@ extension FlagsRepository: FlagsRepositoryProtocol {
             DispatchQueue.global(qos: .utility).async { completion(.failure(.invalidContext)) }
             return
         }
-        let initializationCompletion = isFirstContextUpdate
-            ? makeInitializationCompletion(completion, context: context, contextUpdateID: contextUpdateID)
-            : nil
+        let initializationCompletion = makeInitializationCompletion(
+            completion, context: context, contextUpdateID: contextUpdateID, isFirstContextUpdate: isFirstContextUpdate
+        )
         let takeCompletion = {
             initializationCompletion?.take()
                 ?? (initializationCompletion == nil ? completion : nil)
@@ -1265,6 +1293,14 @@ extension FlagsRepository: FlagsRepositoryProtocol {
             if initializationCompletion == nil {
                 operationCompletion?(result)
             }
+        }
+
+        if readyOnConfiguration, authorization.token == nil, let initializationCompletion {
+            whenCacheReady(PendingCacheReadCallback(takeCompletion: { nil }) { [weak self] _ in
+                self?.completeFromConfiguration(
+                    context: context, contextUpdateID: contextUpdateID, completion: initializationCompletion
+                )
+            })
         }
 
         // The age limits count from the request start, on the wall clock and on the monotonic clock. Without a limit,
@@ -1307,6 +1343,7 @@ extension FlagsRepository: FlagsRepositoryProtocol {
                     keySpellings: response.keySpellings,
                     unparsedFlagKeys: response.unparsedFlagKeys
                 )
+                flagsData.assignmentAuthorized = authorization.token != nil
                 flagsData.requestUptime = requestUptime
                 var versionAfterSuccess: UInt64?
                 var isExpired = false
@@ -1322,7 +1359,7 @@ extension FlagsRepository: FlagsRepositoryProtocol {
                     let isLatestRequest = contextUpdateID == state.contextUpdateID
                     let isFreshForLatestContext = state.latestRequestedContext == context
                         && state.flagsDataVersion == versionAtStart
-                    guard isLatestRequest || (!state.hasObservedAssignmentAuthorization && isFreshForLatestContext) else {
+                    guard isLatestRequest || (!self.readyOnConfiguration && !state.hasObservedAssignmentAuthorization && isFreshForLatestContext) else {
                         // A newer success for the same context and policy still satisfies this request.
                         isServingRequestedContext = state.readableFlagsData?.context == context
                         return
@@ -1406,6 +1443,7 @@ extension FlagsRepository: FlagsRepositoryProtocol {
                 let pendingCompletions = callbacks.map { $0.prepare() }
                 Self.publishFirstFlags(publish)
                 self.writeState(flagsData, version: versionAfterSuccess)
+                onConfigurationFetched?(flagsData)
                 complete(
                     .success(()),
                     notifyListeners: notifyListeners,
@@ -1440,6 +1478,40 @@ extension FlagsRepository: FlagsRepositoryProtocol {
                 })
             }
         }
+    }
+
+    private func completeFromConfiguration(
+        context: FlagsEvaluationContext,
+        contextUpdateID: UInt64,
+        completion: InitializationCompletion
+    ) {
+        var operationCompletion: InitializationCompletion.Completion?
+        var notifyListeners: (() -> Void)?
+        var publish: (() -> Void)?
+        _repositoryState.mutate { state in
+            guard contextUpdateID == state.contextUpdateID,
+                  !state.hasInvalidContext,
+                  !state.assignmentSubjectIsolationRequired,
+                  let data = state.flagsData(matching: context),
+                  data.assignmentAuthorized == false,
+                  canServe(data), !isPastExpirationDeadline(data),
+                  let claimedCompletion = completion.take() else { return }
+            // Install configuration and its originating context before reporting readiness.
+            state.flagsData = data
+            operationCompletion = claimedCompletion
+            publish = reserveFirstFlags(for: state.readableFlagsData)
+            notifyListeners = stateManager.updateStateWithoutNotifying(isStale(data, in: state) ? .stale : .ready)
+        }
+        Self.publishFirstFlags(publish)
+        guard let operationCompletion else {
+            return
+        }
+        Self.executePendingDiskReadCallbacks([
+            {
+                operationCompletion(.success(()))
+                notifyListeners?()
+            }
+        ])
     }
 
     func reset() {

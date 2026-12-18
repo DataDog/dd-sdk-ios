@@ -14,6 +14,111 @@ import DatadogInternal
 final class FlagsRepositoryTests: XCTestCase {
     private let featureScope = FeatureScopeMock()
 
+    func testConfigurationReadinessBeforeFetchAndLaterNetworkUpdate() throws {
+        let context = FlagsEvaluationContext(targetingKey: "subject")
+        var cached = FlagsData(flags: ["cached": .mockAnyBoolean()], context: context, date: .mockAny())
+        cached.assignmentAuthorized = false
+        let store = DelayedReadDataStore(storage: [
+            "client": .value(try JSONEncoder().encode(cached), dataStoreDefaultKeyVersion)
+        ])
+        var fetchCompletion: ((Result<FlagAssignmentsResponse, FlagsError>) -> Void)?
+        let repository = FlagsRepository(
+            clientName: "client",
+            flagAssignmentsFetcher: FlagAssignmentsFetcherMock { _, complete in fetchCompletion = complete },
+            dateProvider: DateProviderMock(),
+            featureScope: FeatureScopeMock(dataStore: store),
+            flagSelection: nil,
+            initializationTimeout: nil,
+            configurationLoadingPolicy: .init(clientReadyOn: .configuration)
+        )
+        defer { store.resumeRead(); store.flush(); repository.flush() }
+        wait(for: [store.readStarted], timeout: 1)
+        let ready = expectation(description: "ready from cached configuration")
+        var completionCount = 0
+        var fetchedFlags: FlagsData?
+        repository.setEvaluationContext(context, onConfigurationFetched: { fetchedFlags = $0 }) { result in
+            if case .failure(let error) = result { XCTFail("Unexpected error: \(error)") }
+            XCTAssertEqual(repository.context, context)
+            XCTAssertNotNil(repository.flagAssignment(for: "cached"))
+            completionCount += 1
+            ready.fulfill()
+        }
+        XCTAssertEqual(repository.state.currentState, .reconciling)
+        store.resumeRead()
+        wait(for: [ready], timeout: 1)
+        XCTAssertEqual(repository.state.currentState, .ready)
+        XCTAssertEqual(repository.flagAssignment(for: "cached")?.reason, "CACHED")
+        XCTAssertNil(fetchedFlags)
+        try XCTUnwrap(fetchCompletion)(.success(FlagAssignmentsResponse(flags: ["fetched": .mockAnyBoolean()])))
+        XCTAssertNotNil(repository.flagAssignment(for: "fetched"))
+        XCTAssertNil(repository.flagAssignment(for: "cached"))
+        XCTAssertEqual(repository.state.currentState, .ready)
+        XCTAssertEqual(completionCount, 1)
+        XCTAssertNotNil(fetchedFlags?.flags["fetched"])
+    }
+
+    func testConfigurationReadinessRejectsIneligibleCache() throws {
+        let context = FlagsEvaluationContext(targetingKey: "subject", attributes: ["plan": .string("new")])
+        for scenario in ["legacy", "token-bound", "mismatch", "token-request", "expired", "fetch-default"] {
+            var cached = FlagsData(flags: [:], context: context, date: Date(timeIntervalSince1970: 1_000))
+            cached.assignmentAuthorized = scenario == "legacy" ? nil : scenario == "token-bound"
+            if scenario == "mismatch" { cached.context = .init(targetingKey: "subject") }
+            let store = DataStoreMock(storage: [
+                "client": .value(try JSONEncoder().encode(cached), dataStoreDefaultKeyVersion)
+            ])
+            let repository = FlagsRepository(
+                clientName: "client",
+                flagAssignmentsFetcher: FlagAssignmentsFetcherMock { _, _ in },
+                dateProvider: DateProviderMock(now: Date(timeIntervalSince1970: 2_000)),
+                featureScope: FeatureScopeMock(dataStore: store),
+                flagSelection: nil,
+                initializationTimeout: nil,
+                configurationLoadingPolicy: .init(clientReadyOn: scenario == "fetch-default" ? .fetch : .configuration),
+                expireAfter: scenario == "expired" ? 60 : nil
+            )
+            defer { repository.flush() }
+            store.flush()
+            let requested = scenario == "token-request"
+                ? FlagsEvaluationContext(targetingKey: context.targetingKey, attributes: context.attributes.merging(["dd_assignment_token": .string("token")]) { _, new in new })
+                : context
+            repository.setEvaluationContext(requested) { _ in XCTFail("Cache must not complete: \(scenario)") }
+            XCTAssertNotEqual(repository.state.currentState, .ready, scenario)
+        }
+    }
+
+    func testLateCacheDoesNotCompleteSupersededContextOrReset() throws {
+        for reset in [false, true] {
+            let context = FlagsEvaluationContext(targetingKey: "subject")
+            var cached = FlagsData(flags: [:], context: context, date: .mockAny())
+            cached.assignmentAuthorized = false
+            let store = DelayedReadDataStore(storage: [
+                "client": .value(try JSONEncoder().encode(cached), dataStoreDefaultKeyVersion)
+            ])
+            let repository = FlagsRepository(
+                clientName: "client",
+                flagAssignmentsFetcher: FlagAssignmentsFetcherMock { _, _ in },
+                dateProvider: DateProviderMock(),
+                featureScope: FeatureScopeMock(dataStore: store),
+                flagSelection: nil,
+                initializationTimeout: nil,
+                configurationLoadingPolicy: .init(clientReadyOn: .configuration)
+            )
+            defer { store.resumeRead(); store.flush(); repository.flush() }
+            wait(for: [store.readStarted], timeout: 1)
+            repository.setEvaluationContext(context) { _ in XCTFail("Superseded cache cannot complete readiness") }
+            if reset {
+                repository.reset()
+            } else {
+                repository.setEvaluationContext(.init(targetingKey: "other")) { _ in
+                    XCTFail("Mismatched cache cannot complete readiness")
+                }
+            }
+            store.resumeRead()
+            store.flush()
+            XCTAssertNotEqual(repository.state.currentState, .ready)
+        }
+    }
+
     func testResetClearsInvalidContext() {
         for mode in [FlagsClient.ExperimentationOptOutMode.immediate, .futureExperimentsOnly] {
             let repository = FlagsRepository(
@@ -2029,14 +2134,9 @@ final class FlagsRepositoryTests: XCTestCase {
         let data = try XCTUnwrap(featureScope.dataStoreMock.storage[.mockAny()]?.data())
         let storedState = try JSONDecoder().decode(FlagsData.self, from: data)
 
-        XCTAssertEqual(
-            storedState,
-            FlagsData(
-                flags: flags,
-                context: evaluationContext,
-                date: dateProvider.now
-            )
-        )
+        var expectedState = FlagsData(flags: flags, context: evaluationContext, date: dateProvider.now)
+        expectedState.assignmentAuthorized = false
+        XCTAssertEqual(storedState, expectedState)
     }
 
     func testSetEvaluationContextError() throws {

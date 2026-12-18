@@ -19,6 +19,28 @@ import DatadogInternal
 /// 3. Set the evaluation context with user/session information
 /// 4. Evaluate flags throughout your application
 public enum Flags {
+    /// Determines when a precomputed client completes an evaluation context operation.
+    public struct ConfigurationLoadingPolicy: Equatable {
+        /// The configuration source that can complete readiness.
+        public enum ClientReadyOn {
+            /// Wait for the existing fetch and recovery path.
+            case fetch
+            /// Accept eligible cached configuration while the fetch continues.
+            case configuration
+        }
+
+        /// The source that can complete readiness.
+        public let clientReadyOn: ClientReadyOn
+
+        /// Creates a loading policy. The default waits for the fetch and recovery path.
+        public init(clientReadyOn: ClientReadyOn = .fetch) {
+            self.clientReadyOn = clientReadyOn
+        }
+
+        /// The default policy, which waits for the fetch and recovery path.
+        public static let `default` = ConfigurationLoadingPolicy()
+    }
+
     /// Configuration options for the Datadog Flags feature.
     ///
     /// Use this type to customize the behavior of feature flag evaluation, including custom endpoints,
@@ -172,6 +194,14 @@ public enum Flags {
         ///
         /// Default: `nil` (every flag is loaded).
         public var flagSelection: FlagSelection?
+
+        /// Determines when evaluation context operations complete. Default: `.default` (`.fetch`).
+        ///
+        /// With `.configuration`, matching eligible cached flags can make the client ready before the fetch
+        /// finishes. The fetch still runs and installs later updates. Cache loading alone does not make flags
+        /// stale: `staleAfter` and `expireAfter` remain separate. Token-bound flags and older caches without
+        /// authorisation provenance keep the fetch path.
+        public var configurationLoadingPolicy: ConfigurationLoadingPolicy = .default
 
         /// Creates a configuration for the Datadog Flags feature.
         ///

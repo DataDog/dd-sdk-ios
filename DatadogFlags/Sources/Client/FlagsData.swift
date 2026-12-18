@@ -27,6 +27,8 @@ internal struct FlagsData: Equatable, Codable {
     /// Served keys whose assignment the SDK cannot parse. Their evaluations report a parse error, not a missing flag.
     /// An earlier reader ignores this field and reports these keys as missing, as it did before.
     var unparsedFlagKeys: [String]
+    /// Nil for legacy caches whose assignment authorisation provenance is unknown.
+    var assignmentAuthorized: Bool? = nil
 
     init(
         flags: [String: FlagAssignment],
@@ -60,7 +62,7 @@ internal struct FlagsData: Equatable, Codable {
 
     private enum CodingKeys: String, CodingKey {
         case flags, keySpellings, context, date, obfuscation, flagSelection, experimentationOptOutPolicy, observeFullEvaluationData
-        case unparsedFlagKeys
+        case unparsedFlagKeys, assignmentAuthorized
     }
 
     init(from decoder: any Decoder) throws {
@@ -77,6 +79,7 @@ internal struct FlagsData: Equatable, Codable {
             keySpellings: try container.decodeIfPresent([FlagKeySpelling].self, forKey: .keySpellings) ?? [],
             unparsedFlagKeys: try container.decodeIfPresent([String].self, forKey: .unparsedFlagKeys) ?? []
         )
+        assignmentAuthorized = try container.decodeIfPresent(Bool.self, forKey: .assignmentAuthorized)
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -91,6 +94,7 @@ internal struct FlagsData: Equatable, Codable {
         try container.encodeIfPresent(flagSelection, forKey: .flagSelection)
         try container.encodeIfPresent(experimentationOptOutPolicy, forKey: .experimentationOptOutPolicy)
         try container.encode(observeFullEvaluationData, forKey: .observeFullEvaluationData)
+        try container.encodeIfPresent(assignmentAuthorized, forKey: .assignmentAuthorized)
         if !unparsedFlagKeys.isEmpty {
             try container.encode(unparsedFlagKeys, forKey: .unparsedFlagKeys)
         }

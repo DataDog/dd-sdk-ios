@@ -15,10 +15,24 @@ public protocol FlagsClientInternal: AnyObject {
     @_spi(Internal)
     func getDetailsWithExposure<T>(key: String, defaultValue: T) -> FlagDetailsWithExposure<T>? where T: Equatable, T: FlagValue
 
+    /// Delivers readiness once and accepted fetched updates independently for cross-platform caches.
+    /// > Warning: This is an internal method and can break in the future.
+    @_spi(Internal)
+    func setEvaluationContextWithConfigurationUpdates(
+        _ context: FlagsEvaluationContext,
+        onConfigurationFetched: @escaping ([String: FlagAssignment]) -> Void,
+        completion: @escaping (Result<Void, FlagsError>) -> Void
+    )
+
     /// Omits numeric assignments without a representable Integer or Double value.
     /// > Warning: This is an internal method and can break in the future.
     @_spi(Internal)
     func getFlagAssignments() -> [String: FlagAssignment]?
+
+    /// Returns assignments only when their originating full context matches the requested context.
+    /// > Warning: This is an internal method and can break in the future.
+    @_spi(Internal)
+    func getFlagAssignments(for context: FlagsEvaluationContext) -> [String: FlagAssignment]?
 
     /// Returns the readable assignments and the `observeFullEvaluationData` consent of the configuration they came from.
     /// Returns nil in the error state and when the readable configuration is missing or obfuscated.
@@ -72,6 +86,19 @@ public protocol FlagsClientInternal: AnyObject {
 
 extension FlagsClientInternal {
     @_spi(Internal)
+    public func setEvaluationContextWithConfigurationUpdates(
+        _ context: FlagsEvaluationContext,
+        onConfigurationFetched: @escaping ([String: FlagAssignment]) -> Void,
+        completion: @escaping (Result<Void, FlagsError>) -> Void
+    ) {
+        guard let client = self as? any FlagsClientProtocol else {
+            completion(.failure(.clientNotInitialized))
+            return
+        }
+        client.setEvaluationContext(context, completion: completion)
+    }
+
+    @_spi(Internal)
     public func getDetailsWithExposure<T>(key: String, defaultValue: T) -> FlagDetailsWithExposure<T>? where T: Equatable, T: FlagValue {
         nil
     }
@@ -80,6 +107,11 @@ extension FlagsClientInternal {
     public func getFlagAssignments() -> [String: FlagAssignment]? {
         // no-op
         return nil
+    }
+
+    @_spi(Internal)
+    public func getFlagAssignments(for context: FlagsEvaluationContext) -> [String: FlagAssignment]? {
+        nil
     }
 
     @_spi(Internal)

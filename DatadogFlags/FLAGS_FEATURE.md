@@ -28,6 +28,18 @@ Call `Datadog.initialize()` before `Flags.enable()`, and `Flags.enable()` before
 
 **Platform**: iOS, tvOS, watchOS, visionOS, macOS (Swift Package Manager only). Flags has no Objective-C API.
 
+## Readiness from cached configuration
+
+`Flags.Configuration.configurationLoadingPolicy` defaults to `.default`, whose `clientReadyOn` is `.fetch`. Opt into configuration-backed readiness before enabling Flags:
+
+```swift
+var configuration = Flags.Configuration()
+configuration.configurationLoadingPolicy = .init(clientReadyOn: .configuration)
+Flags.enable(with: configuration)
+```
+
+A context operation can then succeed after an eligible cached configuration and its originating full effective context are installed. The network request continues and later successful results still apply. A cache miss, mismatch, rejection or read failure leaves fetch readiness active. Existing selection, privacy, authorisation and age rules remain in force. Loading from disk alone does not make flags stale; `staleAfter` and `expireAfter` remain separate configuration options. Token-bound configuration and legacy caches without authorisation provenance use the fetch path.
+
 ## Quick Start Example
 
 ```swift
