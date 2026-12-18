@@ -76,6 +76,7 @@ Flags.enable(
         // and evaluations return defaults until a new response arrives. Default: nil (no limit).
         expireAfter: 86_400,
         // Experimental. Verify signed assignment responses on the Datadog flags endpoints. Default: off.
+        // With a custom or proxy customFlagsEndpoint (as above), observe is ignored and required fails closed.
         experimentalResponseSigning: .init(mode: .off)
     )
 )

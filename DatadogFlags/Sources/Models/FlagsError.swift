@@ -81,7 +81,7 @@ extension Flags {
         public static let unsupportedRequest = Self(rawValue: "unsupported-request")
         /// The platform crypto API is not available.
         public static let unavailableCrypto = Self(rawValue: "unavailable-crypto")
-        /// No trusted root is configured for this site.
+        /// No trusted root is available to verify the response.
         public static let missingAnchor = Self(rawValue: "missing-anchor")
         /// The response has no signature headers.
         public static let missingProof = Self(rawValue: "missing-proof")
@@ -95,7 +95,8 @@ extension Flags {
         public static let invalidSignature = Self(rawValue: "invalid-signature")
         /// The proof is expired or not yet valid.
         public static let expiredProof = Self(rawValue: "expired-proof")
-        /// Signing is not available on this Datadog site.
+        /// Signing is not available on this endpoint (no built-in root applies, for example when `customFlagsEndpoint`
+        /// is a custom or proxy URL).
         public static let unsupportedSite = Self(rawValue: "unsupported-site")
         /// Draft revocation rule: the leaf is older than the stored minimum leaf not-before value.
         public static let revokedCertificate = Self(rawValue: "revoked-certificate")

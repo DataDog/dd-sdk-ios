@@ -805,7 +805,7 @@ extension FlagsSigningError {
         switch self {
         case .unsupportedRequest: return "the SDK cannot sign this request shape"
         case .unavailableCrypto: return "the platform crypto API is not available"
-        case .missingAnchor: return "no trusted root is configured for this site"
+        case .missingAnchor: return "no trusted root is available to verify the response"
         case .missingProof: return "the response has no signature headers"
         case .invalidProof: return "the signature headers are present but not valid"
         case .responseTooLarge: return "the body is larger than the signed size limit"
@@ -813,7 +813,7 @@ extension FlagsSigningError {
             return "the certificate chain does not chain to the pinned root, or a chain rule fails"
         case .invalidSignature: return "the signature does not match the request and response"
         case .expiredProof: return "the proof is expired or not yet valid"
-        case .unsupportedSite: return "signing is not available on this Datadog site"
+        case .unsupportedSite: return "signing is not available on this endpoint"
         case .revokedCertificate: return "the leaf certificate is older than the minimum leaf not-before value"
         }
     }
@@ -823,7 +823,7 @@ extension FlagsSigningError {
         switch self {
         case .unsupportedRequest: return "Use the default flags endpoint and request options"
         case .unavailableCrypto: return "Use a supported OS version"
-        case .missingAnchor: return "A custom or proxy endpoint has no built-in root. Use the Datadog flags endpoint of the site"
+        case .missingAnchor: return "Contact Datadog support"
         case .missingProof:
             return "A proxy, CDN or custom endpoint removed the signature headers, or the organization is not enrolled"
         case .invalidProof: return "A proxy or CDN changed the response headers"

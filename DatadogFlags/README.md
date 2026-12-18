@@ -185,7 +185,7 @@ When `required` rejects a response, or the SDK cannot sign a request, the contex
 | --- | --- | --- |
 | `unsupported-request` | The SDK cannot sign this request shape. | Use the default flags endpoint and request options. |
 | `unavailable-crypto` | The platform crypto API is not available. | Use a supported OS version. |
-| `missing-anchor` | No trusted root is configured for this site. | Use the Datadog flags endpoint of the site. A custom or proxy endpoint has no built-in root. |
+| `missing-anchor` | No trusted root is available to verify the response. | Contact Datadog support. |
 | `missing-proof` | The response has no signature headers. | A proxy, CDN or custom endpoint removed the signature headers, or the organization is not enrolled. |
 | `invalid-proof` | The signature headers are present but not valid. | A proxy or CDN changed the response headers. |
 | `response-too-large` | The body is larger than the signed size limit. | Contact Datadog support. |
