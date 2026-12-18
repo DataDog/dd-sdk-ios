@@ -46,7 +46,7 @@ class SpanSanitizerTests: XCTestCase {
         )
 
         // When
-        let sanitized = SpanSanitizer().sanitize(span: span)
+        let sanitized = SpanSanitizer(reservesStatsTags: .mockRandom()).sanitize(span: span)
 
         // Then
         XCTAssertEqual(sanitized.userInfo.extraInfo.count, 12)
@@ -100,7 +100,7 @@ class SpanSanitizerTests: XCTestCase {
         )
 
         // When
-        let sanitized = SpanSanitizer().sanitize(span: span)
+        let sanitized = SpanSanitizer(reservesStatsTags: .mockRandom()).sanitize(span: span)
 
         // Then
         // `meta.usr.*` and `meta.*` are flattened into the same JSON object, so they share the limit.
@@ -114,7 +114,7 @@ class SpanSanitizerTests: XCTestCase {
         )
     }
 
-    func testWhenNumberOfAttributesExceedsLimit_itKeepsTheReservedComputeStatsTag() {
+    func testGivenStatsTagsReserved_whenNumberOfAttributesExceedsLimit_itKeepsTheReservedComputeStatsTag() {
         let twiceTheLimit = AttributesSanitizer.Constraints.maxNumberOfAttributes * 2
 
         var mockTags = (0..<twiceTheLimit).reduce(into: [String: String]()) { tags, index in
@@ -125,13 +125,13 @@ class SpanSanitizerTests: XCTestCase {
         let span = SpanEvent.mockWith(tags: mockTags)
 
         // When
-        let sanitized = SpanSanitizer().sanitize(span: span)
+        let sanitized = SpanSanitizer(reservesStatsTags: true).sanitize(span: span)
 
         // Then the SDK-owned opt-out survives even though user tags were dropped to fit the limit.
         XCTAssertEqual(sanitized.tags[SpanTags.computeStats], "0", "The reserved `_dd.compute_stats` tag must never be dropped by attribute limiting")
     }
 
-    func testWhenNumberOfAttributesExceedsLimit_itKeepsStatsEligibilityTags() {
+    func testGivenStatsTagsReserved_whenNumberOfAttributesExceedsLimit_itKeepsStatsEligibilityTags() {
         let twiceTheLimit = AttributesSanitizer.Constraints.maxNumberOfAttributes * 2
 
         var mockTags = (0..<twiceTheLimit).reduce(into: [String: String]()) { tags, index in
@@ -144,12 +144,65 @@ class SpanSanitizerTests: XCTestCase {
         let span = SpanEvent.mockWith(parentID: 42, tags: mockTags)
 
         // When
-        let sanitized = SpanSanitizer().sanitize(span: span)
+        let sanitized = SpanSanitizer(reservesStatsTags: true).sanitize(span: span)
 
         // Then stats eligibility tags survive even when user tags were dropped to fit the limit.
         XCTAssertEqual(sanitized.tags[SpanTags.kind], "client")
         XCTAssertEqual(sanitized.tags[SpanTags.topLevel], "1")
         XCTAssertEqual(sanitized.tags[SpanTags.measured], "1")
         XCTAssertTrue(StatsConcentrator.isEligible(SpanSnapshot(from: sanitized, startTime: .mockAny(), deployment: .mockAny())))
+    }
+
+    func testGivenStatsTagsReserved_whenNumberOfAttributesExceedsLimit_theyAreKeptOutsideTheLimit() {
+        // Given
+        let span = SpanEvent.mockWith(tags: tagsExceedingTheLimitWithStatsTags())
+
+        // When
+        let sanitized = SpanSanitizer(reservesStatsTags: true).sanitize(span: span)
+
+        // Then
+        XCTAssertEqual(sanitized.tags.count, AttributesSanitizer.Constraints.maxNumberOfAttributes + statsTags.count)
+        for (key, value) in statsTags {
+            XCTAssertEqual(sanitized.tags[key], value)
+        }
+    }
+
+    func testGivenStatsTagsNotReserved_whenNumberOfAttributesExceedsLimit_theyCountTowardsTheLimit() {
+        // Given
+        let span = SpanEvent.mockWith(tags: tagsExceedingTheLimitWithStatsTags())
+
+        // When
+        let sanitized = SpanSanitizer(reservesStatsTags: false).sanitize(span: span)
+
+        // Then
+        XCTAssertEqual(sanitized.tags.count, AttributesSanitizer.Constraints.maxNumberOfAttributes)
+    }
+
+    func testGivenStatsTagsNotReserved_whenNumberOfAttributesIsWithinLimit_itKeepsStatsTags() {
+        // Given
+        let span = SpanEvent.mockWith(tags: statsTags)
+
+        // When
+        let sanitized = SpanSanitizer(reservesStatsTags: false).sanitize(span: span)
+
+        // Then
+        XCTAssertEqual(sanitized.tags, statsTags)
+    }
+
+    // MARK: - Helpers
+
+    private let statsTags = [
+        SpanTags.computeStats: "0",
+        SpanTags.kind: "client",
+        SpanTags.topLevel: "1",
+        SpanTags.measured: "1"
+    ]
+
+    private func tagsExceedingTheLimitWithStatsTags() -> [String: String] {
+        var tags = (0..<AttributesSanitizer.Constraints.maxNumberOfAttributes).reduce(into: [String: String]()) { tags, index in
+            tags["tag-\(index)"] = .mockAny()
+        }
+        tags.merge(statsTags) { _, statsTag in statsTag }
+        return tags
     }
 }
