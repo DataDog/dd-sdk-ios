@@ -80,18 +80,17 @@ internal struct DDSpanContext: OTSpanContext {
 
 /// Retains a span's pre-mapper service without retaining the span or its ancestors.
 internal final class SpanService: @unchecked Sendable {
-    /// Captured once from the span's start-time context, before its finish callback executes.
-    @ReadWriteLock
-    var defaultService: String?
+    /// The default service of the tracer that created the span, shared by all its spans.
+    let defaultService: DefaultService
     @ReadWriteLock
     var serviceOverride: String?
 
-    init(defaultService: String?, serviceOverride: String?) {
+    init(defaultService: DefaultService, serviceOverride: String?) {
         self.defaultService = defaultService
         self.serviceOverride = serviceOverride
     }
 
-    /// Freezes the override at finish while allowing the queued start-time context to resolve.
+    /// Freezes the override at finish while allowing the queued tracer default to resolve.
     func snapshot() -> Snapshot {
         Snapshot(serviceOverride: serviceOverride, source: self)
     }
@@ -100,7 +99,57 @@ internal final class SpanService: @unchecked Sendable {
         let serviceOverride: String?
         let source: SpanService
 
-        var service: String? { serviceOverride ?? source.defaultService }
+        var service: String? { serviceOverride ?? source.defaultService.value }
+    }
+
+    /// The default service of a tracer's spans: `Trace.Configuration.service`, or the core service when it is unset.
+    ///
+    /// `DatadogContext.service` is fixed when the SDK starts, so the tracer reads it once from the core context queue.
+    /// Span finish callbacks run later on the same queue, so they always observe the resolved value.
+    final class DefaultService: @unchecked Sendable {
+        @ReadWriteLock
+        var value: String?
+
+        init(value: String?) {
+            self.value = value
+        }
+    }
+}
+
+/// Services of a tracer's unfinished OpenTelemetry spans, by span ID, so a child started from a bare local `SpanContext`
+/// can compare its service with its parent's.
+///
+/// It retains only `SpanService`, never spans. An entry is removed when its span finishes, or when the span is
+/// released without finishing, so the size is bounded by the number of unfinished spans in memory.
+internal final class LocalSpanServices: @unchecked Sendable {
+    private struct Entry {
+        let traceID: TraceID
+        let service: SpanService
+    }
+
+    @ReadWriteLock
+    private var entries: [SpanID: Entry] = [:]
+
+    func insert(_ service: SpanService, traceID: TraceID, spanID: SpanID) {
+        _entries.mutate { $0[spanID] = Entry(traceID: traceID, service: service) }
+    }
+
+    /// Removes the entry only if it still belongs to `service`, so a colliding span ID cannot drop another span's entry.
+    func remove(_ service: SpanService, for spanID: SpanID) {
+        _entries.mutate {
+            if $0[spanID]?.service === service {
+                $0[spanID] = nil
+            }
+        }
+    }
+
+    /// Returns the service of the unfinished span with these IDs. The trace ID must match too, so a context that only
+    /// shares a span ID with an unfinished span is not compared with it.
+    func service(traceID: TraceID, spanID: SpanID) -> SpanService? {
+        guard let entry = entries[spanID], entry.traceID == traceID else {
+            return nil
+        }
+        return entry.service
     }
 }
 

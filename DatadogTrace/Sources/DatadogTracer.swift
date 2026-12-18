@@ -40,6 +40,11 @@ internal final class DatadogTracer: OTTracer, OpenTelemetryApi.Tracer {
     /// Optional callback invoked when any span finishes, regardless of sampling.
     let onSpanFinished: (@Sendable (SpanSnapshot) -> Void)?
 
+    /// The default service shared by this tracer's spans for client-side stats, or `nil` when stats are disabled.
+    let defaultServiceForStats: SpanService.DefaultService?
+    /// Services of this tracer's unfinished spans for client-side stats, or `nil` when stats are disabled.
+    let localSpanServices: LocalSpanServices?
+
     // MARK: - Initialization
 
     convenience init(
@@ -87,6 +92,20 @@ internal final class DatadogTracer: OTTracer, OpenTelemetryApi.Tracer {
         self.samplerProvider = samplingProvider
         self.spanEventBuilder = spanEventBuilder
         self.onSpanFinished = onSpanFinished
+
+        if onSpanFinished != nil {
+            let defaultService = SpanService.DefaultService(value: spanEventBuilder.service)
+            if spanEventBuilder.service == nil {
+                featureScope.context { context in
+                    defaultService.value = context.service
+                }
+            }
+            self.defaultServiceForStats = defaultService
+            self.localSpanServices = LocalSpanServices()
+        } else {
+            self.defaultServiceForStats = nil
+            self.localSpanServices = nil
+        }
     }
 
     // MARK: - Open Tracing interface
