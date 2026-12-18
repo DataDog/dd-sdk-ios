@@ -310,6 +310,7 @@ internal final class FlagsRepository {
             set {
                 activeFlagsData = newValue.map { CachedFlagsData(data: $0) }
                 telemetry.install(newValue?.context)
+                updateRequestedWireIdentityMatch()
             }
         }
         var cachedFlagsData: FlagsData?
@@ -363,7 +364,12 @@ internal final class FlagsRepository {
         /// Advances on every context request and reset, even when assignments have not changed.
         var contextUpdateID: UInt64 = 0
         var hasStartedEvaluationContextRequest = false
-        var latestRequestedContext: FlagsEvaluationContext?
+        var latestRequestedContext: FlagsEvaluationContext? {
+            didSet { updateRequestedWireIdentityMatch() }
+        }
+        /// `true` when `flagsData` has the wire identity of `latestRequestedContext`. Required-mode reads check it on
+        /// every evaluation, so the full comparison runs only when one of the two values changes.
+        private(set) var flagsDataHasRequestedWireIdentity = false
         var pendingDiskReadCallbacks: [PendingCacheReadCallback] = []
         var initialFlagsDataGroup: DispatchGroup? = {
             let group = DispatchGroup()
@@ -393,6 +399,14 @@ internal final class FlagsRepository {
             }
 
             return finishWaitingForInitialFlagsData()
+        }
+
+        private mutating func updateRequestedWireIdentityMatch() {
+            guard let data = flagsData, let context = latestRequestedContext else {
+                flagsDataHasRequestedWireIdentity = false
+                return
+            }
+            flagsDataHasRequestedWireIdentity = data.context.hasSameWireIdentity(as: context)
         }
 
         mutating func finishWaitingForInitialFlagsData() -> [PendingCacheReadCallback] {
@@ -609,6 +623,18 @@ internal final class FlagsRepository {
     /// `true` when the client can serve `data` for `context`: `data` is inside `expireAfter`, and in a signing mode
     /// its proof and cache scope allow it.
     private func canServe(_ data: FlagsData?, matching context: FlagsEvaluationContext?, at now: Date? = nil) -> Bool {
+        canServe(data, at: now) { data in
+            context.map { data.context.hasSameWireIdentity(as: $0) } ?? false
+        }
+    }
+
+    /// `canServe(state.flagsData, matching: state.latestRequestedContext)` for reads. It uses the wire identity match
+    /// that `state` stored, so the cost of an evaluation does not grow with the context size.
+    private func canServeFlagsData(in state: RepositoryState, at now: Date? = nil) -> Bool {
+        canServe(state.flagsData, at: now) { _ in state.flagsDataHasRequestedWireIdentity }
+    }
+
+    private func canServe(_ data: FlagsData?, at now: Date?, hasRequestedWireIdentity: (FlagsData) -> Bool) -> Bool {
         // The `expireAfter` check of S applies in every signing mode.
         if let data, !canServe(data, at: now) {
             return false
@@ -625,7 +651,7 @@ internal final class FlagsRepository {
             return true
         }
         // A proof binds the request bytes, so required mode matches contexts by their wire identity.
-        guard let context, data.context.hasSameWireIdentity(as: context) else {
+        guard hasRequestedWireIdentity(data) else {
             return false
         }
         return flagAssignmentsFetcher.isTrusted(data.verification, at: now ?? dateProvider.now)
@@ -674,7 +700,7 @@ internal final class FlagsRepository {
                 } else if verified {
                     // The clock returned into the proof window: restore the state from before this rule changed it.
                     state.stateBeforeVerifiedExpiry = nil
-                    guard canServe(data, matching: state.latestRequestedContext) else {
+                    guard canServeFlagsData(in: state) else {
                         return
                     }
                     notifyListeners = stateManager.updateStateWithoutNotifying(before.state)
@@ -694,7 +720,7 @@ internal final class FlagsRepository {
                 }
             case .error:
                 // Recover only the installed, trusted proof of the requested context.
-                guard trusted, canServe(data, matching: state.latestRequestedContext) else {
+                guard trusted, canServeFlagsData(in: state) else {
                     return
                 }
                 newState = verified ? .ready : .stale
@@ -737,7 +763,7 @@ internal final class FlagsRepository {
             return !verified && !flagAssignmentsFetcher.isTrusted(data.verification, at: now)
         case .error:
             return flagAssignmentsFetcher.isTrusted(data.verification, at: now)
-                && canServe(data, matching: state.latestRequestedContext)
+                && canServeFlagsData(in: state)
         case .notReady:
             return false
         }
@@ -1327,7 +1353,7 @@ extension FlagsRepository: FlagsRepositoryProtocol {
             return nil
         }
         let state = repositoryState
-        guard canServe(state.readableFlagsData, matching: state.latestRequestedContext) else {
+        guard canServeFlagsData(in: state) else {
             return nil
         }
         return state.readableFlagsData?.context
@@ -1345,7 +1371,7 @@ extension FlagsRepository: FlagsRepositoryProtocol {
 
         func result(from state: RepositoryState, assignment: FlagAssignment?, unparsed: Bool = false) -> FlagEvaluationSnapshot {
             let readable = !hasError && state.readableFlagsData != nil
-                && canServe(state.readableFlagsData, matching: state.latestRequestedContext)
+                && canServeFlagsData(in: state)
             let context = readable ? state.flagsData?.context : nil
             let authorizationError = state.assignmentSubjectIsolationRequired && !readable
             // After a context request, a client past `expireAfter` cannot resolve flags, also while a refresh is in
@@ -1410,7 +1436,7 @@ extension FlagsRepository: FlagsRepositoryProtocol {
         let state = repositoryState
         guard stateManager.currentState != .error,
               var data = state.readableFlagsData,
-              canServe(data, matching: state.latestRequestedContext),
+              canServeFlagsData(in: state),
               data.obfuscation == nil else {
             return nil
         }

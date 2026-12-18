@@ -1715,6 +1715,31 @@ final class FlagsResponseSigningTests: XCTestCase {
         XCTAssertEqual(repository.context?.targetingKey, "b")
     }
 
+    func testRequiredServesOnlyTheWireIdentityOfTheLatestContext() {
+        let fetcher = SigningLifecycleFetcher(mode: .required)
+        let repository = makeRepository(fetcher)
+        defer { repository.flush() }
+        // The two contexts are equal in Swift, but their request bytes are different.
+        let composed = FlagsEvaluationContext(targetingKey: "user", attributes: ["city": .string("caf\u{00E9}")])
+        let decomposed = FlagsEvaluationContext(targetingKey: "user", attributes: ["city": .string("cafe\u{0301}")])
+        XCTAssertEqual(composed, decomposed)
+        repository.setEvaluationContext(composed) { _ in }
+        fetcher.completeVerified(index: 0, expiry: 200)
+        XCTAssertNotNil(repository.flagAssignment(for: "flag"))
+
+        // A new context request changes the stored match, also when the installed flags do not change.
+        repository.setEvaluationContext(decomposed) { _ in }
+        XCTAssertNil(repository.flagAssignment(for: "flag"))
+        XCTAssertNil(repository.flagAssignments())
+        XCTAssertNil(repository.context)
+
+        // The install of the new response changes it back.
+        fetcher.completeVerified(index: 1, expiry: 200)
+        XCTAssertNotNil(repository.flagAssignment(for: "flag"))
+        XCTAssertNotNil(repository.flagAssignments())
+        XCTAssertNotNil(repository.context)
+    }
+
     func testProofCannotBeRestoredFromOrdinaryPersistence() throws {
         var data = FlagsData(flags: ["flag": .mockAnyBoolean()], context: .mockAny(), date: Date())
         data.verification = .init(scope: UUID(), verifiedAt: 1, expiresAt: 300)
