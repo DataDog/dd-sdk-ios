@@ -38,20 +38,15 @@ internal enum FlagsSigningRule: String {
     case keyIdentifier = "key-identifier"
     case nameConstraints = "name-constraints"
     case leafSAN = "leaf-san"
-    case intermediateSAN = "intermediate-san"
     case leafBasicConstraints = "leaf-basic-constraints"
-    case leafKeyUsage = "leaf-key-usage"
     case leafEKU = "leaf-eku"
     case intermediateBasicConstraints = "intermediate-basic-constraints"
     case intermediatePathLength = "intermediate-path-length"
-    case intermediateKeyUsage = "intermediate-key-usage"
     case intermediateEKU = "intermediate-eku"
-    case rootPathLength = "root-path-length"
     case rootEKU = "root-eku"
     case chainLink = "chain-link"
     case chainRoot = "chain-root"
     case chainName = "chain-name"
-    case validityContainment = "validity-containment"
     case nameConstraintsPermitted = "name-constraints-permitted"
     case leafSiteHost = "leaf-site-host"
     case leafLifetime = "leaf-lifetime"
@@ -153,22 +148,33 @@ internal struct FlagsSigningDER {
         return i == aEnd && j < bEnd
     }
 
-    /// Parses the content of this node as exactly one element.
-    func parseContent() throws -> FlagsSigningDER {
-        try Self.parse(bytes, contentStart, end)
+    /// Parses the content of this node as exactly one element. With `checksTimes` false, a UTCTime or
+    /// GeneralizedTime is not checked: libdd-rc does not read the time form inside an extension value. With
+    /// `checksIntegers` false, an INTEGER can be non-minimal: libdd-rc does not read an INTEGER that it does not use.
+    func parseContent(checksTimes: Bool = true, checksIntegers: Bool = true) throws -> FlagsSigningDER {
+        try Self.parse(bytes, contentStart, end, checksTimes: checksTimes, checksIntegers: checksIntegers)
     }
 
-    static func parse(_ data: Data) throws -> FlagsSigningDER {
+    /// With `checksIntegers` false, an INTEGER can have a redundant leading octet. The certificate parse uses it:
+    /// webpki and x509-parser accept that in the serial number, and libdd-rc does not read the other INTEGERs of the
+    /// TBSCertificate (the version has fixed bytes).
+    static func parse(_ data: Data, checksTimes: Bool = true, checksIntegers: Bool = true) throws -> FlagsSigningDER {
         let bytes = [UInt8](data)
-        return try parse(bytes, 0, bytes.count)
+        return try parse(bytes, 0, bytes.count, checksTimes: checksTimes, checksIntegers: checksIntegers)
     }
 
     /// Parses exactly one element from `bytes[from..<to]`. Node indexes refer to `bytes`.
-    static func parse(_ bytes: [UInt8], _ from: Int, _ to: Int) throws -> FlagsSigningDER {
+    static func parse(
+        _ bytes: [UInt8],
+        _ from: Int,
+        _ to: Int,
+        checksTimes: Bool = true,
+        checksIntegers: Bool = true
+    ) throws -> FlagsSigningDER {
         guard from >= 0, from < to, to <= bytes.count, to - from <= maximumSize else {
             throw FlagsSigningRuleFailure(.certificateEncoding)
         }
-        var parser = Parser(bytes: bytes, offset: from)
+        var parser = Parser(bytes: bytes, offset: from, checksTimes: checksTimes, checksIntegers: checksIntegers)
         let result = try parser.read(limit: to, depth: 0)
         guard parser.offset == to else {
             throw FlagsSigningRuleFailure(.certificateEncoding)
@@ -180,10 +186,14 @@ internal struct FlagsSigningDER {
         let bytes: [UInt8]
         var offset: Int
         var nodes = 0
+        let checksTimes: Bool
+        let checksIntegers: Bool
 
-        init(bytes: [UInt8], offset: Int) {
+        init(bytes: [UInt8], offset: Int, checksTimes: Bool, checksIntegers: Bool) {
             self.bytes = bytes
             self.offset = offset
+            self.checksTimes = checksTimes
+            self.checksIntegers = checksIntegers
         }
 
         mutating func read(limit: Int, depth: Int) throws -> FlagsSigningDER {
@@ -227,7 +237,9 @@ internal struct FlagsSigningDER {
                 guard tag & 192 != 0 || tag == 48 || tag == 49 else {
                     throw FlagsSigningRuleFailure(.certificateEncoding)
                 }
-                while offset < end { children.append(try read(limit: end, depth: depth + 1)) }
+                while offset < end {
+                    children.append(try read(limit: end, depth: depth + 1))
+                }
                 if tag == 49 {
                     var index = 1
                     while index < children.count {
@@ -256,7 +268,7 @@ internal struct FlagsSigningDER {
                 guard length > 0 else {
                     throw FlagsSigningRuleFailure(.certificateEncoding)
                 }
-                if length > 1 {
+                if length > 1 && checksIntegers {
                     guard !(bytes[start] == 0 && bytes[start + 1] & 128 == 0),
                         !(bytes[start] == 255 && bytes[start + 1] & 128 != 0)
                     else {
@@ -275,8 +287,10 @@ internal struct FlagsSigningDER {
                     throw FlagsSigningRuleFailure(.certificateEncoding)
                 }
             case 23, 24:
-                // Every UTCTime and GeneralizedTime must be valid, not only the Validity dates.
-                _ = try FlagsSigningCertificate.time(tag: tag, bytes: bytes, start: start, end: end)
+                // Every UTCTime and GeneralizedTime of the parsed value must be valid, not only the Validity dates.
+                if checksTimes {
+                    _ = try FlagsSigningCertificate.time(tag: tag, bytes: bytes, start: start, end: end)
+                }
             case 6:
                 guard length > 0, bytes[end - 1] & 128 == 0 else {
                     throw FlagsSigningRuleFailure(.certificateEncoding)
@@ -330,8 +344,80 @@ internal struct FlagsSigningCertificate {
     private(set) var pathLength: Int?
     /// The leaf SAN dNSName entries, in ASCII lowercase. Empty for an issuer.
     private(set) var dnsNames: [String] = []
-    /// The permitted dNSName subtrees of an intermediate nameConstraints, in ASCII lowercase. `nil` when absent.
-    private(set) var permittedSubtrees: [String]?
+    /// The entries of the subjectAltName, not decoded. `nil` when the certificate has no SAN. webpki decodes them
+    /// only when it needs them: for the name constraints of an issuer above, and for the leaf site host.
+    private(set) var subjectAltNames: [FlagsSigningDER]?
+    /// The nameConstraints of an issuer. `nil` when absent.
+    private(set) var nameConstraints: NameConstraints?
+
+    /// A GeneralName as webpki reads it. webpki reads the content of a dNSName and of an iPAddress only.
+    enum GeneralName: Equatable {
+        /// In ASCII lowercase, not checked: webpki checks a name only when it compares it.
+        case dnsName(String)
+        case directoryName
+        case ipAddress(Data)
+        case uniformResourceIdentifier
+        /// otherName, rfc822Name, x400Address, ediPartyName or registeredID, by tag number.
+        case unsupported(UInt8)
+
+        /// An unknown tag is a reject, as in webpki (`BadDer`).
+        init(_ node: FlagsSigningDER) throws {
+            switch node.tag {
+            case 0x82: self = .dnsName(String(decoding: node.content.map { (65...90).contains($0) ? $0 + 32 : $0 }, as: UTF8.self))
+            case 0xA4: self = .directoryName
+            case 0x87: self = .ipAddress(node.content)
+            case 0x86: self = .uniformResourceIdentifier
+            case 0xA0, 0x81, 0xA3, 0xA5, 0x88: self = .unsupported(node.tag & 0x1F)
+            default: throw FlagsSigningRuleFailure(.nameConstraints)
+            }
+        }
+    }
+
+    /// The nameConstraints of an issuer, as webpki applies them. `nil` when the field is absent. A subtree constrains
+    /// only the names of its own type.
+    struct NameConstraints {
+        let permitted: [GeneralName]?
+        let excluded: [GeneralName]?
+
+        /// webpki `check_presented_id_conforms_to_constraints`: when the permitted subtrees have a name of the type of
+        /// `name`, one of them has `name`. No excluded subtree has `name`. A directoryName or URI subtree has every
+        /// name of its type, and a permitted one has none. A subtree of an unsupported type rejects every name of
+        /// that type. A malformed name or subtree is a reject.
+        func permits(_ name: GeneralName) -> Bool {
+            for (subtrees, isExcluded) in [(permitted, false), (excluded, true)] {
+                guard let subtrees else {
+                    continue
+                }
+                var matched = false, mismatched = false
+                for subtree in subtrees {
+                    let inside: Bool?
+                    switch (name, subtree) {
+                    case let (.dnsName(name), .dnsName(subtree)):
+                        inside = FlagsSigningCertificate.isInside(name, subtree: subtree, excluded: isExcluded)
+                    case let (.ipAddress(address), .ipAddress(range)):
+                        inside = FlagsSigningCertificate.isInside(address, range: range)
+                    case (.directoryName, .directoryName), (.uniformResourceIdentifier, .uniformResourceIdentifier):
+                        inside = isExcluded
+                    case let (.unsupported(type), .unsupported(subtreeType)) where type == subtreeType:
+                        return false
+                    default:
+                        continue
+                    }
+                    guard let inside, !(isExcluded && inside) else {
+                        return false
+                    }
+                    if !isExcluded {
+                        matched = matched || inside
+                        mismatched = mismatched || !inside
+                    }
+                }
+                if mismatched && !matched {
+                    return false
+                }
+            }
+            return true
+        }
+    }
 
     private static let signatureAlgorithm: [UInt8] = [48, 10, 6, 8, 42, 134, 72, 206, 61, 4, 3, 2]
     private static let publicKeyAlgorithm: [UInt8] = [
@@ -339,14 +425,10 @@ internal struct FlagsSigningCertificate {
     ]
     private static let version3: [UInt8] = [160, 3, 2, 1, 2]
     private static let booleanTrue: [UInt8] = [1, 1, 255]
-    private static let leafKeyUsage: [UInt8] = [3, 2, 7, 128]
-    private static let issuerKeyUsage: [UInt8] = [3, 2, 1, 6]
     /// anyExtendedKeyUsage 2.5.29.37.0, OID content bytes.
     static let anyExtendedKeyUsage = Data([85, 29, 37, 0])
     /// id-kp-codeSigning 1.3.6.1.5.5.7.3.3, OID content bytes. The RC certificate profile leaf EKU.
     static let codeSigningUsage = Data([43, 6, 1, 5, 5, 7, 3, 3])
-    /// webpki does not check the EKU of a trust anchor. When present, the profile allows one of these.
-    private static let rootUsages = [codeSigningUsage, anyExtendedKeyUsage]
 
     // id-ce extension numbers (2.5.29.x).
     private static let subjectKeyIdentifierID: UInt8 = 14
@@ -354,18 +436,23 @@ internal struct FlagsSigningCertificate {
     private static let subjectAltNameID: UInt8 = 17
     private static let basicConstraintsID: UInt8 = 19
     private static let nameConstraintsID: UInt8 = 30
+    private static let crlDistributionPointsID: UInt8 = 31
     private static let authorityKeyIdentifierID: UInt8 = 35
     private static let extendedKeyUsageID: UInt8 = 37
-    /// policyMappings, policyConstraints and inhibitAnyPolicy: a reject, also when not critical.
+    /// policyMappings, policyConstraints and inhibitAnyPolicy: a reject when critical. webpki ignores them otherwise.
     private static let rejectedIDs: [UInt8] = [33, 36, 54]
-    /// The extensions that may be critical.
-    private static let understoodIDs: [UInt8] = [19, 15, 37, 14, 35, 17, 30]
+    /// The extensions that webpki reads, so they may be critical. A critical SKI or AKI is a reject, as in webpki.
+    private static let understoodIDs: [UInt8] = [15, 17, 19, 30, 31, 37]
+    /// The signed certificate timestamp list 1.3.6.1.4.1.11129.2.4.2, OID content bytes. webpki reads it, so it may
+    /// be critical. Its value is an OCTET STRING.
+    private static let timestampListOID: [UInt8] = [43, 6, 1, 4, 1, 214, 121, 2, 4, 2]
     /// GeneralName `[2] dNSName`, implicit IA5String.
     private static let dnsNameTag: UInt8 = 0x82
     /// AuthorityKeyIdentifier `[0] keyIdentifier`.
     private static let keyIdentifierTag: UInt8 = 0x80
-    /// NameConstraints `[0] permittedSubtrees`.
+    /// NameConstraints `[0] permittedSubtrees` and `[1] excludedSubtrees`.
     private static let permittedSubtreesTag: UInt8 = 0xA0
+    private static let excludedSubtreesTag: UInt8 = 0xA1
 
     static let minimumKeyIdentifierCount = 16
     static let maximumKeyIdentifierCount = 64
@@ -375,10 +462,11 @@ internal struct FlagsSigningCertificate {
     static let maximumSerialCount = 20
 
     /// The encoding rules (`certificate-size`, `certificate-encoding`): one X.509 v3 certificate with
-    /// `ecdsa-with-SHA256`, a P-256 key with an uncompressed point, and extensions.
-    init(der: Data) throws {
+    /// `ecdsa-with-SHA256`, a P-256 key with an uncompressed point, and extensions. With `anchor`, the times are not
+    /// checked and the validity is not read: webpki does not check the validity of a trust anchor.
+    init(der: Data, anchor: Bool = false) throws {
         try signingCheck((1...FlagsSigningDER.maximumSize).contains(der.count), .certificateSize)
-        let outer = try FlagsSigningDER.parse(der)
+        let outer = try FlagsSigningDER.parse(der, checksTimes: !anchor, checksIntegers: false)
         try signingCheck(outer.tag == 48 && outer.children.count == 3, .certificateEncoding)
         let body = outer.children[0]
         let fields = body.children
@@ -396,9 +484,14 @@ internal struct FlagsSigningCertificate {
         try Self.validateName(fields[5])
         let validity = fields[4]
         try signingCheck(validity.tag == 48 && validity.children.count == 2, .certificateEncoding)
-        notBefore = try Self.date(validity.children[0])
-        notAfter = try Self.date(validity.children[1])
-        try signingCheck(notBefore < notAfter, .certificateEncoding)
+        if anchor {
+            notBefore = -.infinity
+            notAfter = .infinity
+        } else {
+            notBefore = try Self.date(validity.children[0])
+            notAfter = try Self.date(validity.children[1])
+            try signingCheck(notBefore <= notAfter, .certificateEncoding)
+        }
         let spki = fields[6]
         try signingCheck(
             spki.tag == 48 && spki.children.count == 2 && spki.children[0].rawEquals(Self.publicKeyAlgorithm),
@@ -434,24 +527,32 @@ internal struct FlagsSigningCertificate {
 
     /// A certificate that passes the encoding rules and the profile of `role`.
     init(der: Data, role: Role, index: Int = 0) throws {
-        try self.init(der: der)
+        try self.init(der: der, anchor: role == .anchor)
         try checkProfile(role, index: index)
     }
 
     /// The extension and role rules, in the corpus check order: the extensions, the key identifier encoding,
-    /// nameConstraints, the leaf SAN, no intermediate SAN, the role rules, then the required key identifiers.
+    /// nameConstraints, the leaf SAN, the role rules, then the required key identifiers. They follow libdd-rc.
     /// `index` is the index of an intermediate (index 0 issued the leaf), or the number of intermediates for the root.
-    // swiftlint:disable:next cyclomatic_complexity function_body_length
+    // swiftlint:disable:next cyclomatic_complexity
     mutating func checkProfile(_ role: Role, index: Int) throws {
         var values: [UInt8: Extension] = [:]
         var seen: [[UInt8]] = []
         for item in extensions {
             try signingCheck(!seen.contains(item.oid), .certificateEncoding)
             seen.append(item.oid)
-            // Extension values are DER. The parse also checks every time value inside them.
-            _ = try item.value.parseContent()
-            try signingCheck(!(item.id.map(Self.rejectedIDs.contains) ?? false), .unsupportedConstraint)
-            try signingCheck(!item.critical || (item.id.map(Self.understoodIDs.contains) ?? false), .criticalExtension)
+            // Extension values are DER. libdd-rc reads only the start of the AKI (see `authorityKeyIdentifier(_:)`),
+            // so its other bytes have no DER rule. It does not read the time form or an unused INTEGER inside an
+            // extension value. The readers below parse the values they use again, with every rule.
+            if item.id != Self.authorityKeyIdentifierID {
+                let value = try item.value.parseContent(checksTimes: false, checksIntegers: false)
+                try signingCheck(Self.hasValueType(of: item, value.tag, role), .certificateEncoding)
+            }
+            try signingCheck(!item.critical || !(item.id.map(Self.rejectedIDs.contains) ?? false), .unsupportedConstraint)
+            try signingCheck(
+                !item.critical || (item.id.map(Self.understoodIDs.contains) ?? false) || item.oid == Self.timestampListOID,
+                .criticalExtension
+            )
             if let id = item.id {
                 values[id] = item
             }
@@ -462,17 +563,17 @@ internal struct FlagsSigningCertificate {
             subjectKeyID = node.content
         }
         if let aki = values[Self.authorityKeyIdentifierID] {
-            let node = try aki.value.parseContent()
-            try signingCheck(
-                node.tag == 48 && node.children.count == 1 && node.children[0].tag == Self.keyIdentifierTag
-                    && Self.keyIdentifierCounts.contains(node.children[0].contentCount),
-                .keyIdentifier
-            )
-            authorityKeyID = node.children[0].content
+            let identifier = Self.authorityKeyIdentifier([UInt8](aki.value.content))
+            try signingCheck(identifier.map { Self.keyIdentifierCounts.contains($0.count) } == true, .keyIdentifier)
+            authorityKeyID = identifier
         }
-        if let constraints = values[Self.nameConstraintsID] {
-            try signingCheck(role == .intermediate, .nameConstraints)
-            permittedSubtrees = try Self.permittedSubtrees(constraints)
+        // libdd-rc applies the nameConstraints of each intermediate and of the pinned root, critical or not. It does
+        // not apply those of the leaf.
+        if let constraints = values[Self.nameConstraintsID], role != .leaf {
+            nameConstraints = try Self.nameConstraints(constraints)
+        }
+        if let san = values[Self.subjectAltNameID] {
+            subjectAltNames = try san.value.parseContent().children
         }
         if role == .leaf {
             guard let san = values[Self.subjectAltNameID] else {
@@ -480,52 +581,140 @@ internal struct FlagsSigningCertificate {
             }
             dnsNames = try Self.dnsNames(san)
         }
-        try signingCheck(role != .intermediate || values[Self.subjectAltNameID] == nil, .intermediateSAN)
         let usageRule: FlagsSigningRule = role == .leaf ? .leafEKU : (role == .intermediate ? .intermediateEKU : .rootEKU)
         let purposes = try values[Self.extendedKeyUsageID].map { try Self.extendedKeyUsages($0.value, usageRule) }
-        let keyUsage = values[Self.keyUsageID]
         switch role {
         case .leaf:
-            // basicConstraints is optional on the leaf. When present, critical or not: cA FALSE and no path length.
+            // basicConstraints is optional on the leaf. When present, critical or not: cA FALSE. libdd-rc does not
+            // check the keyUsage of the leaf.
             if let basic = values[Self.basicConstraintsID] {
-                let decoded = try Self.basicConstraints(basic.value, .leafBasicConstraints)
-                try signingCheck(!decoded.isCA && decoded.pathLength == nil, .leafBasicConstraints)
+                try signingCheck(!(try Self.basicConstraints(basic.value, .leafBasicConstraints).isCA), .leafBasicConstraints)
             }
-            try signingCheck(Self.hasKeyUsage(keyUsage, Self.leafKeyUsage), .leafKeyUsage)
             // Optional. When present, it contains codeSigning (libdd-rc and webpki `required_if_present(codeSigning)`).
             // Other OIDs are allowed. anyExtendedKeyUsage alone is a reject.
             try signingCheck(purposes.map { $0.contains(Self.codeSigningUsage) } ?? true, .leafEKU)
         case .intermediate:
+            // libdd-rc accepts a basicConstraints that is not critical, and no path length. It does not check the
+            // keyUsage.
             guard let basic = values[Self.basicConstraintsID] else {
                 throw FlagsSigningRuleFailure(.intermediateBasicConstraints)
             }
             let decoded = try Self.basicConstraints(basic.value, .intermediateBasicConstraints)
-            try signingCheck(basic.critical && decoded.isCA, .intermediateBasicConstraints)
+            try signingCheck(decoded.isCA, .intermediateBasicConstraints)
             // The path length is a lower bound: intermediate `index` has at least `index` CAs below it.
-            try signingCheck(decoded.pathLength.map { (index...Self.maximumPathLength).contains($0) } == true, .intermediatePathLength)
-            try signingCheck(Self.hasKeyUsage(keyUsage, Self.issuerKeyUsage), .intermediateKeyUsage)
+            try signingCheck(decoded.pathLength.map { (index...Self.maximumPathLength).contains($0) } ?? true, .intermediatePathLength)
             // Optional. When present, it contains codeSigning, as for the leaf.
             try signingCheck(purposes.map { $0.contains(Self.codeSigningUsage) } ?? true, .intermediateEKU)
             pathLength = decoded.pathLength
         case .anchor:
-            if let basic = values[Self.basicConstraintsID] {
-                let decoded = try Self.basicConstraints(basic.value, .rootPathLength)
-                try signingCheck(decoded.pathLength.map { (index...Self.maximumPathLength).contains($0) } ?? true, .rootPathLength)
-                pathLength = decoded.pathLength
-            }
-            try signingCheck(purposes.map { $0.contains(where: Self.rootUsages.contains) } ?? true, .rootEKU)
+            // libdd-rc does not check the basicConstraints or the EKU of the pinned root.
+            break
         }
-        // The libdd-rc key identifier rules: the leaf and each intermediate have an SKI and an AKI. The pinned root
-        // has an SKI. Its AKI is optional (RFC 5280 section 4.2.1.1).
-        try signingCheck(subjectKeyID != nil && (role == .anchor || authorityKeyID != nil), .keyIdentifier)
+        // Every certificate, the pinned root included, has an SKI and an AKI keyIdentifier, as libdd-rc requires.
+        try signingCheck(subjectKeyID != nil && authorityKeyID != nil, .keyIdentifier)
     }
 
-    /// True if `serial` is a positive, non-zero INTEGER of 1 to 20 content octets (RFC 5280 section 4.1.2.2).
-    static func isValidSerial(_ serial: Data) -> Bool {
-        guard let first = serial.first else {
-            return false
+    /// The AKI keyIdentifier as libdd-rc reads it (x509-parser): a SEQUENCE that starts with `[0]`. libdd-rc ignores
+    /// the fields and bytes after `[0]` (authorityCertIssuer, authorityCertSerialNumber, other data), so this does not
+    /// read them. `nil` when the value is not a SEQUENCE or `[0]` is not its first item.
+    static func authorityKeyIdentifier(_ value: [UInt8]) -> Data? {
+        guard value.first == 48, let sequence = header(value, offset: 0, limit: value.count),
+            sequence.start < value.count, value[sequence.start] == keyIdentifierTag,
+            let identifier = header(value, offset: sequence.start, limit: sequence.end)
+        else {
+            return nil
         }
-        return serial.count <= maximumSerialCount && first & 128 == 0 && serial.contains { $0 != 0 }
+        return Data(value[identifier.start..<identifier.end])
+    }
+
+    /// The content bounds of a minimal DER header at `offset`, inside `limit`, or `nil`.
+    private static func header(_ data: [UInt8], offset: Int, limit: Int) -> (start: Int, end: Int)? {
+        guard offset + 2 <= limit else {
+            return nil
+        }
+        var length = Int(data[offset + 1])
+        var start = offset + 2
+        if length & 0x80 != 0 {
+            let count = length & 0x7F
+            guard (1...3).contains(count), start + count <= limit, data[start] != 0 else {
+                return nil
+            }
+            length = data[start..<(start + count)].reduce(0) { $0 << 8 | Int($1) }
+            start += count
+            guard length >= 128 else {
+                return nil
+            }
+        }
+        return start + length <= limit ? (start, start + length) : nil
+    }
+
+    /// The SKI under which libdd-rc caches a sent certificate, or `nil`. libdd-rc caches a certificate only when it
+    /// has an SKI and an AKI keyIdentifier of 16 to 64 bytes. Other certificates are ignored.
+    ///
+    /// The cache takes the certificates that the libdd-rc parser (x509-parser and rc-crypto `Certificate::from_der`)
+    /// accepts, so a later one replaces an earlier one with the same SKI. webpki applies the other rules only on the
+    /// path. So this reads only what that parser checks: the DER, the serial length, each extension at most once and
+    /// a keyUsage BIT STRING. It throws when the parser rejects the certificate: libdd-rc then does not cache it.
+    static func cacheIdentifier(der: Data) throws -> Data? {
+        try signingCheck((1...FlagsSigningDER.maximumSize).contains(der.count), .certificateSize)
+        let outer = try FlagsSigningDER.parse(der, checksIntegers: false)
+        let fields = outer.children.first?.children ?? []
+        let offset = fields.first?.tag == 160 ? 1 : 0
+        try signingCheck(outer.tag == 48 && outer.children.count == 3 && fields.count > offset, .certificateEncoding)
+        try signingCheck(fields[offset].tag == 2 && isValidSerial(fields[offset].content), .certificateSerial)
+        guard let list = fields.last, list.tag == 163, list.children.count == 1 else {
+            return nil
+        }
+        var extensions: [[UInt8]: FlagsSigningDER] = [:]
+        for item in list.children[0].children {
+            let parts = item.children
+            try signingCheck(item.tag == 48 && parts.count >= 2 && parts[0].tag == 6 && parts[parts.count - 1].tag == 4, .certificateEncoding)
+            let oid = [UInt8](parts[0].content)
+            try signingCheck(extensions.updateValue(parts[parts.count - 1], forKey: oid) == nil, .certificateEncoding)
+        }
+        if let usage = extensions[[85, 29, keyUsageID]] {
+            try signingCheck((try? usage.parseContent())?.tag == 3, .certificateEncoding)
+        }
+        guard let ski = extensions[[85, 29, subjectKeyIdentifierID]], let aki = extensions[[85, 29, authorityKeyIdentifierID]],
+            let node = try? ski.parseContent(), node.tag == 4, keyIdentifierCounts.contains(node.contentCount),
+            let identifier = authorityKeyIdentifier([UInt8](aki.content)), keyIdentifierCounts.contains(identifier.count)
+        else {
+            return nil
+        }
+        return node.content
+    }
+
+    /// The value type that webpki and x509-parser require: a SEQUENCE for a SAN, basicConstraints, nameConstraints,
+    /// cRLDistributionPoints or EKU, a BIT STRING for a keyUsage, an OCTET STRING for a timestamp list. The leaf
+    /// nameConstraints and the issuer SAN have no other rule. The readers below check the other values.
+    private static func hasValueType(of item: Extension, _ tag: UInt8, _ role: Role) -> Bool {
+        switch item.id {
+        case keyUsageID: return tag == 3
+        case crlDistributionPointsID: return tag == 48
+        case subjectAltNameID: return role == .leaf || tag == 48
+        case nameConstraintsID: return role != .leaf || tag == 48
+        default: return item.oid != timestampListOID || tag == 4
+        }
+    }
+
+    /// The GeneralNames of the subjectAltName, decoded as webpki decodes them. An unknown name type throws.
+    func generalNames() throws -> [GeneralName] {
+        try (subjectAltNames ?? []).map(GeneralName.init)
+    }
+
+    /// The SKI content of this certificate before the profile rules, or `nil` when it has no SKI. A value that is not
+    /// DER is `certificate-encoding`.
+    func rawSubjectKeyIdentifier() throws -> Data? {
+        guard let ski = extensions.first(where: { $0.id == Self.subjectKeyIdentifierID }) else {
+            return nil
+        }
+        return try ski.value.parseContent().content
+    }
+
+    /// True if `serial` has 1 to 20 content octets, as libdd-rc requires. A serial of 0 or a negative serial is
+    /// accepted, as in libdd-rc (RFC 5280 section 4.1.2.2 asks certificate users to tolerate them).
+    static func isValidSerial(_ serial: Data) -> Bool {
+        (1...maximumSerialCount).contains(serial.count)
     }
 
     /// True if `data` is a DER `Ecdsa-Sig-Value` of a certificate signature: two positive, non-zero INTEGERs of at
@@ -544,25 +733,109 @@ internal struct FlagsSigningCertificate {
         }
     }
 
-    /// RFC 5280 dNSName constraint: the name equals the subtree, or ends with "." + the subtree.
-    static func isInside(_ name: String, subtree: String) -> Bool {
-        name == subtree || name.hasSuffix("." + subtree)
+    /// The webpki dNSName constraint (`presented_id_matches_reference_id` for a name constraint), for names in ASCII
+    /// lowercase: an empty subtree has every name, `.x` has the names below x, and `x` has x and the names below it.
+    /// A wildcard name `*.x` is in a permitted subtree only when every name that it covers is in it. It is in an
+    /// excluded subtree when one name that it covers is in it (CVE-2025-61727), for example `*.x` and `a.x`. `nil`
+    /// when the name or the subtree is malformed: webpki rejects the chain.
+    static func isInside(_ name: String, subtree: String, excluded: Bool = false) -> Bool? {
+        guard isDNSName(name), isDNSName(subtree, constraint: true) else {
+            return nil
+        }
+        let nameBytes = Array(name.utf8), subtreeBytes = Array(subtree.utf8)
+        var presented = nameBytes[...], reference = subtreeBytes[...]
+        if nameBytes.count > subtreeBytes.count {
+            if subtreeBytes.isEmpty {
+                return true
+            }
+            if reference.first == 46 {
+                presented = presented.dropFirst(nameBytes.count - subtreeBytes.count)
+            } else {
+                presented = presented.dropFirst(nameBytes.count - subtreeBytes.count - 1)
+                guard presented.popFirst() == 46 else {
+                    return false
+                }
+            }
+        }
+        if excluded && presented.first == 42 {
+            // The wildcard label covers one label of the subtree: skip it.
+            presented = presented.dropFirst()
+            repeat {
+                guard reference.popFirst() != nil else {
+                    return false
+                }
+            } while reference.first != 46
+        }
+        while let byte = presented.popFirst() {
+            guard byte == reference.popFirst() else {
+                return false
+            }
+            if presented.isEmpty && byte == 46 {
+                return nil
+            }
+        }
+        return reference.isEmpty
     }
 
-    /// RFC 5280 (RFC 1034 preferred name) syntax: 1 to 253 bytes, labels of 1 to 63 letters, digits and hyphens,
-    /// with no hyphen first or last. No wildcard, no empty label, and no trailing dot.
-    static func isDNSName(_ name: String) -> Bool {
-        let bytes = Array(name.utf8)
-        guard (1...maximumDNSNameCount).contains(bytes.count) else {
+    /// The webpki iPAddress constraint (`presented_id_matches_constraint`): a 4-byte address and an 8-byte range (or
+    /// 16 and 32 bytes) match when the address is in the range. An address of the other family is not in the range.
+    /// `nil` for another length or a mask that is not contiguous: webpki rejects the chain.
+    static func isInside(_ address: Data, range: Data) -> Bool? {
+        switch (address.count, range.count) {
+        case (4, 8), (16, 32): break
+        case (4, 32), (16, 8): return false
+        default: return nil
+        }
+        let address = [UInt8](address), range = [UInt8](range)
+        var seenZeroBit = false
+        for index in address.indices {
+            let mask = range[address.count + index]
+            guard (~mask).leadingZeroBitCount + mask.trailingZeroBitCount == 8, !(seenZeroBit && mask != 0) else {
+                return nil
+            }
+            seenZeroBit = seenZeroBit || mask != 255
+            if (address[index] ^ range[index]) & mask != 0 {
+                return false
+            }
+        }
+        return true
+    }
+
+    /// A dNSName as webpki reads it: at most 253 ASCII bytes, labels of 1 to 63 letters, digits, hyphens and `_`, with
+    /// no hyphen first or last, and a last label that is not only digits. So an empty label, a trailing dot, a space
+    /// and a byte above 0x7F are rejects. A leaf SAN entry can start with a `*` label, followed by at least two labels.
+    /// A nameConstraints subtree (`constraint`) cannot, but it can be empty (every name) or start with a dot (the
+    /// names below it).
+    static func isDNSName(_ name: String, constraint: Bool = false) -> Bool {
+        var bytes = Array(name.utf8)
+        guard bytes.count <= maximumDNSNameCount, bytes.allSatisfy({ $0 < 128 }) else {
             return false
         }
-        return bytes.split(separator: 46, omittingEmptySubsequences: false).allSatisfy { label in
+        var minimumLabels = 1
+        if constraint {
+            if bytes.isEmpty {
+                return true
+            }
+            if bytes.first == 46 {
+                bytes.removeFirst()
+            }
+        } else if bytes.starts(with: [42, 46]) {
+            bytes.removeFirst(2)
+            minimumLabels = 2
+        }
+        let labels = bytes.split(separator: 46, omittingEmptySubsequences: false)
+        guard labels.count >= minimumLabels, labels.last?.allSatisfy({ (48...57).contains($0) }) == false else {
+            return false
+        }
+        return labels.allSatisfy { label in
             guard let first = label.first, let last = label.last, label.count <= maximumDNSLabelCount,
                 first != 45, last != 45
             else {
                 return false
             }
-            return label.allSatisfy { (97...122).contains($0) || (65...90).contains($0) || (48...57).contains($0) || $0 == 45 }
+            return label.allSatisfy {
+                (97...122).contains($0) || (65...90).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95
+            }
         }
     }
 
@@ -570,10 +843,6 @@ internal struct FlagsSigningCertificate {
     static let maximumDNSLabelCount = 63
 
     // MARK: - Extension values
-
-    private static func hasKeyUsage(_ usage: Extension?, _ bits: [UInt8]) -> Bool {
-        usage.map { $0.critical && $0.value.contentEquals(bits) } ?? false
-    }
 
     /// BasicConstraints ::= SEQUENCE { cA BOOLEAN DEFAULT FALSE, pathLenConstraint INTEGER (0..MAX) OPTIONAL }.
     /// `value` is the OCTET STRING node of the extension. A path length above `maximumPathLength` is `Int.max`, so a
@@ -603,38 +872,44 @@ internal struct FlagsSigningCertificate {
         return sequence.children.map(\.content)
     }
 
-    /// SubjectAltName ::= GeneralNames, SEQUENCE SIZE (1..MAX) OF GeneralName. Each entry is a dNSName with RFC 5280
-    /// DNS syntax (`leaf-san`). Returns the entries in ASCII lowercase.
+    /// SubjectAltName ::= GeneralNames, SEQUENCE SIZE (1..MAX) OF GeneralName. Each dNSName entry has the webpki DNS
+    /// syntax (`leaf-san`). Other name types are allowed and not read. Returns the dNSName entries in ASCII lowercase.
     private static func dnsNames(_ san: Extension) throws -> [String] {
         let sequence = try san.value.parseContent()
         try signingCheck(sequence.tag == 48 && !sequence.children.isEmpty, .leafSAN)
-        return try sequence.children.map { name in
-            try signingCheck(name.tag == dnsNameTag, .leafSAN)
-            return try dnsName(name.content, .leafSAN)
-        }
+        return try sequence.children.filter { $0.tag == dnsNameTag }.map { try dnsName($0.content, .leafSAN) }
     }
 
-    /// NameConstraints ::= SEQUENCE { permittedSubtrees [0] GeneralSubtrees OPTIONAL, excludedSubtrees [1] ... }.
-    /// The profile accepts only a critical nameConstraints with permittedSubtrees, where each GeneralSubtree is a
-    /// dNSName base with no minimum or maximum, in RFC 5280 DNS syntax (`name-constraints`).
-    private static func permittedSubtrees(_ constraints: Extension) throws -> [String] {
-        try signingCheck(constraints.critical, .nameConstraints)
+    /// NameConstraints ::= SEQUENCE { permittedSubtrees [0] GeneralSubtrees OPTIONAL, excludedSubtrees [1] ... },
+    /// critical or not, as webpki reads it: `[0]` at most once and first, `[1]` at most once, and nothing else. Each
+    /// GeneralSubtree has a base and no minimum or maximum (`name-constraints`). A dNSName base has the subtree syntax
+    /// of `isDNSName(_:constraint:)`. webpki compares a base of another type only with a name of that type.
+    private static func nameConstraints(_ constraints: Extension) throws -> NameConstraints {
         let sequence = try constraints.value.parseContent()
-        try signingCheck(
-            sequence.tag == 48 && sequence.children.count == 1 && sequence.children[0].tag == permittedSubtreesTag
-                && !sequence.children[0].children.isEmpty,
-            .nameConstraints
-        )
-        return try sequence.children[0].children.map { subtree in
-            try signingCheck(subtree.tag == 48 && subtree.children.count == 1 && subtree.children[0].tag == dnsNameTag, .nameConstraints)
-            return try dnsName(subtree.children[0].content, .nameConstraints)
+        var parts = sequence.children[...]
+        func subtrees(_ tag: UInt8) throws -> [GeneralName]? {
+            guard parts.first?.tag == tag, let part = parts.popFirst() else {
+                return nil
+            }
+            return try part.children.map { subtree in
+                try signingCheck(subtree.tag == 48 && subtree.children.count == 1, .nameConstraints)
+                let base = try GeneralName(subtree.children[0])
+                if case .dnsName = base {
+                    _ = try dnsName(subtree.children[0].content, .nameConstraints, constraint: true)
+                }
+                return base
+            }
         }
+        let permitted = try subtrees(permittedSubtreesTag), excluded = try subtrees(excludedSubtreesTag)
+        try signingCheck(sequence.tag == 48 && parts.isEmpty, .nameConstraints)
+        return NameConstraints(permitted: permitted, excluded: excluded)
     }
 
-    /// An IA5String with RFC 5280 DNS syntax, in ASCII lowercase for the case-insensitive match.
-    private static func dnsName(_ content: Data, _ rule: FlagsSigningRule) throws -> String {
+    /// An IA5String with the webpki DNS syntax, in ASCII lowercase for the case-insensitive match.
+    private static func dnsName(_ content: Data, _ rule: FlagsSigningRule, constraint: Bool = false) throws -> String {
+        try signingCheck(content.allSatisfy { $0 < 128 }, rule)
         let name = String(decoding: content.map { (65...90).contains($0) ? $0 + 32 : $0 }, as: UTF8.self)
-        try signingCheck(isDNSName(name), rule)
+        try signingCheck(isDNSName(name, constraint: constraint), rule)
         return name
     }
 
