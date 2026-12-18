@@ -1,7 +1,7 @@
 ---
-last_updated: 2026-12-16
+last_updated: 2026-12-17
 sdk_version: 3.24.0
-verified_against_commit: c962e89cd
+verified_against_commit: 73abad519
 tracked_files:
   - DatadogFlags/Sources/Flags.swift
   - DatadogFlags/Sources/Client/FlagsClient.swift
