@@ -713,7 +713,7 @@ extension Flags {
     /// the default endpoint when `customFlagsEndpoint` is not set.
     /// For a custom or proxy endpoint, `observe` has no effect: the SDK logs a warning and sends the ordinary request.
     /// For a custom or proxy endpoint, `required` fails closed: the SDK logs an error, sends no assignment request,
-    /// and returns `FlagsError.responseSigningFailed(reason: .unsupportedSite)` on every fetch.
+    /// and returns `FlagsError.networkError` wrapping `FlagsSigningError.unsupportedSite` on every fetch.
     ///
     /// A proof is valid for at most 5 minutes, and the SDK does not refresh on its own: set the evaluation context more
     /// often than that. In `required` mode, when a proof expires, the client state changes to `error` and evaluations
