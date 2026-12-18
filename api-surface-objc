@@ -109,7 +109,7 @@ public final class objc_LogsConfiguration: NSObject
     public var customEndpoint: URL?
     override public init()
     public init(customEndpoint: URL? = nil)
-    public func setEventMapper(_ mapper: @escaping (objc_LogEvent) -> objc_LogEvent?)
+    public func setEventMapper(_ mapper: @escaping @Sendable (objc_LogEvent) -> objc_LogEvent?)
 public final class objc_Logs: NSObject
     public static func enable(with configuration: objc_LogsConfiguration = .init())
     public static func enable(with configuration: objc_LogsConfiguration, instanceName: String?)
@@ -4162,7 +4162,7 @@ public class objc_FirstPartyHostsTracing: NSObject
 public class objc_URLSessionTracking: NSObject
     override public init()
     public func setFirstPartyHostsTracing(_ firstPartyHostsTracing: objc_FirstPartyHostsTracing)
-    public func setResourceAttributesProvider(_ provider: @escaping (URLRequest, URLResponse?, Data?, Error?) -> [String: Any]?)
+    public func setResourceAttributesProvider(_ provider: @escaping @Sendable (URLRequest, URLResponse?, Data?, Error?) -> [String: Any]?)
     public func setTrackResourceHeaders(_ trackResourceHeaders: objc_TrackResourceHeaders)
     public func setDisallowList(_ disallowList: [String])
 public final class objc_HeaderCaptureRule: NSObject
@@ -4193,11 +4193,11 @@ public class objc_RUMConfiguration: NSObject
     public var appHangThreshold: TimeInterval
     public var vitalsUpdateFrequency: objc_VitalsFrequency
     public func setTimeseriesConfiguration(_ configuration: objc_RUMTimeseriesConfiguration)
-    public func setViewEventMapper(_ mapper: @escaping (objc_RUMViewEvent) -> objc_RUMViewEvent)
-    public func setResourceEventMapper(_ mapper: @escaping (objc_RUMResourceEvent) -> objc_RUMResourceEvent?)
-    public func setActionEventMapper(_ mapper: @escaping (objc_RUMActionEvent) -> objc_RUMActionEvent?)
-    public func setErrorEventMapper(_ mapper: @escaping (objc_RUMErrorEvent) -> objc_RUMErrorEvent?)
-    public func setLongTaskEventMapper(_ mapper: @escaping (objc_RUMLongTaskEvent) -> objc_RUMLongTaskEvent?)
+    public func setViewEventMapper(_ mapper: @escaping @Sendable (objc_RUMViewEvent) -> objc_RUMViewEvent)
+    public func setResourceEventMapper(_ mapper: @escaping @Sendable (objc_RUMResourceEvent) -> objc_RUMResourceEvent?)
+    public func setActionEventMapper(_ mapper: @escaping @Sendable (objc_RUMActionEvent) -> objc_RUMActionEvent?)
+    public func setErrorEventMapper(_ mapper: @escaping @Sendable (objc_RUMErrorEvent) -> objc_RUMErrorEvent?)
+    public func setLongTaskEventMapper(_ mapper: @escaping @Sendable (objc_RUMLongTaskEvent) -> objc_RUMLongTaskEvent?)
     public var onSessionStart: (@Sendable (String, Bool) -> Void)?
     public var customEndpoint: URL?
     public var trackAnonymousUser: Bool
@@ -4207,7 +4207,7 @@ public class objc_RUM: NSObject
 public class objc_RUMMonitor: NSObject
     public static func shared() -> objc_RUMMonitor
     public static func shared(instanceName: String?) -> objc_RUMMonitor
-    public func currentSessionID(completion: @escaping (String?) -> Void)
+    public func currentSessionID(completion: @escaping @Sendable (String?) -> Void)
     public func stopSession()
     public func reportAppFullyDisplayed()
     public func addViewAttribute(forKey key: String, value: Any)

@@ -19,14 +19,14 @@ public enum Logs {
     ///
     /// This configuration will be applied to all Logger instances.
     public struct Configuration {
-        public typealias EventMapper = (LogEvent) -> LogEvent?
+        public typealias EventMapper = @Sendable (LogEvent) -> LogEvent?
         /// Sets the custom mapper for `LogEvent`. This can be used to modify logs before they are send to Datadog.
         ///
         /// The implementation should obtain a mutable version of the `LogEvent`, modify it and return it. Returning `nil` will result
         /// with dropping the Log event entirely, so it won't be send to Datadog.
         /// Do not dispatch to other queues in it: dispatching synchronously to the main queue, for example with
         /// `DispatchQueue.main.sync`, may cause a deadlock.
-        public var eventMapper: EventMapper?
+        @preconcurrency public var eventMapper: EventMapper?
 
         /// Overrides the custom server endpoint where Logs are sent.
         public var customEndpoint: URL?
@@ -42,6 +42,7 @@ public enum Logs {
         /// - Parameters:
         ///   - eventMapper: The custom mapper for `LogEvent`. This can be used to modify logs before they are send to Datadog.
         ///   - customEndpoint: Overrides the custom server endpoint where Logs are sent.
+        @preconcurrency
         public init(
             eventMapper: EventMapper? = nil,
             customEndpoint: URL? = nil

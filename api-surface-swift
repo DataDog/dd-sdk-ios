@@ -177,8 +177,8 @@ public extension LoggerProtocol
     public static func isEnabled(in core: DatadogCoreProtocol = CoreRegistry.default) -> Bool
 public enum Logs
     public struct Configuration
-        public typealias EventMapper = (LogEvent) -> LogEvent?
-        public var eventMapper: EventMapper?
+        public typealias EventMapper = @Sendable (LogEvent) -> LogEvent?
+        @preconcurrency public var eventMapper: EventMapper?
         public var customEndpoint: URL?
         public init(eventMapper: EventMapper? = nil,customEndpoint: URL? = nil)
     public static func enable(with configuration: Logs.Configuration = .init(),in core: DatadogCoreProtocol = CoreRegistry.default)
@@ -409,13 +409,13 @@ public enum RUM
     public struct Attributes
         public static let errorFingerprint = "_dd.error.fingerprint"
 [?] extension RUM
-    public typealias ViewEventMapper = (RUMViewEvent) -> RUMViewEvent
-    public typealias ResourceEventMapper = (RUMResourceEvent) -> RUMResourceEvent?
-    public typealias ErrorEventMapper = (RUMErrorEvent) -> RUMErrorEvent?
-    public typealias ActionEventMapper = (RUMActionEvent) -> RUMActionEvent?
-    public typealias LongTaskEventMapper = (RUMLongTaskEvent) -> RUMLongTaskEvent?
+    public typealias ViewEventMapper = @Sendable (RUMViewEvent) -> RUMViewEvent
+    public typealias ResourceEventMapper = @Sendable (RUMResourceEvent) -> RUMResourceEvent?
+    public typealias ErrorEventMapper = @Sendable (RUMErrorEvent) -> RUMErrorEvent?
+    public typealias ActionEventMapper = @Sendable (RUMActionEvent) -> RUMActionEvent?
+    public typealias LongTaskEventMapper = @Sendable (RUMLongTaskEvent) -> RUMLongTaskEvent?
     public typealias SessionListener = @Sendable (String, Bool) -> Void
-    public typealias ResourceAttributesProvider = (URLRequest, URLResponse?, Data?, Error?) -> [AttributeKey: AttributeValue]?
+    public typealias ResourceAttributesProvider = @Sendable (URLRequest, URLResponse?, Data?, Error?) -> [AttributeKey: AttributeValue]?
     public struct Configuration
         public let applicationID: String
         public var sessionSampleRate: Float
@@ -432,11 +432,11 @@ public enum RUM
         public var vitalsUpdateFrequency: VitalsFrequency?
         public var networkSettledResourcePredicate: NetworkSettledResourcePredicate
         public var nextViewActionPredicate: NextViewActionPredicate?
-        public var viewEventMapper: RUM.ViewEventMapper?
-        public var resourceEventMapper: RUM.ResourceEventMapper?
-        public var actionEventMapper: RUM.ActionEventMapper?
-        public var errorEventMapper: RUM.ErrorEventMapper?
-        public var longTaskEventMapper: RUM.LongTaskEventMapper?
+        @preconcurrency public var viewEventMapper: RUM.ViewEventMapper?
+        @preconcurrency public var resourceEventMapper: RUM.ResourceEventMapper?
+        @preconcurrency public var actionEventMapper: RUM.ActionEventMapper?
+        @preconcurrency public var errorEventMapper: RUM.ErrorEventMapper?
+        @preconcurrency public var longTaskEventMapper: RUM.LongTaskEventMapper?
         public var onSessionStart: RUM.SessionListener?
         public var customEndpoint: URL?
         public var trackAnonymousUser: Bool
@@ -448,7 +448,7 @@ public enum RUM
         public var featureFlags: FeatureFlags
         public struct URLSessionTracking
             public var firstPartyHostsTracing: FirstPartyHostsTracing?
-            public var resourceAttributesProvider: RUM.ResourceAttributesProvider?
+            @preconcurrency public var resourceAttributesProvider: RUM.ResourceAttributesProvider?
             public var trackResourceHeaders: TrackResourceHeaders = .disabled
             public var disallowList: [String] = []
         public enum VitalsFrequency: String
@@ -565,7 +565,7 @@ public protocol RUMMonitorProtocol: RUMMonitorViewProtocol, AnyObject
     func addAttributes(_ attributes: [AttributeKey: AttributeValue])
     func removeAttribute(forKey key: AttributeKey)
     func removeAttributes(forKeys keys: [AttributeKey])
-    func currentSessionID(completion: @escaping (String?) -> Void)
+    func currentSessionID(completion: @escaping @Sendable (String?) -> Void)
     func stopSession()
     func reportAppFullyDisplayed()
     func addError(message: String,type: String?,stack: String?,source: RUMErrorSource,attributes: [AttributeKey: AttributeValue],file: StaticString?,line: UInt?)

@@ -27,23 +27,23 @@ import QuartzCore
 extension RUM {
     /// RUM view event mapper.
     /// - See: `RUM.Configuration.viewEventMapper`.
-    public typealias ViewEventMapper = (RUMViewEvent) -> RUMViewEvent
+    public typealias ViewEventMapper = @Sendable (RUMViewEvent) -> RUMViewEvent
 
     /// RUM resource event mapper.
     /// - See: `RUM.Configuration.resourceEventMapper`.
-    public typealias ResourceEventMapper = (RUMResourceEvent) -> RUMResourceEvent?
+    public typealias ResourceEventMapper = @Sendable (RUMResourceEvent) -> RUMResourceEvent?
 
     /// RUM error event mapper.
     /// - See: `RUM.Configuration.errorEventMapper`.
-    public typealias ErrorEventMapper = (RUMErrorEvent) -> RUMErrorEvent?
+    public typealias ErrorEventMapper = @Sendable (RUMErrorEvent) -> RUMErrorEvent?
 
     /// RUM action event mapper.
     /// - See: `RUM.Configuration.actionEventMapper`.
-    public typealias ActionEventMapper = (RUMActionEvent) -> RUMActionEvent?
+    public typealias ActionEventMapper = @Sendable (RUMActionEvent) -> RUMActionEvent?
 
     /// RUM long task event mapper.
     /// - See: `RUM.Configuration.longTaskEventMapper`.
-    public typealias LongTaskEventMapper = (RUMLongTaskEvent) -> RUMLongTaskEvent?
+    public typealias LongTaskEventMapper = @Sendable (RUMLongTaskEvent) -> RUMLongTaskEvent?
 
     /// RUM session listener.
     /// - See: `RUM.Configuration.onSessionStart`.
@@ -51,7 +51,7 @@ extension RUM {
 
     /// RUM resource attributes provider.
     /// - See: `RUM.Configuration.URLSessionTracking.resourceAttributesProvider`.
-    public typealias ResourceAttributesProvider = (URLRequest, URLResponse?, Data?, Error?) -> [AttributeKey: AttributeValue]?
+    public typealias ResourceAttributesProvider = @Sendable (URLRequest, URLResponse?, Data?, Error?) -> [AttributeKey: AttributeValue]?
 
     /// RUM feature configuration.
     public struct Configuration {
@@ -284,7 +284,7 @@ extension RUM {
         /// collected RUM views, adjust the implementations of the view predicates (see the `uiKitViewsPredicate` and `swiftUIViewsPredicate` options).
         ///
         /// Default: `nil`.
-        public var viewEventMapper: RUM.ViewEventMapper?
+        @preconcurrency public var viewEventMapper: RUM.ViewEventMapper?
 
         /// Custom mapper for RUM resource events.
         ///
@@ -295,7 +295,7 @@ extension RUM {
         /// `DispatchQueue.main.sync`, may cause a deadlock.
         ///
         /// Default: `nil`.
-        public var resourceEventMapper: RUM.ResourceEventMapper?
+        @preconcurrency public var resourceEventMapper: RUM.ResourceEventMapper?
 
         /// Custom mapper for RUM action events.
         ///
@@ -306,7 +306,7 @@ extension RUM {
         /// `DispatchQueue.main.sync`, may cause a deadlock.
         ///
         /// Default: `nil`.
-        public var actionEventMapper: RUM.ActionEventMapper?
+        @preconcurrency public var actionEventMapper: RUM.ActionEventMapper?
 
         /// Custom mapper for RUM error events.
         ///
@@ -317,7 +317,7 @@ extension RUM {
         /// `DispatchQueue.main.sync`, may cause a deadlock.
         ///
         /// Default: `nil`.
-        public var errorEventMapper: RUM.ErrorEventMapper?
+        @preconcurrency public var errorEventMapper: RUM.ErrorEventMapper?
 
         /// Custom mapper for RUM long task events.
         ///
@@ -328,7 +328,7 @@ extension RUM {
         /// `DispatchQueue.main.sync`, may cause a deadlock.
         ///
         /// Default: `nil`.
-        public var longTaskEventMapper: RUM.LongTaskEventMapper?
+        @preconcurrency public var longTaskEventMapper: RUM.LongTaskEventMapper?
 
         /// RUM session start callback.
         ///
@@ -433,7 +433,7 @@ extension RUM {
             /// - All other responses are capped at 512 KB; `data` is `nil` for larger responses.
             ///
             /// Default: `nil`.
-            public var resourceAttributesProvider: RUM.ResourceAttributesProvider?
+            @preconcurrency public var resourceAttributesProvider: RUM.ResourceAttributesProvider?
 
             /// Configuration for capturing HTTP headers from network requests and responses.
             ///
@@ -624,6 +624,7 @@ extension RUM.Configuration.URLSessionTracking {
     ///   - resourceAttributesProvider: Custom attributes provider for intercepted RUM resources.
     ///   - trackResourceHeaders: Configuration for capturing HTTP headers. Default: `.disabled`.
     ///   - disallowList: URL patterns disallowed from automatic RUM resource tracking. Default: `[]`.
+    @preconcurrency
     public init(
         firstPartyHostsTracing: RUM.Configuration.URLSessionTracking.FirstPartyHostsTracing? = nil,
         resourceAttributesProvider: RUM.ResourceAttributesProvider? = nil,
@@ -692,6 +693,7 @@ extension RUM.Configuration {
     /// - Note: On watchOS, automatic view and action tracking is unavailable. Use manual tracking APIs instead:
     ///   - `RUMMonitor.shared().startView(key:name:attributes:)` for view tracking
     ///   - `RUMMonitor.shared().addAction(type:name:attributes:)` for action tracking
+    @preconcurrency
     public init(
         applicationID: String,
         sessionSampleRate: SampleRate = .maxSampleRate,
@@ -770,6 +772,7 @@ extension RUM.Configuration {
     ///   - telemetrySampleRate: The sampling rate for SDK internal telemetry utilized by Datadog. Must be a value between `0` and `100`. Default: `20`.
     ///   - collectAccessibility: Determines whether accessibility data should be collected and included in RUM view events. Default: `false`.
     ///   - featureFlags: Experimental feature flags.
+    @preconcurrency
     public init(
         applicationID: String,
         sessionSampleRate: SampleRate = .maxSampleRate,
@@ -853,6 +856,7 @@ extension RUM.Configuration {
     ///   - telemetrySampleRate: The sampling rate for SDK internal telemetry utilized by Datadog. Must be a value between `0` and `100`. Default: `20`.
     ///   - collectAccessibility: Determines whether accessibility data should be collected and included in RUM view events. Default: `false`.
     ///   - featureFlags: Experimental feature flags.
+    @preconcurrency
     public init(
         applicationID: String,
         sessionSampleRate: SampleRate = .maxSampleRate,
