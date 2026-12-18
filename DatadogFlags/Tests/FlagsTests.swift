@@ -56,6 +56,37 @@ final class FlagsTests: XCTestCase {
         XCTAssertNil(config.flagSelection)
     }
 
+    func testInitializerWithoutResponseSigningKeepsEveryValue() throws {
+        // Given
+        let flagsEndpoint = try XCTUnwrap(URL(string: "https://flags.example.com"))
+        let exposureEndpoint = try XCTUnwrap(URL(string: "https://exposures.example.com"))
+        let evaluationEndpoint = try XCTUnwrap(URL(string: "https://evaluations.example.com"))
+        let flagSelection = Flags.FlagSelection(tags: ["mobile"], keyPatterns: ["checkout.*"])
+
+        // When
+        // A reference by full name never fills in default arguments, so it binds only to the 3.24.0 13-parameter initializer.
+        let makeConfiguration: (Bool, URL?, [String: String]?, TimeInterval?, URL?, Bool, URL?, Bool, TimeInterval, Bool, Flags.FlagSelection?, TimeInterval?, TimeInterval?) -> Flags.Configuration =
+            Flags.Configuration.init(gracefulModeEnabled:customFlagsEndpoint:customFlagsHeaders:initializationTimeout:customExposureEndpoint:trackExposures:customEvaluationEndpoint:trackEvaluations:evaluationFlushInterval:rumIntegrationEnabled:flagSelection:staleAfter:expireAfter:)
+        let config = makeConfiguration(false, flagsEndpoint, ["key": "value"], 2.5, exposureEndpoint, false, evaluationEndpoint, false, 30, false, flagSelection, 60, 120)
+
+        // Then
+        XCTAssertFalse(config.gracefulModeEnabled)
+        XCTAssertEqual(config.customFlagsEndpoint, flagsEndpoint)
+        XCTAssertEqual(config.customFlagsHeaders, ["key": "value"])
+        XCTAssertEqual(config.initializationTimeout, 2.5)
+        XCTAssertEqual(config.customExposureEndpoint, exposureEndpoint)
+        XCTAssertFalse(config.trackExposures)
+        XCTAssertEqual(config.customEvaluationEndpoint, evaluationEndpoint)
+        XCTAssertFalse(config.trackEvaluations)
+        XCTAssertEqual(config.evaluationFlushInterval, 30)
+        XCTAssertFalse(config.rumIntegrationEnabled)
+        XCTAssertEqual(config.flagSelection?.tags, ["mobile"])
+        XCTAssertEqual(config.flagSelection?.keyPatterns, ["checkout.*"])
+        XCTAssertEqual(config.staleAfter, 60)
+        XCTAssertEqual(config.expireAfter, 120)
+        XCTAssertEqual(config.experimentalResponseSigning.mode, .off)
+    }
+
     func testWhenNotEnabled() {
         // Given
         let core = FeatureRegistrationCoreMock()

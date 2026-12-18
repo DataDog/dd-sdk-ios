@@ -231,6 +231,41 @@ public enum Flags {
         }
 
         // Kept so binaries built against earlier releases still link.
+        /// Creates a configuration for the Datadog Flags feature without response signing.
+        public init(
+            gracefulModeEnabled: Bool,
+            customFlagsEndpoint: URL?,
+            customFlagsHeaders: [String: String]?,
+            initializationTimeout: TimeInterval?,
+            customExposureEndpoint: URL?,
+            trackExposures: Bool,
+            customEvaluationEndpoint: URL?,
+            trackEvaluations: Bool,
+            evaluationFlushInterval: TimeInterval,
+            rumIntegrationEnabled: Bool,
+            flagSelection: FlagSelection?,
+            staleAfter: TimeInterval?,
+            expireAfter: TimeInterval?
+        ) {
+            self.init(
+                gracefulModeEnabled: gracefulModeEnabled,
+                customFlagsEndpoint: customFlagsEndpoint,
+                customFlagsHeaders: customFlagsHeaders,
+                initializationTimeout: initializationTimeout,
+                customExposureEndpoint: customExposureEndpoint,
+                trackExposures: trackExposures,
+                customEvaluationEndpoint: customEvaluationEndpoint,
+                trackEvaluations: trackEvaluations,
+                evaluationFlushInterval: evaluationFlushInterval,
+                rumIntegrationEnabled: rumIntegrationEnabled,
+                flagSelection: flagSelection,
+                staleAfter: staleAfter,
+                expireAfter: expireAfter,
+                experimentalResponseSigning: .init()
+            )
+        }
+
+        // Kept so binaries built against earlier releases still link.
         /// Creates a configuration for the Datadog Flags feature without age limits.
         public init(
             gracefulModeEnabled: Bool,
