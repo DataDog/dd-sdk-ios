@@ -35,6 +35,8 @@ internal final class DDSpan: OTSpan, @unchecked Sendable {
     private let eventBuilder: SpanEventBuilder
     /// Writes span events to core.
     private let eventWriter: SpanWriteContext
+    /// The service this span keeps in the tracer's `localSpanServices` while unfinished, or `nil` if it is not kept there.
+    private let localService: SpanService?
 
     init(
         tracer: DatadogTracer,
@@ -43,16 +45,25 @@ internal final class DDSpan: OTSpan, @unchecked Sendable {
         startTime: Date,
         tags: [String: OTTagValue],
         eventBuilder: SpanEventBuilder,
-        eventWriter: SpanWriteContext
+        eventWriter: SpanWriteContext,
+        keepsServiceForBareContextChildren: Bool = false
     ) {
         self.ddTracer = tracer
         var context = context
+        var localService: SpanService?
         if let defaultService = tracer.defaultServiceForStats {
-            context.serviceForStats = SpanService(
+            let service = SpanService(
                 defaultService: defaultService,
                 serviceOverride: tags[SpanTags.service]?.dd.decode()
             )
+            context.serviceForStats = service
+            // Only OpenTelemetry children look a parent up by its bare `SpanContext`, so other spans are not kept.
+            if keepsServiceForBareContextChildren, let localSpanServices = tracer.localSpanServices {
+                localSpanServices.insert(service, traceID: context.traceID, spanID: context.spanID)
+                localService = service
+            }
         }
+        self.localService = localService
         self.ddContext = context
         self.startTime = startTime
         self.loggingIntegration = tracer.loggingIntegration
@@ -62,6 +73,13 @@ internal final class DDSpan: OTSpan, @unchecked Sendable {
         self.isFinished = false
         self.eventBuilder = eventBuilder
         self.eventWriter = eventWriter
+    }
+
+    deinit {
+        // A span released without finishing must not stay in the tracer's services.
+        if !isFinished {
+            unregisterServiceForStats()
+        }
     }
 
     // MARK: - Open Tracing interface
@@ -153,6 +171,7 @@ internal final class DDSpan: OTSpan, @unchecked Sendable {
             ddTracer.removeSpan(span: self)
             activity.leave()
         }
+        unregisterServiceForStats()
 
         buildEventAndDispatch(finishTime: time, onSpanFinished: ddTracer.onSpanFinished)
     }
@@ -237,6 +256,12 @@ internal final class DDSpan: OTSpan, @unchecked Sendable {
     }
 
     // MARK: - Private
+
+    private func unregisterServiceForStats() {
+        if let service = localService {
+            ddTracer.localSpanServices?.remove(service, for: ddContext.spanID)
+        }
+    }
 
     private func warnIfFinished(_ methodName: String) -> Bool {
         warnIfFinished(methodName, isFinished: isFinished)

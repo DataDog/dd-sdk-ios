@@ -116,6 +116,43 @@ internal final class SpanService: @unchecked Sendable {
     }
 }
 
+/// Services of a tracer's unfinished OpenTelemetry spans, by span ID, so a child started from a bare local `SpanContext`
+/// can compare its service with its parent's.
+///
+/// It retains only `SpanService`, never spans. An entry is removed when its span finishes, or when the span is
+/// released without finishing, so the size is bounded by the number of unfinished spans in memory.
+internal final class LocalSpanServices: @unchecked Sendable {
+    private struct Entry {
+        let traceID: TraceID
+        let service: SpanService
+    }
+
+    @ReadWriteLock
+    private var entries: [SpanID: Entry] = [:]
+
+    func insert(_ service: SpanService, traceID: TraceID, spanID: SpanID) {
+        _entries.mutate { $0[spanID] = Entry(traceID: traceID, service: service) }
+    }
+
+    /// Removes the entry only if it still belongs to `service`, so a colliding span ID cannot drop another span's entry.
+    func remove(_ service: SpanService, for spanID: SpanID) {
+        _entries.mutate {
+            if $0[spanID]?.service === service {
+                $0[spanID] = nil
+            }
+        }
+    }
+
+    /// Returns the service of the unfinished span with these IDs. The trace ID must match too, so a context that only
+    /// shares a span ID with an unfinished span is not compared with it.
+    func service(traceID: TraceID, spanID: SpanID) -> SpanService? {
+        guard let entry = entries[spanID], entry.traceID == traceID else {
+            return nil
+        }
+        return entry.service
+    }
+}
+
 /// Baggage items are used to propagate span information from parent to child. This propagation is
 /// unidirectional and recursive, so the grandchild of a span `A` will contain the `A's` baggage items,
 /// but `A` won't contain items of its descendants.
