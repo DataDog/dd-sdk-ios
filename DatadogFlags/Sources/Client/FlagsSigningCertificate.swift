@@ -19,6 +19,8 @@ internal enum FlagsSigningError: String, Error {
     case expiredProof = "expired-proof"
     case unsupportedSite = "unsupported-site"
     case revokedCertificate = "revoked-certificate"
+    /// `required` only: the stored client state (the leaf floor and the high-water mark) cannot be read.
+    case unavailableClientState = "unavailable-client-state"
 
     /// The reason code of a signing error, or `nil` for another error.
     static func reason(of error: Error) -> FlagsSigningError? {
