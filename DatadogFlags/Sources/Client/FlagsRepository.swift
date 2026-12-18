@@ -1691,7 +1691,9 @@ extension FlagsRepository: FlagsRepositoryProtocol {
                         flagsData.expirationDeadline = deadline
                         self.scheduleExpirationCheck(at: deadline, remaining: remaining, in: &state)
                     }
-                    guard self.canServe(flagsData, matching: context, at: installNow) else {
+                    // `off` installs as before signing: the monotonic check above decides, and the next read applies the
+                    // wall-clock `expireAfter` check.
+                    guard fetcher.responseSigningMode == .off || self.canServe(flagsData, matching: context, at: installNow) else {
                         expiredBeforeAdmission = true
                         state.flagsData = nil
                         notifyListeners = self.stateManager.updateStateWithoutNotifying(.error)
