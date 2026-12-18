@@ -2816,11 +2816,17 @@ final class FlagsResponseSigningTests: XCTestCase {
     /// F6: the edge reason for an unsigned response goes to the debug log and to observe telemetry only.
     func testSigningSkippedReasonIsReportedButNeverTrusted() throws {
         let header = "x-datadog-feature-flags-signing-skipped"
-        for (mode, value, reported) in [
-            (Flags.ResponseSigningMode.observe, "request_digest_mismatch", "request_digest_mismatch"),
-            (.observe, "Not A Token!", "invalid"),
-            (.observe, String(repeating: "a", count: 65), "invalid"),
-            (.required, "request_digest_mismatch", "request_digest_mismatch")
+        // A well-formed token that the edge does not send keeps its value in the log and the attribute, but the
+        // telemetry id uses `other`, so a new token on each response does not make a new id.
+        for (mode, value, reported, identity) in [
+            (Flags.ResponseSigningMode.observe, "request_digest_mismatch", "request_digest_mismatch", "request_digest_mismatch"),
+            (.observe, "request_digest_missing", "request_digest_missing", "request_digest_missing"),
+            (.observe, "invalid_request", "invalid_request", "invalid_request"),
+            (.observe, "signing_unavailable", "signing_unavailable", "signing_unavailable"),
+            (.observe, "proxy-token-1f2e3d", "proxy-token-1f2e3d", "other"),
+            (.observe, "Not A Token!", "invalid", "invalid"),
+            (.observe, String(repeating: "a", count: 65), "invalid", "invalid"),
+            (.required, "request_digest_mismatch", "request_digest_mismatch", "")
         ] {
             let dd = DD.mockWith(logger: CoreLoggerMock())
             defer { dd.reset() }
@@ -2837,7 +2843,7 @@ final class FlagsResponseSigningTests: XCTestCase {
             let events = signingEvents(scope)
             XCTAssertEqual(events.count, 1, value)
             if mode == .observe {
-                XCTAssertEqual(events.first?.id, "flags.response_signing:observe:unverified:missing-proof:missing-proof:skipped=\(reported)")
+                XCTAssertEqual(events.first?.id, "flags.response_signing:observe:unverified:missing-proof:missing-proof:skipped=\(identity)")
                 XCTAssertEqual(events.first?.attributes["signing_skipped"], reported)
             } else {
                 XCTAssertEqual(events.first?.id, "flags.response_signing:required:unverified:missing-proof:missing-proof")
