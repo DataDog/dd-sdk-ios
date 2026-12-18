@@ -10,6 +10,8 @@ import TestUtilities
 @testable import DatadogCore
 @testable import DatadogRUM
 
+// These scenarios rely on the iOS app lifecycle (background, prewarm), which macOS doesn't have.
+#if !os(macOS)
 class RUMSessionStopTests: RUMSessionTestsBase {
     // MARK: - Foreground session "stop" → track in foreground
 
@@ -1202,3 +1204,66 @@ class RUMSessionStopTests: RUMSessionTestsBase {
     }
     #endif
 }
+#else
+class RUMSessionStopTests: RUMSessionTestsBase {
+    func testGivenUserSession_whenItIsStopped_andActionIsTracked() throws {
+        // Given
+        let given1 = userSession()
+        let given2 = userSessionWithAutomaticView()
+        let given3 = userSessionWithManualView()
+
+        let expectedViewInRestartedSession = [
+            given1: applicationLaunchViewName,
+            given2: automaticViewName,
+            given3: manualViewName,
+        ]
+
+        for given in [given1, given2, given3] {
+            // When
+            let when = given
+                .and(.flushDatadogContext())
+                .when(.stopSession(after: dt1))
+                .and(.trackTwoActions(after1: dt2, after2: dt3))
+
+            // Then
+            // - It tracks "stopped" session:
+            let (session1, session2) = try when.then().takeTwo()
+            XCTAssertNotNil(session1.ttidEvent)
+            DDAssertEqual(session1.sessionStartDate, processLaunchDate, accuracy: accuracy)
+            DDAssertEqual(session1.duration, timeToSDKInit + timeToAppBecomeActive + dt1, accuracy: accuracy)
+            XCTAssertEqual(session1.sessionPrecondition, .userAppLaunch)
+
+            // - It creates new session with restarting the last view for tracking new events:
+            XCTAssertNil(session2.ttidEvent)
+            DDAssertEqual(session2.sessionStartDate, processLaunchDate + timeToSDKInit + timeToAppBecomeActive + dt1 + dt2, accuracy: accuracy)
+            DDAssertEqual(session2.duration, dt3, accuracy: accuracy)
+            XCTAssertEqual(session2.sessionPrecondition, .explicitStop)
+            XCTAssertEqual(session2.views.count, 1)
+            XCTAssertEqual(session2.views[0].name, expectedViewInRestartedSession[given])
+            XCTAssertEqual(session2.views[0].actionEvents.count, 2)
+        }
+    }
+
+    func testGivenUserSession_whenItIsStoppedWhileAppIsHidden_andActionIsTrackedAfterAppIsActive() throws {
+        // Given
+        let given = userSessionWithManualView()
+            .and(.flushDatadogContext())
+
+        // When
+        let when = given
+            .when(.appIsHidden(after: dt1))
+            .and(.stopSession(after: dt2))
+            .and(.appBecomesActive(after: dt3))
+            .and(.trackTwoActions(after1: dt4, after2: dt5))
+
+        // Then
+        let (session1, session2) = try when.then().takeTwo()
+        XCTAssertEqual(session1.sessionPrecondition, .userAppLaunch)
+        DDAssertEqual(session1.duration, timeToSDKInit + timeToAppBecomeActive + dt1 + dt2, accuracy: accuracy)
+        XCTAssertEqual(session2.sessionPrecondition, .explicitStop)
+        XCTAssertEqual(session2.views.count, 1)
+        XCTAssertEqual(session2.views[0].name, manualViewName)
+        XCTAssertEqual(session2.views[0].actionEvents.count, 2)
+    }
+}
+#endif

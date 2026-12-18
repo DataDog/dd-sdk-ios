@@ -6,7 +6,7 @@
 
 import XCTest
 
-#if !os(watchOS)
+#if !os(watchOS) && !os(macOS)
 
 import DatadogInternal
 //swiftlint:disable duplicate_imports

@@ -10,6 +10,8 @@ import TestUtilities
 @testable import DatadogCore
 @testable import DatadogRUM
 
+// These scenarios rely on the iOS app lifecycle (background, prewarm), which macOS doesn't have.
+#if !os(macOS)
 class RUMSessionTrackingTests: RUMSessionTestsBase {
     private func enableRUM(_ launchType: AppRunner.ProcessLaunchType, rumSetup: AppRunner.RUMSetup? = nil) -> AppRun {
         return .given(.appLaunch(type: launchType))
@@ -397,3 +399,4 @@ class RUMSessionTrackingTests: RUMSessionTestsBase {
         assertResumedUserSession(session: userSession, expectedSessionPrecondition: .inactivityTimeout)
     }
 }
+#endif
