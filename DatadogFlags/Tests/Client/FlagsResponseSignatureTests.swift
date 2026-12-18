@@ -1663,7 +1663,8 @@ final class FlagsResponseSigningTests: XCTestCase {
             (.invalidSignature, "invalid-signature"),
             (.expiredProof, "expired-proof"),
             (.unsupportedSite, "unsupported-site"),
-            (.revokedCertificate, "revoked-certificate")
+            (.revokedCertificate, "revoked-certificate"),
+            (.unavailableClientState, "unavailable-client-state")
         ]
         for (code, raw) in codes {
             XCTAssertEqual(code.rawValue, raw)
@@ -2569,7 +2570,7 @@ final class FlagsResponseSigningTests: XCTestCase {
         let observeStore = DataStoreSigningFloorStore(dataStore: slow, readTimeout: 0.1)
         let observe = try makeVerifier(mode: .observe, store: observeStore)
         XCTAssertNoThrow(try verify(observe))
-        XCTAssertEqual(observeStore.value(forKey: try floorKey(), waitForRead: true), floor)
+        XCTAssertEqual(try observeStore.value(forKey: try floorKey(), waitForRead: true), floor)
         XCTAssertThrowsError(try verify(observe))
     }
 
@@ -2643,17 +2644,17 @@ final class FlagsResponseSigningTests: XCTestCase {
         ]
         for row in rows {
             let first = row.store()
-            XCTAssertNil(row.store().value(forKey: "anchor", waitForRead: true), row.name)
+            XCTAssertNil(try row.store().value(forKey: "anchor", waitForRead: true), row.name)
             first.store(20, forKey: "anchor")
             first.store(10, forKey: "anchor")
-            XCTAssertEqual(first.value(forKey: "anchor", waitForRead: true), 20, row.name)
-            XCTAssertNil(first.value(forKey: "other", waitForRead: true), row.name)
+            XCTAssertEqual(try first.value(forKey: "anchor", waitForRead: true), 20, row.name)
+            XCTAssertNil(try first.value(forKey: "other", waitForRead: true), row.name)
             let restarted = row.store()
-            XCTAssertEqual(restarted.value(forKey: "anchor", waitForRead: true), 20, row.name)
+            XCTAssertEqual(try restarted.value(forKey: "anchor", waitForRead: true), 20, row.name)
             restarted.store(15, forKey: "anchor")
-            XCTAssertEqual(row.store().value(forKey: "anchor", waitForRead: true), 20, row.name)
+            XCTAssertEqual(try row.store().value(forKey: "anchor", waitForRead: true), 20, row.name)
             restarted.store(30, forKey: "anchor")
-            XCTAssertEqual(row.store().value(forKey: "anchor", waitForRead: true), 30, row.name)
+            XCTAssertEqual(try row.store().value(forKey: "anchor", waitForRead: true), 30, row.name)
         }
         XCTAssertNil(DataStoreSigningFloorStore(dataStore: DataStoreMock()).value(forKey: "anchor", waitForRead: false))
     }
@@ -2664,7 +2665,7 @@ final class FlagsResponseSigningTests: XCTestCase {
         // With a Keychain entitlement, the store never reads or migrates a file value.
         DataStoreSigningFloorStore(dataStore: caches).store(42, forKey: try floorKey())
         let store = KeychainSigningFloorStore(fileStore: DataStoreSigningFloorStore(dataStore: caches), keychain: keychain)
-        XCTAssertNil(store.value(forKey: try floorKey(), waitForRead: true))
+        XCTAssertNil(try store.value(forKey: try floorKey(), waitForRead: true))
         XCTAssertNil(keychain.items[try floorKey()])
 
         let later = SigningChainFixture.now + 3_600
@@ -2674,42 +2675,77 @@ final class FlagsResponseSigningTests: XCTestCase {
         assertRejects(.expiredProof) { try verify(restarted) }
     }
 
-    /// A failed Keychain write keeps the values in memory, and the response is accepted. A failed read (before the first
-    /// unlock) is not cached as "no value": the next read applies the stored floor.
-    func testKeychainFailuresKeepTheValuesInMemory() throws {
+    /// A failed Keychain read rejects the response in `required` with `unavailable-client-state`: `required` never skips
+    /// a stored floor. `observe` uses the values in memory. A failed write keeps the values in memory, and the response
+    /// is accepted. A failed read (before the first unlock) is not cached as "no value": the next read applies the
+    /// stored floor.
+    func testKeychainFailuresFailClosedInRequiredAndKeepTheValuesInMemory() throws {
         let failing = KeychainMock()
         failing.fails = true
         let store = KeychainSigningFloorStore(fileStore: nil, keychain: failing)
-        XCTAssertNil(store.value(forKey: try floorKey(), waitForRead: true))
-        let verifier = try makeVerifier(store: store)
-        XCTAssertNoThrow(try verify(verifier, signedAt: SigningChainFixture.now + 3_600))
+        XCTAssertThrowsError(try store.value(forKey: try floorKey(), waitForRead: true)) { error in
+            XCTAssertEqual(error as? FlagsSigningError, .unavailableClientState)
+        }
+        XCTAssertNil(try store.value(forKey: try floorKey(), waitForRead: false))
+        assertRejects(.unavailableClientState) { try verify(try makeVerifier(store: store)) }
+        let observe = try makeVerifier(mode: .observe, store: store)
+        XCTAssertNoThrow(try verify(observe, signedAt: SigningChainFixture.now + 3_600))
         XCTAssertTrue(failing.items.isEmpty)
-        assertRejects(.expiredProof) { try verify(verifier) }
+        assertRejects(.expiredProof) { try verify(observe) }
+
+        // Before the first unlock, the read fails with `errSecInteractionNotAllowed`. The next fetch reads again.
+        let beforeUnlock = KeychainMock()
+        beforeUnlock.failureStatus = errSecInteractionNotAllowed
+        beforeUnlock.failingReads = 1
+        let required = try makeVerifier(store: KeychainSigningFloorStore(fileStore: nil, keychain: beforeUnlock))
+        assertRejects(.unavailableClientState) { try verify(required) }
+        XCTAssertNoThrow(try verify(required))
 
         let locked = KeychainMock()
         locked.items[try floorKey()] = Data("42".utf8)
         locked.failingReads = 1
         let unlocking = KeychainSigningFloorStore(fileStore: nil, keychain: locked)
-        XCTAssertNil(unlocking.value(forKey: try floorKey(), waitForRead: true))
-        XCTAssertEqual(unlocking.value(forKey: try floorKey(), waitForRead: true), 42)
-        // The value in memory stays a lower bound while reads fail.
+        XCTAssertThrowsError(try unlocking.value(forKey: try floorKey(), waitForRead: true))
+        XCTAssertEqual(try unlocking.value(forKey: try floorKey(), waitForRead: true), 42)
+        // In `observe`, the value in memory stays a lower bound while reads fail.
         unlocking.store(50, forKey: try highWaterMarkKey())
         locked.failingReads = 1
-        XCTAssertEqual(unlocking.value(forKey: try highWaterMarkKey(), waitForRead: true), 50)
+        XCTAssertEqual(try unlocking.value(forKey: try highWaterMarkKey(), waitForRead: false), 50)
     }
 
-    /// Two stores of one Keychain never lower a value that the other wrote, with or without shared values (two cores).
+    /// A Keychain failure is logged with its status only, never with the key or the value. A read before the first
+    /// unlock is not logged: the next read retries it, and `required` reports the rejection.
+    func testKeychainFailuresAreLoggedWithTheStatus() throws {
+        let dd = DD.mockWith(logger: CoreLoggerMock())
+        defer { dd.reset() }
+        let failing = KeychainMock()
+        failing.fails = true
+        let store = KeychainSigningFloorStore(fileStore: nil, keychain: failing)
+        store.store(123_456, forKey: "anchor-key")
+        XCTAssertEqual(
+            dd.logger.warnMessages,
+            ["Flag response signing: the Keychain returned status \(errSecNotAvailable), so signing floors are kept in memory only."]
+        )
+        _ = try? store.value(forKey: "anchor-key", waitForRead: true)
+        XCTAssertEqual(dd.logger.debugMessages, ["Flag response signing: the Keychain read returned status \(errSecNotAvailable)."])
+        failing.failureStatus = errSecInteractionNotAllowed
+        _ = try? store.value(forKey: "anchor-key", waitForRead: true)
+        XCTAssertEqual(dd.logger.debugMessages.count, 1)
+        let logs = dd.logger.warnMessages + dd.logger.debugMessages
+        XCTAssertFalse(logs.contains { $0.contains("anchor-key") || $0.contains("123456") })
+    }
+
     func testKeychainStoresNeverLowerAValueThatAnotherStoreWrote() throws {
         let key = try highWaterMarkKey()
         let keychain = KeychainMock()
         let first = KeychainSigningFloorStore(fileStore: nil, keychain: keychain)
         let second = KeychainSigningFloorStore(fileStore: nil, keychain: keychain)
-        XCTAssertNil(second.value(forKey: key, waitForRead: true))
+        XCTAssertNil(try second.value(forKey: key, waitForRead: true))
         first.store(200, forKey: key)
         // `second` read no value before. Its lower write must not replace the value of `first`.
         second.store(100, forKey: key)
         XCTAssertEqual(keychain.items[key], Data("200".utf8))
-        XCTAssertEqual(KeychainSigningFloorStore(fileStore: nil, keychain: keychain).value(forKey: key, waitForRead: true), 200)
+        XCTAssertEqual(try KeychainSigningFloorStore(fileStore: nil, keychain: keychain).value(forKey: key, waitForRead: true), 200)
         second.store(300, forKey: key)
         XCTAssertEqual(keychain.items[key], Data("300".utf8))
 
@@ -2718,14 +2754,14 @@ final class FlagsResponseSigningTests: XCTestCase {
         let shared = KeychainSigningFloorStore.SharedValues()
         let core1 = KeychainSigningFloorStore(fileStore: nil, keychain: sharedKeychain, shared: shared)
         let core2 = KeychainSigningFloorStore(fileStore: nil, keychain: sharedKeychain, shared: shared)
-        XCTAssertEqual(core1.value(forKey: key, waitForRead: true), 100)
-        XCTAssertEqual(core2.value(forKey: key, waitForRead: true), 100)
+        XCTAssertEqual(try core1.value(forKey: key, waitForRead: true), 100)
+        XCTAssertEqual(try core2.value(forKey: key, waitForRead: true), 100)
         core2.store(200, forKey: key)
         // `core1` read 100 before. It now uses 200, and its lower write keeps 200.
-        XCTAssertEqual(core1.value(forKey: key, waitForRead: true), 200)
+        XCTAssertEqual(try core1.value(forKey: key, waitForRead: true), 200)
         core1.store(150, forKey: key)
         XCTAssertEqual(sharedKeychain.items[key], Data("200".utf8))
-        XCTAssertEqual(core2.value(forKey: key, waitForRead: true), 200)
+        XCTAssertEqual(try core2.value(forKey: key, waitForRead: true), 200)
     }
 
     /// Without a Keychain entitlement the file is the store. A write before its slow first read finished must not
@@ -2738,7 +2774,7 @@ final class FlagsResponseSigningTests: XCTestCase {
         let store = KeychainSigningFloorStore(fileStore: DataStoreSigningFloorStore(dataStore: slow, readTimeout: 0.1), keychain: keychain)
         store.store(10, forKey: try floorKey())
         let restarted = KeychainSigningFloorStore(fileStore: DataStoreSigningFloorStore(dataStore: persisted), keychain: keychain)
-        XCTAssertEqual(restarted.value(forKey: try floorKey(), waitForRead: true), 100)
+        XCTAssertEqual(try restarted.value(forKey: try floorKey(), waitForRead: true), 100)
     }
 
     func testMissingEntitlementFallbackPersistsTheFloorThatOnlyMemoryKept() throws {
@@ -2752,7 +2788,7 @@ final class FlagsResponseSigningTests: XCTestCase {
         // The file read finishes now. A lower value writes the maximum in memory.
         store.store(100, forKey: try floorKey())
         let restarted = KeychainSigningFloorStore(fileStore: DataStoreSigningFloorStore(dataStore: persisted), keychain: keychain)
-        XCTAssertEqual(restarted.value(forKey: try floorKey(), waitForRead: true), 200)
+        XCTAssertEqual(try restarted.value(forKey: try floorKey(), waitForRead: true), 200)
     }
 
     func testSystemKeychainRoundTrip() throws {
