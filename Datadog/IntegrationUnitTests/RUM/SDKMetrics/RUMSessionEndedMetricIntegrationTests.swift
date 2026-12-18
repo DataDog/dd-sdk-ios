@@ -200,7 +200,9 @@ class RUMSessionEndedMetricIntegrationTests: XCTestCase {
 
     func testReportingSessionInformation() throws {
         var currentSessionID: String?
+        #if !os(macOS)
         rumConfig.trackBackgroundEvents = .mockRandom()
+        #endif
         RUM.enable(with: rumConfig, in: core)
 
         // Given
@@ -216,7 +218,11 @@ class RUMSessionEndedMetricIntegrationTests: XCTestCase {
         let metric = try XCTUnwrap(core.waitAndReturnSessionEndedMetricEvent())
         let expectedSessionID = try XCTUnwrap(currentSessionID)
         XCTAssertEqual(metric.session?.id, expectedSessionID)
+        #if os(macOS)
+        XCTAssertEqual(metric.attributes?.hasBackgroundEventsTrackingEnabled, false)
+        #else
         XCTAssertEqual(metric.attributes?.hasBackgroundEventsTrackingEnabled, rumConfig.trackBackgroundEvents)
+        #endif
     }
 
     func testTrackingSessionDuration() throws {
@@ -244,7 +250,9 @@ class RUMSessionEndedMetricIntegrationTests: XCTestCase {
     }
 
     func testTrackingViewsCount() throws {
+        #if !os(macOS) // on macOS, the "NoActiveView" view is tracked without Background Events Tracking
         rumConfig.trackBackgroundEvents = true // enable tracking "Background" view
+        #endif
         RUM.enable(with: rumConfig, in: core)
 
         // Given
@@ -261,8 +269,10 @@ class RUMSessionEndedMetricIntegrationTests: XCTestCase {
             dateProvider.now += 5.seconds
             monitor.stopView(key: "key2")
 
+            #if !os(macOS)
             // Simulate app in background:
             core.context = .mockWith(applicationStateHistory: .mockAppInBackground(since: dateProvider.now))
+            #endif
 
             // Track resource without view:
             dateProvider.now += 1.seconds
@@ -333,6 +343,7 @@ class RUMSessionEndedMetricIntegrationTests: XCTestCase {
         XCTAssertEqual(metric.attributes?.ntpOffset.atEnd, offsetAtEnd.dd.toInt64Milliseconds)
     }
 
+    #if !os(macOS)
     func testTrackingNoViewEventsCount() throws {
         let expectedCount: Int = .mockRandom(min: 1, max: 5)
         RUM.enable(with: rumConfig, in: core)
@@ -358,7 +369,37 @@ class RUMSessionEndedMetricIntegrationTests: XCTestCase {
         XCTAssertEqual(metric.attributes?.noViewEventsCount.errors, expectedCount)
         XCTAssertEqual(metric.attributes?.noViewEventsCount.longTasks, expectedCount)
     }
+    #else
+    func testTrackingNoViewEventsCount() throws {
+        RUM.enable(with: rumConfig, in: core)
 
+        // Given
+        let monitor = RUMMonitor.shared(in: core)
+        monitor.startView(key: "key", name: "View")
+        monitor.stopView(key: "key") // no active view
+
+        // When
+        // On macOS, the first event starts the "NoActiveView" view, which tracks the next ones.
+        (0..<3).forEach { _ in
+            monitor.addAction(type: .tap, name: .mockAny())
+            monitor.startResource(resourceKey: "resource", url: .mockAny())
+            monitor.stopResource(resourceKey: "resource", response: .mockAny())
+            monitor.addError(message: .mockAny())
+            monitor._internal?.addLongTask(at: Date(), duration: 1)
+        }
+        monitor.stopSession()
+
+        // Then
+        let metric = try XCTUnwrap(core.waitAndReturnSessionEndedMetricEvent())
+        XCTAssertEqual(metric.attributes?.noViewEventsCount.actions, 0)
+        XCTAssertEqual(metric.attributes?.noViewEventsCount.resources, 0)
+        XCTAssertEqual(metric.attributes?.noViewEventsCount.errors, 0)
+        XCTAssertEqual(metric.attributes?.noViewEventsCount.longTasks, 0)
+        XCTAssertEqual(metric.attributes?.viewsCount.background, 1)
+    }
+    #endif
+
+    #if !os(macOS) // macOS has no background state, nor prewarming
     func testTrackingLaunchInfo() throws {
         let launchDate = Date()
         let sdkInitDate = launchDate + 0.6
@@ -428,6 +469,7 @@ class RUMSessionEndedMetricIntegrationTests: XCTestCase {
         XCTAssertEqual(metric.attributes?.lifecycleInfo?.appStateAtSessionEnd, "active")
         XCTAssertEqual(metric.attributes?.lifecycleInfo?.foregroundCoverage, 0.3)
     }
+    #endif
 }
 
 // MARK: - Helpers

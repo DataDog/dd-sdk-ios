@@ -10,6 +10,8 @@ import TestUtilities
 @testable import DatadogCore
 @testable import DatadogRUM
 
+// These scenarios rely on the iOS app lifecycle (background, prewarm), which macOS doesn't have.
+#if !os(macOS)
 class RUMSessionStartInForegroundTests: RUMSessionTestsBase {
     // MARK: - Scenarios for enabling RUM vs application state and launch type
 
@@ -1240,3 +1242,90 @@ class RUMSessionStartInForegroundTests: RUMSessionTestsBase {
         #endif
     }
 }
+#else
+class RUMSessionStartInForegroundTests: RUMSessionTestsBase {
+    /// On macOS, apps start INACTIVE and all launches are user launches.
+    func testGivenUserLaunch_whenNoEventIsTracked() throws {
+        // Given
+        let given = userSession()
+
+        // When
+        let when = given.when(.trackTwoActions(after1: dt1, after2: dt2))
+
+        // Then
+        let session = try when.then().takeSingle()
+        XCTAssertNotNil(session.ttidEvent)
+        DDAssertEqual(session.timeToInitialDisplay, timeToInitialDisplay, accuracy: accuracy)
+        DDAssertEqual(session.sessionStartDate, processLaunchDate, accuracy: accuracy)
+        DDAssertEqual(session.duration, timeToSDKInit + timeToAppBecomeActive + dt1 + dt2, accuracy: accuracy)
+        XCTAssertEqual(session.sessionPrecondition, .userAppLaunch)
+        XCTAssertEqual(session.views.count, 1)
+        XCTAssertEqual(session.views[0].name, applicationLaunchViewName)
+        DDAssertEqual(session.views[0].duration, timeToSDKInit + timeToAppBecomeActive + dt1 + dt2, accuracy: accuracy)
+    }
+
+    /// Unlike on iOS, the initial display is reported when the SDK starts after the app became active: the first
+    /// window update after `RUM.enable()` gives the time to initial display.
+    func testGivenUserLaunch_whenRUMIsEnabledAfterAppBecomesActive() throws {
+        // Given
+        let given = AppRun.given(.appLaunch(type: .userLaunchInSceneDelegateBasedApp(processLaunchDate: processLaunchDate)))
+            .and(.appBecomesActive(after: timeToAppBecomeActive))
+            .and(.enableRUM(after: timeToSDKInit))
+
+        // When
+        let when = given
+            .when(.appDisplaysFirstFrame(after: dt1))
+            .and(.trackTwoActions(after1: dt2, after2: dt3))
+
+        // Then
+        let session = try when.then().takeSingle()
+        XCTAssertNotNil(session.ttidEvent)
+        DDAssertEqual(session.timeToInitialDisplay, timeToAppBecomeActive + timeToSDKInit + dt1, accuracy: accuracy)
+        DDAssertEqual(session.sessionStartDate, processLaunchDate + timeToAppBecomeActive + timeToSDKInit, accuracy: accuracy)
+        XCTAssertEqual(session.sessionPrecondition, .userAppLaunch)
+        XCTAssertEqual(session.views.count, 1)
+        XCTAssertEqual(session.views[0].name, applicationLaunchViewName)
+    }
+
+    func testGivenUserLaunch_whenAutomaticViewIsTracked() throws {
+        // Given
+        let given = userSessionWithAutomaticView()
+
+        // When
+        let when = given.when(.trackTwoActions(after1: dt1, after2: dt2))
+
+        // Then
+        let session = try when.then().takeSingle()
+        XCTAssertNotNil(session.ttidEvent)
+        DDAssertEqual(session.sessionStartDate, processLaunchDate, accuracy: accuracy)
+        XCTAssertEqual(session.sessionPrecondition, .userAppLaunch)
+        XCTAssertEqual(session.views.count, 2)
+        XCTAssertEqual(session.views[0].name, applicationLaunchViewName)
+        DDAssertEqual(session.views[0].duration, timeToSDKInit + timeToAppBecomeActive, accuracy: accuracy)
+        XCTAssertEqual(session.views[1].name, automaticViewName)
+        DDAssertEqual(session.views[1].duration, dt1 + dt2, accuracy: accuracy)
+        XCTAssertEqual(session.views[1].actionEvents.count, 2)
+    }
+
+    func testGivenUserLaunch_whenAppIsHiddenOrInactive_itKeepsTrackingEventsInTheSameSession() throws {
+        // Given
+        let given = userSessionWithManualView()
+
+        // When
+        let when = given
+            .when(.appIsHidden(after: dt1))
+            .and(.trackResource(after: dt2, duration: dt3))
+            .and(.appBecomesActive(after: dt4))
+            .and(.appBecomesInactive(after: dt5))
+            .and(.trackTwoActions(after1: dt6, after2: dt7))
+
+        // Then
+        let session = try when.then().takeSingle()
+        XCTAssertEqual(session.sessionPrecondition, .userAppLaunch)
+        XCTAssertEqual(session.views.count, 2)
+        XCTAssertEqual(session.views[1].name, manualViewName)
+        XCTAssertEqual(session.views[1].resourceEvents.count, 1)
+        XCTAssertEqual(session.views[1].actionEvents.count, 2)
+    }
+}
+#endif

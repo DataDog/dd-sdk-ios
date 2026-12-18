@@ -1743,6 +1743,7 @@ public class RUMActionsHandlerMock: RUMActionsHandling {
     public var onSubscribe: ((RUMCommandSubscriber) -> Void)?
     #if os(macOS)
     public var onSendEvent: ((NSEvent) -> Void)?
+    public var onMenuItemSelected: ((NSMenuItem) -> Void)?
     #else
     public var onSendEvent: ((UIApplication, UIEvent) -> Void)?
     #endif
@@ -1763,6 +1764,7 @@ public class RUMActionsHandlerMock: RUMActionsHandling {
     }
 
     public func notify_menuItemSelected(_ menuItem: NSMenuItem) {
+        onMenuItemSelected?(menuItem)
     }
     #else
     public func notify_sendEvent(application: UIApplication, event: UIEvent) {

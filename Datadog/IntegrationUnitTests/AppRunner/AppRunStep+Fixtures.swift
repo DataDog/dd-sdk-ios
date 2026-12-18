@@ -32,12 +32,49 @@ extension AppRunStep {
         })
     }
 
+    #if !os(macOS)
     static func appEntersBackground(after dt: TimeInterval) -> AppRunStep {
         return AppRunStep({ app in
             app.advanceTime(by: dt)
             app.transitionToBackground()
         })
     }
+    #else
+    static func appBecomesInactive(after dt: TimeInterval) -> AppRunStep {
+        return AppRunStep({ app in
+            app.advanceTime(by: dt)
+            app.transitionToInactive()
+        })
+    }
+
+    static func appIsHidden(after dt: TimeInterval) -> AppRunStep {
+        return AppRunStep({ app in
+            app.advanceTime(by: dt)
+            app.hide()
+        })
+    }
+
+    static func screenLocks(after dt: TimeInterval) -> AppRunStep {
+        return AppRunStep({ app in
+            app.advanceTime(by: dt)
+            app.lockScreen()
+        })
+    }
+
+    static func macSleeps(after dt: TimeInterval) -> AppRunStep {
+        return AppRunStep({ app in
+            app.advanceTime(by: dt)
+            app.systemWillSleep()
+        })
+    }
+
+    static func macWakes(after dt: TimeInterval) -> AppRunStep {
+        return AppRunStep({ app in
+            app.advanceTime(by: dt)
+            app.systemDidWake()
+        })
+    }
+    #endif
 
     static func appDisplaysFirstFrame(after dt: TimeInterval = 0) -> AppRunStep {
         return AppRunStep({ app in
@@ -91,14 +128,14 @@ extension AppRunStep {
     }
 
     #if !os(watchOS)
-    static func startAutomaticView(after dt: TimeInterval, viewController: UIViewController) -> AppRunStep {
+    static func startAutomaticView(after dt: TimeInterval, viewController: DDViewController) -> AppRunStep {
         return AppRunStep({ app in
             app.advanceTime(by: dt)
             app.viewDidAppear(vc: viewController)
         })
     }
 
-    static func stopAutomaticView(after dt: TimeInterval, viewController: UIViewController) -> AppRunStep {
+    static func stopAutomaticView(after dt: TimeInterval, viewController: DDViewController) -> AppRunStep {
         return AppRunStep({ app in
             app.advanceTime(by: dt)
             app.viewDidDisappear(vc: viewController)

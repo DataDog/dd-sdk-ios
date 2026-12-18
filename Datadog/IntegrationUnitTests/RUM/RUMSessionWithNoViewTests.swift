@@ -10,6 +10,8 @@ import TestUtilities
 @testable import DatadogCore
 @testable import DatadogRUM
 
+// These scenarios rely on the iOS app lifecycle (background, prewarm), which macOS doesn't have.
+#if !os(macOS)
 @MainActor
 class RUMSessionWithNoViewTests: RUMSessionTestsBase {
     // MARK: - Scenarios for session with no view
@@ -338,3 +340,26 @@ class RUMSessionWithNoViewTests: RUMSessionTestsBase {
         #endif
     }
 }
+#else
+class RUMSessionWithNoViewTests: RUMSessionTestsBase {
+    /// On macOS, once a view was tracked, events with no active view go to the "NoActiveView" view, for example after
+    /// the last window closes.
+    func testGivenUserSessionWithStoppedView_whenEventsAreTracked_itTracksThemInNoActiveView() throws {
+        // Given
+        let given = userSessionWithManualView()
+            .and(.stopManualView(after: dt1))
+
+        // When
+        let when = given.when(.trackTwoActions(after1: dt2, after2: dt3))
+
+        // Then
+        let session = try when.then().takeSingle()
+        XCTAssertEqual(session.sessionPrecondition, .userAppLaunch)
+        XCTAssertEqual(session.views.count, 3)
+        XCTAssertEqual(session.views[0].name, applicationLaunchViewName)
+        XCTAssertEqual(session.views[1].name, manualViewName)
+        XCTAssertEqual(session.views[2].name, backgroundViewName)
+        XCTAssertEqual(session.views[2].actionEvents.count, 2)
+    }
+}
+#endif
