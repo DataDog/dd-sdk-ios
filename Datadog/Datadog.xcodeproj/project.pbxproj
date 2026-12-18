@@ -1293,9 +1293,11 @@
 		D29294E0291D5ED100F8EFF9 /* ApplicationVersionPublisher.swift in Sources */ = {isa = PBXBuildFile; fileRef = D29294DF291D5ECD00F8EFF9 /* ApplicationVersionPublisher.swift */; };
 		D29294E3291D652C00F8EFF9 /* ApplicationVersionPublisherTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D29294E2291D652900F8EFF9 /* ApplicationVersionPublisherTests.swift */; };
 		D293302C2A137DAD0029C9EA /* CrashReportingFeature.swift in Sources */ = {isa = PBXBuildFile; fileRef = D293302B2A137DAD0029C9EA /* CrashReportingFeature.swift */; };
+		D2933F2B2D1B5C4100A1B2C3 /* AppKitExceptionReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2933F2A2D1B5C4100A1B2C3 /* AppKitExceptionReporter.swift */; };
 		D296F1162EF97E8F00BD088B /* CrashContextProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = D296F1152EF97E8F00BD088B /* CrashContextProvider.swift */; };
 		D296F1192EF97E9500BD088B /* CrashReportSender.swift in Sources */ = {isa = PBXBuildFile; fileRef = D296F1182EF97E9500BD088B /* CrashReportSender.swift */; };
 		D296F11D2EF97F0700BD088B /* CrashReportException.swift in Sources */ = {isa = PBXBuildFile; fileRef = D296F11B2EF97F0700BD088B /* CrashReportException.swift */; };
+		D2933F2D2D1B5C4100A1B2C3 /* AppKitExceptionReporterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2933F2C2D1B5C4100A1B2C3 /* AppKitExceptionReporterTests.swift */; };
 		D296F11F2EF9820D00BD088B /* CrashReportingFeatureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D296F11E2EF9820D00BD088B /* CrashReportingFeatureTests.swift */; };
 		D296F1252EF9896500BD088B /* CrashContextCoreProviderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D296F1232EF9896500BD088B /* CrashContextCoreProviderTests.swift */; };
 		D296F1272EF98E9C00BD088B /* CrashReportSenderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D296F1262EF98E9C00BD088B /* CrashReportSenderTests.swift */; };
@@ -3540,9 +3542,11 @@
 		D29294DF291D5ECD00F8EFF9 /* ApplicationVersionPublisher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApplicationVersionPublisher.swift; sourceTree = "<group>"; };
 		D29294E2291D652900F8EFF9 /* ApplicationVersionPublisherTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApplicationVersionPublisherTests.swift; sourceTree = "<group>"; };
 		D293302B2A137DAD0029C9EA /* CrashReportingFeature.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrashReportingFeature.swift; sourceTree = "<group>"; };
+		D2933F2A2D1B5C4100A1B2C3 /* AppKitExceptionReporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppKitExceptionReporter.swift; sourceTree = "<group>"; };
 		D296F1152EF97E8F00BD088B /* CrashContextProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrashContextProvider.swift; sourceTree = "<group>"; };
 		D296F1182EF97E9500BD088B /* CrashReportSender.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrashReportSender.swift; sourceTree = "<group>"; };
 		D296F11B2EF97F0700BD088B /* CrashReportException.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrashReportException.swift; sourceTree = "<group>"; };
+		D2933F2C2D1B5C4100A1B2C3 /* AppKitExceptionReporterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppKitExceptionReporterTests.swift; sourceTree = "<group>"; };
 		D296F11E2EF9820D00BD088B /* CrashReportingFeatureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrashReportingFeatureTests.swift; sourceTree = "<group>"; };
 		D296F1232EF9896500BD088B /* CrashContextCoreProviderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrashContextCoreProviderTests.swift; sourceTree = "<group>"; };
 		D296F1262EF98E9C00BD088B /* CrashReportSenderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrashReportSenderTests.swift; sourceTree = "<group>"; };
@@ -6142,6 +6146,7 @@
 				6161247825CA9CA6009901BE /* CrashReporting.swift */,
 				61DE333525C8278A008E3EC2 /* CrashReportingPlugin.swift */,
 				D293302B2A137DAD0029C9EA /* CrashReportingFeature.swift */,
+				D2933F2A2D1B5C4100A1B2C3 /* AppKitExceptionReporter.swift */,
 				D296F1152EF97E8F00BD088B /* CrashContextProvider.swift */,
 				D296F1182EF97E9500BD088B /* CrashReportSender.swift */,
 				D296F11B2EF97F0700BD088B /* CrashReportException.swift */,
@@ -6154,6 +6159,7 @@
 		6170DC1425C18663003AED5C /* DatadogCrashReportingTests */ = {
 			isa = PBXGroup;
 			children = (
+				D2933F2C2D1B5C4100A1B2C3 /* AppKitExceptionReporterTests.swift */,
 				D296F11E2EF9820D00BD088B /* CrashReportingFeatureTests.swift */,
 				D296F1232EF9896500BD088B /* CrashContextCoreProviderTests.swift */,
 				D296F1262EF98E9C00BD088B /* CrashReportSenderTests.swift */,
@@ -9984,6 +9990,7 @@
 				D253E65C2EBA31C40074BEC4 /* KSCrashBacktrace.swift in Sources */,
 				D2268AD22EB4DA4100875E44 /* DatadogTypeSafeFilter.swift in Sources */,
 				D293302C2A137DAD0029C9EA /* CrashReportingFeature.swift in Sources */,
+				D2933F2B2D1B5C4100A1B2C3 /* AppKitExceptionReporter.swift in Sources */,
 				D22689C32EB12D3D00875E44 /* KSCrashPlugin.swift in Sources */,
 				D214DA8329DF2D5E004D0AE8 /* CrashReporting.swift in Sources */,
 				D296F1162EF97E8F00BD088B /* CrashContextProvider.swift in Sources */,
@@ -10009,6 +10016,7 @@
 				D296F1272EF98E9C00BD088B /* CrashReportSenderTests.swift in Sources */,
 				D22689C82EB2151F00875E44 /* KSCrashPluginTests.swift in Sources */,
 				D296F1252EF9896500BD088B /* CrashContextCoreProviderTests.swift in Sources */,
+				D2933F2D2D1B5C4100A1B2C3 /* AppKitExceptionReporterTests.swift in Sources */,
 				D296F11F2EF9820D00BD088B /* CrashReportingFeatureTests.swift in Sources */,
 				D253E65F2EBA478E0074BEC4 /* KSCrashBacktraceTests.swift in Sources */,
 				D2268AE42EB4F5CA00875E44 /* DatadogMinifyFilterTests.swift in Sources */,
