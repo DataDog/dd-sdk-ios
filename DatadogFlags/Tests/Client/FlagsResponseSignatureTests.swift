@@ -2127,9 +2127,11 @@ final class FlagsResponseSigningTests: XCTestCase {
         var results: [Result<Void, FlagsError>] = []
         /// When set, a proof timer moves the clock to this time and fires at once.
         var fireTimersAt: TimeInterval?
+        let staleAfter: TimeInterval?
         lazy var repository: FlagsRepository = makeRepository()
 
-        init() {
+        init(staleAfter: TimeInterval? = nil) {
+            self.staleAfter = staleAfter
             repository.state.addListener(states)
         }
 
@@ -2141,6 +2143,9 @@ final class FlagsResponseSigningTests: XCTestCase {
                 featureScope: FeatureScopeMock(dataStore: store),
                 flagSelection: nil,
                 initializationTimeout: nil,
+                staleAfter: staleAfter,
+                uptime: { 0 },
+                scheduleExpirationCheck: { _, _ in {} },
                 scheduleExpiry: { [unowned self] delay, work in
                     guard let time = self.fireTimersAt else {
                         return self.timers.append((delay, work))
@@ -2272,6 +2277,25 @@ final class FlagsResponseSigningTests: XCTestCase {
                 harness.repository.flush()
             }
         }
+    }
+
+    /// The flags reach `staleAfter` while proof expiry holds the client in `error`. When the clock returns into the
+    /// proof window, the client recovers to `stale`, not `ready`, so the state agrees with the reason `STALE`.
+    func testRequiredProofRecoveryKeepsStaleness() {
+        let h = ExpiryHarness(staleAfter: 80)
+        defer { h.repository.flush() }
+        h.set()
+        h.fetcher.completeVerified(index: 0, expiry: 200) // the request starts and the proof is verified at 100
+        XCTAssertEqual(h.state, .ready)
+        // A clock step past `expires-at` expires the proof. The same read finds the flags past `staleAfter`.
+        h.at(250)
+        XCTAssertFalse(h.hasFlag)
+        XCTAssertEqual(h.state, .error)
+        // The clock returns into the proof window. The flags are 50 s old on the wall clock, but already marked stale.
+        h.at(150)
+        XCTAssertEqual(h.repository.flagAssignment(for: "flag")?.reason, FlagsRepository.staleReason)
+        XCTAssertEqual(h.state, .stale, "The restored state agrees with the reason STALE")
+        XCTAssertEqual(h.states.states.last, .stale)
     }
 
     /// The real fetcher verifies a fixture proof that expires 300 s after it was issued. Each point moves the clock of

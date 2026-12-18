@@ -639,7 +639,8 @@ internal final class FlagsRepository {
     ///
     /// It also applies while a refresh is reconciling, and keeps the pending request. When the clock returns into
     /// the proof window, the client gets back the state from before this rule changed it, if nothing else changed
-    /// the state in between. Otherwise a client in `error` recovers to `ready` (or `stale` when not fresh).
+    /// the state in between. Otherwise a client in `error` recovers to `ready`. In both cases, flags past `staleAfter`
+    /// give `stale` instead of `ready`.
     private func applyVerifiedExpiry() {
         applyVerifiedExpiryWithoutNotifying()?()
     }
@@ -668,8 +669,8 @@ internal final class FlagsRepository {
             guard let data = state.flagsData, data.verification != nil else {
                 return
             }
+            // No mode trusts an expired proof, so a proof is trusted exactly when it is verified.
             let verified = flagAssignmentsFetcher.isVerified(data.verification, at: now)
-            let trusted = flagAssignmentsFetcher.isTrusted(data.verification, at: now)
             if let before = state.stateBeforeVerifiedExpiry {
                 if before.updateCount != stateManager.updateCount || before.flagsDataVersion != state.flagsDataVersion {
                     // Another update happened after this rule changed the state. Use the rules below.
@@ -680,7 +681,9 @@ internal final class FlagsRepository {
                     guard canServe(data, matching: state.latestRequestedContext) else {
                         return
                     }
-                    notifyListeners = stateManager.updateStateWithoutNotifying(before.state)
+                    // The flags can have reached `staleAfter` while the client was in `error`.
+                    let restored: FlagsClientState = before.state == .ready && isStale(data, in: state) ? .stale : before.state
+                    notifyListeners = stateManager.updateStateWithoutNotifying(restored)
                     return
                 }
             }
@@ -690,17 +693,13 @@ internal final class FlagsRepository {
                 guard !verified else {
                     return
                 }
-                newState = trusted ? .stale : .error
-                // A failed refresh can already be `stale`; expiry only moves it further, to `error`.
-                if current == .stale && newState == .stale {
-                    return
-                }
+                newState = .error
             case .error:
-                // Recover only the installed, trusted proof of the requested context.
-                guard trusted, canServe(data, matching: state.latestRequestedContext) else {
+                // Recover only the installed, verified proof of the requested context.
+                guard verified, canServe(data, matching: state.latestRequestedContext) else {
                     return
                 }
-                newState = verified ? .ready : .stale
+                newState = isStale(data, in: state) ? .stale : .ready
             case .notReady:
                 return
             }
@@ -742,13 +741,10 @@ internal final class FlagsRepository {
             }
         }
         switch stateManager.currentState {
-        case .ready, .reconciling:
+        case .ready, .stale, .reconciling:
             return !verified
-        case .stale:
-            return !verified && !flagAssignmentsFetcher.isTrusted(data.verification, at: now)
         case .error:
-            return flagAssignmentsFetcher.isTrusted(data.verification, at: now)
-                && canServe(data, matching: state.latestRequestedContext)
+            return verified && canServe(data, matching: state.latestRequestedContext)
         case .notReady:
             return false
         }
