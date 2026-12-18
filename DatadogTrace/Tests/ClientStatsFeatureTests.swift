@@ -145,7 +145,7 @@ class ClientStatsFeatureTests: XCTestCase {
         // Given: stats collected while consent is pending, exported by a flush whose write has not run yet.
         let (core, stats) = try enableClientStats()
         core.defersWriteContexts = true
-        stats.record(.mockWith(resource: "before", startTime: 0, duration: 100))
+        stats.record(.mockWith(resource: "before", writtenUnder: core.contextValue))
         stats.flushStats(.teardown)
 
         // When: consent is revoked, then granted again, before the write runs.
@@ -156,7 +156,7 @@ class ClientStatsFeatureTests: XCTestCase {
         // Then: the stats collected before the revocation are not stored, and later ones are.
         XCTAssertTrue(core.exportedBuckets.isEmpty)
         core.defersWriteContexts = false
-        stats.record(.mockWith(resource: "after", startTime: 0, duration: 100))
+        stats.record(.mockWith(resource: "after", writtenUnder: core.contextValue))
         stats.flushStats(.teardown)
         XCTAssertEqual(core.exportedBuckets.flatMap(\.stats).map(\.resource), ["after"])
     }
@@ -165,7 +165,7 @@ class ClientStatsFeatureTests: XCTestCase {
         // Given: the core already applied a revocation and a new grant, but the feature has not received
         // either message, so it still believes consent is pending.
         let (core, stats) = try enableClientStats()
-        stats.record(.mockWith(resource: "before", startTime: 0, duration: 100))
+        stats.record(.mockWith(resource: "before", writtenUnder: core.contextValue))
         core.holdsMessages = true
         core.set(trackingConsent: .notGranted)
         core.set(trackingConsent: .granted)
@@ -176,7 +176,7 @@ class ClientStatsFeatureTests: XCTestCase {
         // Then: nothing is stored under a consent the feature has not seen, since a revocation may precede it.
         XCTAssertTrue(core.exportedBuckets.isEmpty)
         core.deliverHeldMessages()
-        stats.record(.mockWith(resource: "after", startTime: 0, duration: 100))
+        stats.record(.mockWith(resource: "after", writtenUnder: core.contextValue))
         stats.flushStats(.teardown)
         XCTAssertEqual(core.exportedBuckets.flatMap(\.stats).map(\.resource), ["after"])
     }
@@ -185,7 +185,7 @@ class ClientStatsFeatureTests: XCTestCase {
         // Given: stats collected while consent is pending.
         let (core, stats) = try enableClientStats()
         XCTAssertEqual(core.contextValue.trackingConsent, .pending)
-        stats.record(.mockWith(resource: "before", startTime: 0, duration: 100))
+        stats.record(.mockWith(resource: "before", writtenUnder: core.contextValue))
 
         // When: consent is revoked and set to pending again, and the feature has received neither change
         // when the flush writes. Its last consent and the write context's consent are both pending.
@@ -197,9 +197,30 @@ class ClientStatsFeatureTests: XCTestCase {
         // Then: the stats collected before the revocation are not stored, and later ones are.
         XCTAssertTrue(core.exportedBuckets.isEmpty)
         core.deliverHeldMessages()
-        stats.record(.mockWith(resource: "after", startTime: 0, duration: 100))
+        stats.record(.mockWith(resource: "after", writtenUnder: core.contextValue))
         stats.flushStats(.teardown)
         XCTAssertEqual(core.exportedBuckets.flatMap(\.stats).map(\.resource), ["after"])
+    }
+
+    func testWhenSpansFinishBeforeTheMessageBusDeliversAGrant_theirStatsAreStored() throws {
+        for consent in [TrackingConsent.granted, .pending] {
+            // Given
+            let (core, stats) = try enableClientStats()
+            core.set(trackingConsent: .notGranted)
+            core.holdsMessages = true
+            core.set(trackingConsent: consent)
+
+            // When
+            stats.record(.mockWith(resource: "after grant", writtenUnder: core.contextValue))
+            stats.flushStats(.teardown)
+            let storedBeforeDelivery = core.exportedBuckets
+            core.deliverHeldMessages()
+            stats.flushStats(.teardown)
+
+            // Then
+            XCTAssertTrue(storedBeforeDelivery.isEmpty)
+            XCTAssertEqual(core.exportedBuckets.flatMap(\.stats).map(\.resource), ["after grant"])
+        }
     }
 
     func testWhenAllDataIsCleared_bufferedStatsAreNeverStored() throws {
@@ -690,7 +711,7 @@ class ClientStatsFeatureTests: XCTestCase {
 
         // When: consent is revoked, aggregation and flush are gated off.
         core.set(trackingConsent: .notGranted)
-        stats.concentrator.add(.mockWith(startTime: 0, duration: 1_000_000_000, isTopLevel: true))
+        stats.concentrator.add(.mockWith(resource: "while revoked", writtenUnder: core.contextValue))
         dateProvider.advance(bySeconds: 60)
         stats.flushStats(.teardown)
 
@@ -1684,6 +1705,19 @@ class ClientStatsFeatureTests: XCTestCase {
     private func mapFields(_ value: Any?) throws -> [String: Any?] {
         let entries = try XCTUnwrap(value as? [(String, Any?)])
         return Dictionary(uniqueKeysWithValues: entries.map { ($0.0, $0.1) })
+    }
+}
+
+private extension SpanSnapshot {
+    /// A span written under the consent of `context`, like the spans `DDSpan` records.
+    static func mockWith(resource: String, writtenUnder context: DatadogContext) -> SpanSnapshot {
+        return .mockWith(
+            resource: resource,
+            startTime: 0,
+            duration: 100,
+            trackingConsent: context.trackingConsent,
+            trackingConsentRevision: context.trackingConsentRevision
+        )
     }
 }
 
