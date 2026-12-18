@@ -1103,6 +1103,12 @@ internal final class FlagsRepository {
         case .off:
             store.flagsData(forClientNamed: clientName, callback: finish)
         case .required:
+            // `required` keeps no flag data on disk. Remove the snapshots of earlier `off` or `observe` runs: they
+            // contain the evaluation context.
+            let keys = Self.persistedFlagsDataKeys(clientName: clientName)
+            cachePersistenceQueue.async {
+                keys.forEach(store.removeFlagsData(forClientNamed:))
+            }
             finish(nil)
         case .observe:
             fetcher.resolveResponseSigningCacheScope { scope in
@@ -1798,14 +1804,20 @@ extension FlagsRepository: FlagsRepositoryProtocol {
         }
     }
 
+    /// The disk keys of the flag data: `off` uses the client name, and `observe` uses its own key.
+    private static func persistedFlagsDataKeys(clientName: String) -> [String] {
+        [clientName, FlagsResponseVerifier.cacheKey(clientName: clientName)]
+    }
+
     func reset() {
         let flagsDataStore = featureScope.flagsDataStore
-        let cacheKey: String?
+        let cacheKeys: [String]
         switch flagAssignmentsFetcher.responseSigningMode {
-        case .off: cacheKey = clientName
-        case .required: cacheKey = nil
+        case .off: cacheKeys = [clientName]
+        // `required` writes no flag data. It removes the data of earlier `off` or `observe` runs, as at startup.
+        case .required: cacheKeys = Self.persistedFlagsDataKeys(clientName: clientName)
         case .observe:
-            cacheKey = FlagsResponseVerifier.cacheKey(clientName: clientName)
+            cacheKeys = [FlagsResponseVerifier.cacheKey(clientName: clientName)]
         }
         var callbacks: [PendingCacheReadCallback] = []
         var notifyListeners: (() -> Void)?
@@ -1832,10 +1844,8 @@ extension FlagsRepository: FlagsRepositoryProtocol {
             callbacks = state.finishWaitingForInitialFlagsData()
             notifyListeners = stateManager.updateStateWithoutNotifying(.notReady)
             // Order removal with reset so newer successes enqueue their writes after it.
-            if let cacheKey {
-                cachePersistenceQueue.async {
-                    flagsDataStore.removeFlagsData(forClientNamed: cacheKey)
-                }
+            cachePersistenceQueue.async {
+                cacheKeys.forEach(flagsDataStore.removeFlagsData(forClientNamed:))
             }
         }
         let pendingCompletions = callbacks.map { $0.prepare() }

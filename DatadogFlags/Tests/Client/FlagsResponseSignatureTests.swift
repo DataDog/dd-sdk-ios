@@ -1774,9 +1774,33 @@ final class FlagsResponseSigningTests: XCTestCase {
         XCTAssertNotNil(repository.flagAssignment(for: "flag"))
         repository.flush()
         XCTAssertEqual(store.writes, 0)
+        // Startup and reset each remove the `off` and `observe` keys of an earlier run. Nothing is written.
+        XCTAssertEqual(store.removals, 2)
         repository.reset()
         repository.flush()
-        XCTAssertEqual(store.removals, 0)
+        XCTAssertEqual(store.removals, 4)
+        XCTAssertEqual(store.writes, 0)
+    }
+
+    /// `required` keeps no flag data on disk. It removes the snapshots that earlier `off` and `observe` runs wrote,
+    /// because they contain the evaluation context.
+    func testRequiredRemovesTheSnapshotsOfEarlierOffAndObserveRuns() {
+        let store = SigningDataStoreSpy()
+        let snapshot = Data("snapshot".utf8)
+        let observeKey = FlagsResponseVerifier.cacheKey(clientName: "signed")
+        func seed() {
+            store.setValue(snapshot, forKey: "signed", version: dataStoreDefaultKeyVersion)
+            store.setValue(snapshot, forKey: observeKey, version: dataStoreDefaultKeyVersion)
+            XCTAssertEqual(store.keys, ["signed", observeKey])
+        }
+        seed()
+        let repository = makeRepository(SigningLifecycleFetcher(mode: .required), store: store)
+        defer { repository.flush() }
+        repository.flush()
+        XCTAssertTrue(store.keys.isEmpty, "Startup in required removes the earlier snapshots")
+        seed()
+        repository.reset()
+        XCTAssertTrue(store.keys.isEmpty, "Reset in required removes the earlier snapshots")
     }
 
     func testRequiredRejectionPersistsNothingAndRestartLoadsNoUnverifiedFlags() throws {
@@ -1811,7 +1835,7 @@ final class FlagsResponseSigningTests: XCTestCase {
         XCTAssertNil(repository.flagAssignment(for: "flag"))
         XCTAssertNil(repository.flagAssignments())
         XCTAssertEqual(store.writes, 1, "required wrote flag data after a rejection")
-        XCTAssertEqual(store.keys, seededKeys)
+        XCTAssertTrue(store.keys.isDisjoint(with: seededKeys), "required kept the snapshot of the unsigned run")
 
         let restarted = try requiredRepository()
         defer { restarted.flush() }
