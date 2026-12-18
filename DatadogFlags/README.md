@@ -133,7 +133,7 @@ The application's `env` value does not select a root. There is no public API to 
 
 The root remains fixed while responses carry the current leaf and intermediate certificates. The SDK never pins or caches a leaf or intermediate; any valid leaf under the root passes. An intermediate can rotate under the same parent without an SDK update. The SDK checks `notBefore <= now <= notAfter` for the leaf and each intermediate. As in libdd-rc, it does not check that the validity periods nest, and it does not read the validity of the root. It adds no issuance freshness rule. Routine certificate rotation does not require an SDK update or a record of earlier rotations. Root validity still bounds support for unchanged SDKs. The restricted DER parser enforces the certificate profile and does not fetch issuer certificates, system roots, AIA or OCSP.
 
-The certificate profile is the RC certificate profile. libdd-rc decides every chain verdict, and the SDK follows it. The full text is in [`PROFILE.md`](https://github.com/DataDog/ffe-system-test-data/blob/1cbbae5732df4fd954378079471ac0bc0ac02f53/response-signing/v1/PROFILE.md), "Chain and certificate rules". The main points:
+The certificate profile is the RC certificate profile. libdd-rc decides every chain verdict, and the SDK follows it. The full text is in [`PROFILE.md`](https://github.com/DataDog/ffe-system-test-data/blob/4d8f2153aa83fe380380cbc393c0181692bda9e2/response-signing/v1/PROFILE.md), "Chain and certificate rules". The main points:
 - The SDK builds the path as libdd-rc does. It keeps each sent certificate under its SKI (a later one replaces an earlier one with the same SKI). From the leaf, it follows each AKI to the certificate with that SKI, until an AKI is the SKI of the pinned root. So the order does not matter, and a certificate that is not on the path is not checked. The path has at most 6 intermediates.
 - The leaf EKU is optional. When present, it contains codeSigning (webpki `required_if_present(codeSigning)`). Other OIDs are allowed. The earlier FFE OID `1.3.6.1.4.1.99999.1.1` alone or `anyExtendedKeyUsage` alone is a reject. An intermediate EKU follows the same rule.
 - libdd-rc does not check the keyUsage of the leaf or of an intermediate, or the basicConstraints and the EKU of the root.
@@ -154,7 +154,7 @@ When the edge does not sign a response, `observe` accepts the unsigned response 
 
 ## The RFC 9421 profile
 
-The SDK has one signing protocol, v1. [`PROFILE.md`](https://github.com/DataDog/ffe-system-test-data/blob/1cbbae5732df4fd954378079471ac0bc0ac02f53/response-signing/v1/PROFILE.md) in ffe-system-test-data defines the request, the verifier rules in their order, the rule codes, the covered headers and the signature base. The RFC 9421 rules are in `FlagsResponseSignature`, and the chain rules are in `FlagsSigningChainVerifier`. `FlagsResponseVerifier` connects them to the time floor and the client state. The rule codes are the `rejection_reason` codes of the shared corpus. The user log adds `Rule: <code>.` to the message. The `flags.response_signing` telemetry event adds a `rule` field, and the event id ends with `:<rule>`. The rule code never carries a header value. The reason codes are in [Signing errors and reason codes](#signing-errors-and-reason-codes).
+The SDK has one signing protocol, v1. [`PROFILE.md`](https://github.com/DataDog/ffe-system-test-data/blob/4d8f2153aa83fe380380cbc393c0181692bda9e2/response-signing/v1/PROFILE.md) in ffe-system-test-data defines the request, the verifier rules in their order, the rule codes, the covered headers and the signature base. The RFC 9421 rules are in `FlagsResponseSignature`, and the chain rules are in `FlagsSigningChainVerifier`. `FlagsResponseVerifier` connects them to the time floor and the client state. The rule codes are the `rejection_reason` codes of the shared corpus. The user log adds `Rule: <code>.` to the message. The `flags.response_signing` telemetry event adds a `rule` field, and the event id ends with `:<rule>`. The rule code never carries a header value. The reason codes are in [Signing errors and reason codes](#signing-errors-and-reason-codes).
 
 iOS notes:
 
@@ -209,7 +209,7 @@ The verified-flags cache scope does not include the RUM application ID or the RU
 
 ## Covered headers
 
-The covered set, the allowed request headers and the act-on response headers (`dd-flag-selection-ignored` and `x-datadog-feature-flags-minimum-leaf-not-before`) are in [`PROFILE.md`](https://github.com/DataDog/ffe-system-test-data/blob/1cbbae5732df4fd954378079471ac0bc0ac02f53/response-signing/v1/PROFILE.md). The SDK acts on an act-on response header only when the signature covers it. A response that fails verification in `observe` reports no ignored selection.
+The covered set, the allowed request headers and the act-on response headers (`dd-flag-selection-ignored` and `x-datadog-feature-flags-minimum-leaf-not-before`) are in [`PROFILE.md`](https://github.com/DataDog/ffe-system-test-data/blob/4d8f2153aa83fe380380cbc393c0181692bda9e2/response-signing/v1/PROFILE.md). The SDK acts on an act-on response header only when the signature covers it. A response that fails verification in `observe` reports no ignored selection.
 
 ## Minimum leaf not-before revocation (draft wire)
 
@@ -239,7 +239,7 @@ Tests verify the shared fixtures at their own clock, which is before the build f
 
 ## Validation and shared fixtures
 
-The corpus is the `response-signing-v1` source, fetched into `DatadogFlags/Fixtures/response-signing-v1`. `FlagsResponseSigningCorpusTests` checks the manifest checksum and counts, and verifies all 278 response cases (73 accepted, 205 rejected) through the full response check. `FFEV1ChainCasesTests` runs the 718 feature-flags-v1 chain cases, which carry the libdd-rc verdicts, with 0 differences. The signer cases are server-only, so the SDK skips them. For each accepted case, it compares the exact signature base and the verified act-on headers. For each rejected case, it compares the reason code, and the rule code when the case does not mark it informative. For the cases with repeated field lines (`rule_code_informative`), the test compares the reason code only. For `repeated-capabilities-request-lines` (`platform_dependent`), it checks only that the SDK rejects the response.
+The corpus is the `response-signing-v1` source, fetched into `DatadogFlags/Fixtures/response-signing-v1`. `FlagsResponseSigningCorpusTests` checks the manifest checksum and counts, and verifies all 278 response cases (75 accepted, 203 rejected) through the full response check. `FFEV1ChainCasesTests` runs the 718 feature-flags-v1 chain cases, which carry the libdd-rc verdicts, with 0 differences. The signer cases are server-only, so the SDK skips them. For each accepted case, it compares the exact signature base and the verified act-on headers. For each rejected case, it compares the reason code, and the rule code when the case does not mark it informative. For the cases with repeated field lines (`rule_code_informative`), the test compares the reason code only. For `repeated-capabilities-request-lines` (`platform_dependent`), it checks only that the SDK rejects the response.
 
 `ci/feature-flags-precomputed-fixtures.json` pins the signing sources from ffe-system-test-data, in the same pipeline as the precomputed corpus. `make feature-flags-fixtures-pull` fetches them into git-ignored folders outside every SwiftPM target:
 
@@ -261,7 +261,7 @@ python3 ci/sync-feature-flags-precomputed-fixtures.py --verify
 python3 ci/sync-feature-flags-precomputed-fixtures.py --update --ref <full-upstream-sha>
 ```
 
-At the pinned commit, `PROFILE.md` has SHA-256 `ec59a4b138e1c7a6bd850bb756918ff2ddbdf49cc20814cd6abd91a9dcca10fc`.
+At the pinned commit, `PROFILE.md` has SHA-256 `58aeb7f3838954a20b4584fc5316188d62e2f378d23ae52e45df167d08befc1f`.
 
 
 ## Subject authorization for assignment downloads
