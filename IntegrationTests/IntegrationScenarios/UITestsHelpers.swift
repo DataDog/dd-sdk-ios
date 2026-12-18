@@ -5,6 +5,7 @@
  */
 
 import DatadogInternal
+import DatadogRUM
 import TestUtilities
 import XCTest
 

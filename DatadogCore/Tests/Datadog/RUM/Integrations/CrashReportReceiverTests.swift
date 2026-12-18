@@ -53,6 +53,23 @@ class CrashReportReceiverTests: XCTestCase {
         XCTAssertEqual(featureScope.eventsWritten(ofType: RUMViewEvent.self).count, 1, "It should send view event")
     }
 
+    func testReceiveCrashWithInvalidLastViewEvent() throws {
+        // Given
+        let receiver: CrashReportReceiver = .mockWith(featureScope: featureScope)
+        var context: CrashContext = .mockWith(lastRUMViewEvent: nil)
+        context.lastRUMViewEvent = AnyCodable(["invalid": "view event"])
+
+        // When
+        let message: FeatureMessage = .payload(Crash(report: DDCrashReport.mockAny(), context: context))
+        let result = receiver.receive(message: message, from: NOPDatadogCore())
+
+        // Then
+        XCTAssertTrue(result, "It must accept the message")
+        XCTAssertEqual(featureScope.eventsWritten(ofType: RUMErrorEvent.self).count, 1, "It should send error event")
+        let error = try XCTUnwrap(featureScope.telemetryMock.messages.firstError())
+        XCTAssertTrue(error.message.contains("Failed to decode the last RUM view event from the crash context"))
+    }
+
     // MARK: - Testing Conditional Uploads
 
     func testGivenCrashDuringRUMSessionWithActiveViewCollectedLessThan4HoursAgo_whenSending_itSendsBothRUMErrorAndRUMViewEvent() throws {

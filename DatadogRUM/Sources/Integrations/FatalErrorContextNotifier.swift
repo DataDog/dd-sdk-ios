@@ -49,7 +49,7 @@ internal final class FatalErrorContextNotifier: FatalErrorContextNotifying {
     var view: RUMViewEvent? {
         didSet {
             if let view {
-                messageBus.send(message: .payload(view))
+                messageBus.send(message: .payload(RUMViewEventPayload(view)))
             } else {
                 messageBus.send(message: .payload(RUMPayloadMessages.viewReset))
             }

@@ -7,6 +7,7 @@
 import XCTest
 import TestUtilities
 import DatadogInternal
+import DatadogRUM
 
 @testable import DatadogCrashReporting
 
@@ -66,12 +67,12 @@ class CrashContextCoreProviderTests: XCTestCase {
 
         // When
         XCTAssertTrue(provider.receive(message: .context(context), from: core))
-        XCTAssertTrue(provider.receive(message: .payload(viewEvent), from: core))
+        XCTAssertTrue(provider.receive(message: .payload(RUMViewEventPayload(viewEvent)), from: core))
         provider.flush()
 
         // Then
         XCTAssertNotNil(provider.currentCrashContext?.lastRUMViewEvent)
-        XCTAssertEqual(provider.currentCrashContext?.lastRUMViewEvent?.view.id, viewEvent.view.id)
+        XCTAssertEqual((try? provider.currentCrashContext?.lastRUMViewEvent?.decode(RUMViewEvent.self))?.view.id, viewEvent.view.id)
     }
 
     func testItResetsRUMViewEventOnViewReset() {
@@ -82,7 +83,7 @@ class CrashContextCoreProviderTests: XCTestCase {
         let viewEvent: RUMViewEvent = .mockRandom()
 
         XCTAssertTrue(provider.receive(message: .context(context), from: core))
-        XCTAssertTrue(provider.receive(message: .payload(viewEvent), from: core))
+        XCTAssertTrue(provider.receive(message: .payload(RUMViewEventPayload(viewEvent)), from: core))
         provider.flush()
 
         XCTAssertNotNil(provider.currentCrashContext?.lastRUMViewEvent)
@@ -123,7 +124,7 @@ class CrashContextCoreProviderTests: XCTestCase {
         var notifiedContexts: [CrashContext] = []
         provider.onCrashContextChange = { notifiedContexts.append($0) }
         XCTAssertTrue(provider.receive(message: .context(.mockAny()), from: core))
-        XCTAssertTrue(provider.receive(message: .payload(RUMViewEvent.mockRandom()), from: core))
+        XCTAssertTrue(provider.receive(message: .payload(RUMViewEventPayload(RUMViewEvent.mockRandom())), from: core))
         provider.flush()
         notifiedContexts.removeAll()
 
@@ -209,12 +210,12 @@ class CrashContextCoreProviderTests: XCTestCase {
 
         // When
         let viewEvent: RUMViewEvent = .mockRandom()
-        XCTAssertTrue(provider.receive(message: .payload(viewEvent), from: core))
+        XCTAssertTrue(provider.receive(message: .payload(RUMViewEventPayload(viewEvent)), from: core))
         provider.flush()
 
         // Then
         XCTAssertEqual(provider.currentCrashContext?.isRUMSessionStopped, false, "A new view means tracking resumed")
-        XCTAssertEqual(provider.currentCrashContext?.lastRUMViewEvent?.view.id, viewEvent.view.id)
+        XCTAssertEqual((try? provider.currentCrashContext?.lastRUMViewEvent?.decode(RUMViewEvent.self))?.view.id, viewEvent.view.id)
     }
 
     // MARK: - Callback Tests
