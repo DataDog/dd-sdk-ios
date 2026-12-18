@@ -10,6 +10,8 @@ import TestUtilities
 @testable import DatadogCore
 @testable import DatadogRUM
 
+// These scenarios rely on the iOS app lifecycle (background, prewarm), which macOS doesn't have.
+#if !os(macOS)
 class RUMSessionTimeOutTests: RUMSessionTestsBase {
     // MARK: - Foreground session "time out" → track in foreground
 
@@ -1054,3 +1056,119 @@ class RUMSessionTimeOutTests: RUMSessionTestsBase {
     }
     #endif
 }
+#else
+class RUMSessionTimeOutTests: RUMSessionTestsBase {
+    // MARK: - Session "time out" → track next event
+
+    /// macOS apps stay in the foreground, so an app that is open but not used times out like an active app,
+    /// and the next event starts a new session.
+    func testGivenUserSession_whenItTimesOutInAnyAppState_andNextEventIsTracked() throws {
+        // Given
+        let given1 = userSession()
+        let given2 = userSessionWithAutomaticView()
+        let given3 = userSessionWithManualView()
+
+        let expectedViewInRestartedSession = [
+            given1: applicationLaunchViewName,
+            given2: automaticViewName,
+            given3: manualViewName,
+        ]
+
+        for given in [given1, given2, given3] {
+            // Finish asynchronous app-launch vital creation before ending its owning session.
+            let started = given.and(.flushDatadogContext())
+            let appStates = [
+                started,
+                started.and(.appBecomesInactive(after: dt1)),
+                started.and(.appIsHidden(after: dt1)),
+                started.and(.screenLocks(after: dt1)),
+            ]
+
+            for appState in appStates {
+                // When
+                let when = appState
+                    .when(.timeoutSession())
+                    .and(.trackTwoActions(after1: dt2, after2: dt3))
+
+                // Then
+                // - It tracks "timed out" session:
+                let (session1, session2) = try when.then().takeTwo()
+                XCTAssertNotNil(session1.ttidEvent)
+                DDAssertEqual(session1.timeToInitialDisplay, timeToInitialDisplay, accuracy: accuracy)
+                DDAssertEqual(session1.sessionStartDate, processLaunchDate, accuracy: accuracy)
+                XCTAssertEqual(session1.sessionPrecondition, .userAppLaunch)
+
+                // - It creates new session with restarting the last view for tracking new events:
+                XCTAssertNil(session2.ttidEvent)
+                XCTAssertEqual(session2.sessionPrecondition, .inactivityTimeout)
+                XCTAssertEqual(session2.views.count, 1)
+                XCTAssertEqual(session2.views[0].name, expectedViewInRestartedSession[given])
+                DDAssertEqual(session2.views[0].duration, dt3, accuracy: accuracy)
+                XCTAssertEqual(session2.views[0].actionEvents.count, 2)
+            }
+        }
+    }
+
+    func testGivenUserSession_whenMacSleepsLongerThanTimeout_andNextEventIsTrackedAfterWake() throws {
+        // Given
+        let given = userSessionWithManualView()
+            .and(.flushDatadogContext())
+
+        // When
+        let when = given
+            .when(.macSleeps(after: dt1))
+            .and(.timeoutSession())
+            .and(.macWakes(after: 0))
+            .and(.trackTwoActions(after1: dt2, after2: dt3))
+
+        // Then
+        let (session1, session2) = try when.then().takeTwo()
+        XCTAssertEqual(session1.sessionPrecondition, .userAppLaunch)
+        XCTAssertEqual(session2.sessionPrecondition, .inactivityTimeout)
+        XCTAssertEqual(session2.views.count, 1)
+        XCTAssertEqual(session2.views[0].name, manualViewName)
+        XCTAssertEqual(session2.views[0].actionEvents.count, 2)
+    }
+
+    func testGivenUserSession_whenMacSleepsShorterThanTimeout_andNextEventIsTrackedAfterWake() throws {
+        // Given
+        let given = userSessionWithManualView()
+            .and(.flushDatadogContext())
+
+        // When
+        let when = given
+            .when(.macSleeps(after: dt1))
+            .and(.macWakes(after: dt2))
+            .and(.trackTwoActions(after1: dt3, after2: dt4))
+
+        // Then
+        let session = try when.then().takeSingle()
+        XCTAssertEqual(session.sessionPrecondition, .userAppLaunch)
+        XCTAssertEqual(session.views.count, 2)
+        XCTAssertEqual(session.views[1].name, manualViewName)
+        XCTAssertEqual(session.views[1].actionEvents.count, 2)
+    }
+
+    /// Automatic views stop when the Mac sleeps and restart when it wakes.
+    func testGivenUserSessionWithAutomaticView_whenMacSleepsShorterThanTimeout_itRestartsTheViewAfterWake() throws {
+        // Given
+        let given = userSessionWithAutomaticView()
+            .and(.flushDatadogContext())
+
+        // When
+        let when = given
+            .when(.macSleeps(after: dt1))
+            .and(.macWakes(after: dt2))
+            .and(.trackTwoActions(after1: dt3, after2: dt4))
+
+        // Then
+        let session = try when.then().takeSingle()
+        XCTAssertEqual(session.sessionPrecondition, .userAppLaunch)
+        XCTAssertEqual(session.views.count, 3)
+        XCTAssertEqual(session.views[1].name, automaticViewName)
+        DDAssertEqual(session.views[1].duration, dt1, accuracy: accuracy)
+        XCTAssertEqual(session.views[2].name, automaticViewName)
+        XCTAssertEqual(session.views[2].actionEvents.count, 2)
+    }
+}
+#endif

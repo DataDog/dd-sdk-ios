@@ -25,6 +25,22 @@ class DDApplicationInstrumentationTests: XCTestCase {
         super.tearDown()
     }
 
+    #if os(macOS)
+    func testWhenMenuItemSendsAction_itNotifiesTheHandler() {
+        let expectation = self.expectation(description: "Notify handler")
+
+        let menuItem = NSMenuItem(title: "Item", action: nil, keyEquivalent: "")
+
+        handler.onMenuItemSelected = { selectedItem in
+            XCTAssertTrue(selectedItem === menuItem)
+            expectation.fulfill()
+        }
+
+        NotificationCenter.default.post(name: NSMenu.didSendActionNotification, object: NSMenu(), userInfo: ["MenuItem": menuItem])
+
+        waitForExpectations(timeout: 1.5, handler: nil)
+    }
+    #else
     func testWhenSendEventIsCalled_itNotifiesTheHandler() {
         let expectation = self.expectation(description: "Notify handler")
 
@@ -41,5 +57,6 @@ class DDApplicationInstrumentationTests: XCTestCase {
 
         waitForExpectations(timeout: 1.5, handler: nil)
     }
+    #endif
 }
 #endif
