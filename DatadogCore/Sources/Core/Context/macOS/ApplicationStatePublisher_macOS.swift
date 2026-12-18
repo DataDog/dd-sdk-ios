@@ -25,8 +25,8 @@ internal final class ApplicationStatePublisher: ContextValuePublisher {
     /// The date provider for the Application state snapshot timestamp.
     private let dateProvider: DateProvider
 
-    /// Provides app state information coming from system APIs.
-    private let applicationStateProvider: MacOSApplicationStateProvider
+    /// Provides the app state while the system is awake.
+    private let appStateProvider: AppStateProvider
 
     /// The current application state history.
     @MainActor private var history: AppStateHistory
@@ -57,14 +57,14 @@ internal final class ApplicationStatePublisher: ContextValuePublisher {
     ///   - appStateHistory: The history of app state and their transitions over time.
     ///   - applicationNotificationCenter: The notification center where this publisher observes `NSApplication` notifications.
     ///   - workspaceNotificationCenter: The notification center where this publisher observes `NSWorkspace` notifications.
-    ///   - applicationStateProvider: Provides app state information coming from system APIs.
+    ///   - appStateProvider: Provides the app state while the system is awake.
     ///   - dateProvider: The date provider for the Application state snapshot timestamp.
     @MainActor
     init(
         appStateHistory: AppStateHistory,
         applicationNotificationCenter: NotificationCenter,
         workspaceNotificationCenter: NotificationCenter,
-        applicationStateProvider: MacOSApplicationStateProvider,
+        appStateProvider: AppStateProvider,
         dateProvider: DateProvider
     ) {
         self.initialValue = appStateHistory
@@ -72,7 +72,7 @@ internal final class ApplicationStatePublisher: ContextValuePublisher {
         self.dateProvider = dateProvider
         self.applicationNotificationCenter = applicationNotificationCenter
         self.workspaceNotificationCenter = workspaceNotificationCenter
-        self.applicationStateProvider = applicationStateProvider
+        self.appStateProvider = appStateProvider
     }
 
     func publish(to receiver: @escaping ContextValueReceiver<AppStateHistory>) {
@@ -228,15 +228,7 @@ internal final class ApplicationStatePublisher: ContextValuePublisher {
             return
         }
 
-        if isSleeping {
-            append(state: .sleeping)
-        } else if applicationStateProvider.frontmostApplicationIsLoginWindow {
-            append(state: .lockScreen)
-        } else if applicationStateProvider.isHidden {
-            append(state: .hidden)
-        } else {
-            append(state: applicationStateProvider.isActive ? .active : .inactive)
-        }
+        append(state: isSleeping ? .sleeping : appStateProvider.current)
     }
 
     @MainActor

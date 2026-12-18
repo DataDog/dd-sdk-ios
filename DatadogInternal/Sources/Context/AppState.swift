@@ -8,8 +8,8 @@ import Foundation
 
 /// A protocol that provides access to the current application state.
 ///
-/// This is used only at the SDK initialization. State changes during the SDK instance lifetime are tracked
-/// by `DatadogCore.ApplicationStatePublisher`.
+/// This is used at the SDK initialization. State changes during the SDK instance lifetime are tracked
+/// by `DatadogCore.ApplicationStatePublisher`, which on macOS also reads this provider after each app state notification.
 public protocol AppStateProvider: Sendable {
     /// The current application state.
     @MainActor var current: AppState { get }
