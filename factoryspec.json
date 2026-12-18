@@ -1,0 +1,56 @@
+{
+  "checks": [
+    {
+      "id": "documentation-links",
+      "description": "Check tracked Foundation documents and supported local Markdown links.",
+      "command": [
+        "{python}",
+        "scripts/foundation_docs.py"
+      ],
+      "events": [
+        "manual",
+        "pre-commit",
+        "pre-push"
+      ],
+      "scope": "candidate"
+    },
+    {
+      "id": "snapshot-link-regression",
+      "description": "Check safe handling of selected snapshot links.",
+      "command": [
+        "{python}",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tools/factorykit",
+        "-v"
+      ],
+      "events": [
+        "manual",
+        "pre-push"
+      ],
+      "scope": "worktree"
+    }
+  ],
+  "nudges": [
+    {
+      "id": "documentation-impact",
+      "message": "Assess reader impact and update affected documentation when necessary. Record why when no change is needed.",
+      "events": [
+        "manual",
+        "pre-commit",
+        "pre-push"
+      ]
+    },
+    {
+      "id": "sdk-safety",
+      "message": "Do not edit generated models. Read docs/SWIZZLING.md before swizzling changes and select tests appropriate to the change.",
+      "events": [
+        "manual",
+        "pre-commit",
+        "pre-push"
+      ]
+    }
+  ]
+}

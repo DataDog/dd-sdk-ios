@@ -55,6 +55,7 @@ gh pr create \
 
 ## Before Opening
 
+- [ ] `python3 scripts/foundation.py run --event manual` passes from the repository root
 - [ ] `make lint` passes
 - [ ] `make test-ios-all` passes
 - [ ] `make api-surface-verify` passes (if public API changed)
