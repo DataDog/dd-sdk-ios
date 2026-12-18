@@ -528,3 +528,81 @@ final class WatchdogTerminationMonitorTests: XCTestCase {
         )
     }
 }
+
+// MARK: - Tracking Consent
+
+extension WatchdogTerminationMonitorTests {
+    func testGivenConsentChangesAfterStart_whenWatchdogTerminationOccurs_itIsReportedWithTheLatestConsent() throws {
+        let didSend = self.expectation(description: "Watchdog termination was reported")
+
+        // app starts
+        let firstSessionQueue = DispatchQueue(label: "com.datadoghq.tests.first-session")
+        featureScope.contextMock.trackingConsent = .granted
+        givenDefaultApp(didSend: didSend, queue: firstSessionQueue)
+        _ = sut.receive(message: .context(featureScope.contextMock), from: NOPDatadogCore())
+        firstSessionQueue.sync {}
+        sut.update(viewEvent: .mockRandom())
+
+        // consent is revoked
+        featureScope.contextMock.trackingConsent = .notGranted
+        _ = sut.receive(message: .context(featureScope.contextMock), from: NOPDatadogCore())
+        firstSessionQueue.sync {}
+
+        // watchdog termination happens here which causes app launch
+        givenDefaultApp(didSend: didSend)
+        _ = sut.receive(message: .context(featureScope.contextMock), from: NOPDatadogCore())
+
+        waitForExpectations(timeout: 1)
+        XCTAssertEqual(reporter.sendParams?.state.trackingConsent, .notGranted)
+    }
+
+    func testGivenConsentChangesWhileMonitorStarts_whenWatchdogTerminationOccurs_itIsReportedWithTheLatestConsent() throws {
+        let didSend = self.expectation(description: "Watchdog termination was reported")
+
+        // app starts
+        let firstSessionQueue = DispatchQueue(label: "com.datadoghq.tests.first-session")
+        featureScope.contextMock.trackingConsent = .pending
+        givenDefaultApp(didSend: didSend, queue: firstSessionQueue)
+        firstSessionQueue.suspend()
+        _ = sut.receive(message: .context(featureScope.contextMock), from: NOPDatadogCore())
+
+        // consent is granted while the monitor checks the previous launch
+        featureScope.contextMock.trackingConsent = .granted
+        _ = sut.receive(message: .context(featureScope.contextMock), from: NOPDatadogCore())
+        firstSessionQueue.resume()
+        firstSessionQueue.sync {}
+        sut.update(viewEvent: .mockRandom())
+
+        // watchdog termination happens here which causes app launch
+        givenDefaultApp(didSend: didSend)
+        _ = sut.receive(message: .context(featureScope.contextMock), from: NOPDatadogCore())
+
+        waitForExpectations(timeout: 1)
+        XCTAssertEqual(reporter.sendParams?.state.trackingConsent, .granted)
+    }
+
+    func testGivenMonitorStopped_whenConsentChanges_itKeepsTheSavedConsent() throws {
+        let didSend = self.expectation(description: "Watchdog termination was reported")
+
+        // app starts
+        let firstSessionQueue = DispatchQueue(label: "com.datadoghq.tests.first-session")
+        featureScope.contextMock.trackingConsent = .granted
+        givenDefaultApp(didSend: didSend, queue: firstSessionQueue)
+        _ = sut.receive(message: .context(featureScope.contextMock), from: NOPDatadogCore())
+        firstSessionQueue.sync {}
+        sut.update(viewEvent: .mockRandom())
+        sut.stop()
+
+        // consent changes after the monitor is stopped
+        featureScope.contextMock.trackingConsent = .notGranted
+        _ = sut.receive(message: .context(featureScope.contextMock), from: NOPDatadogCore())
+        firstSessionQueue.sync {}
+
+        // watchdog termination happens here which causes app launch
+        givenDefaultApp(didSend: didSend)
+        _ = sut.receive(message: .context(featureScope.contextMock), from: NOPDatadogCore())
+
+        waitForExpectations(timeout: 1)
+        XCTAssertEqual(reporter.sendParams?.state.trackingConsent, .granted)
+    }
+}

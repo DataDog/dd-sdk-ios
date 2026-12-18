@@ -105,6 +105,51 @@ class WatchdogTerminationsMonitoringTests: XCTestCase {
         XCTAssertEqual(watchdogCrash.error.category, .watchdogTermination)
     }
 
+    func testGivenConsentRevokedAfterStart_whenWatchdogTerminatesTheApp_thenWatchdogTerminationIsNotReported() throws {
+        // given
+        try launch(trackingConsent: .granted)
+        changeConsentAndStartView(trackingConsent: .notGranted)
+
+        // when
+        try launch(trackingConsent: .notGranted)
+
+        // then
+        let errors = core.waitAndReturnEvents(ofFeature: RUMFeature.name, ofType: RUMErrorEvent.self)
+        XCTAssertFalse(errors.contains { $0.error.category == .watchdogTermination })
+    }
+
+    func testGivenConsentGrantedAfterStart_whenWatchdogTerminatesTheApp_thenWatchdogTerminationIsReported() throws {
+        // given
+        try launch(trackingConsent: .pending)
+        changeConsentAndStartView(trackingConsent: .granted)
+
+        // when
+        try launch(trackingConsent: .granted)
+
+        // then
+        let errors = core.waitAndReturnEvents(ofFeature: RUMFeature.name, ofType: RUMErrorEvent.self)
+        let watchdogTermination = try XCTUnwrap(errors.first { $0.error.category == .watchdogTermination })
+        XCTAssertEqual(watchdogTermination.view.name, "foo")
+    }
+
+    private func changeConsentAndStartView(trackingConsent: TrackingConsent) {
+        core.context = .mockWith(device: device, trackingConsent: trackingConsent, applicationStateHistory: .mockAppInForeground())
+        RUMMonitor.shared(in: core).startView(key: "foo")
+        _ = core.waitAndReturnEvents(ofFeature: RUMFeature.name, ofType: RUMViewEvent.self)
+        // wait until the consent is saved in the app state
+        core.flush()
+        AppStateManager.defaultQueue.sync {}
+    }
+
+    private func launch(trackingConsent: TrackingConsent) throws {
+        core.context = .mockWith(device: device, trackingConsent: trackingConsent, applicationStateHistory: .mockAppInForeground())
+        // update the process ID to make sure check treats it as a new app launch
+        rumConfig.processID = .mockRandom()
+        RUM.enable(with: rumConfig, in: core)
+        CrashReporting.enable(in: core)
+        try waitForWatchdogTerminationCheck(core: core)
+    }
+
     /// Watchdog Termination check is done in the background, we need to wait for it to finish before we can proceed with the test
     /// - Parameter core: `DatadogCoreProxy` instance
     func waitForWatchdogTerminationCheck(core: DatadogCoreProxy) throws {
