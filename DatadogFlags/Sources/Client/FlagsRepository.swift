@@ -318,6 +318,8 @@ internal final class FlagsRepository {
         /// Required mode: the state before proof expiry or a backward clock step changed it. It is valid only while
         /// no other state update and no new install happened.
         var stateBeforeVerifiedExpiry: StateBeforeVerifiedExpiry?
+        /// The `flagsDataVersion` whose proof expiry `applyVerifiedExpiry` reported, so a completion does not report it again.
+        var expiredProofReportVersion: UInt64?
         /// The served flags reached `expireAfter`. A failed refresh then reports `.flagsExpired`, and the
         /// warning is logged once. A successful install or reset clears it.
         var hasExpiredFlags = false
@@ -660,6 +662,7 @@ internal final class FlagsRepository {
         }
         var notifyListeners: (() -> Void)?
         var expiredState: FlagsClientState?
+        var expiredProof: FlagsResponseVerification?
         _repositoryState.mutate { state in
             let current = stateManager.currentState
             guard let data = state.flagsData, data.verification != nil else {
@@ -708,6 +711,10 @@ internal final class FlagsRepository {
             // Log only a move down that the proof time caused, not a signing scope change or a recovery.
             if current != .error, data.verification?.cacheScope == flagAssignmentsFetcher.responseSigningCacheScope {
                 expiredState = newState
+                if newState == .error {
+                    expiredProof = data.verification
+                    state.expiredProofReportVersion = state.flagsDataVersion
+                }
             }
             state.stateBeforeVerifiedExpiry = current == .error ? nil : StateBeforeVerifiedExpiry(
                 state: current,
@@ -716,6 +723,10 @@ internal final class FlagsRepository {
             )
         }
         if let expiredState {
+            if let expiredProof {
+                // The timer and read paths report as the install paths do.
+                flagAssignmentsFetcher.reportExpiredProof(expiredProof)
+            }
             DD.logger.warn("Flag response signing: the verified proof is no longer valid. The client is now \(expiredState).")
         }
         return notifyListeners
@@ -1760,8 +1771,12 @@ extension FlagsRepository: FlagsRepositoryProtocol {
                 // The proof can expire after the install and before this completion, and
                 // the expiry timer can already have moved the client to `error`. Check the still-current update again.
                 if self.hasProofExpiredSinceInstall(flagsData, contextUpdateID: contextUpdateID, version: versionAfterSuccess) {
-                    self.flagAssignmentsFetcher.reportExpiredProof(flagsData.verification)
                     let notifyExpiry = self.applyVerifiedExpiryWithoutNotifying()
+                    // Report unless `applyVerifiedExpiry` already reported this or a later version, here or from the
+                    // timer. The `expireAfter` timer can remove the flags first, and then nothing else reports this proof.
+                    if (self.repositoryState.expiredProofReportVersion ?? 0) < versionAfterSuccess {
+                        self.flagAssignmentsFetcher.reportExpiredProof(flagsData.verification)
+                    }
                     complete(
                         .failure(.responseSigningFailed(.expiredProof)),
                         notifyListeners: {

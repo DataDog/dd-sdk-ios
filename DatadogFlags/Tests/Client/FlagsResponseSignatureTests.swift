@@ -2197,6 +2197,7 @@ final class FlagsResponseSigningTests: XCTestCase {
                 h.fireTimers()
                 XCTAssertEqual(h.state, .error)
                 XCTAssertFalse(h.hasFlag, "The verified flags stop at proof expiry")
+                XCTAssertEqual(h.fetcher.expiredProofReports, 1, "The timer path reports the expired proof")
                 h.set()
                 h.fetcher.completeVerified(index: 1, expiry: 500)
                 XCTAssertEqual(h.state, .ready)
@@ -2215,6 +2216,7 @@ final class FlagsResponseSigningTests: XCTestCase {
                 h.at(250)
                 XCTAssertFalse(h.hasFlag)
                 XCTAssertEqual(h.state, .error)
+                XCTAssertEqual(h.fetcher.expiredProofReports, 1, "The read path reports the expired proof")
             }),
             ("without expireAfter, the stale flags have no limit", { h in
                 h.set()
