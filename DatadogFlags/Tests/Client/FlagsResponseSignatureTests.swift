@@ -1662,7 +1662,9 @@ final class FlagsResponseSigningTests: XCTestCase {
             (.invalidSignature, .invalidSignature, "invalid-signature"),
             (.expiredProof, .expiredProof, "expired-proof"),
             (.unsupportedSite, .unsupportedSite, "unsupported-site"),
-            (.revokedCertificate, .revokedCertificate, "revoked-certificate")
+            (.revokedCertificate, .revokedCertificate, "revoked-certificate"),
+            // The public type is open, so a new reason code needs no new constant.
+            (.unavailableClientState, .init(rawValue: "unavailable-client-state"), "unavailable-client-state")
         ]
         for (code, publicReason, raw) in codes {
             XCTAssertEqual(code.rawValue, raw)
@@ -1714,6 +1716,31 @@ final class FlagsResponseSigningTests: XCTestCase {
         fetcher.completeVerified(index: 0, expiry: 200)
         XCTAssertNotNil(repository.flagAssignment(for: "flag"))
         XCTAssertEqual(repository.context?.targetingKey, "b")
+    }
+
+    func testRequiredServesOnlyTheWireIdentityOfTheLatestContext() {
+        let fetcher = SigningLifecycleFetcher(mode: .required)
+        let repository = makeRepository(fetcher)
+        defer { repository.flush() }
+        // The two contexts are equal in Swift, but their request bytes are different.
+        let composed = FlagsEvaluationContext(targetingKey: "user", attributes: ["city": .string("caf\u{00E9}")])
+        let decomposed = FlagsEvaluationContext(targetingKey: "user", attributes: ["city": .string("cafe\u{0301}")])
+        XCTAssertEqual(composed, decomposed)
+        repository.setEvaluationContext(composed) { _ in }
+        fetcher.completeVerified(index: 0, expiry: 200)
+        XCTAssertNotNil(repository.flagAssignment(for: "flag"))
+
+        // A new context request changes the stored match, also when the installed flags do not change.
+        repository.setEvaluationContext(decomposed) { _ in }
+        XCTAssertNil(repository.flagAssignment(for: "flag"))
+        XCTAssertNil(repository.flagAssignments())
+        XCTAssertNil(repository.context)
+
+        // The install of the new response changes it back.
+        fetcher.completeVerified(index: 1, expiry: 200)
+        XCTAssertNotNil(repository.flagAssignment(for: "flag"))
+        XCTAssertNotNil(repository.flagAssignments())
+        XCTAssertNotNil(repository.context)
     }
 
     func testProofCannotBeRestoredFromOrdinaryPersistence() throws {
@@ -1775,9 +1802,33 @@ final class FlagsResponseSigningTests: XCTestCase {
         XCTAssertNotNil(repository.flagAssignment(for: "flag"))
         repository.flush()
         XCTAssertEqual(store.writes, 0)
+        // Startup and reset each remove the `off` and `observe` keys of an earlier run. Nothing is written.
+        XCTAssertEqual(store.removals, 2)
         repository.reset()
         repository.flush()
-        XCTAssertEqual(store.removals, 0)
+        XCTAssertEqual(store.removals, 4)
+        XCTAssertEqual(store.writes, 0)
+    }
+
+    /// `required` keeps no flag data on disk. It removes the snapshots that earlier `off` and `observe` runs wrote,
+    /// because they contain the evaluation context.
+    func testRequiredRemovesTheSnapshotsOfEarlierOffAndObserveRuns() {
+        let store = SigningDataStoreSpy()
+        let snapshot = Data("snapshot".utf8)
+        let observeKey = FlagsResponseVerifier.cacheKey(clientName: "signed")
+        func seed() {
+            store.setValue(snapshot, forKey: "signed", version: dataStoreDefaultKeyVersion)
+            store.setValue(snapshot, forKey: observeKey, version: dataStoreDefaultKeyVersion)
+            XCTAssertEqual(store.keys, ["signed", observeKey])
+        }
+        seed()
+        let repository = makeRepository(SigningLifecycleFetcher(mode: .required), store: store)
+        defer { repository.flush() }
+        repository.flush()
+        XCTAssertTrue(store.keys.isEmpty, "Startup in required removes the earlier snapshots")
+        seed()
+        repository.reset()
+        XCTAssertTrue(store.keys.isEmpty, "Reset in required removes the earlier snapshots")
     }
 
     func testRequiredRejectionPersistsNothingAndRestartLoadsNoUnverifiedFlags() throws {
@@ -1812,7 +1863,7 @@ final class FlagsResponseSigningTests: XCTestCase {
         XCTAssertNil(repository.flagAssignment(for: "flag"))
         XCTAssertNil(repository.flagAssignments())
         XCTAssertEqual(store.writes, 1, "required wrote flag data after a rejection")
-        XCTAssertEqual(store.keys, seededKeys)
+        XCTAssertTrue(store.keys.isDisjoint(with: seededKeys), "required kept the snapshot of the unsigned run")
 
         let restarted = try requiredRepository()
         defer { restarted.flush() }
@@ -2128,9 +2179,11 @@ final class FlagsResponseSigningTests: XCTestCase {
         var results: [Result<Void, FlagsError>] = []
         /// When set, a proof timer moves the clock to this time and fires at once.
         var fireTimersAt: TimeInterval?
+        let staleAfter: TimeInterval?
         lazy var repository: FlagsRepository = makeRepository()
 
-        init() {
+        init(staleAfter: TimeInterval? = nil) {
+            self.staleAfter = staleAfter
             repository.state.addListener(states)
         }
 
@@ -2142,6 +2195,9 @@ final class FlagsResponseSigningTests: XCTestCase {
                 featureScope: FeatureScopeMock(dataStore: store),
                 flagSelection: nil,
                 initializationTimeout: nil,
+                staleAfter: staleAfter,
+                uptime: { 0 },
+                scheduleExpirationCheck: { _, _ in {} },
                 scheduleExpiry: { [unowned self] delay, work in
                     guard let time = self.fireTimersAt else {
                         return self.timers.append((delay, work))
@@ -2198,6 +2254,7 @@ final class FlagsResponseSigningTests: XCTestCase {
                 h.fireTimers()
                 XCTAssertEqual(h.state, .error)
                 XCTAssertFalse(h.hasFlag, "The verified flags stop at proof expiry")
+                XCTAssertEqual(h.fetcher.expiredProofReports, 1, "The timer path reports the expired proof")
                 h.set()
                 h.fetcher.completeVerified(index: 1, expiry: 500)
                 XCTAssertEqual(h.state, .ready)
@@ -2216,6 +2273,7 @@ final class FlagsResponseSigningTests: XCTestCase {
                 h.at(250)
                 XCTAssertFalse(h.hasFlag)
                 XCTAssertEqual(h.state, .error)
+                XCTAssertEqual(h.fetcher.expiredProofReports, 1, "The read path reports the expired proof")
             }),
             ("without expireAfter, the stale flags have no limit", { h in
                 h.set()
@@ -2271,6 +2329,25 @@ final class FlagsResponseSigningTests: XCTestCase {
                 harness.repository.flush()
             }
         }
+    }
+
+    /// The flags reach `staleAfter` while proof expiry holds the client in `error`. When the clock returns into the
+    /// proof window, the client recovers to `stale`, not `ready`, so the state agrees with the reason `STALE`.
+    func testRequiredProofRecoveryKeepsStaleness() {
+        let h = ExpiryHarness(staleAfter: 80)
+        defer { h.repository.flush() }
+        h.set()
+        h.fetcher.completeVerified(index: 0, expiry: 200) // the request starts and the proof is verified at 100
+        XCTAssertEqual(h.state, .ready)
+        // A clock step past `expires-at` expires the proof. The same read finds the flags past `staleAfter`.
+        h.at(250)
+        XCTAssertFalse(h.hasFlag)
+        XCTAssertEqual(h.state, .error)
+        // The clock returns into the proof window. The flags are 50 s old on the wall clock, but already marked stale.
+        h.at(150)
+        XCTAssertEqual(h.repository.flagAssignment(for: "flag")?.reason, FlagsRepository.staleReason)
+        XCTAssertEqual(h.state, .stale, "The restored state agrees with the reason STALE")
+        XCTAssertEqual(h.states.states.last, .stale)
     }
 
     /// The real fetcher verifies a fixture proof that expires 300 s after it was issued. Each point moves the clock of
@@ -2520,7 +2597,7 @@ final class FlagsResponseSigningTests: XCTestCase {
         let observeStore = DataStoreSigningFloorStore(dataStore: slow, readTimeout: 0.1)
         let observe = try makeVerifier(mode: .observe, store: observeStore)
         XCTAssertNoThrow(try verify(observe))
-        XCTAssertEqual(observeStore.value(forKey: try floorKey(), waitForRead: true), floor)
+        XCTAssertEqual(try observeStore.value(forKey: try floorKey(), waitForRead: true), floor)
         XCTAssertThrowsError(try verify(observe))
     }
 
@@ -2594,17 +2671,17 @@ final class FlagsResponseSigningTests: XCTestCase {
         ]
         for row in rows {
             let first = row.store()
-            XCTAssertNil(row.store().value(forKey: "anchor", waitForRead: true), row.name)
+            XCTAssertNil(try row.store().value(forKey: "anchor", waitForRead: true), row.name)
             first.store(20, forKey: "anchor")
             first.store(10, forKey: "anchor")
-            XCTAssertEqual(first.value(forKey: "anchor", waitForRead: true), 20, row.name)
-            XCTAssertNil(first.value(forKey: "other", waitForRead: true), row.name)
+            XCTAssertEqual(try first.value(forKey: "anchor", waitForRead: true), 20, row.name)
+            XCTAssertNil(try first.value(forKey: "other", waitForRead: true), row.name)
             let restarted = row.store()
-            XCTAssertEqual(restarted.value(forKey: "anchor", waitForRead: true), 20, row.name)
+            XCTAssertEqual(try restarted.value(forKey: "anchor", waitForRead: true), 20, row.name)
             restarted.store(15, forKey: "anchor")
-            XCTAssertEqual(row.store().value(forKey: "anchor", waitForRead: true), 20, row.name)
+            XCTAssertEqual(try row.store().value(forKey: "anchor", waitForRead: true), 20, row.name)
             restarted.store(30, forKey: "anchor")
-            XCTAssertEqual(row.store().value(forKey: "anchor", waitForRead: true), 30, row.name)
+            XCTAssertEqual(try row.store().value(forKey: "anchor", waitForRead: true), 30, row.name)
         }
         XCTAssertNil(DataStoreSigningFloorStore(dataStore: DataStoreMock()).value(forKey: "anchor", waitForRead: false))
     }
@@ -2615,7 +2692,7 @@ final class FlagsResponseSigningTests: XCTestCase {
         // With a Keychain entitlement, the store never reads or migrates a file value.
         DataStoreSigningFloorStore(dataStore: caches).store(42, forKey: try floorKey())
         let store = KeychainSigningFloorStore(fileStore: DataStoreSigningFloorStore(dataStore: caches), keychain: keychain)
-        XCTAssertNil(store.value(forKey: try floorKey(), waitForRead: true))
+        XCTAssertNil(try store.value(forKey: try floorKey(), waitForRead: true))
         XCTAssertNil(keychain.items[try floorKey()])
 
         let later = SigningChainFixture.now + 3_600
@@ -2625,42 +2702,77 @@ final class FlagsResponseSigningTests: XCTestCase {
         assertRejects(.expiredProof) { try verify(restarted) }
     }
 
-    /// A failed Keychain write keeps the values in memory, and the response is accepted. A failed read (before the first
-    /// unlock) is not cached as "no value": the next read applies the stored floor.
-    func testKeychainFailuresKeepTheValuesInMemory() throws {
+    /// A failed Keychain read rejects the response in `required` with `unavailable-client-state`: `required` never skips
+    /// a stored floor. `observe` uses the values in memory. A failed write keeps the values in memory, and the response
+    /// is accepted. A failed read (before the first unlock) is not cached as "no value": the next read applies the
+    /// stored floor.
+    func testKeychainFailuresFailClosedInRequiredAndKeepTheValuesInMemory() throws {
         let failing = KeychainMock()
         failing.fails = true
         let store = KeychainSigningFloorStore(fileStore: nil, keychain: failing)
-        XCTAssertNil(store.value(forKey: try floorKey(), waitForRead: true))
-        let verifier = try makeVerifier(store: store)
-        XCTAssertNoThrow(try verify(verifier, signedAt: SigningChainFixture.now + 3_600))
+        XCTAssertThrowsError(try store.value(forKey: try floorKey(), waitForRead: true)) { error in
+            XCTAssertEqual(error as? FlagsSigningError, .unavailableClientState)
+        }
+        XCTAssertNil(try store.value(forKey: try floorKey(), waitForRead: false))
+        assertRejects(.unavailableClientState) { try verify(try makeVerifier(store: store)) }
+        let observe = try makeVerifier(mode: .observe, store: store)
+        XCTAssertNoThrow(try verify(observe, signedAt: SigningChainFixture.now + 3_600))
         XCTAssertTrue(failing.items.isEmpty)
-        assertRejects(.expiredProof) { try verify(verifier) }
+        assertRejects(.expiredProof) { try verify(observe) }
+
+        // Before the first unlock, the read fails with `errSecInteractionNotAllowed`. The next fetch reads again.
+        let beforeUnlock = KeychainMock()
+        beforeUnlock.failureStatus = errSecInteractionNotAllowed
+        beforeUnlock.failingReads = 1
+        let required = try makeVerifier(store: KeychainSigningFloorStore(fileStore: nil, keychain: beforeUnlock))
+        assertRejects(.unavailableClientState) { try verify(required) }
+        XCTAssertNoThrow(try verify(required))
 
         let locked = KeychainMock()
         locked.items[try floorKey()] = Data("42".utf8)
         locked.failingReads = 1
         let unlocking = KeychainSigningFloorStore(fileStore: nil, keychain: locked)
-        XCTAssertNil(unlocking.value(forKey: try floorKey(), waitForRead: true))
-        XCTAssertEqual(unlocking.value(forKey: try floorKey(), waitForRead: true), 42)
-        // The value in memory stays a lower bound while reads fail.
+        XCTAssertThrowsError(try unlocking.value(forKey: try floorKey(), waitForRead: true))
+        XCTAssertEqual(try unlocking.value(forKey: try floorKey(), waitForRead: true), 42)
+        // In `observe`, the value in memory stays a lower bound while reads fail.
         unlocking.store(50, forKey: try highWaterMarkKey())
         locked.failingReads = 1
-        XCTAssertEqual(unlocking.value(forKey: try highWaterMarkKey(), waitForRead: true), 50)
+        XCTAssertEqual(try unlocking.value(forKey: try highWaterMarkKey(), waitForRead: false), 50)
     }
 
-    /// Two stores of one Keychain never lower a value that the other wrote, with or without shared values (two cores).
+    /// A Keychain failure is logged with its status only, never with the key or the value. A read before the first
+    /// unlock is not logged: the next read retries it, and `required` reports the rejection.
+    func testKeychainFailuresAreLoggedWithTheStatus() throws {
+        let dd = DD.mockWith(logger: CoreLoggerMock())
+        defer { dd.reset() }
+        let failing = KeychainMock()
+        failing.fails = true
+        let store = KeychainSigningFloorStore(fileStore: nil, keychain: failing)
+        store.store(123_456, forKey: "anchor-key")
+        XCTAssertEqual(
+            dd.logger.warnMessages,
+            ["Flag response signing: the Keychain returned status \(errSecNotAvailable), so signing floors are kept in memory only."]
+        )
+        _ = try? store.value(forKey: "anchor-key", waitForRead: true)
+        XCTAssertEqual(dd.logger.debugMessages, ["Flag response signing: the Keychain read returned status \(errSecNotAvailable)."])
+        failing.failureStatus = errSecInteractionNotAllowed
+        _ = try? store.value(forKey: "anchor-key", waitForRead: true)
+        XCTAssertEqual(dd.logger.debugMessages.count, 1)
+        let logs = dd.logger.warnMessages + dd.logger.debugMessages
+        XCTAssertFalse(logs.contains { $0.contains("anchor-key") || $0.contains("123456") })
+    }
+
     func testKeychainStoresNeverLowerAValueThatAnotherStoreWrote() throws {
         let key = try highWaterMarkKey()
         let keychain = KeychainMock()
         let first = KeychainSigningFloorStore(fileStore: nil, keychain: keychain)
         let second = KeychainSigningFloorStore(fileStore: nil, keychain: keychain)
-        XCTAssertNil(second.value(forKey: key, waitForRead: true))
+        XCTAssertNil(try second.value(forKey: key, waitForRead: true))
         first.store(200, forKey: key)
         // `second` read no value before. Its lower write must not replace the value of `first`.
         second.store(100, forKey: key)
         XCTAssertEqual(keychain.items[key], Data("200".utf8))
-        XCTAssertEqual(KeychainSigningFloorStore(fileStore: nil, keychain: keychain).value(forKey: key, waitForRead: true), 200)
+        XCTAssertEqual(try KeychainSigningFloorStore(fileStore: nil, keychain: keychain).value(forKey: key, waitForRead: true), 200)
         second.store(300, forKey: key)
         XCTAssertEqual(keychain.items[key], Data("300".utf8))
 
@@ -2669,14 +2781,14 @@ final class FlagsResponseSigningTests: XCTestCase {
         let shared = KeychainSigningFloorStore.SharedValues()
         let core1 = KeychainSigningFloorStore(fileStore: nil, keychain: sharedKeychain, shared: shared)
         let core2 = KeychainSigningFloorStore(fileStore: nil, keychain: sharedKeychain, shared: shared)
-        XCTAssertEqual(core1.value(forKey: key, waitForRead: true), 100)
-        XCTAssertEqual(core2.value(forKey: key, waitForRead: true), 100)
+        XCTAssertEqual(try core1.value(forKey: key, waitForRead: true), 100)
+        XCTAssertEqual(try core2.value(forKey: key, waitForRead: true), 100)
         core2.store(200, forKey: key)
         // `core1` read 100 before. It now uses 200, and its lower write keeps 200.
-        XCTAssertEqual(core1.value(forKey: key, waitForRead: true), 200)
+        XCTAssertEqual(try core1.value(forKey: key, waitForRead: true), 200)
         core1.store(150, forKey: key)
         XCTAssertEqual(sharedKeychain.items[key], Data("200".utf8))
-        XCTAssertEqual(core2.value(forKey: key, waitForRead: true), 200)
+        XCTAssertEqual(try core2.value(forKey: key, waitForRead: true), 200)
     }
 
     /// Without a Keychain entitlement the file is the store. A write before its slow first read finished must not
@@ -2689,7 +2801,7 @@ final class FlagsResponseSigningTests: XCTestCase {
         let store = KeychainSigningFloorStore(fileStore: DataStoreSigningFloorStore(dataStore: slow, readTimeout: 0.1), keychain: keychain)
         store.store(10, forKey: try floorKey())
         let restarted = KeychainSigningFloorStore(fileStore: DataStoreSigningFloorStore(dataStore: persisted), keychain: keychain)
-        XCTAssertEqual(restarted.value(forKey: try floorKey(), waitForRead: true), 100)
+        XCTAssertEqual(try restarted.value(forKey: try floorKey(), waitForRead: true), 100)
     }
 
     func testMissingEntitlementFallbackPersistsTheFloorThatOnlyMemoryKept() throws {
@@ -2703,7 +2815,7 @@ final class FlagsResponseSigningTests: XCTestCase {
         // The file read finishes now. A lower value writes the maximum in memory.
         store.store(100, forKey: try floorKey())
         let restarted = KeychainSigningFloorStore(fileStore: DataStoreSigningFloorStore(dataStore: persisted), keychain: keychain)
-        XCTAssertEqual(restarted.value(forKey: try floorKey(), waitForRead: true), 200)
+        XCTAssertEqual(try restarted.value(forKey: try floorKey(), waitForRead: true), 200)
     }
 
     func testSystemKeychainRoundTrip() throws {
@@ -2817,11 +2929,17 @@ final class FlagsResponseSigningTests: XCTestCase {
     /// F6: the edge reason for an unsigned response goes to the debug log and to observe telemetry only.
     func testSigningSkippedReasonIsReportedButNeverTrusted() throws {
         let header = "x-datadog-feature-flags-signing-skipped"
-        for (mode, value, reported) in [
-            (Flags.ResponseSigningMode.observe, "request_digest_mismatch", "request_digest_mismatch"),
-            (.observe, "Not A Token!", "invalid"),
-            (.observe, String(repeating: "a", count: 65), "invalid"),
-            (.required, "request_digest_mismatch", "request_digest_mismatch")
+        // A well-formed token that the edge does not send keeps its value in the log and the attribute, but the
+        // telemetry id uses `other`, so a new token on each response does not make a new id.
+        for (mode, value, reported, identity) in [
+            (Flags.ResponseSigningMode.observe, "request_digest_mismatch", "request_digest_mismatch", "request_digest_mismatch"),
+            (.observe, "request_digest_missing", "request_digest_missing", "request_digest_missing"),
+            (.observe, "invalid_request", "invalid_request", "invalid_request"),
+            (.observe, "signing_unavailable", "signing_unavailable", "signing_unavailable"),
+            (.observe, "proxy-token-1f2e3d", "proxy-token-1f2e3d", "other"),
+            (.observe, "Not A Token!", "invalid", "invalid"),
+            (.observe, String(repeating: "a", count: 65), "invalid", "invalid"),
+            (.required, "request_digest_mismatch", "request_digest_mismatch", "")
         ] {
             let dd = DD.mockWith(logger: CoreLoggerMock())
             defer { dd.reset() }
@@ -2838,7 +2956,7 @@ final class FlagsResponseSigningTests: XCTestCase {
             let events = signingEvents(scope)
             XCTAssertEqual(events.count, 1, value)
             if mode == .observe {
-                XCTAssertEqual(events.first?.id, "flags.response_signing:observe:unverified:missing-proof:missing-proof:skipped=\(reported)")
+                XCTAssertEqual(events.first?.id, "flags.response_signing:observe:unverified:missing-proof:missing-proof:skipped=\(identity)")
                 XCTAssertEqual(events.first?.attributes["signing_skipped"], reported)
             } else {
                 XCTAssertEqual(events.first?.id, "flags.response_signing:required:unverified:missing-proof:missing-proof")

@@ -713,7 +713,7 @@ extension Flags {
     /// the default endpoint when `customFlagsEndpoint` is not set.
     /// For a custom or proxy endpoint, `observe` has no effect: the SDK logs a warning and sends the ordinary request.
     /// For a custom or proxy endpoint, `required` fails closed: the SDK logs an error, sends no assignment request,
-    /// and returns `FlagsError.responseSigningFailed(reason: .unsupportedSite)` on every fetch.
+    /// and returns `FlagsError.networkError` wrapping `FlagsSigningError.unsupportedSite` on every fetch.
     ///
     /// A proof is valid for at most 5 minutes, and the SDK does not refresh on its own: set the evaluation context more
     /// often than that. In `required` mode, when a proof expires, the client state changes to `error` and evaluations
@@ -815,6 +815,7 @@ extension FlagsSigningError {
         case .expiredProof: return "the proof is expired or not yet valid"
         case .unsupportedSite: return "signing is not available on this endpoint"
         case .revokedCertificate: return "the leaf certificate is older than the minimum leaf not-before value"
+        case .unavailableClientState: return "the stored signing floors cannot be read, for example before the first unlock"
         }
     }
 
@@ -835,6 +836,7 @@ extension FlagsSigningError {
         case .unsupportedSite:
             return "A custom or proxy endpoint has no built-in root. Use the Datadog flags endpoint of the site"
         case .revokedCertificate: return "The draft revocation rule rejected this certificate"
+        case .unavailableClientState: return "The next fetch reads the Keychain again"
         }
     }
 
@@ -909,10 +911,11 @@ internal struct FlagsResponseVerification: Equatable {
 /// A store keeps the highest value for each key: a lower value never replaces a stored one.
 internal protocol FlagsSigningFloorStore: AnyObject {
     /// `waitForRead` (`required`) waits for the first persistent read with no time limit. If the Keychain read fails,
-    /// the result is only a value that is already in memory. Without `waitForRead` (`observe`), a read of the file
-    /// store (no Keychain entitlement) waits up to 0.5 s. If it is not done, the result is the in-memory value,
-    /// and a later lookup reads the file again.
-    func value(forKey key: String, waitForRead: Bool) -> UInt64?
+    /// it throws `FlagsSigningError.unavailableClientState`: `required` must never skip a floor. Without `waitForRead`
+    /// (`observe`), a failed Keychain read gives the value in memory. A read of the file store (no Keychain
+    /// entitlement) waits up to 0.5 s. If it is not done, the result is the in-memory value, and a later lookup reads
+    /// the file again.
+    func value(forKey key: String, waitForRead: Bool) throws -> UInt64?
     func store(_ value: UInt64, forKey key: String)
 }
 
@@ -1065,12 +1068,12 @@ internal struct SystemFlagsKeychain: FlagsKeychain {
 
 /// Persists the signing floors in the Keychain (service `com.datadoghq.flags.response-signing`, account = key,
 /// `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`). The items stay after a reinstall and a `Library/Caches` cleanup.
-/// - A failed Keychain read (for example before the first unlock) is retried on the next read. The values in memory
-///   stay a lower bound in the meantime.
+/// - A failed Keychain read (for example before the first unlock) is retried on the next read. In the meantime,
+///   `required` rejects the response, and `observe` uses the values in memory, which stay a lower bound.
 /// - A write reads the stored value, compares and writes under one lock for all instances, so two SDK instances
 ///   never lower a value.
 /// - Without a Keychain entitlement (`errSecMissingEntitlement`), the store uses the file store from then on.
-/// - When another Keychain call fails, the store keeps the value in memory for the process.
+/// - When another Keychain call fails, the store keeps the value in memory for the process, and logs the status.
 internal final class KeychainSigningFloorStore: FlagsSigningFloorStore {
     /// The highest value known for each key, shared by all stores over the same Keychain items. It is a lower bound
     /// of the stored value. Its lock also serializes read-compare-write of the Keychain items.
@@ -1103,7 +1106,7 @@ internal final class KeychainSigningFloorStore: FlagsSigningFloorStore {
         self.shared = shared ?? (keychain == nil ? .process : SharedValues())
     }
 
-    func value(forKey key: String, waitForRead: Bool) -> UInt64? {
+    func value(forKey key: String, waitForRead: Bool) throws -> UInt64? {
         lock.lock()
         let wasRead = readKeys.contains(key)
         let useFile = usesFileStore
@@ -1132,8 +1135,17 @@ internal final class KeychainSigningFloorStore: FlagsSigningFloorStore {
             useFileStore()
             return fileValue(forKey: key, waitForRead: waitForRead)
         } catch {
-            defer { keychainLock.unlock() }
-            return values[key]
+            let known = values[key]
+            keychainLock.unlock()
+            let status = Self.status(of: error)
+            // Before the first unlock the read fails with `errSecInteractionNotAllowed`. The next read retries it.
+            if status != errSecInteractionNotAllowed {
+                DD.logger.debug("Flag response signing: the Keychain read returned \(Self.describe(status)).")
+            }
+            if waitForRead {
+                throw FlagsSigningError.unavailableClientState
+            }
+            return known
         }
     }
 
@@ -1146,6 +1158,7 @@ internal final class KeychainSigningFloorStore: FlagsSigningFloorStore {
         }
         keychainLock.lock()
         var target = max(values[key] ?? 0, value)
+        var failedStatus: OSStatus??
         do {
             let stored = try keychain.read(account: key).flatMap(Self.decode)
             // Never write a lower value: another instance or process can have written a higher one.
@@ -1159,9 +1172,24 @@ internal final class KeychainSigningFloorStore: FlagsSigningFloorStore {
             return storeInFile(value, forKey: key)
         } catch {
             // A failed Keychain call keeps the value in memory for this process. The response is still accepted.
+            failedStatus = .some(Self.status(of: error))
         }
         values[key] = max(values[key] ?? 0, target)
         keychainLock.unlock()
+        if let failedStatus {
+            DD.logger.warn(
+                "Flag response signing: the Keychain returned \(Self.describe(failedStatus)), so signing floors are kept in memory only."
+            )
+        }
+    }
+
+    /// The `OSStatus` of a Keychain failure, or `nil` for another error.
+    private static func status(of error: Error) -> OSStatus? {
+        (error as? SystemFlagsKeychain.Failure)?.status
+    }
+
+    private static func describe(_ status: OSStatus?) -> String {
+        status.map { "status \($0)" } ?? "an unexpected error"
     }
 
     private func useFileStore() {
@@ -1314,12 +1342,12 @@ internal final class FlagsResponseVerifier {
 
     /// effectiveNow = max(now, build floor, high-water mark). A clock set back cannot make an older proof or leaf
     /// valid again. The marks of all configured roots apply: each one is a time that a trusted signer reached.
-    func proofClock(roots: [Data], now: Date) -> ProofClock {
+    func proofClock(roots: [Data], now: Date) throws -> ProofClock {
         let deviceNow = now.timeIntervalSince1970
         var timeFloor = Double(configuration.buildFloor)
         for data in roots {
             let key = Self.highWaterMarkKey(Self.hex(Self.digest(data)))
-            if let mark = floorStore.value(forKey: key, waitForRead: configuration.mode == .required) {
+            if let mark = try floorStore.value(forKey: key, waitForRead: configuration.mode == .required) {
                 timeFloor = max(timeFloor, Double(mark))
             }
         }
@@ -1338,7 +1366,7 @@ internal final class FlagsResponseVerifier {
         // The floor applies to the leaf only. It is never compared with an intermediate.
         let anchorKey = Self.hex(Self.digest(chain.anchor))
         let required = configuration.mode == .required
-        if let stored = floorStore.value(forKey: Self.leafFloorKey(anchorKey), waitForRead: required),
+        if let stored = try floorStore.value(forKey: Self.leafFloorKey(anchorKey), waitForRead: required),
             chain.leafNotBefore < Double(stored) {
             throw FlagsSigningError.revokedCertificate
         }
@@ -1491,7 +1519,7 @@ extension FlagsResponseVerifier {
         guard let trust = configuration.trust(for: request.url), !trust.roots.isEmpty else {
             throw FlagsSigningError.missingAnchor
         }
-        let clock = proofClock(roots: trust.roots, now: now)
+        let clock = try proofClock(roots: trust.roots, now: now)
         // Steps 1 to 8: the request copy, the body size, the proof headers, the signature base and the proof time.
         let proof = try Signature.checkResponse(
             request: request,

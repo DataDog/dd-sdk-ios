@@ -4864,6 +4864,27 @@ final class FlagsExpireAfterTests: XCTestCase {
         }
     }
 
+    /// `off` installs as before response signing: only the monotonic time decides at install. A wall clock that moves
+    /// past `expireAfter` during the request does not fail the install, and the next read retires the flags.
+    func testOffModeWallClockJumpDuringARequestInstallsTheResponse() {
+        let clock = DateProviderMock(now: Date(timeIntervalSince1970: 1_000))
+        var uptime: TimeInterval = 500
+        deferFetch = true
+        let repository = makeRepository(expireAfter: 60, clock: clock, scheduler: ExpiryScheduler()) { uptime }
+        defer { repository.flush() }
+        var result: Result<Void, FlagsError>?
+        repository.setEvaluationContext(context) { result = $0 }
+        uptime = 501
+        clock.now = Date(timeIntervalSince1970: 1_120)
+        pendingFetches.removeFirst()(success)
+        guard case .success = result else {
+            return XCTFail("Expected success, got \(String(describing: result))")
+        }
+        XCTAssertEqual(repository.state.currentState, .ready)
+        XCTAssertNil(repository.flagAssignment(for: "flag"), "The read retires the flags past `expireAfter`")
+        XCTAssertEqual(repository.state.currentState, .error)
+    }
+
     /// A limit of 0, a negative limit and NaN serve no flags: a response is over the limit at its install.
     func testZeroOrNegativeLimitServesNoFlags() {
         for limit in [0, -1, -.infinity, .nan] as [TimeInterval] {

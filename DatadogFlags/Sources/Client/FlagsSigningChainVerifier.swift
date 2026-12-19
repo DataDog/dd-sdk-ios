@@ -201,7 +201,8 @@ internal enum FlagsSigningChainVerifier {
     ///
     /// libdd-rc caches each sent certificate by its SKI (a later one replaces an earlier one with the same SKI). From
     /// the leaf, it follows each AKI to the cached certificate with that SKI, until an AKI is the SKI of the pinned
-    /// root. So the sent order does not matter, and a certificate that is not on the path is not checked.
+    /// root. So the sent order does not matter. A certificate that is not on the path gets only the libdd-rc read
+    /// (`cacheIdentifier(der:)`) and the SKI and AKI checks.
     // swiftlint:disable:next function_parameter_count
     static func checkChain(
         leafDER: Data,
@@ -217,13 +218,14 @@ internal enum FlagsSigningChainVerifier {
         var root = try FlagsSigningCertificate(der: rootDER, anchor: true)
         var cache: [Data: Data] = [:]
         var undecoded: Error?
-        for data in intermediateDERs {
+        for data in intermediateDERs where data != leafDER {
+            // libdd-rc caches a byte-identical copy of the leaf as the leaf itself.
             do {
                 if let identifier = try FlagsSigningCertificate.cacheIdentifier(der: data) {
                     cache[identifier] = data
                 }
             } catch {
-                // The path may need it: report it if no cached certificate has the next AKI.
+                // libdd-rc does not cache it. The path may need it: report it if no cached certificate has the next AKI.
                 undecoded = undecoded ?? error
             }
         }
@@ -231,6 +233,7 @@ internal enum FlagsSigningChainVerifier {
         // libdd-rc selects the leaf by its SKI, so no cached certificate can have it.
         try signingCheck(leaf.subjectKeyID.map { cache[$0] == nil } ?? true, .keyIdentifier)
         var intermediates: [FlagsSigningCertificate] = []
+        var onPath: Set<Data> = []
         var current = leaf
         while current.authorityKeyID != rootSKI {
             try signingCheck(intermediates.count < maximumIntermediates, .chainCount)
@@ -243,6 +246,7 @@ internal enum FlagsSigningChainVerifier {
             var next = try FlagsSigningCertificate(der: data)
             try next.checkProfile(.intermediate, index: intermediates.count)
             intermediates.append(next)
+            onPath.insert(data)
             current = next
         }
         try root.checkProfile(.anchor, index: intermediates.count)
@@ -250,11 +254,30 @@ internal enum FlagsSigningChainVerifier {
         for index in 1..<path.count {
             try checkLink(path[index - 1], issuer: path[index], isRoot: index == path.count - 1)
         }
-        // The nameConstraints of each intermediate and of the pinned root apply, as in libdd-rc.
-        for constraints in (intermediates + [root]).compactMap(\.nameConstraints) {
-            try signingCheck(leaf.dnsNames.allSatisfy(constraints.permits), .nameConstraintsPermitted)
+        // The nameConstraints of each intermediate and of the pinned root apply to every certificate below it, as in
+        // webpki: to each SAN entry and to the subject, a directoryName.
+        for (index, issuer) in (intermediates + [root]).enumerated() {
+            guard let constraints = issuer.nameConstraints else {
+                continue
+            }
+            for (position, certificate) in ([leaf] + intermediates.prefix(index)).enumerated() {
+                let names = try failing(.nameConstraintsPermitted) { try certificate.generalNames() } + [.directoryName]
+                // webpki skips a malformed leaf dNSName, except under a dNSName subtree.
+                if position == 0 && constraints.hasDNSSubtree {
+                    try signingCheck(
+                        names.allSatisfy {
+                            if case let .dnsName(name) = $0 {
+                                return FlagsSigningCertificate.isDNSName(name)
+                            }
+                            return true
+                        },
+                        .leafSAN
+                    )
+                }
+                try signingCheck(names.allSatisfy(constraints.permits), .nameConstraintsPermitted)
+            }
         }
-        try signingCheck(leaf.dnsNames.contains(expectedHost.lowercased()), .leafSiteHost)
+        try signingCheck(try hasSiteHost(leaf, expectedHost.lowercased()), .leafSiteHost)
         try signingCheck(isAllowedLeafLifetime(notBefore: leaf.notBefore, notAfter: leaf.notAfter), .leafLifetime)
         // webpki does not check the validity of the pinned root. RFC 5280 section 4.1.2.5: the validity includes
         // notAfter.
@@ -264,6 +287,12 @@ internal enum FlagsSigningChainVerifier {
                     && Double(created) >= certificate.notBefore && Double(expires) <= certificate.notAfter,
                 .certificateTime
             )
+        }
+        // libdd-rc parses every sent entry before it builds the path, and a parse error rejects the whole cert push.
+        // So an entry that is not on the path, or that a later entry replaced, must pass the libdd-rc read and have an
+        // SKI and an AKI keyIdentifier. A read failure throws its own rule code.
+        for data in intermediateDERs where !onPath.contains(data) {
+            try signingCheck(try FlagsSigningCertificate.cacheIdentifier(der: data) != nil, .keyIdentifier)
         }
         try signingCheck(path.allSatisfy { FlagsSigningCertificate.isValidSerial($0.serial) }, .certificateSerial)
         // The leaf point must be on the curve. The issuer points are checked by the link signatures.
@@ -276,6 +305,26 @@ internal enum FlagsSigningChainVerifier {
             anchor: rootDER,
             anchorID: anchorID(of: root.subjectPublicKeyInfo)
         )
+    }
+
+    /// True if a leaf SAN dNSName equals `host`. As in webpki, the entries are read in order until that one, and an
+    /// entry of an unknown type before it is a reject. Unlike webpki, a wildcard entry does not match (an SDK rule).
+    static func hasSiteHost(_ leaf: FlagsSigningCertificate, _ host: String) throws -> Bool {
+        for entry in leaf.subjectAltNames ?? [] {
+            if try failing(.leafSiteHost, { try FlagsSigningCertificate.GeneralName(entry) }) == .dnsName(host) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// The result of `body`, or the failure of `rule` when it throws.
+    private static func failing<T>(_ rule: FlagsSigningRule, _ body: () throws -> T) throws -> T {
+        do {
+            return try body()
+        } catch {
+            throw FlagsSigningRuleFailure(rule)
+        }
     }
 
     /// The link rules of `child` and its issuer: the certificate signature and the names. The path follows the key

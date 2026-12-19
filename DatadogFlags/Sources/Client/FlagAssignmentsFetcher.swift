@@ -544,9 +544,11 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
         let result = error == nil ? "verified" : "unverified"
         // The event id carries (mode, result, reason) and the rule code. RUM telemetry deduplicates by id for each session and
         // samples the events, so the SDK keeps no dedupe set of its own: a sampled-out event can be sent again.
+        // The id carries only a known `signing-skipped` reason. The header is not signed, so a proxy that sends a new
+        // token on each response must not get a new id each time and use up the per-session telemetry limit.
         let key = "\(mode):\(result):\(error?.rawValue ?? "")"
             + (rule.map { ":" + $0 } ?? "")
-            + (responseSigningMode == .observe ? signingSkipped.map { ":skipped=" + $0 } ?? "" : "")
+            + (responseSigningMode == .observe ? signingSkipped.map { ":skipped=" + Self.signingSkippedIdentity($0) } ?? "" : "")
         var attributes: [String: Encodable] = [
             "mode": mode,
             "result": result,
@@ -574,6 +576,16 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
     }
 
     static let signingSkippedHeader = FlagsResponseSignature.prefix + "signing-skipped"
+
+    /// The `signing-skipped` reasons of the edge (`PROFILE.md`), and `invalid` for a malformed value.
+    static let knownSigningSkippedReasons: Set<String> = [
+        "request_digest_missing", "request_digest_mismatch", "invalid_request", "signing_unavailable", "invalid"
+    ]
+
+    /// The `signing-skipped` part of the telemetry id: a known reason, or `other` for any other token.
+    static func signingSkippedIdentity(_ reason: String) -> String {
+        knownSigningSkippedReasons.contains(reason) ? reason : "other"
+    }
 
     /// The `x-datadog-feature-flags-signing-skipped` value of an unsigned response, for the debug log and observe
     /// telemetry only. The header is not signed, so the SDK never acts on it. A value that is not one short lowercase
