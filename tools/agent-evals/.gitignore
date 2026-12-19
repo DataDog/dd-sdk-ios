@@ -1,0 +1,2 @@
+# Per-run output stays local. Commit only README.md, summary.md and runs.csv.
+results/*/*/
