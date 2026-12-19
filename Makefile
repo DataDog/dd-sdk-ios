@@ -5,7 +5,7 @@ all: env-check repo-setup dependencies templates
 		ui-test ui-test-all ui-test-build ui-test-run ui-tests-open \
 		feature-flags-fixtures-pull \
 		sr-snapshot-test sr-snapshots-pull sr-snapshots-push sr-layer-snapshot-test sr-layer-snapshots-pull sr-layer-snapshots-push sr-snapshot-tests-open \
-		tools-test \
+		tools-test flags-protobuf-conformance \
 		smoke-test smoke-test-ios smoke-test-ios-all smoke-test-tvos smoke-test-tvos-all smoke-test-macos smoke-test-macos-all \
 		spm-build spm-build-ios spm-build-tvos spm-build-visionos spm-build-macos spm-build-watchos \
 		e2e-upload \
@@ -216,6 +216,11 @@ ui-tests-open:
 tools-test:
 	@$(ECHO_TITLE) "make tools-test"
 	./tools/tools-test.sh
+
+# Compare the DatadogFlags rules decoder with SwiftProtobuf (test-only tool). Set FULL=1 for the full corpus.
+flags-protobuf-conformance:
+	@$(ECHO_TITLE) "make flags-protobuf-conformance FULL='$(FULL)'"
+	./tools/flags-protobuf-conformance/run.sh $(if $(FULL),--full)
 
 # Run smoke tests
 smoke-test:
