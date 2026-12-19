@@ -1,6 +1,0 @@
-ref=153d968c28
-commit=153d968c28e55b5412322427e2b249c36207e0d5
-case=logs-recent-messages
-driver=codex
-started=2026-12-19T01:10:47Z
-finished=2026-12-19T01:16:04Z

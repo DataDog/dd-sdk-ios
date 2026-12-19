@@ -76,6 +76,6 @@ agent read the local `NSLock()` code, and which guidance files it opened.
 
 ## Results
 
-See `results/`. Each folder has the `summary.md` table and, for each run, `grade.json`,
-`diff.patch`, `prompt.txt`, `meta.txt` and the agent's `EVAL_REPORT.md`.
-Full event logs are not committed (they are large).
+See `results/`. Each dated folder commits only `README.md`, `summary.md` and `runs.csv`.
+The per-run folders stay local (see `.gitignore`), because they hold agent-written code
+that other agent sessions in this repo could find and copy.

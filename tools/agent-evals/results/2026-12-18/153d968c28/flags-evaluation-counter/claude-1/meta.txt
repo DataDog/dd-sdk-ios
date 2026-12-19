@@ -1,6 +1,0 @@
-ref=153d968c28
-commit=153d968c28e55b5412322427e2b249c36207e0d5
-case=flags-evaluation-counter
-driver=claude
-started=2026-12-19T00:04:39Z
-finished=2026-12-19T00:10:44Z
