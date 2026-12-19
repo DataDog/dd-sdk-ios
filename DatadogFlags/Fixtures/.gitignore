@@ -4,5 +4,6 @@ precomputed/
 feature-flags-v1-chain/
 response-signing-v1/
 ufc-protobuf-decoding/
+rules/
 # Staging folders that stay if the fetch script is interrupted
 .precompute-*/
