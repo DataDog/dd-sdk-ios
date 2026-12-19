@@ -132,6 +132,10 @@ final class FlagsSigningCertificateHardeningTests: XCTestCase {
             XCTAssertNoThrow(try FlagsSigningDER.parse(Data(integer), checksIntegers: false), "\(integer)")
         }
         XCTAssertThrowsError(try FlagsSigningDER.parse(Data([2, 0]), checksIntegers: false))
+        // webpki does not check the SET OF order in a name RDN, in a SAN entry or in a nameConstraints base.
+        let unsorted = Data(tlv(49, [4, 1, 2] + [4, 1, 1]))
+        XCTAssertNoThrow(try FlagsSigningDER.parse(unsorted, checksSetOrder: false))
+        XCTAssertThrowsError(try FlagsSigningDER.parse(unsorted))
     }
 
     // MARK: - basicConstraints path length
