@@ -99,7 +99,7 @@ final class AppStateManagerTests: XCTestCase {
         waitForInitialState(of: appStateManager)
 
         // When
-        appStateManager.updateAppState(state: inactiveState)
+        appStateManager.updateAppState(state: backgroundState)
         appStateManager.updateTrackingConsent(.notGranted)
         dataStore.flush()
 
@@ -120,7 +120,7 @@ final class AppStateManagerTests: XCTestCase {
         // When
         let context: DatadogContext = .mockWith(
             trackingConsent: .notGranted,
-            applicationStateHistory: .init(initialState: inactiveState, date: Date())
+            applicationStateHistory: .init(initialState: backgroundState, date: Date())
         )
         let isConsumed = appStateManager.receive(message: .context(context), from: NOPDatadogCore())
         dataStore.flush()
@@ -141,7 +141,7 @@ final class AppStateManagerTests: XCTestCase {
         dataStore.flush()
 
         // When
-        appStateManager.updateAppState(state: inactiveState)
+        appStateManager.updateAppState(state: backgroundState)
         appStateManager.updateTrackingConsent(.notGranted)
         featureScope.flushDeferredContexts()
         dataStore.flush()
@@ -206,7 +206,7 @@ final class AppStateManagerTests: XCTestCase {
         // When
         callConcurrently(
             closures: [
-                { appStateManager.updateAppState(state: self.inactiveState) },
+                { appStateManager.updateAppState(state: self.backgroundState) },
                 { appStateManager.updateTrackingConsent(.notGranted) },
                 { featureScope.flushDeferredContexts() }
             ],
@@ -220,7 +220,7 @@ final class AppStateManagerTests: XCTestCase {
         XCTAssertEqual(appState.trackingConsent, .notGranted)
     }
 
-    private var inactiveState: AppState {
+    private var backgroundState: AppState {
         #if os(macOS)
         return .hidden
         #else
@@ -343,6 +343,23 @@ final class AppStateManagerTests: XCTestCase {
         }
 
         wait(for: [isBackgroundedExpectation], timeout: 0.1)
+    }
+
+    func testUpdateAppState_whenAppBecomesInactive_itIsStillActive() throws {
+        // Given
+        let dataStore = DataStoreAsyncMock()
+        let featureScope = FeatureScopeMock(dataStore: dataStore)
+        let appStateManager = AppStateManager(featureScope: featureScope, processId: .init(), syntheticsEnvironment: false)
+        waitForInitialState(of: appStateManager)
+        appStateManager.updateAppState(state: .active)
+
+        // When
+        appStateManager.updateAppState(state: .inactive)
+        dataStore.flush()
+
+        // Then
+        let appState = try XCTUnwrap(storedAppState(in: featureScope))
+        XCTAssertTrue(appState.isActive, "An inactive app is still in the foreground")
     }
     #endif
 }

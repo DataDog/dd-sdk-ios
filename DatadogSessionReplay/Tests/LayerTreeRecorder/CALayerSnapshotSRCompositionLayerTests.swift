@@ -320,6 +320,23 @@ struct CALayerSnapshotSRCompositionLayerTests {
         #expect(backdropLayerModifiers.isEmpty)
     }
 
+    @Test("Clips blurred content again when clipping to bounds")
+    func clipsBlurredContentAgainWhenClippingToBounds() {
+        // Given
+        let layer = CALayerSnapshot.mockWith(
+            absoluteFrame: CGRect(x: 0, y: 0, width: 100, height: 50),
+            filters: [.gaussianBlur(12)],
+            masksToBounds: true
+        )
+
+        // When
+        let modifiers = layer.modifiers(inheritedEffects: [])
+
+        // Then
+        #expect(modifierTypes(modifiers) == ["clip", "gaussianBlur", "clip"])
+        #expect(modifiers.first == modifiers.last)
+    }
+
     @Test("Maps scroll pocket effects to destination-out compositing")
     func mapsScrollPocketEffectsToDestinationOutCompositing() {
         // Given

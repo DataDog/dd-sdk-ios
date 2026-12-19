@@ -226,6 +226,8 @@ internal final class DDSpan: OTSpan, @unchecked Sendable {
                         version: context.version,
                         service: self.eventBuilder.service ?? context.service
                     ),
+                    trackingConsent: context.trackingConsent,
+                    trackingConsentRevision: context.trackingConsentRevision,
                     isServiceEntry: hasRemoteParent || crossesServiceBoundary
                 ))
             }

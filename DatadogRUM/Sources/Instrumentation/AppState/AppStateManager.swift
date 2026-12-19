@@ -78,7 +78,10 @@ internal final class AppStateManager: AppStateManaging {
         switch state {
         case .active:
             update(\.isActive, to: true)
-        case .inactive, .background:
+        case .inactive:
+            // The app is still in the foreground, e.g. while it launches or under a system overlay.
+            break
+        case .background:
             update(\.isActive, to: false)
         case .terminated:
             update(\.wasTerminated, to: true)
