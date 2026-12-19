@@ -92,7 +92,6 @@ internal final class RUMFeature: DatadogRemoteFeature, SessionSampler {
         if bundleType == .iOSApp,
             configuration.trackWatchdogTerminations {
             let monitor = WatchdogTerminationMonitor(
-                appStateManager: appStateManager,
                 checker: .init(
                     appStateManager: appStateManager,
                     featureScope: featureScope
@@ -458,7 +457,8 @@ internal final class RUMFeature: DatadogRemoteFeature, SessionSampler {
                     }
                 }(),
                 eventsMapper: eventsMapper
-            )
+            ),
+            appStateManager
         ]
 
         if let watchdogTermination = watchdogTermination {

@@ -137,7 +137,6 @@ extension RUMDataStore: RandomMockable {
 extension WatchdogTerminationMonitor: RandomMockable {
     public static func mockRandom() -> WatchdogTerminationMonitor {
         return .init(
-            appStateManager: .mockRandom(),
             checker: .mockRandom(),
             storage: NOPDatadogCore().storage,
             feature: FeatureScopeMock(),

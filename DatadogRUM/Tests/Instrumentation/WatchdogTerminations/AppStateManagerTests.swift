@@ -27,7 +27,7 @@ final class AppStateManagerTests: XCTestCase {
     }
 
     func testDeleteAppState() {
-        sut.storeCurrentAppState()
+        waitForInitialState(of: sut)
 
         let isActiveExpectation = expectation(description: "isActive is set")
         featureScope.rumDataStore.value(forKey: .appStateKey) { (appState: AppStateInfo?) in
@@ -71,85 +71,161 @@ final class AppStateManagerTests: XCTestCase {
         wait(for: [appStateExpectation], timeout: 0.1)
     }
 
-    func testWhenTrackingConsentChanges_itSavesTheLatestConsent() {
+    func testWhenTrackingConsentChanges_itSavesTheLatestConsent() throws {
         // Given
         let dataStore = DataStoreAsyncMock()
         let featureScope = FeatureScopeMock(dataStore: dataStore)
         featureScope.contextMock.trackingConsent = .granted
-        let initialStateQueue = DispatchQueue(label: "com.datadoghq.tests.initial-state-update")
-        let appStateManager = AppStateManager(
-            featureScope: featureScope,
-            processId: .init(),
-            syntheticsEnvironment: false,
-            queue: initialStateQueue
-        )
+        let appStateManager = AppStateManager(featureScope: featureScope, processId: .init(), syntheticsEnvironment: false)
         waitForInitialState(of: appStateManager)
 
         for trackingConsent in [TrackingConsent.notGranted, .pending, .granted] {
             // When
             appStateManager.updateTrackingConsent(trackingConsent)
-            initialStateQueue.sync {}
             dataStore.flush()
 
             // Then
-            XCTAssertEqual(storedAppState(in: featureScope)?.trackingConsent, trackingConsent)
+            let appState = try XCTUnwrap(storedAppState(in: featureScope))
+            XCTAssertEqual(appState.trackingConsent, trackingConsent)
         }
     }
 
-    func testWhenAppStateAndTrackingConsentChangeTogether_itSavesBoth() {
+    func testWhenAppStateAndTrackingConsentChangeTogether_itSavesBoth() throws {
         // Given
         let dataStore = DataStoreAsyncMock()
         let featureScope = FeatureScopeMock(dataStore: dataStore)
         featureScope.contextMock.trackingConsent = .granted
-        let initialStateQueue = DispatchQueue(label: "com.datadoghq.tests.initial-state-update")
-        let appStateManager = AppStateManager(
-            featureScope: featureScope,
-            processId: .init(),
-            syntheticsEnvironment: false,
-            queue: initialStateQueue
-        )
+        let appStateManager = AppStateManager(featureScope: featureScope, processId: .init(), syntheticsEnvironment: false)
         waitForInitialState(of: appStateManager)
-        #if os(macOS)
-        let inactiveState: AppState = .hidden
-        #else
-        let inactiveState: AppState = .background
-        #endif
 
         // When
         appStateManager.updateAppState(state: inactiveState)
         appStateManager.updateTrackingConsent(.notGranted)
-        initialStateQueue.sync {}
         dataStore.flush()
 
         // Then
-        let appState = storedAppState(in: featureScope)
-        XCTAssertEqual(appState?.isActive, false)
-        XCTAssertEqual(appState?.trackingConsent, .notGranted)
+        let appState = try XCTUnwrap(storedAppState(in: featureScope))
+        XCTAssertFalse(appState.isActive)
+        XCTAssertEqual(appState.trackingConsent, .notGranted)
     }
 
-    func testWhenTrackingConsentChangesBeforeInitialStateIsStored_itSavesTheLatestConsent() {
+    func testWhenContextMessageIsReceived_itSavesItsAppStateAndTrackingConsent() throws {
+        // Given
+        let dataStore = DataStoreAsyncMock()
+        let featureScope = FeatureScopeMock(dataStore: dataStore)
+        featureScope.contextMock.trackingConsent = .granted
+        let appStateManager = AppStateManager(featureScope: featureScope, processId: .init(), syntheticsEnvironment: false)
+        waitForInitialState(of: appStateManager)
+
+        // When
+        let context: DatadogContext = .mockWith(
+            trackingConsent: .notGranted,
+            applicationStateHistory: .init(initialState: inactiveState, date: Date())
+        )
+        let isConsumed = appStateManager.receive(message: .context(context), from: NOPDatadogCore())
+        dataStore.flush()
+
+        // Then
+        XCTAssertFalse(isConsumed)
+        let appState = try XCTUnwrap(storedAppState(in: featureScope))
+        XCTAssertFalse(appState.isActive)
+        XCTAssertEqual(appState.trackingConsent, .notGranted)
+    }
+
+    func testWhenChangesArriveBeforeInitialStateIsStored_itSavesThemWithTheInitialState() throws {
         // Given
         let dataStore = DataStoreAsyncMock()
         let featureScope = FeatureScopeMock(dataStore: dataStore, deferContext: true)
         featureScope.contextMock.trackingConsent = .granted
-        let initialStateQueue = DispatchQueue(label: "com.datadoghq.tests.initial-state-update")
-        let appStateManager = AppStateManager(
-            featureScope: featureScope,
-            processId: .init(),
-            syntheticsEnvironment: false,
-            queue: initialStateQueue
-        )
+        let appStateManager = AppStateManager(featureScope: featureScope, processId: .init(), syntheticsEnvironment: false)
         dataStore.flush()
 
         // When
+        appStateManager.updateAppState(state: inactiveState)
         appStateManager.updateTrackingConsent(.notGranted)
-        initialStateQueue.sync {}
         featureScope.flushDeferredContexts()
-        initialStateQueue.sync {}
         dataStore.flush()
 
         // Then
-        XCTAssertEqual(storedAppState(in: featureScope)?.trackingConsent, .notGranted)
+        let appState = try XCTUnwrap(storedAppState(in: featureScope))
+        XCTAssertFalse(appState.isActive)
+        XCTAssertEqual(appState.trackingConsent, .notGranted)
+    }
+
+    func testWhenChangeKeepsTheAppState_itDoesNotWriteIt() {
+        // Given
+        let dataStore = DataStoreAsyncMock()
+        let featureScope = FeatureScopeMock(dataStore: dataStore)
+        featureScope.contextMock.trackingConsent = .granted
+        let appStateManager = AppStateManager(featureScope: featureScope, processId: .init(), syntheticsEnvironment: false)
+        waitForInitialState(of: appStateManager)
+        appStateManager.deleteAppState()
+
+        // When
+        appStateManager.updateTrackingConsent(.granted)
+        appStateManager.updateAppState(state: .active)
+        dataStore.flush()
+
+        // Then
+        XCTAssertNil(storedAppState(in: featureScope))
+    }
+
+    func testCurrentAppStateInfo_itReturnsTheAppStateOfThisRunWithItsChanges() throws {
+        // Given
+        let featureScope = FeatureScopeMock()
+        featureScope.contextMock.trackingConsent = .granted
+        let processId = UUID()
+        let appStateManager = AppStateManager(featureScope: featureScope, processId: processId, syntheticsEnvironment: true)
+        waitForInitialState(of: appStateManager)
+
+        // When
+        appStateManager.updateTrackingConsent(.notGranted)
+        var currentAppState: AppStateInfo?
+        let currentStateExpectation = expectation(description: "Current app state is returned")
+        appStateManager.currentAppStateInfo { appState in
+            currentAppState = appState
+            currentStateExpectation.fulfill()
+        }
+        wait(for: [currentStateExpectation], timeout: 1)
+
+        // Then
+        let appState = try XCTUnwrap(currentAppState)
+        XCTAssertEqual(appState.processId, processId)
+        XCTAssertTrue(appState.syntheticsEnvironment)
+        XCTAssertEqual(appState.trackingConsent, .notGranted)
+    }
+
+    func testWhenFieldsChangeConcurrently_itSavesAllOfThem() throws {
+        // Given
+        let dataStore = DataStoreAsyncMock()
+        let featureScope = FeatureScopeMock(dataStore: dataStore, deferContext: true)
+        featureScope.contextMock.trackingConsent = .granted
+        let appStateManager = AppStateManager(featureScope: featureScope, processId: .init(), syntheticsEnvironment: false)
+        dataStore.flush()
+
+        // When
+        callConcurrently(
+            closures: [
+                { appStateManager.updateAppState(state: self.inactiveState) },
+                { appStateManager.updateTrackingConsent(.notGranted) },
+                { featureScope.flushDeferredContexts() }
+            ],
+            iterations: 50
+        )
+        dataStore.flush()
+
+        // Then
+        let appState = try XCTUnwrap(storedAppState(in: featureScope))
+        XCTAssertFalse(appState.isActive)
+        XCTAssertEqual(appState.trackingConsent, .notGranted)
+    }
+
+    private var inactiveState: AppState {
+        #if os(macOS)
+        return .hidden
+        #else
+        return .background
+        #endif
     }
 
     private func waitForInitialState(of appStateManager: AppStateManager) {
@@ -206,7 +282,6 @@ final class AppStateManagerTests: XCTestCase {
         for transition in transitions {
             // When
             appStateManager.updateAppState(state: transition.state)
-            initialStateQueue.sync {}
             dataStore.flush()
 
             // Then
@@ -246,7 +321,6 @@ final class AppStateManagerTests: XCTestCase {
 
         // When
         appStateManager.updateAppState(state: .active)
-        initialStateQueue.sync {}
         dataStore.flush()
 
         // Then
@@ -259,7 +333,6 @@ final class AppStateManagerTests: XCTestCase {
 
         // When
         appStateManager.updateAppState(state: .background)
-        initialStateQueue.sync {}
         dataStore.flush()
 
         // Then

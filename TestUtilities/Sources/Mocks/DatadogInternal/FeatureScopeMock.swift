@@ -76,12 +76,15 @@ public final class FeatureScopeMock: FeatureScope, @unchecked Sendable {
             return
         }
 
-        deferredContexts.append(block)
+        _deferredContexts.mutate { $0.append(block) }
     }
 
     public func flushDeferredContexts() {
-        let deferredContexts = self.deferredContexts
-        self.deferredContexts.removeAll()
+        var deferredContexts: [(DatadogContext) -> Void] = []
+        _deferredContexts.mutate { contexts in
+            deferredContexts = contexts
+            contexts.removeAll()
+        }
 
         deferredContexts.forEach { $0(contextMock) }
     }
