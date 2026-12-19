@@ -851,7 +851,7 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
     func testWebpkiDoesNotCheckTheExtensionsOfThePinnedRoot() throws {
         let cases: [(UInt8, FlagsSigningRule)] = [(99, .criticalExtension), (36, .unsupportedConstraint)]
         for (id, rule) in cases {
-            let root = try withExtension(Verifier.stagingRoot, id: id, critical: true, value: tlv(48, Data()))
+            let root = try withExtension(Verifier.remoteConfigRootR1, id: id, critical: true, value: tlv(48, Data()))
             XCTAssertNoThrow(try FlagsSigningCertificate(der: root, role: .anchor), "\(id)")
             XCTAssertNil(try resignedChain(root: { try self.withExtension($0, id: id, critical: true, value: self.tlv(48, Data())) }), "\(id)")
             XCTAssertEqual(try resignedChain(intermediate: { try self.withExtension($0, id: id, critical: true, value: self.tlv(48, Data())) }), FlagsSigningRuleFailure(rule), "\(id)")
