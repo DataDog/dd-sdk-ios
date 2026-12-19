@@ -176,7 +176,7 @@ When the proof expires after the SDK accepted a response and before the context 
 
 ## Signing errors and reason codes
 
-When `required` rejects a response, or the SDK cannot sign a request, the context completion returns `FlagsError.responseSigningFailed(reason:)`. The reason is a `Flags.ResponseSigningFailureReason`: a constant for each code below (for example `.missingProof`), with the code as its `rawValue`. New codes can be added in a minor release, so a `switch` over the reason needs a `default` case. The same codes appear in the user log, once for each code:
+When `required` rejects a response, or the SDK cannot sign a request, the context completion returns `FlagsError.responseSigningFailed(reason:)`. The reason is a `Flags.ResponseSigningFailureReason`: a constant for each code below (for example `.missingProof`), with the code as its `rawValue`. `unavailable-client-state` has no constant yet, so compare its `rawValue`. New codes can be added in a minor release, so a `switch` over the reason needs a `default` case. The same codes appear in the user log, once for each code:
 
 `Flag response signing failed (<code>): <what failed>. <fix hint>.`
 
@@ -195,6 +195,7 @@ When `required` rejects a response, or the SDK cannot sign a request, the contex
 | `expired-proof` | The proof is expired or not yet valid. | Check the device clock. |
 | `unsupported-site` | Signing is not available on this endpoint. | Use the Datadog flags endpoint of the site. A custom or proxy endpoint has no built-in root. |
 | `revoked-certificate` | Draft revocation rule. | See the draft section below. |
+| `unavailable-client-state` | The stored signing floors cannot be read, for example before the first unlock. | The next fetch reads the Keychain again. |
 
 ### Telemetry
 
@@ -222,7 +223,7 @@ DRAFT: the edge does not send this header yet. The name and the rule can change.
 - The SDK accepts the value only from a fully verified response. It ignores a value that is greater than the `notBefore` of the leaf in the same response, because a response must never revoke its own leaf. It logs `minimum-not-before-ignored` at debug level. This is not a reason code or a telemetry attribute. It also ignores a value that is lower than the stored value.
 - The SDK stores the highest value for each trust anchor (key: SHA-256 of the root DER) in the Keychain. See [Clock floor](#clock-floor) for the storage and the fallback. This and the high-water mark are the only data that `required` mode persists. They hold no flag data.
 - On each verification, the SDK rejects a leaf with a `notBefore` lower than the stored value, with the reason `revoked-certificate`. `required` fails closed. `observe` accepts the response and reports the reason. Both modes store new values.
-- `required` waits for the first read of the stored value. If the Keychain read fails, that verification uses only a value that is already in memory. Without a Keychain entitlement, `observe` waits up to 0.5 s for the data-store read. If that read is not done, the verification uses the in-memory value, if any, and a later lookup reads the file again.
+- `required` waits for the first read of the stored value. If the Keychain read fails, `required` rejects the response with `unavailable-client-state`, and the next fetch reads the Keychain again. In `observe`, that verification uses only a value that is already in memory. Without a Keychain entitlement, `observe` waits up to 0.5 s for the data-store read. If that read is not done, the verification uses the in-memory value, if any, and a later lookup reads the file again.
 - A new leaf under older intermediates is accepted. The floor cannot revoke an intermediate.
 
 ## Clock floor
@@ -234,7 +235,7 @@ The device owner can set the device clock. So the verifier never uses a time bef
 - Every time check of the proof and the chain uses `effectiveNow`. A proof or a certificate that is expired at `effectiveNow` gives `expired-proof`, as before. The 30 s backward step allowance applies to the device clock only.
 - At each verification, the SDK records the later of `effectiveNow` and the proof `issued-at`, and a monotonic time (`CLOCK_MONOTONIC`, which also counts sleep). For the expiry of that proof and for `stale`, it uses `max(now, the build floor and high-water mark at the verification, that time + monotonic time since)`. So a clock change during the process does not extend a proof, and a proof that arrives late in its window keeps its original deadline.
 
-The leaf floor and the high-water mark are Keychain generic password items: service `com.datadoghq.flags.response-signing`, account `<kind>-<anchor>`, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`. The kinds are `minimum-leaf-not-before` and `issued-at-high-water-mark`. Without a Keychain entitlement (`errSecMissingEntitlement`), the SDK keeps the floors in the Flags data store, which the OS can delete. If the read of that file times out, a new value stays in memory and does not overwrite the unread file. When another Keychain call fails, the SDK keeps the value in memory for the process. A Keychain failure alone does not reject a response.
+The leaf floor and the high-water mark are Keychain generic password items: service `com.datadoghq.flags.response-signing`, account `<kind>-<anchor>`, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`. The kinds are `minimum-leaf-not-before` and `issued-at-high-water-mark`. Without a Keychain entitlement (`errSecMissingEntitlement`), the SDK keeps the floors in the Flags data store, which the OS can delete. If the read of that file times out, a new value stays in memory and does not overwrite the unread file. When another Keychain call fails, the SDK keeps the value in memory for the process. A failed Keychain write does not reject a response. A failed Keychain read rejects the response only in `required` (`unavailable-client-state`).
 
 Tests verify the shared fixtures at their own clock, which is before the build floor. The test-only configuration initializer turns the floor off unless a test sets it.
 
