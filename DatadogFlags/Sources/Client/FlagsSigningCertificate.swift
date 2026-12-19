@@ -151,16 +151,33 @@ internal struct FlagsSigningDER {
     /// Parses the content of this node as exactly one element. With `checksTimes` false, a UTCTime or
     /// GeneralizedTime is not checked: libdd-rc does not read the time form inside an extension value. With
     /// `checksIntegers` false, an INTEGER can be non-minimal: libdd-rc does not read an INTEGER that it does not use.
-    func parseContent(checksTimes: Bool = true, checksIntegers: Bool = true) throws -> FlagsSigningDER {
-        try Self.parse(bytes, contentStart, end, checksTimes: checksTimes, checksIntegers: checksIntegers)
+    /// With `checksSetOrder` false, the items of a SET OF can be in any order: webpki does not check that order.
+    func parseContent(checksTimes: Bool = true, checksIntegers: Bool = true, checksSetOrder: Bool = true) throws -> FlagsSigningDER {
+        try Self.parse(
+            bytes, contentStart, end, checksTimes: checksTimes, checksIntegers: checksIntegers, checksSetOrder: checksSetOrder
+        )
+    }
+
+    /// Parses the content of this node with the rules that webpki applies to a value that it does not read inside: an
+    /// INTEGER can be non-minimal and a SET OF can be in any order.
+    func parseContentLeniently(checksTimes: Bool = true) throws -> FlagsSigningDER {
+        try parseContent(checksTimes: checksTimes, checksIntegers: false, checksSetOrder: false)
     }
 
     /// With `checksIntegers` false, an INTEGER can have a redundant leading octet. The certificate parse uses it:
     /// webpki and x509-parser accept that in the serial number, and libdd-rc does not read the other INTEGERs of the
-    /// TBSCertificate (the version has fixed bytes).
-    static func parse(_ data: Data, checksTimes: Bool = true, checksIntegers: Bool = true) throws -> FlagsSigningDER {
+    /// TBSCertificate (the version has fixed bytes). With `checksSetOrder` false, the items of a SET OF can be in any
+    /// order: webpki does not check the order of the attributes in a name RDN.
+    static func parse(
+        _ data: Data,
+        checksTimes: Bool = true,
+        checksIntegers: Bool = true,
+        checksSetOrder: Bool = true
+    ) throws -> FlagsSigningDER {
         let bytes = [UInt8](data)
-        return try parse(bytes, 0, bytes.count, checksTimes: checksTimes, checksIntegers: checksIntegers)
+        return try parse(
+            bytes, 0, bytes.count, checksTimes: checksTimes, checksIntegers: checksIntegers, checksSetOrder: checksSetOrder
+        )
     }
 
     /// Parses exactly one element from `bytes[from..<to]`. Node indexes refer to `bytes`.
@@ -169,12 +186,15 @@ internal struct FlagsSigningDER {
         _ from: Int,
         _ to: Int,
         checksTimes: Bool = true,
-        checksIntegers: Bool = true
+        checksIntegers: Bool = true,
+        checksSetOrder: Bool = true
     ) throws -> FlagsSigningDER {
         guard from >= 0, from < to, to <= bytes.count, to - from <= maximumSize else {
             throw FlagsSigningRuleFailure(.certificateEncoding)
         }
-        var parser = Parser(bytes: bytes, offset: from, checksTimes: checksTimes, checksIntegers: checksIntegers)
+        var parser = Parser(
+            bytes: bytes, offset: from, checksTimes: checksTimes, checksIntegers: checksIntegers, checksSetOrder: checksSetOrder
+        )
         let result = try parser.read(limit: to, depth: 0)
         guard parser.offset == to else {
             throw FlagsSigningRuleFailure(.certificateEncoding)
@@ -188,12 +208,14 @@ internal struct FlagsSigningDER {
         var nodes = 0
         let checksTimes: Bool
         let checksIntegers: Bool
+        let checksSetOrder: Bool
 
-        init(bytes: [UInt8], offset: Int, checksTimes: Bool, checksIntegers: Bool) {
+        init(bytes: [UInt8], offset: Int, checksTimes: Bool, checksIntegers: Bool, checksSetOrder: Bool) {
             self.bytes = bytes
             self.offset = offset
             self.checksTimes = checksTimes
             self.checksIntegers = checksIntegers
+            self.checksSetOrder = checksSetOrder
         }
 
         mutating func read(limit: Int, depth: Int) throws -> FlagsSigningDER {
@@ -240,7 +262,7 @@ internal struct FlagsSigningDER {
                 while offset < end {
                     children.append(try read(limit: end, depth: depth + 1))
                 }
-                if tag == 49 {
+                if tag == 49 && checksSetOrder {
                     var index = 1
                     while index < children.count {
                         let previous = children[index - 1], current = children[index]
@@ -379,6 +401,16 @@ internal struct FlagsSigningCertificate {
         let permitted: [GeneralName]?
         let excluded: [GeneralName]?
 
+        /// True if a permitted or excluded subtree is a dNSName. webpki then checks every leaf dNSName entry.
+        var hasDNSSubtree: Bool {
+            ((permitted ?? []) + (excluded ?? [])).contains {
+                if case .dnsName = $0 {
+                    return true
+                }
+                return false
+            }
+        }
+
         /// webpki `check_presented_id_conforms_to_constraints`: when the permitted subtrees have a name of the type of
         /// `name`, one of them has `name`. No excluded subtree has `name`. A directoryName or URI subtree has every
         /// name of its type, and a permitted one has none. A subtree of an unsupported type rejects every name of
@@ -424,7 +456,6 @@ internal struct FlagsSigningCertificate {
         48, 19, 6, 7, 42, 134, 72, 206, 61, 2, 1, 6, 8, 42, 134, 72, 206, 61, 3, 1, 7
     ]
     private static let version3: [UInt8] = [160, 3, 2, 1, 2]
-    private static let booleanTrue: [UInt8] = [1, 1, 255]
     /// anyExtendedKeyUsage 2.5.29.37.0, OID content bytes.
     static let anyExtendedKeyUsage = Data([85, 29, 37, 0])
     /// id-kp-codeSigning 1.3.6.1.5.5.7.3.3, OID content bytes. The RC certificate profile leaf EKU.
@@ -443,6 +474,9 @@ internal struct FlagsSigningCertificate {
     private static let rejectedIDs: [UInt8] = [33, 36, 54]
     /// The extensions that webpki reads, so they may be critical. A critical SKI or AKI is a reject, as in webpki.
     private static let understoodIDs: [UInt8] = [15, 17, 19, 30, 31, 37]
+    /// The id-ce extensions whose value libdd-rc reads (webpki and rc-crypto), with the timestamp list. The AKI is
+    /// not in it: libdd-rc reads only its start.
+    private static let readIDs: [UInt8] = [14, 15, 17, 19, 30, 31, 37]
     /// The signed certificate timestamp list 1.3.6.1.4.1.11129.2.4.2, OID content bytes. webpki reads it, so it may
     /// be critical. Its value is an OCTET STRING.
     private static let timestampListOID: [UInt8] = [43, 6, 1, 4, 1, 214, 121, 2, 4, 2]
@@ -460,13 +494,15 @@ internal struct FlagsSigningCertificate {
     /// The largest pathLenConstraint. webpki reads it as one byte.
     static let maximumPathLength = 255
     static let maximumSerialCount = 20
+    /// jiff `Timestamp::MAX` (9999-12-30T22:00:00Z). libdd-rc rejects a later Validity time in a sent certificate.
+    static let maximumTime: TimeInterval = 253_402_207_200
 
     /// The encoding rules (`certificate-size`, `certificate-encoding`): one X.509 v3 certificate with
     /// `ecdsa-with-SHA256`, a P-256 key with an uncompressed point, and extensions. With `anchor`, the times are not
     /// checked and the validity is not read: webpki does not check the validity of a trust anchor.
     init(der: Data, anchor: Bool = false) throws {
         try signingCheck((1...FlagsSigningDER.maximumSize).contains(der.count), .certificateSize)
-        let outer = try FlagsSigningDER.parse(der, checksTimes: !anchor, checksIntegers: false)
+        let outer = try FlagsSigningDER.parse(der, checksTimes: !anchor, checksIntegers: false, checksSetOrder: false)
         try signingCheck(outer.tag == 48 && outer.children.count == 3, .certificateEncoding)
         let body = outer.children[0]
         let fields = body.children
@@ -511,9 +547,9 @@ internal struct FlagsSigningCertificate {
                 item.tag == 48 && (parts.count == 2 || parts.count == 3) && parts[0].tag == 6 && parts[parts.count - 1].tag == 4,
                 .certificateEncoding
             )
-            // DER omits the DEFAULT FALSE, so an encoded critical flag must be TRUE.
-            let critical = parts.count == 3
-            try signingCheck(!critical || parts[1].rawEquals(Self.booleanTrue), .certificateEncoding)
+            // DER omits the DEFAULT FALSE, but webpki accepts an encoded critical FALSE.
+            try signingCheck(parts.count == 2 || parts[1].tag == 1, .certificateEncoding)
+            let critical = parts.count == 3 && parts[1].contentEquals([255])
             return Extension(oid: [UInt8](parts[0].content), critical: critical, value: parts[parts.count - 1])
         }
         tbs = body.raw
@@ -541,18 +577,30 @@ internal struct FlagsSigningCertificate {
         for item in extensions {
             try signingCheck(!seen.contains(item.oid), .certificateEncoding)
             seen.append(item.oid)
-            // Extension values are DER. libdd-rc reads only the start of the AKI (see `authorityKeyIdentifier(_:)`),
-            // so its other bytes have no DER rule. It does not read the time form or an unused INTEGER inside an
-            // extension value. The readers below parse the values they use again, with every rule.
-            if item.id != Self.authorityKeyIdentifierID {
-                let value = try item.value.parseContent(checksTimes: false, checksIntegers: false)
+            // libdd-rc reads only the start of the AKI (see `authorityKeyIdentifier(_:)`), so its other bytes have
+            // no DER rule. It does not read the value of an extension that it does not know. webpki checks only that a
+            // cRLDistributionPoints value is one SEQUENCE: the bytes inside it have no DER rule. libdd-rc does not
+            // read the time form, an unused INTEGER or the SET OF order inside an extension value. The readers below
+            // parse the values they use again, with their own rules.
+            if item.id == Self.crlDistributionPointsID {
+                let value = [UInt8](item.value.content)
+                try signingCheck(
+                    value.first == 48 && Self.header(value, offset: 0, limit: value.count)?.end == value.count,
+                    .certificateEncoding
+                )
+            } else if item.id.map(Self.readIDs.contains) ?? (item.oid == Self.timestampListOID) {
+                let value = try item.value.parseContentLeniently(checksTimes: false)
                 try signingCheck(Self.hasValueType(of: item, value.tag, role), .certificateEncoding)
             }
-            try signingCheck(!item.critical || !(item.id.map(Self.rejectedIDs.contains) ?? false), .unsupportedConstraint)
-            try signingCheck(
-                !item.critical || (item.id.map(Self.understoodIDs.contains) ?? false) || item.oid == Self.timestampListOID,
-                .criticalExtension
-            )
+            // webpki ignores a policy extension that is not critical. It does not check the extensions of the pinned
+            // root (a trust anchor).
+            if role != .anchor {
+                try signingCheck(!item.critical || !(item.id.map(Self.rejectedIDs.contains) ?? false), .unsupportedConstraint)
+                try signingCheck(
+                    !item.critical || (item.id.map(Self.understoodIDs.contains) ?? false) || item.oid == Self.timestampListOID,
+                    .criticalExtension
+                )
+            }
             if let id = item.id {
                 values[id] = item
             }
@@ -573,7 +621,7 @@ internal struct FlagsSigningCertificate {
             nameConstraints = try Self.nameConstraints(constraints)
         }
         if let san = values[Self.subjectAltNameID] {
-            subjectAltNames = try san.value.parseContent().children
+            subjectAltNames = try san.value.parseContentLeniently().children
         }
         if role == .leaf {
             guard let san = values[Self.subjectAltNameID] else {
@@ -588,7 +636,9 @@ internal struct FlagsSigningCertificate {
             // basicConstraints is optional on the leaf. When present, critical or not: cA FALSE. libdd-rc does not
             // check the keyUsage of the leaf.
             if let basic = values[Self.basicConstraintsID] {
-                try signingCheck(!(try Self.basicConstraints(basic.value, .leafBasicConstraints).isCA), .leafBasicConstraints)
+                let decoded = try Self.basicConstraints(basic.value, .leafBasicConstraints)
+                // webpki reads a path length as one byte, also for the leaf.
+                try signingCheck(!decoded.isCA && (decoded.pathLength ?? 0) <= Self.maximumPathLength, .leafBasicConstraints)
             }
             // Optional. When present, it contains codeSigning (libdd-rc and webpki `required_if_present(codeSigning)`).
             // Other OIDs are allowed. anyExtendedKeyUsage alone is a reject.
@@ -653,15 +703,23 @@ internal struct FlagsSigningCertificate {
     ///
     /// The cache takes the certificates that the libdd-rc parser (x509-parser and rc-crypto `Certificate::from_der`)
     /// accepts, so a later one replaces an earlier one with the same SKI. webpki applies the other rules only on the
-    /// path. So this reads only what that parser checks: the DER, the serial length, each extension at most once and
-    /// a keyUsage BIT STRING. It throws when the parser rejects the certificate: libdd-rc then does not cache it.
+    /// path. So this reads only what that parser checks, and strict DER (an SDK rule): the serial length, each
+    /// extension at most once, a keyUsage BIT STRING and a GeneralizedTime notAfter of at most `maximumTime`. It
+    /// throws when the certificate fails these checks: libdd-rc then does not cache it.
     static func cacheIdentifier(der: Data) throws -> Data? {
         try signingCheck((1...FlagsSigningDER.maximumSize).contains(der.count), .certificateSize)
-        let outer = try FlagsSigningDER.parse(der, checksIntegers: false)
+        let outer = try FlagsSigningDER.parse(der, checksTimes: false, checksIntegers: false, checksSetOrder: false)
         let fields = outer.children.first?.children ?? []
         let offset = fields.first?.tag == 160 ? 1 : 0
-        try signingCheck(outer.tag == 48 && outer.children.count == 3 && fields.count > offset, .certificateEncoding)
+        try signingCheck(outer.tag == 48 && outer.children.count == 3 && fields.count > offset + 3, .certificateEncoding)
         try signingCheck(fields[offset].tag == 2 && isValidSerial(fields[offset].content), .certificateSerial)
+        let validity = fields[offset + 3]
+        if validity.tag == 48 && validity.children.count == 2 && validity.children[1].tag == 24 {
+            // jiff, which libdd-rc uses, cannot hold a later time (`InvalidDer::InvalidTimestamp`). A time that does
+            // not decode is not checked here.
+            let notAfter = try? date(validity.children[1])
+            try signingCheck(notAfter.map { $0 <= maximumTime } ?? true, .certificateEncoding)
+        }
         guard let list = fields.last, list.tag == 163, list.children.count == 1 else {
             return nil
         }
@@ -851,10 +909,10 @@ internal struct FlagsSigningCertificate {
         let sequence = try value.parseContent()
         try signingCheck(sequence.tag == 48 && sequence.children.count <= 2, rule)
         var fields = sequence.children[...]
-        let isCA = fields.first?.tag == 1
-        if isCA {
-            // DER omits the DEFAULT FALSE, so an encoded cA must be TRUE.
-            try signingCheck(fields.removeFirst().rawEquals(booleanTrue), rule)
+        var isCA = false
+        if fields.first?.tag == 1 {
+            // DER omits the DEFAULT FALSE, but webpki accepts an encoded cA FALSE.
+            isCA = fields.removeFirst().contentEquals([255])
         }
         guard let length = fields.first else {
             return (isCA, nil)
@@ -872,12 +930,13 @@ internal struct FlagsSigningCertificate {
         return sequence.children.map(\.content)
     }
 
-    /// SubjectAltName ::= GeneralNames, SEQUENCE SIZE (1..MAX) OF GeneralName. Each dNSName entry has the webpki DNS
-    /// syntax (`leaf-san`). Other name types are allowed and not read. Returns the dNSName entries in ASCII lowercase.
+    /// SubjectAltName ::= GeneralNames, SEQUENCE SIZE (1..MAX) OF GeneralName (`leaf-san`). Returns the dNSName
+    /// entries with the webpki DNS syntax, in ASCII lowercase. webpki skips a malformed dNSName entry, except under a
+    /// dNSName subtree (see `FlagsSigningChainVerifier.checkChain`). Other name types are allowed and not read.
     private static func dnsNames(_ san: Extension) throws -> [String] {
-        let sequence = try san.value.parseContent()
+        let sequence = try san.value.parseContentLeniently()
         try signingCheck(sequence.tag == 48 && !sequence.children.isEmpty, .leafSAN)
-        return try sequence.children.filter { $0.tag == dnsNameTag }.map { try dnsName($0.content, .leafSAN) }
+        return sequence.children.filter { $0.tag == dnsNameTag }.compactMap { try? dnsName($0.content, .leafSAN) }
     }
 
     /// NameConstraints ::= SEQUENCE { permittedSubtrees [0] GeneralSubtrees OPTIONAL, excludedSubtrees [1] ... },
@@ -885,7 +944,9 @@ internal struct FlagsSigningCertificate {
     /// GeneralSubtree has a base and no minimum or maximum (`name-constraints`). A dNSName base has the subtree syntax
     /// of `isDNSName(_:constraint:)`. webpki compares a base of another type only with a name of that type.
     private static func nameConstraints(_ constraints: Extension) throws -> NameConstraints {
-        let sequence = try constraints.value.parseContent()
+        // webpki does not read inside an otherName or a directoryName base, so an INTEGER there can be non-minimal and
+        // a SET OF can be in any order.
+        let sequence = try constraints.value.parseContentLeniently()
         var parts = sequence.children[...]
         func subtrees(_ tag: UInt8) throws -> [GeneralName]? {
             guard parts.first?.tag == tag, let part = parts.popFirst() else {

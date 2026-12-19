@@ -285,6 +285,8 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
             try Certificate.basicConstraints(value(bytes), .intermediateBasicConstraints)
         }
         XCTAssertTrue(try basicConstraints(Data([48, 0])) == (false, nil))
+        // DER omits the DEFAULT FALSE, but webpki accepts an encoded cA FALSE.
+        XCTAssertTrue(try basicConstraints(Data([48, 3, 1, 1, 0])) == (false, nil))
         XCTAssertTrue(try basicConstraints(Data([48, 3, 1, 1, 255])) == (true, nil))
         XCTAssertTrue(try basicConstraints(Data([48, 6, 1, 1, 255, 2, 1, 0])) == (true, 0))
         XCTAssertTrue(try basicConstraints(Data([48, 6, 1, 1, 255, 2, 1, 3])) == (true, 3))
@@ -292,7 +294,6 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
         // pathLen 256 is above the webpki limit: the path length rule rejects `Int.max`.
         XCTAssertTrue(try basicConstraints(Data([48, 7, 1, 1, 255, 2, 2, 1, 0])) == (true, Int.max))
         for invalid in [
-            Data([48, 3, 1, 1, 0]), // cA FALSE must be omitted in DER
             Data([48, 6, 1, 1, 255, 2, 1, 255]), // negative pathLen
             Data([48, 9, 1, 1, 255, 2, 1, 0, 2, 1, 0]), // extra element
             Data([49, 0])
@@ -379,6 +380,13 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
         let kept = list.children.filter { !replacing || $0.children.first?.raw != oid }.map(\.raw)
         let item = value.map { tlv(48, oid + (critical ? Data([1, 1, 255]) : Data()) + tlv(4, $0)) }
         return rebuild(outer) { $0.start == list.start && $0.tag == 48 ? tlv(48, (kept + [item].compactMap { $0 }).reduce(Data(), +)) : nil }
+    }
+
+    /// `der` with the serial content `serial`.
+    private func withSerial(_ der: Data, _ serial: Data) throws -> Data {
+        let outer = try FlagsSigningDER.parse(der, checksIntegers: false)
+        let field = outer.children[0].children[1]
+        return rebuild(outer) { $0.start == field.start && $0.tag == 2 ? tlv(2, serial) : nil }
     }
 
     /// The value of the id-ce extension `id` of `der`.
@@ -473,9 +481,13 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
         XCTAssertThrowsError(try FlagsSigningCertificate(der: adding(tlv(48, Data([6, 3, 85, 29, 17]) + tlv(4, Data([5, 0])))), role: .intermediate)) {
             XCTAssertEqual($0 as? FlagsSigningRuleFailure, FlagsSigningRuleFailure(.certificateEncoding))
         }
-        // DER omits a DEFAULT FALSE, so an explicit `critical FALSE` is not DER.
+        // DER omits a DEFAULT FALSE, but webpki accepts an encoded `critical FALSE`. The extension is then not critical.
         let explicitFalse = try adding(tlv(48, Data([6, 3, 85, 29, 99, 1, 1, 0]) + tlv(4, Data([5, 0]))))
-        XCTAssertThrowsError(try FlagsSigningCertificate(der: explicitFalse, role: .intermediate)) {
+        let certificate = try FlagsSigningCertificate(der: explicitFalse, role: .intermediate)
+        XCTAssertEqual(certificate.extensions.last?.critical, false)
+        // The critical flag is a BOOLEAN.
+        let notBoolean = try adding(tlv(48, Data([6, 3, 85, 29, 99, 2, 1, 0]) + tlv(4, Data([5, 0]))))
+        XCTAssertThrowsError(try FlagsSigningCertificate(der: notBoolean, role: .intermediate)) {
             XCTAssertEqual($0 as? FlagsSigningRuleFailure, FlagsSigningRuleFailure(.certificateEncoding))
         }
         XCTAssertNoThrow(try FlagsSigningCertificate(der: try adding(tlv(48, Data([6, 3, 85, 29, 99]) + tlv(4, Data([5, 0])))), role: .intermediate))
@@ -723,15 +735,85 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
              FlagsSigningRuleFailure(.certificateEncoding)),
             ("a critical SKI", { try self.signed(self.withExtension($0, id: 14, critical: true, value: self.extensionValue($0, id: 14)), key: self.intermediateKey, issuer: self.rootKey) },
              FlagsSigningRuleFailure(.criticalExtension)),
-            // x509-parser rejects these, so libdd-rc keeps the earlier one.
-            ("two EKU extensions", { try self.signed(self.withExtension($0, oid: Data([85, 29, 37]), critical: false, value: codeSigning, replacing: false), key: self.intermediateKey, issuer: self.rootKey) }, nil),
-            ("a keyUsage NULL", { try self.signed(self.withExtension($0, id: 15, critical: false, value: Data([5, 0])), key: self.intermediateKey, issuer: self.rootKey) }, nil),
+            // x509-parser rejects these, so libdd-rc rejects the whole cert push.
+            ("two keyUsage extensions", { try self.signed(self.withExtension($0, oid: Data([85, 29, 15]), critical: false, value: Data([3, 2, 7, 128]), replacing: false), key: self.intermediateKey, issuer: self.rootKey) },
+             FlagsSigningRuleFailure(.certificateEncoding)),
+            ("a keyUsage NULL", { try self.signed(self.withExtension($0, id: 15, critical: false, value: Data([5, 0])), key: self.intermediateKey, issuer: self.rootKey) },
+             FlagsSigningRuleFailure(.certificateEncoding)),
+            // A valid one replaces the earlier one.
+            ("an EKU codeSigning", { try self.signed(self.withExtension($0, oid: Data([85, 29, 37]), critical: false, value: codeSigning), key: self.intermediateKey, issuer: self.rootKey) }, nil),
         ]
         for (description, replacement, expected) in cases {
             XCTAssertEqual(try resignedChain(replacement: replacement), expected, description)
         }
         // Sent first, an invalid one is replaced by the valid one.
         XCTAssertNil(try resignedChain(replacement: cases[0].1, replacementFirst: true))
+    }
+
+    func testEveryEntryThatIsNotOnThePathPassesTheLibddRCRead() throws {
+        let cases: [(String, (Data) throws -> Data, FlagsSigningRuleFailure?)] = [
+            // libdd-rc does not cache it, and the push needs an SKI and an AKI keyIdentifier in every entry.
+            ("an entry without an SKI", { try self.withExtension($0, id: 14, critical: false, value: nil) }, FlagsSigningRuleFailure(.keyIdentifier)),
+            ("an entry with a trailing byte", { $0 + Data([0]) }, FlagsSigningRuleFailure(.certificateEncoding)),
+            ("an entry with a serial of 21 bytes", { try self.withSerial($0, Data(repeating: 1, count: 21)) }, FlagsSigningRuleFailure(.certificateSerial)),
+            ("an entry with another SKI", { try self.withExtension($0, id: 14, critical: false, value: self.tlv(4, Data(repeating: 7, count: 20))) }, nil),
+        ]
+        for (description, entry, expected) in cases {
+            XCTAssertEqual(try resignedChain(replacement: entry), expected, description)
+        }
+    }
+
+    func testWebpkiDoesNotReadTheValueOfAnExtensionThatItDoesNotKnow() throws {
+        let unread = Data([48, 0x81, 1, 0]) // a SEQUENCE with a non-minimal length
+        let cases: [(String, (Data) throws -> Data, FlagsSigningRuleFailure?)] = [
+            ("an unknown extension that is not DER", { try self.withExtension($0, id: 99, critical: false, value: unread) }, nil),
+            // webpki checks only that a cRLDistributionPoints value is one SEQUENCE.
+            ("a cRLDistributionPoints with BER inside", { try self.withExtension($0, id: 31, critical: false, value: self.tlv(48, unread)) }, nil),
+            ("a cRLDistributionPoints with a trailing byte", { try self.withExtension($0, id: 31, critical: false, value: self.tlv(48, Data()) + Data([0])) },
+             FlagsSigningRuleFailure(.certificateEncoding)),
+            ("a cRLDistributionPoints that is not a SEQUENCE", { try self.withExtension($0, id: 31, critical: false, value: Data([5, 0])) },
+             FlagsSigningRuleFailure(.certificateEncoding)),
+        ]
+        for (description, change, expected) in cases {
+            XCTAssertEqual(try resignedChain(intermediate: change), expected, description)
+        }
+    }
+
+    func testWebpkiDoesNotCheckTheExtensionsOfThePinnedRoot() throws {
+        let cases: [(UInt8, FlagsSigningRule)] = [(99, .criticalExtension), (36, .unsupportedConstraint)]
+        for (id, rule) in cases {
+            let root = try withExtension(Verifier.stagingRoot, id: id, critical: true, value: tlv(48, Data()))
+            XCTAssertNoThrow(try FlagsSigningCertificate(der: root, role: .anchor), "\(id)")
+            XCTAssertNil(try resignedChain(root: { try self.withExtension($0, id: id, critical: true, value: self.tlv(48, Data())) }), "\(id)")
+            XCTAssertEqual(try resignedChain(intermediate: { try self.withExtension($0, id: id, critical: true, value: self.tlv(48, Data())) }), FlagsSigningRuleFailure(rule), "\(id)")
+        }
+    }
+
+    func testTheLeafPathLengthIsAtMost255() throws {
+        let cases: [(Data, FlagsSigningRuleFailure?)] = [
+            (Data([2, 1, 0]), nil), (Data([2, 2, 0, 255]), nil), (Data([2, 2, 1, 0]), FlagsSigningRuleFailure(.leafBasicConstraints))
+        ]
+        for (pathLength, expected) in cases {
+            XCTAssertEqual(try resignedChain(leaf: { try self.withExtension($0, id: 19, critical: false, value: self.tlv(48, pathLength)) }), expected, "\(Array(pathLength))")
+        }
+    }
+
+    func testWebpkiSkipsAMalformedLeafDNSNameExceptUnderADNSNameSubtree() throws {
+        let host = "ff-cdn.datad0g.com", site = "datad0g.com"
+        let cases: [(String, [Data], Data?, FlagsSigningRuleFailure?)] = [
+            ("no nameConstraints", [dns("-bad-.example"), dns(host)], nil, nil),
+            ("an iPAddress subtree", [dns(host), dns("-bad-.example")], constraints(permitted: [tlv(0x87, Data([10, 0, 0, 0, 255, 0, 0, 0]))]), nil),
+            ("a dNSName subtree", [dns(host), dns("-bad-.example")], constraints(permitted: [dns(site)]), FlagsSigningRuleFailure(.leafSAN)),
+            // The malformed entry is not the site host.
+            ("only a malformed name", [dns("-bad-." + site)], nil, FlagsSigningRuleFailure(.leafSiteHost)),
+        ]
+        for (description, names, value, expected) in cases {
+            let result = try resignedChain(
+                leaf: { try self.withExtension($0, id: 17, critical: false, value: self.tlv(48, names.reduce(Data(), +))) },
+                intermediate: { try self.withExtension($0, id: 30, critical: true, value: value) }
+            )
+            XCTAssertEqual(result, expected, description)
+        }
     }
 
     func testTheExtensionsThatWebpkiReadsCanBeCriticalAndHaveTheirValueType() throws {

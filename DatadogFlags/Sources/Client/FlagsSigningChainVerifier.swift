@@ -191,7 +191,8 @@ internal enum FlagsSigningChainVerifier {
     ///
     /// libdd-rc caches each sent certificate by its SKI (a later one replaces an earlier one with the same SKI). From
     /// the leaf, it follows each AKI to the cached certificate with that SKI, until an AKI is the SKI of the pinned
-    /// root. So the sent order does not matter, and a certificate that is not on the path is not checked.
+    /// root. So the sent order does not matter. A certificate that is not on the path gets only the libdd-rc read
+    /// (`cacheIdentifier(der:)`) and the SKI and AKI checks.
     // swiftlint:disable:next function_parameter_count
     static func checkChain(
         leafDER: Data,
@@ -207,7 +208,8 @@ internal enum FlagsSigningChainVerifier {
         var root = try FlagsSigningCertificate(der: rootDER, anchor: true)
         var cache: [Data: Data] = [:]
         var undecoded: Error?
-        for data in intermediateDERs {
+        for data in intermediateDERs where data != leafDER {
+            // libdd-rc caches a byte-identical copy of the leaf as the leaf itself.
             do {
                 if let identifier = try FlagsSigningCertificate.cacheIdentifier(der: data) {
                     cache[identifier] = data
@@ -221,6 +223,7 @@ internal enum FlagsSigningChainVerifier {
         // libdd-rc selects the leaf by its SKI, so no cached certificate can have it.
         try signingCheck(leaf.subjectKeyID.map { cache[$0] == nil } ?? true, .keyIdentifier)
         var intermediates: [FlagsSigningCertificate] = []
+        var onPath: Set<Data> = []
         var current = leaf
         while current.authorityKeyID != rootSKI {
             try signingCheck(intermediates.count < maximumIntermediates, .chainCount)
@@ -233,6 +236,7 @@ internal enum FlagsSigningChainVerifier {
             var next = try FlagsSigningCertificate(der: data)
             try next.checkProfile(.intermediate, index: intermediates.count)
             intermediates.append(next)
+            onPath.insert(data)
             current = next
         }
         try root.checkProfile(.anchor, index: intermediates.count)
@@ -246,8 +250,20 @@ internal enum FlagsSigningChainVerifier {
             guard let constraints = issuer.nameConstraints else {
                 continue
             }
-            for certificate in [leaf] + intermediates.prefix(index) {
+            for (position, certificate) in ([leaf] + intermediates.prefix(index)).enumerated() {
                 let names = try failing(.nameConstraintsPermitted) { try certificate.generalNames() } + [.directoryName]
+                // webpki skips a malformed leaf dNSName, except under a dNSName subtree.
+                if position == 0 && constraints.hasDNSSubtree {
+                    try signingCheck(
+                        names.allSatisfy {
+                            if case let .dnsName(name) = $0 {
+                                return FlagsSigningCertificate.isDNSName(name)
+                            }
+                            return true
+                        },
+                        .leafSAN
+                    )
+                }
                 try signingCheck(names.allSatisfy(constraints.permits), .nameConstraintsPermitted)
             }
         }
@@ -261,6 +277,12 @@ internal enum FlagsSigningChainVerifier {
                     && Double(created) >= certificate.notBefore && Double(expires) <= certificate.notAfter,
                 .certificateTime
             )
+        }
+        // libdd-rc parses every sent entry before it builds the path, and a parse error rejects the whole cert push.
+        // So an entry that is not on the path, or that a later entry replaced, must pass the libdd-rc read and have an
+        // SKI and an AKI keyIdentifier. A read failure throws its own rule code.
+        for data in intermediateDERs where !onPath.contains(data) {
+            try signingCheck(try FlagsSigningCertificate.cacheIdentifier(der: data) != nil, .keyIdentifier)
         }
         try signingCheck(path.allSatisfy { FlagsSigningCertificate.isValidSerial($0.serial) }, .certificateSerial)
         // The leaf point must be on the curve. The issuer points are checked by the link signatures.
