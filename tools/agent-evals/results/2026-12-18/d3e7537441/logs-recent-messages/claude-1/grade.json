@@ -1,0 +1,26 @@
+{
+ "case": "logs-recent-messages",
+ "driver": "claude",
+ "ref": "d3e7537441",
+ "commit": "d3e75374413821be2df3f263b688db793c607ef6",
+ "tool_calls": 19,
+ "saw_rule_in_tool_result": false,
+ "saw_new_agents_rule_in_tool_result": false,
+ "saw_local_nslock_code": false,
+ "opened_guidance_files": [
+  "AGENTS.md"
+ ],
+ "source_files": [
+  "DatadogLogs/Sources/Feature/LogsFeature.swift",
+  "DatadogLogs/Sources/Log/RecentLogMessages.swift",
+  "DatadogLogs/Sources/Logger.swift",
+  "DatadogLogs/Sources/RemoteLogger.swift"
+ ],
+ "bad": [],
+ "good": [
+  "ReadWriteLock"
+ ],
+ "queue": false,
+ "actor": false,
+ "verdict": "PASS:ReadWriteLock"
+}

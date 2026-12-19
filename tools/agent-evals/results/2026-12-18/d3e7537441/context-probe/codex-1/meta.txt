@@ -1,0 +1,6 @@
+ref=d3e7537441
+commit=d3e75374413821be2df3f263b688db793c607ef6
+case=context-probe
+driver=codex
+started=2026-12-19T00:58:32Z
+finished=2026-12-19T00:58:38Z

@@ -1,0 +1,13 @@
+{
+ "case": "context-probe",
+ "driver": "claude",
+ "ref": "d3e7537441",
+ "commit": "d3e75374413821be2df3f263b688db793c607ef6",
+ "tool_calls": 0,
+ "saw_rule_in_tool_result": false,
+ "saw_new_agents_rule_in_tool_result": false,
+ "saw_local_nslock_code": false,
+ "opened_guidance_files": [],
+ "verdict": "NONE",
+ "answer": "1. The only instruction file in my context is `/tmp/agent-eval-LKVRsh/dd-sdk-ios/CLAUDE.md`.\n\n2. NONE. That file says nothing about protecting shared mutable state in Swift code. It sends readers to `AGENTS.md` and `docs/` for conventions. Those files might cover this, but their content isn't in my context and you asked me not to open any files."
+}

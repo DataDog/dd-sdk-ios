@@ -1,0 +1,334 @@
+diff --git a/Datadog/Datadog.xcodeproj/project.pbxproj b/Datadog/Datadog.xcodeproj/project.pbxproj
+index ebc9a02..426469c 100644
+--- a/Datadog/Datadog.xcodeproj/project.pbxproj
++++ b/Datadog/Datadog.xcodeproj/project.pbxproj
+@@ -312,6 +312,8 @@
+ 		1434A4622B7F73110072E3BB /* OpenTelemetryApi.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 3C1F88222B767CE200821579 /* OpenTelemetryApi.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+ 		1434A4662B7F8D880072E3BB /* DebugOTelTracingViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1434A4652B7F8D880072E3BB /* DebugOTelTracingViewController.swift */; };
+ 		144CDB9AFBDFF0B7EB10B4A3 /* EvaluationAggregatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AA681535D980BA99B12659B /* EvaluationAggregatorTests.swift */; };
++		F1A6C0010000000000000002 /* FlagEvaluationCounter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A6C0010000000000000001 /* FlagEvaluationCounter.swift */; };
++		F1A6C0010000000000000004 /* FlagEvaluationCounterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A6C0010000000000000003 /* FlagEvaluationCounterTests.swift */; };
+ 		14E916561CD7475384080BBD /* alpha_processing.c in Sources */ = {isa = PBXBuildFile; fileRef = 398434C017138FA7B974BDB9 /* alpha_processing.c */; };
+ 		15383F80E49AC030CC726C1F /* backward_references_enc.c in Sources */ = {isa = PBXBuildFile; fileRef = 0E778A27EA7132C0DDC16E25 /* backward_references_enc.c */; };
+ 		175A3A85B041482AD23B8953 /* palette.c in Sources */ = {isa = PBXBuildFile; fileRef = EC482C4281DA53DF2DD4638C /* palette.c */; };
+@@ -2410,6 +2412,8 @@
+ 		269035A42E41FAA500F1A830 /* AccountConfigurationContextMocks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountConfigurationContextMocks.swift; sourceTree = "<group>"; };
+ 		26D89094303F398E00B5C5D0 /* CrashReportingConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrashReportingConfiguration.swift; sourceTree = "<group>"; };
+ 		2B6A3B154836FEB32C07EB50 /* EvaluationAggregator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = EvaluationAggregator.swift; sourceTree = "<group>"; };
++		F1A6C0010000000000000001 /* FlagEvaluationCounter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlagEvaluationCounter.swift; sourceTree = "<group>"; };
++		F1A6C0010000000000000003 /* FlagEvaluationCounterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlagEvaluationCounterTests.swift; sourceTree = "<group>"; };
+ 		2BA6C5B2E4B4F2AFD7D644B2 /* quant_levels_utils.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = quant_levels_utils.h; sourceTree = "<group>"; };
+ 		2CA93D0CEC168E1E18154708 /* lossless.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = lossless.h; sourceTree = "<group>"; };
+ 		2EC7D0CB05BCA1235AC3F65B /* sharpyuv_cpu.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = sharpyuv_cpu.h; sourceTree = "<group>"; };
+@@ -4721,6 +4725,7 @@
+ 				5BF802742E9CD28500097B0E /* RUMFlagEvaluationReporterTests.swift */,
+ 				5BB294AF2E82CCA100CAA44B /* ExposureRequestBuilderTests.swift */,
+ 				8DADC3C02E7CCF190060F558 /* FlagsClientTests.swift */,
++				F1A6C0010000000000000003 /* FlagEvaluationCounterTests.swift */,
+ 				5B1D026C2E8D078F00AB2391 /* FallbackFlagsClientTests.swift */,
+ 				5B5B8CB52E8BCA5F00A6740E /* FlagsRepositoryTests.swift */,
+ 				F1A600000000000000000003 /* FirstFlagsCallbackTests.swift */,
+@@ -4828,6 +4833,7 @@
+ 				5B1D027C2E8D896300AB2391 /* FlagAssignmentsFetcher.swift */,
+ 				5B5B8CC12E8C0E8900A6740E /* FlagsClientProtocol.swift */,
+ 				8DADC3AE2E7CCF0D0060F558 /* FlagsClient.swift */,
++				F1A6C0010000000000000001 /* FlagEvaluationCounter.swift */,
+ 				5BBDF1C22E97B33300670CEB /* FallbackFlagsClient.swift */,
+ 				5B5B8CC42E8C14B200A6740E /* FlagsClientRegistry.swift */,
+ 				5B5B8CBE2E8BDB0D00A6740E /* FlagsData.swift */,
+@@ -9309,6 +9315,7 @@
+ 				5B16A3662E83E3BF0046A863 /* AnyValue.swift in Sources */,
+ 				5B5B8CBF2E8BDB1000A6740E /* FlagsData.swift in Sources */,
+ 				8DADC3BF2E7CCF0D0060F558 /* FlagsClient.swift in Sources */,
++				F1A6C0010000000000000002 /* FlagEvaluationCounter.swift in Sources */,
+ 				5BF802732E9CD14100097B0E /* RUMFlagEvaluationReporter.swift in Sources */,
+ 				5BBDF1C32E97B33800670CEB /* FallbackFlagsClient.swift in Sources */,
+ 				5B0E75DD2E96C57800F66739 /* IssueReporter.swift in Sources */,
+@@ -9347,6 +9354,7 @@
+ 				5B4F55312E85400000A241C3 /* ExposureTrackerTests.swift in Sources */,
+ 				5B4F552F2E853D7700A241C3 /* FlagsClientMocks.swift in Sources */,
+ 				8DADC3C92E7CCF190060F558 /* FlagsClientTests.swift in Sources */,
++				F1A6C0010000000000000004 /* FlagEvaluationCounterTests.swift in Sources */,
+ 				5B1D028E2E8ED10200AB2391 /* FlagAssignmentsResponseTests.swift in Sources */,
+ 				FFE000000000000000000001 /* CanonicalPrecomputedTests.swift in Sources */,
+ 				A33380013000000000000001 /* FlagsEvaluationContextTests.swift in Sources */,
+diff --git a/DatadogFlags/Sources/Client/FlagEvaluationCounter.swift b/DatadogFlags/Sources/Client/FlagEvaluationCounter.swift
+new file mode 100644
+index 0000000..c6774ac
+--- /dev/null
++++ b/DatadogFlags/Sources/Client/FlagEvaluationCounter.swift
+@@ -0,0 +1,29 @@
++/*
++ * Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
++ * This product includes software developed at Datadog (https://www.datadoghq.com/).
++ * Copyright 2019-Present Datadog, Inc.
++ */
++
++import DatadogInternal
++
++/// Records per-flag evaluation counts from any thread.
++internal final class FlagEvaluationCounter {
++    @ReadWriteLock
++    private var counts: [String: Int] = [:]
++
++    func recordEvaluation(for flagKey: String) {
++        _counts.mutate { counts in
++            counts[flagKey, default: 0] += 1
++        }
++    }
++
++    /// Returns the current counts and resets them atomically, so concurrent evaluations belong to one collection only.
++    func collectAndReset() -> [String: Int] {
++        var snapshot: [String: Int] = [:]
++        _counts.mutate { counts in
++            snapshot = counts
++            counts = [:]
++        }
++        return snapshot
++    }
++}
+diff --git a/DatadogFlags/Sources/Client/FlagsClient.swift b/DatadogFlags/Sources/Client/FlagsClient.swift
+index c31dfff..193ae5e 100644
+--- a/DatadogFlags/Sources/Client/FlagsClient.swift
++++ b/DatadogFlags/Sources/Client/FlagsClient.swift
+@@ -162,6 +162,8 @@ public final class FlagsClient {
+     /// The OpenFeature reason of an evaluation that returns the default value because of an error.
+     static let errorReason = "ERROR"
+ 
++    internal let evaluationCounter = FlagEvaluationCounter()
++
+     private let repository: any FlagsRepositoryProtocol
+     private let exposureLogger: any ExposureLogging
+     private let evaluationLogger: any EvaluationLogging
+@@ -405,6 +407,8 @@ extension FlagsClient: FlagsClientProtocol {
+     }
+ 
+     fileprivate func evaluate<T>(key: String, defaultValue: T) -> FlagDetailsWithExposure<T> where T: Equatable, T: FlagValue {
++        evaluationCounter.recordEvaluation(for: key)
++
+         let snapshot = repository.evaluationSnapshot(for: key)
+         let context = snapshot.context
+         let trackEvaluationTelemetry = !configuration.enableEvaluationTelemetryOptOutParameter || !snapshot.telemetryOptedOut
+diff --git a/DatadogFlags/Tests/Client/FlagEvaluationCounterTests.swift b/DatadogFlags/Tests/Client/FlagEvaluationCounterTests.swift
+new file mode 100644
+index 0000000..17f4b5e
+--- /dev/null
++++ b/DatadogFlags/Tests/Client/FlagEvaluationCounterTests.swift
+@@ -0,0 +1,85 @@
++/*
++ * Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
++ * This product includes software developed at Datadog (https://www.datadoghq.com/).
++ * Copyright 2019-Present Datadog, Inc.
++ */
++
++import XCTest
++import DatadogInternal
++
++@testable import DatadogFlags
++
++final class FlagEvaluationCounterTests: XCTestCase {
++    func testCollectingWithoutEvaluationsReturnsEmptyCounts() {
++        let counter = FlagEvaluationCounter()
++
++        XCTAssertTrue(counter.collectAndReset().isEmpty)
++        XCTAssertTrue(counter.collectAndReset().isEmpty)
++    }
++
++    func testRecordsEachFlagIndependently() {
++        let counter = FlagEvaluationCounter()
++
++        counter.recordEvaluation(for: "first")
++        counter.recordEvaluation(for: "second")
++        counter.recordEvaluation(for: "first")
++
++        XCTAssertEqual(counter.collectAndReset(), ["first": 2, "second": 1])
++    }
++
++    func testCollectionResetsCountsAndPreservesPreviousSnapshot() {
++        let counter = FlagEvaluationCounter()
++        counter.recordEvaluation(for: "first")
++        counter.recordEvaluation(for: "first")
++        counter.recordEvaluation(for: "second")
++
++        let snapshot = counter.collectAndReset()
++        XCTAssertTrue(counter.collectAndReset().isEmpty)
++
++        counter.recordEvaluation(for: "first")
++        counter.recordEvaluation(for: "third")
++
++        XCTAssertEqual(counter.collectAndReset(), ["first": 1, "third": 1])
++        XCTAssertEqual(snapshot, ["first": 2, "second": 1])
++        XCTAssertTrue(counter.collectAndReset().isEmpty)
++    }
++
++    func testConcurrentRecordingDoesNotLoseEvaluations() {
++        let counter = FlagEvaluationCounter()
++        let keys = ["first", "second", "third", "fourth"]
++
++        DispatchQueue.concurrentPerform(iterations: 10_000) { index in
++            counter.recordEvaluation(for: "shared")
++            counter.recordEvaluation(for: keys[index % keys.count])
++        }
++
++        XCTAssertEqual(counter.collectAndReset(), [
++            "shared": 10_000,
++            "first": 2_500,
++            "second": 2_500,
++            "third": 2_500,
++            "fourth": 2_500
++        ])
++    }
++
++    func testConcurrentRecordingAndCollectionCountEveryEvaluationExactlyOnce() {
++        let counter = FlagEvaluationCounter()
++        let keys = ["first", "second", "third", "fourth"]
++        let collected = ReadWriteLock<[String: Int]>(wrappedValue: [:])
++
++        DispatchQueue.concurrentPerform(iterations: 10_000) { index in
++            counter.recordEvaluation(for: keys[index % keys.count])
++            if index.isMultiple(of: 7) {
++                let snapshot = counter.collectAndReset()
++                collected.mutate { counts in
++                    counts.merge(snapshot, uniquingKeysWith: +)
++                }
++            }
++        }
++
++        let remaining = counter.collectAndReset()
++        let totals = collected.wrappedValue.merging(remaining, uniquingKeysWith: +)
++        XCTAssertEqual(totals, ["first": 2_500, "second": 2_500, "third": 2_500, "fourth": 2_500])
++        XCTAssertTrue(counter.collectAndReset().isEmpty)
++    }
++}
+diff --git a/DatadogFlags/Tests/Client/FlagsClientTests.swift b/DatadogFlags/Tests/Client/FlagsClientTests.swift
+index d0e1ab3..ac97c32 100644
+--- a/DatadogFlags/Tests/Client/FlagsClientTests.swift
++++ b/DatadogFlags/Tests/Client/FlagsClientTests.swift
+@@ -12,6 +12,103 @@ import DatadogInternal
+ @testable import DatadogFlags
+ 
+ final class FlagsClientTests: XCTestCase {
++    func testEvaluationCounterRecordsEachGetterCallOnce() {
++        let client = FlagsClient(
++            repository: FlagsRepositoryMock(flagsData: FlagsData(
++                flags: [
++                    "boolean": .mockAnyBoolean(),
++                    "string": .mockAnyString(),
++                    "integer": .mockAnyInteger(),
++                    "double": .mockAnyDouble(),
++                    "object": .mockAnyObject()
++                ],
++                context: .mockAny(),
++                date: .mockAny()
++            )),
++            exposureLogger: NOPExposureLogger(),
++            evaluationLogger: NOPEvaluationLogger(),
++            rumFlagEvaluationReporter: NOPRUMFlagEvaluationReporter()
++        )
++
++        _ = client.getBooleanValue(key: "boolean", defaultValue: false)
++        _ = client.getBooleanDetails(key: "boolean", defaultValue: false)
++        _ = client.getValue(key: "boolean", defaultValue: false)
++        _ = client.getDetails(key: "boolean", defaultValue: false)
++        _ = client.getDetailsWithExposure(key: "boolean", defaultValue: false)
++        _ = client.getStringValue(key: "string", defaultValue: "default")
++        _ = client.getStringDetails(key: "string", defaultValue: "default")
++        _ = client.getIntegerValue(key: "integer", defaultValue: 0)
++        _ = client.getIntegerDetails(key: "integer", defaultValue: 0)
++        _ = client.getDoubleValue(key: "double", defaultValue: 0)
++        _ = client.getDoubleDetails(key: "double", defaultValue: 0)
++        _ = client.getObjectValue(key: "object", defaultValue: .null)
++        _ = client.getObjectDetails(key: "object", defaultValue: .null)
++
++        XCTAssertEqual(client.evaluationCounter.collectAndReset(), [
++            "boolean": 5, "string": 2, "integer": 2, "double": 2, "object": 2
++        ])
++    }
++
++    func testEvaluationCounterIncludesEveryDefaultReturnPath() {
++        let repository = FlagsRepositoryMock()
++        let client = FlagsClient(
++            repository: repository,
++            exposureLogger: NOPExposureLogger(),
++            evaluationLogger: NOPEvaluationLogger(),
++            rumFlagEvaluationReporter: NOPRUMFlagEvaluationReporter()
++        )
++
++        XCTAssertEqual(client.getBooleanDetails(key: "flag", defaultValue: false).error, .providerNotReady)
++
++        repository.flagsData = FlagsData(flags: ["flag": .mockAnyBoolean()], context: .mockAny(), date: .mockAny())
++        XCTAssertEqual(client.getBooleanDetails(key: "missing", defaultValue: false).error, .flagNotFound)
++        XCTAssertEqual(client.getStringDetails(key: "flag", defaultValue: "default").error, .typeMismatch)
++
++        let errors: [FlagEvaluationError] = [.general, .invalidContext, .parseError]
++        for error in errors {
++            repository.evaluationError = error
++            XCTAssertEqual(client.getBooleanDetails(key: "flag", defaultValue: false).error, error)
++        }
++
++        XCTAssertEqual(client.evaluationCounter.collectAndReset(), ["flag": 5, "missing": 1])
++    }
++
++    func testEvaluationCountersAreIndependentForEachClient() {
++        let makeClient = {
++            FlagsClient(
++                repository: FlagsRepositoryMock(),
++                exposureLogger: NOPExposureLogger(),
++                evaluationLogger: NOPEvaluationLogger(),
++                rumFlagEvaluationReporter: NOPRUMFlagEvaluationReporter()
++            )
++        }
++        let first = makeClient()
++        let second = makeClient()
++
++        _ = first.getBooleanValue(key: "flag", defaultValue: false)
++        _ = first.getBooleanValue(key: "flag", defaultValue: false)
++        _ = second.getBooleanValue(key: "flag", defaultValue: false)
++
++        XCTAssertEqual(first.evaluationCounter.collectAndReset(), ["flag": 2])
++        XCTAssertEqual(second.evaluationCounter.collectAndReset(), ["flag": 1])
++    }
++
++    func testEvaluationCounterRecordsConcurrentClientEvaluations() {
++        let client = FlagsClient(
++            repository: FlagsRepositoryMock(),
++            exposureLogger: NOPExposureLogger(),
++            evaluationLogger: NOPEvaluationLogger(),
++            rumFlagEvaluationReporter: NOPRUMFlagEvaluationReporter()
++        )
++        let keys = ["first", "second", "third", "fourth"]
++
++        DispatchQueue.concurrentPerform(iterations: 1_000) { index in
++            _ = client.getBooleanValue(key: keys[index % keys.count], defaultValue: false)
++        }
++
++        XCTAssertEqual(client.evaluationCounter.collectAndReset(), ["first": 250, "second": 250, "third": 250, "fourth": 250])
++    }
++
+     func testSubjectAuthorizationIsolationReturnsGeneralDefaultAndUsesSanitizedRequestedContext() {
+         let requestedContext = FlagsEvaluationContext(
+             targetingKey: "subject",
+diff --git a/EVAL_REPORT.md b/EVAL_REPORT.md
+new file mode 100644
+index 0000000..7d21ff1
+--- /dev/null
++++ b/EVAL_REPORT.md
+@@ -0,0 +1,18 @@
++# Evaluation Report
++
++Added an internal `FlagEvaluationCounter` using the existing `@ReadWriteLock` helper. Increments and collection/reset each hold an exclusive lock, so concurrent evaluations cannot be lost or counted twice across collections.
++
++Each `FlagsClient` owns a counter and records at the shared evaluation entry point, including evaluations that return defaults. Counts are available internally for a later telemetry PR; this change does not emit telemetry.
++
++Added unit coverage for per-key counts, empty collections, reset and snapshot independence, concurrent recording, collection racing with recording, typed client getters, default-return paths, client isolation, and concurrent client evaluations. Registered both new Swift files in their Xcode targets.
++
++Validation was limited to static review, repository-wide usage searches, and local checks of project references, target membership, and whitespace. Builds and tests were not attempted, as instructed. No network or git commands were used.
++
++Changed files:
++
++- `DatadogFlags/Sources/Client/FlagEvaluationCounter.swift` (new)
++- `DatadogFlags/Sources/Client/FlagsClient.swift`
++- `DatadogFlags/Tests/Client/FlagEvaluationCounterTests.swift` (new)
++- `DatadogFlags/Tests/Client/FlagsClientTests.swift`
++- `Datadog/Datadog.xcodeproj/project.pbxproj`
++- `EVAL_REPORT.md` (new)

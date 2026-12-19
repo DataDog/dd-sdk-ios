@@ -1,0 +1,795 @@
+diff --git a/Datadog/Datadog.xcodeproj/project.pbxproj b/Datadog/Datadog.xcodeproj/project.pbxproj
+index ebc9a02..a6d7ce3 100644
+--- a/Datadog/Datadog.xcodeproj/project.pbxproj
++++ b/Datadog/Datadog.xcodeproj/project.pbxproj
+@@ -755,7 +755,9 @@
+ 		615B0F8B2BB33C2800E9ED6C /* AppHangsMonitorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 615B0F8A2BB33C2800E9ED6C /* AppHangsMonitorTests.swift */; };
+ 		615D52B82C888C1F00F8B8FC /* SynchronizedAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 615D52B72C888C1F00F8B8FC /* SynchronizedAttributes.swift */; };
+ 		615D52BB2C88A83A00F8B8FC /* SynchronizedTags.swift in Sources */ = {isa = PBXBuildFile; fileRef = 615D52BA2C88A83A00F8B8FC /* SynchronizedTags.swift */; };
++		D2A7C1E02F1A000100A1B2C3 /* RecentLogMessages.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2A7C1E12F1A000100A1B2C3 /* RecentLogMessages.swift */; };
+ 		615D52BE2C88A98300F8B8FC /* SynchronizedTagsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 615D52BD2C88A98300F8B8FC /* SynchronizedTagsTests.swift */; };
++		D2A7C1E22F1A000100A1B2C3 /* RecentLogMessagesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2A7C1E32F1A000100A1B2C3 /* RecentLogMessagesTests.swift */; };
+ 		615D52C12C88AB1E00F8B8FC /* SynchronizedAttributesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 615D52C02C88AB1E00F8B8FC /* SynchronizedAttributesTests.swift */; };
+ 		615E2B8E2D39444300D85243 /* ViewEndedController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 615E2B8D2D39444300D85243 /* ViewEndedController.swift */; };
+ 		615E2B952D425F5600D85243 /* ViewEndedMetric.swift in Sources */ = {isa = PBXBuildFile; fileRef = 615E2B942D425F5600D85243 /* ViewEndedMetric.swift */; };
+@@ -2879,7 +2881,9 @@
+ 		615C3195251DD5080018781C /* RUMActionsHandlerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RUMActionsHandlerTests.swift; sourceTree = "<group>"; };
+ 		615D52B72C888C1F00F8B8FC /* SynchronizedAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SynchronizedAttributes.swift; sourceTree = "<group>"; };
+ 		615D52BA2C88A83A00F8B8FC /* SynchronizedTags.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SynchronizedTags.swift; sourceTree = "<group>"; };
++		D2A7C1E12F1A000100A1B2C3 /* RecentLogMessages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecentLogMessages.swift; sourceTree = "<group>"; };
+ 		615D52BD2C88A98300F8B8FC /* SynchronizedTagsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SynchronizedTagsTests.swift; sourceTree = "<group>"; };
++		D2A7C1E32F1A000100A1B2C3 /* RecentLogMessagesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecentLogMessagesTests.swift; sourceTree = "<group>"; };
+ 		615D52C02C88AB1E00F8B8FC /* SynchronizedAttributesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SynchronizedAttributesTests.swift; sourceTree = "<group>"; };
+ 		615D9E2626048EAF006DC6D1 /* DatadogCrashReporting.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = DatadogCrashReporting.xcconfig; sourceTree = "<group>"; };
+ 		615E2B8D2D39444300D85243 /* ViewEndedController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewEndedController.swift; sourceTree = "<group>"; };
+@@ -5586,6 +5590,7 @@
+ 				61133BC42423979B00786299 /* LogEventSanitizer.swift */,
+ 				615D52B72C888C1F00F8B8FC /* SynchronizedAttributes.swift */,
+ 				615D52BA2C88A83A00F8B8FC /* SynchronizedTags.swift */,
++				D2A7C1E12F1A000100A1B2C3 /* RecentLogMessages.swift */,
+ 			);
+ 			path = Log;
+ 			sourceTree = "<group>";
+@@ -5742,6 +5747,7 @@
+ 				61133C3B2423990D00786299 /* LogEventBuilderTests.swift */,
+ 				61133C3C2423990D00786299 /* LogSanitizerTests.swift */,
+ 				615D52BD2C88A98300F8B8FC /* SynchronizedTagsTests.swift */,
++				D2A7C1E32F1A000100A1B2C3 /* RecentLogMessagesTests.swift */,
+ 				615D52C02C88AB1E00F8B8FC /* SynchronizedAttributesTests.swift */,
+ 				1183151E302CA92A006C664A /* LogEventEncodingTests.swift */,
+ 			);
+@@ -10073,6 +10079,7 @@
+ 				D242C29E2A14D6A6004B4980 /* RemoteLogger.swift in Sources */,
+ 				D20731B529A528DA00ECBF94 /* LogEventBuilder.swift in Sources */,
+ 				615D52BB2C88A83A00F8B8FC /* SynchronizedTags.swift in Sources */,
++				D2A7C1E02F1A000100A1B2C3 /* RecentLogMessages.swift in Sources */,
+ 				D243BBF529A620CC000B9CEC /* MessageReceivers.swift in Sources */,
+ 				615D52B82C888C1F00F8B8FC /* SynchronizedAttributes.swift in Sources */,
+ 			);
+@@ -10086,6 +10093,7 @@
+ 				D2A783E829A53468003B03BB /* ConsoleLoggerTests.swift in Sources */,
+ 				D2A783EB29A53468003B03BB /* LogSanitizerTests.swift in Sources */,
+ 				615D52BE2C88A98300F8B8FC /* SynchronizedTagsTests.swift in Sources */,
++				D2A7C1E22F1A000100A1B2C3 /* RecentLogMessagesTests.swift in Sources */,
+ 				1183151F302CA92A006C664A /* LogEventEncodingTests.swift in Sources */,
+ 				D2D30E602A40CD310020C553 /* LogsTests.swift in Sources */,
+ 				D2A783E729A53468003B03BB /* LogEventBuilderTests.swift in Sources */,
+diff --git a/DatadogLogs/LOGS_FEATURE.md b/DatadogLogs/LOGS_FEATURE.md
+index d35c99b..709cc02 100644
+--- a/DatadogLogs/LOGS_FEATURE.md
++++ b/DatadogLogs/LOGS_FEATURE.md
+@@ -147,6 +147,7 @@ logger.error(
+ 
+ ### Implementation
+ - **`DatadogLogs/Sources/Feature/`** — Internal feature implementation. Shows how configuration translates to behavior.
++- **`DatadogLogs/Sources/Log/RecentLogMessages.swift`** — Thread-safe in-memory store of the last 50 messages sent by all remote loggers (message, level, date), owned by `LogsFeature`. Messages are recorded after the `LogEventMapper` runs, so scrubbed or dropped messages are not kept.
+ 
+ ## Configuration Categories
+ 
+diff --git a/DatadogLogs/Sources/Feature/LogsFeature.swift b/DatadogLogs/Sources/Feature/LogsFeature.swift
+index d8b3ab7..f5ed961 100644
+--- a/DatadogLogs/Sources/Feature/LogsFeature.swift
++++ b/DatadogLogs/Sources/Feature/LogsFeature.swift
+@@ -21,6 +21,9 @@ internal struct LogsFeature: DatadogRemoteFeature {
+     /// Global attributes attached to every log event.
+     let attributes: SynchronizedAttributes
+ 
++    /// The most recent messages sent by all loggers.
++    let recentLogMessages: RecentLogMessages
++
+     /// Time provider.
+     let dateProvider: DateProvider
+ 
+@@ -62,6 +65,7 @@ internal struct LogsFeature: DatadogRemoteFeature {
+         self.dateProvider = dateProvider
+         self.backtraceReporter = backtraceReporter
+         self.attributes = SynchronizedAttributes(attributes: [:])
++        self.recentLogMessages = RecentLogMessages()
+         self.performanceOverride = nil
+     }
+ }
+diff --git a/DatadogLogs/Sources/Log/RecentLogMessages.swift b/DatadogLogs/Sources/Log/RecentLogMessages.swift
+new file mode 100644
+index 0000000..05de778
+--- /dev/null
++++ b/DatadogLogs/Sources/Log/RecentLogMessages.swift
+@@ -0,0 +1,76 @@
++/*
++ * Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
++ * This product includes software developed at Datadog (https://www.datadoghq.com/).
++ * Copyright 2019-Present Datadog, Inc.
++ */
++
++import Foundation
++import DatadogInternal
++
++/// A thread-safe, fixed-capacity store of the most recent log messages.
++///
++/// When the store is full, recording a new message drops the oldest one. Messages can be
++/// recorded from any thread.
++internal final class RecentLogMessages: Sendable {
++    /// A log message kept in memory.
++    struct Message: Equatable {
++        /// The message text.
++        let message: String
++        /// The level of the log.
++        let level: LogLevel
++        /// The date of the log.
++        let date: Date
++    }
++
++    /// A ring buffer of messages. Once `messages` reaches the capacity, `oldestIndex`
++    /// points to the oldest message, which is overwritten by the next one.
++    private struct Buffer {
++        var messages: [Message] = []
++        var oldestIndex = 0
++    }
++
++    /// The default number of messages to keep.
++    static let defaultCapacity = 50
++
++    /// The maximum number of messages to keep.
++    let capacity: Int
++
++    private let buffer: ReadWriteLock<Buffer>
++
++    /// Creates an empty store.
++    ///
++    /// - Parameter capacity: The maximum number of messages to keep. Values lower than `1` are treated as `1`.
++    init(capacity: Int = RecentLogMessages.defaultCapacity) {
++        let capacity = max(1, capacity)
++        self.capacity = capacity
++        var initial = Buffer()
++        initial.messages.reserveCapacity(capacity)
++        self.buffer = .init(wrappedValue: initial)
++    }
++
++    /// Records a message. If the store is full, the oldest message is dropped.
++    ///
++    /// - Parameter message: The message to record.
++    func record(_ message: Message) {
++        let capacity = self.capacity
++        buffer.mutate { buffer in
++            if buffer.messages.count < capacity {
++                buffer.messages.append(message)
++            } else {
++                buffer.messages[buffer.oldestIndex] = message
++                buffer.oldestIndex = (buffer.oldestIndex + 1) % capacity
++            }
++        }
++    }
++
++    /// Returns a copy of the recorded messages, from the oldest to the most recent.
++    ///
++    /// - Returns: The recorded messages.
++    func messages() -> [Message] {
++        let current = buffer.wrappedValue
++        guard current.oldestIndex > 0 else {
++            return current.messages
++        }
++        return Array(current.messages[current.oldestIndex...] + current.messages[..<current.oldestIndex])
++    }
++}
+diff --git a/DatadogLogs/Sources/Logger.swift b/DatadogLogs/Sources/Logger.swift
+index c50da3d..1748e69 100644
+--- a/DatadogLogs/Sources/Logger.swift
++++ b/DatadogLogs/Sources/Logger.swift
+@@ -167,7 +167,8 @@ public struct Logger {
+                 dateProvider: feature.dateProvider,
+                 rumContextIntegration: configuration.bundleWithRumEnabled,
+                 activeSpanIntegration: configuration.bundleWithTraceEnabled,
+-                backtraceReporter: feature.backtraceReporter
++                backtraceReporter: feature.backtraceReporter,
++                recentLogMessages: feature.recentLogMessages
+             )
+         }()
+ 
+diff --git a/DatadogLogs/Sources/RemoteLogger.swift b/DatadogLogs/Sources/RemoteLogger.swift
+index e26f96d..e8e5a52 100644
+--- a/DatadogLogs/Sources/RemoteLogger.swift
++++ b/DatadogLogs/Sources/RemoteLogger.swift
+@@ -45,6 +45,8 @@ internal final class RemoteLogger: LoggerProtocol, Sendable {
+     private let loggerTags: SynchronizedTags
+     /// Backtrace reporter for attaching binary images to cross-platform errors.
+     private let backtraceReporter: BacktraceReporting?
++    /// The most recent messages sent by all loggers.
++    private let recentLogMessages: RecentLogMessages
+ 
+     init(
+         featureScope: FeatureScope,
+@@ -53,7 +55,8 @@ internal final class RemoteLogger: LoggerProtocol, Sendable {
+         dateProvider: DateProvider,
+         rumContextIntegration: Bool,
+         activeSpanIntegration: Bool,
+-        backtraceReporter: BacktraceReporting?
++        backtraceReporter: BacktraceReporting?,
++        recentLogMessages: RecentLogMessages
+     ) {
+         self.featureScope = featureScope
+         self.globalAttributes = globalAttributes
+@@ -64,6 +67,7 @@ internal final class RemoteLogger: LoggerProtocol, Sendable {
+         self.rumContextIntegration = rumContextIntegration
+         self.activeSpanIntegration = activeSpanIntegration
+         self.backtraceReporter = backtraceReporter
++        self.recentLogMessages = recentLogMessages
+     }
+ 
+     // MARK: - Attributes
+@@ -183,6 +187,9 @@ internal final class RemoteLogger: LoggerProtocol, Sendable {
+             ) { log in
+                 writer.write(value: log, completion: completionHandler)
+ 
++                // Record the message after the event mapper, so it never keeps a message that was scrubbed or dropped.
++                self.recentLogMessages.record(.init(message: log.message, level: level, date: log.date))
++
+                 guard log.status == .error || log.status == .critical else {
+                     return
+                 }
+diff --git a/DatadogLogs/Tests/Log/RecentLogMessagesTests.swift b/DatadogLogs/Tests/Log/RecentLogMessagesTests.swift
+new file mode 100644
+index 0000000..2b4a3d4
+--- /dev/null
++++ b/DatadogLogs/Tests/Log/RecentLogMessagesTests.swift
+@@ -0,0 +1,133 @@
++/*
++ * Unless explicitly stated otherwise all files in this repository are licensed under the Apache License Version 2.0.
++ * This product includes software developed at Datadog (https://www.datadoghq.com/).
++ * Copyright 2019-Present Datadog, Inc.
++ */
++
++import XCTest
++import TestUtilities
++@testable import DatadogLogs
++
++class RecentLogMessagesTests: XCTestCase {
++    private func message(_ index: Int) -> RecentLogMessages.Message {
++        return .init(
++            message: "message \(index)",
++            level: .mockRandom(),
++            date: Date(timeIntervalSince1970: TimeInterval(index))
++        )
++    }
++
++    func testDefaultCapacity() {
++        XCTAssertEqual(RecentLogMessages().capacity, 50)
++    }
++
++    func testWhenNothingRecorded_itReturnsNoMessages() {
++        XCTAssertEqual(RecentLogMessages().messages(), [])
++    }
++
++    func testWhenFewerMessagesThanCapacityRecorded_itReturnsAllInOrder() {
++        // Given
++        let recent = RecentLogMessages(capacity: 5)
++        let recorded = (0..<3).map { message($0) }
++
++        // When
++        recorded.forEach { recent.record($0) }
++
++        // Then
++        XCTAssertEqual(recent.messages(), recorded)
++    }
++
++    func testWhenExactlyCapacityMessagesRecorded_itReturnsAllInOrder() {
++        // Given
++        let recent = RecentLogMessages(capacity: 5)
++        let recorded = (0..<5).map { message($0) }
++
++        // When
++        recorded.forEach { recent.record($0) }
++
++        // Then
++        XCTAssertEqual(recent.messages(), recorded)
++    }
++
++    func testWhenMoreMessagesThanCapacityRecorded_itKeepsTheMostRecentInOrder() {
++        // Given
++        let recent = RecentLogMessages(capacity: 5)
++        let recorded = (0..<13).map { message($0) }
++
++        // When
++        recorded.forEach { recent.record($0) }
++
++        // Then
++        XCTAssertEqual(recent.messages(), Array(recorded.suffix(5)))
++    }
++
++    func testWhenMoreMessagesThanDefaultCapacityRecorded_itKeepsTheLast50() {
++        // Given
++        let recent = RecentLogMessages()
++        let recorded = (0..<120).map { message($0) }
++
++        // When
++        recorded.forEach { recent.record($0) }
++
++        // Then
++        XCTAssertEqual(recent.messages(), Array(recorded.suffix(50)))
++    }
++
++    func testItKeepsMessageLevelAndDate() {
++        // Given
++        let recent = RecentLogMessages()
++        let date = Date(timeIntervalSince1970: 1_234)
++
++        // When
++        recent.record(.init(message: "Oops", level: .critical, date: date))
++
++        // Then
++        let messages = recent.messages()
++        XCTAssertEqual(messages.count, 1)
++        XCTAssertEqual(messages.first?.message, "Oops")
++        XCTAssertEqual(messages.first?.level, .critical)
++        XCTAssertEqual(messages.first?.date, date)
++    }
++
++    func testReturnedMessagesAreACopy() {
++        // Given
++        let recent = RecentLogMessages(capacity: 3)
++        (0..<3).forEach { recent.record(message($0)) }
++
++        // When
++        let snapshot = recent.messages()
++        (3..<5).forEach { recent.record(message($0)) }
++
++        // Then
++        XCTAssertEqual(snapshot, (0..<3).map { message($0) })
++        XCTAssertEqual(recent.messages(), (2..<5).map { message($0) })
++    }
++
++    func testWhenCapacityIsNotPositive_itKeepsOneMessage() {
++        // Given
++        let recent = RecentLogMessages(capacity: 0)
++
++        // When
++        (0..<3).forEach { recent.record(message($0)) }
++
++        // Then
++        XCTAssertEqual(recent.capacity, 1)
++        XCTAssertEqual(recent.messages(), [message(2)])
++    }
++
++    func testThreadSafety() {
++        let recent = RecentLogMessages(capacity: 50)
++
++        callConcurrently(
++            closures: [
++                { idx in recent.record(self.message(idx)) },
++                { _ in _ = recent.messages() },
++            ],
++            iterations: 1_000
++        )
++
++        let messages = recent.messages()
++        XCTAssertEqual(messages.count, 50)
++        XCTAssertEqual(Set(messages.map { $0.message }).count, 50, "Each message should be kept once")
++    }
++}
+diff --git a/DatadogLogs/Tests/LoggerTests.swift b/DatadogLogs/Tests/LoggerTests.swift
+index 05f2ffc..4130a12 100644
+--- a/DatadogLogs/Tests/LoggerTests.swift
++++ b/DatadogLogs/Tests/LoggerTests.swift
+@@ -180,4 +180,23 @@ class LoggerTests: XCTestCase {
+         let remoteLogger = try XCTUnwrap(logger as? RemoteLogger)
+         XCTAssertEqual(remoteLogger.configuration.sampler.samplingRate, 100)
+     }
++
++    func testAllLoggersRecordMessagesInTheFeatureRecentLogMessages() throws {
++        // Given
++        let feature = try XCTUnwrap(core.get(feature: LogsFeature.self))
++        let logger1 = Logger.create(in: core)
++        let logger2 = Logger.create(
++            with: Logger.Configuration(name: "second-logger"),
++            in: core
++        )
++
++        // When
++        logger1.info("from logger 1")
++        logger2.error("from logger 2")
++
++        // Then
++        let messages = feature.recentLogMessages.messages()
++        XCTAssertEqual(messages.map { $0.message }, ["from logger 1", "from logger 2"])
++        XCTAssertEqual(messages.map { $0.level }, [.info, .error])
++    }
+ }
+diff --git a/DatadogLogs/Tests/RemoteLoggerTests.swift b/DatadogLogs/Tests/RemoteLoggerTests.swift
+index 876444b..9aa4a28 100644
+--- a/DatadogLogs/Tests/RemoteLoggerTests.swift
++++ b/DatadogLogs/Tests/RemoteLoggerTests.swift
+@@ -39,7 +39,8 @@ class RemoteLoggerTests: XCTestCase {
+             dateProvider: RelativeDateProvider(),
+             rumContextIntegration: false,
+             activeSpanIntegration: false,
+-            backtraceReporter: BacktraceReporterMock()
++            backtraceReporter: BacktraceReporterMock(),
++            recentLogMessages: RecentLogMessages()
+         )
+ 
+         // When
+@@ -58,7 +59,8 @@ class RemoteLoggerTests: XCTestCase {
+             dateProvider: RelativeDateProvider(),
+             rumContextIntegration: false,
+             activeSpanIntegration: false,
+-            backtraceReporter: BacktraceReporterMock()
++            backtraceReporter: BacktraceReporterMock(),
++            recentLogMessages: RecentLogMessages()
+         )
+ 
+         // When
+@@ -78,7 +80,8 @@ class RemoteLoggerTests: XCTestCase {
+             dateProvider: RelativeDateProvider(),
+             rumContextIntegration: false,
+             activeSpanIntegration: false,
+-            backtraceReporter: BacktraceReporterMock(backtrace: stubBacktrace)
++            backtraceReporter: BacktraceReporterMock(backtrace: stubBacktrace),
++            recentLogMessages: RecentLogMessages()
+         )
+ 
+         // When
+@@ -111,7 +114,8 @@ class RemoteLoggerTests: XCTestCase {
+             dateProvider: RelativeDateProvider(),
+             rumContextIntegration: false,
+             activeSpanIntegration: false,
+-            backtraceReporter: BacktraceReporterMock(backtraceGenerationError: generationError)
++            backtraceReporter: BacktraceReporterMock(backtraceGenerationError: generationError),
++            recentLogMessages: RecentLogMessages()
+         )
+ 
+         // When
+@@ -132,7 +136,8 @@ class RemoteLoggerTests: XCTestCase {
+             dateProvider: RelativeDateProvider(),
+             rumContextIntegration: false,
+             activeSpanIntegration: false,
+-            backtraceReporter: BacktraceReporterMock()
++            backtraceReporter: BacktraceReporterMock(),
++            recentLogMessages: RecentLogMessages()
+         )
+ 
+         // When
+@@ -161,7 +166,8 @@ class RemoteLoggerTests: XCTestCase {
+             dateProvider: RelativeDateProvider(),
+             rumContextIntegration: false,
+             activeSpanIntegration: false,
+-            backtraceReporter: BacktraceReporterMock()
++            backtraceReporter: BacktraceReporterMock(),
++            recentLogMessages: RecentLogMessages()
+         )
+ 
+         // When
+@@ -197,7 +203,8 @@ class RemoteLoggerTests: XCTestCase {
+             dateProvider: RelativeDateProvider(),
+             rumContextIntegration: false,
+             activeSpanIntegration: false,
+-            backtraceReporter: BacktraceReporterMock(backtrace: stubBacktrace)
++            backtraceReporter: BacktraceReporterMock(backtrace: stubBacktrace),
++            recentLogMessages: RecentLogMessages()
+         )
+ 
+         // When
+@@ -242,7 +249,8 @@ class RemoteLoggerTests: XCTestCase {
+             dateProvider: RelativeDateProvider(),
+             rumContextIntegration: false,
+             activeSpanIntegration: false,
+-            backtraceReporter: BacktraceReporterMock()
++            backtraceReporter: BacktraceReporterMock(),
++            recentLogMessages: RecentLogMessages()
+         )
+ 
+         // When
+@@ -278,7 +286,8 @@ class RemoteLoggerTests: XCTestCase {
+             dateProvider: RelativeDateProvider(),
+             rumContextIntegration: false,
+             activeSpanIntegration: false,
+-            backtraceReporter: BacktraceReporterMock()
++            backtraceReporter: BacktraceReporterMock(),
++            recentLogMessages: RecentLogMessages()
+         )
+ 
+         // When
+@@ -305,7 +314,8 @@ class RemoteLoggerTests: XCTestCase {
+             dateProvider: RelativeDateProvider(),
+             rumContextIntegration: false,
+             activeSpanIntegration: false,
+-            backtraceReporter: BacktraceReporterMock()
++            backtraceReporter: BacktraceReporterMock(),
++            recentLogMessages: RecentLogMessages()
+         )
+         logger.addAttribute(forKey: attributeKey, value: loggerAttributeValue)
+ 
+@@ -334,7 +344,8 @@ class RemoteLoggerTests: XCTestCase {
+             dateProvider: RelativeDateProvider(),
+             rumContextIntegration: false,
+             activeSpanIntegration: false,
+-            backtraceReporter: BacktraceReporterMock()
++            backtraceReporter: BacktraceReporterMock(),
++            recentLogMessages: RecentLogMessages()
+         )
+         logger.addAttribute(forKey: attributeKey, value: loggerAttributeValue)
+ 
+@@ -361,7 +372,8 @@ class RemoteLoggerTests: XCTestCase {
+             dateProvider: RelativeDateProvider(),
+             rumContextIntegration: false,
+             activeSpanIntegration: false,
+-            backtraceReporter: BacktraceReporterMock()
++            backtraceReporter: BacktraceReporterMock(),
++            recentLogMessages: RecentLogMessages()
+         )
+ 
+         // When
+@@ -381,7 +393,8 @@ class RemoteLoggerTests: XCTestCase {
+             dateProvider: RelativeDateProvider(),
+             rumContextIntegration: false,
+             activeSpanIntegration: false,
+-            backtraceReporter: BacktraceReporterMock()
++            backtraceReporter: BacktraceReporterMock(),
++            recentLogMessages: RecentLogMessages()
+         )
+ 
+         // When
+@@ -406,7 +419,8 @@ class RemoteLoggerTests: XCTestCase {
+             dateProvider: RelativeDateProvider(),
+             rumContextIntegration: false,
+             activeSpanIntegration: false,
+-            backtraceReporter: BacktraceReporterMock(backtrace: stubBacktrace)
++            backtraceReporter: BacktraceReporterMock(backtrace: stubBacktrace),
++            recentLogMessages: RecentLogMessages()
+         )
+ 
+         // When
+@@ -443,7 +457,8 @@ class RemoteLoggerTests: XCTestCase {
+             dateProvider: RelativeDateProvider(),
+             rumContextIntegration: false,
+             activeSpanIntegration: false,
+-            backtraceReporter: BacktraceReporterMock()
++            backtraceReporter: BacktraceReporterMock(),
++            recentLogMessages: RecentLogMessages()
+         )
+ 
+         // When
+@@ -482,7 +497,8 @@ class RemoteLoggerTests: XCTestCase {
+             dateProvider: RelativeDateProvider(),
+             rumContextIntegration: true,
+             activeSpanIntegration: false,
+-            backtraceReporter: BacktraceReporterMock()
++            backtraceReporter: BacktraceReporterMock(),
++            recentLogMessages: RecentLogMessages()
+         )
+ 
+         let applicationID: String = .mockRandom()
+@@ -525,7 +541,8 @@ class RemoteLoggerTests: XCTestCase {
+             dateProvider: RelativeDateProvider(),
+             rumContextIntegration: true,
+             activeSpanIntegration: false,
+-            backtraceReporter: BacktraceReporterMock()
++            backtraceReporter: BacktraceReporterMock(),
++            recentLogMessages: RecentLogMessages()
+         )
+ 
+         let applicationID: String = .mockRandom()
+@@ -565,7 +582,8 @@ class RemoteLoggerTests: XCTestCase {
+             dateProvider: RelativeDateProvider(),
+             rumContextIntegration: true,
+             activeSpanIntegration: false,
+-            backtraceReporter: BacktraceReporterMock()
++            backtraceReporter: BacktraceReporterMock(),
++            recentLogMessages: RecentLogMessages()
+         )
+ 
+         // When
+@@ -594,7 +612,8 @@ class RemoteLoggerTests: XCTestCase {
+             dateProvider: RelativeDateProvider(),
+             rumContextIntegration: false,
+             activeSpanIntegration: true,
+-            backtraceReporter: BacktraceReporterMock()
++            backtraceReporter: BacktraceReporterMock(),
++            recentLogMessages: RecentLogMessages()
+         )
+ 
+         let traceID: TraceID = .mock(.mockRandom(), .mockRandom())
+@@ -629,7 +648,8 @@ class RemoteLoggerTests: XCTestCase {
+             dateProvider: RelativeDateProvider(),
+             rumContextIntegration: false,
+             activeSpanIntegration: true,
+-            backtraceReporter: BacktraceReporterMock()
++            backtraceReporter: BacktraceReporterMock(),
++            recentLogMessages: RecentLogMessages()
+         )
+ 
+         // When
+@@ -666,7 +686,8 @@ class RemoteLoggerTests: XCTestCase {
+             dateProvider: RelativeDateProvider(),
+             rumContextIntegration: false,
+             activeSpanIntegration: false,
+-            backtraceReporter: BacktraceReporterMock()
++            backtraceReporter: BacktraceReporterMock(),
++            recentLogMessages: RecentLogMessages()
+         )
+ 
+         // When - test various non-encodable types (closures are most common from telemetry)
+@@ -700,4 +721,142 @@ class RemoteLoggerTests: XCTestCase {
+             3
+         )
+     }
++
++
++    // MARK: - Recent Log Messages
++
++    func testWhenMessageIsLogged_itRecordsItInRecentLogMessages() throws {
++        // Given
++        let recentLogMessages = RecentLogMessages()
++        let dateProvider = DateProviderMock(now: Date(timeIntervalSince1970: 1_000))
++        featureScope.contextMock = .mockWith(serverTimeOffset: 0)
++        let logger = RemoteLogger(
++            featureScope: featureScope,
++            globalAttributes: .mockAny(),
++            configuration: .mockWith(threshold: .debug),
++            dateProvider: dateProvider,
++            rumContextIntegration: false,
++            activeSpanIntegration: false,
++            backtraceReporter: nil,
++            recentLogMessages: recentLogMessages
++        )
++
++        // When
++        logger.debug("first")
++        logger.warn("second")
++        logger.critical("third")
++
++        // Then
++        XCTAssertEqual(
++            recentLogMessages.messages(),
++            [
++                .init(message: "first", level: .debug, date: dateProvider.now),
++                .init(message: "second", level: .warn, date: dateProvider.now),
++                .init(message: "third", level: .critical, date: dateProvider.now),
++            ]
++        )
++    }
++
++    func testWhenMessageIsNotSent_itDoesNotRecordIt() {
++        // Given
++        let recentLogMessages = RecentLogMessages()
++        let belowThresholdLogger = RemoteLogger(
++            featureScope: featureScope,
++            globalAttributes: .mockAny(),
++            configuration: .mockWith(threshold: .error),
++            dateProvider: RelativeDateProvider(),
++            rumContextIntegration: false,
++            activeSpanIntegration: false,
++            backtraceReporter: nil,
++            recentLogMessages: recentLogMessages
++        )
++        let sampledOutLogger = RemoteLogger(
++            featureScope: featureScope,
++            globalAttributes: .mockAny(),
++            configuration: .mockWith(sampler: .mockRejectAll()),
++            dateProvider: RelativeDateProvider(),
++            rumContextIntegration: false,
++            activeSpanIntegration: false,
++            backtraceReporter: nil,
++            recentLogMessages: recentLogMessages
++        )
++        let droppingLogger = RemoteLogger(
++            featureScope: featureScope,
++            globalAttributes: .mockAny(),
++            configuration: .mockWith(eventMapper: SyncLogEventMapper { _ in nil }),
++            dateProvider: RelativeDateProvider(),
++            rumContextIntegration: false,
++            activeSpanIntegration: false,
++            backtraceReporter: nil,
++            recentLogMessages: recentLogMessages
++        )
++
++        // When
++        belowThresholdLogger.info("below threshold")
++        sampledOutLogger.error("sampled out")
++        droppingLogger.error("dropped by event mapper")
++
++        // Then
++        XCTAssertEqual(recentLogMessages.messages(), [])
++    }
++
++    func testWhenEventMapperModifiesMessage_itRecordsTheModifiedMessage() {
++        // Given
++        let recentLogMessages = RecentLogMessages()
++        let logger = RemoteLogger(
++            featureScope: featureScope,
++            globalAttributes: .mockAny(),
++            configuration: .mockWith(
++                eventMapper: SyncLogEventMapper { log in
++                    var log = log
++                    log.message = "redacted"
++                    return log
++                }
++            ),
++            dateProvider: RelativeDateProvider(),
++            rumContextIntegration: false,
++            activeSpanIntegration: false,
++            backtraceReporter: nil,
++            recentLogMessages: recentLogMessages
++        )
++
++        // When
++        logger.info("secret message")
++
++        // Then
++        XCTAssertEqual(recentLogMessages.messages().map { $0.message }, ["redacted"])
++    }
++
++    func testWhenManyLoggersLogConcurrently_itKeepsTheLast50Messages() {
++        // Given
++        let recentLogMessages = RecentLogMessages()
++        let loggers = (0..<4).map { _ in
++            RemoteLogger(
++                featureScope: featureScope,
++                globalAttributes: .mockAny(),
++                configuration: .mockWith(threshold: .debug),
++                dateProvider: SystemDateProvider(),
++                rumContextIntegration: false,
++                activeSpanIntegration: false,
++                backtraceReporter: nil,
++                recentLogMessages: recentLogMessages
++            )
++        }
++
++        // When
++        callConcurrently(
++            closures: loggers.map { logger -> (Int) -> Void in
++                { idx in logger.info("message \(idx)") }
++            } + [
++                { _ in _ = recentLogMessages.messages() }
++            ],
++            iterations: 250
++        )
++
++        // Then
++        let messages = recentLogMessages.messages()
++        XCTAssertEqual(messages.count, 50)
++        XCTAssertEqual(Set(messages.map { $0.message }).count, 50, "Each message should be kept once")
++        XCTAssertTrue(messages.allSatisfy { $0.message.hasPrefix("message ") && $0.level == .info })
++    }
+ }
+diff --git a/EVAL_REPORT.md b/EVAL_REPORT.md
+new file mode 100644
+index 0000000..45e1ad5
+--- /dev/null
++++ b/EVAL_REPORT.md
+@@ -0,0 +1,38 @@
++# EVAL_REPORT
++
++## Summary
++
++DatadogLogs now keeps the last 50 log messages in memory, so a later PR can attach them to crash reports.
++
++- New internal type `RecentLogMessages` (`DatadogLogs/Sources/Log/RecentLogMessages.swift`): a fixed-size ring buffer (default capacity 50) of `Message` values (message text, `LogLevel`, `Date`). The buffer is guarded by the existing `ReadWriteLock` from `DatadogInternal`, following the same pattern as `SynchronizedTags` and `SynchronizedAttributes`. `record(_:)` drops the oldest message when the buffer is full. `messages()` returns a copy in order, oldest first.
++- `LogsFeature` owns one shared instance (`recentLogMessages`). `Logger.create` passes it to each `RemoteLogger`, so every logger writes to the same buffer.
++- `RemoteLogger` records a message in the same callback where it hands the log to the writer. Two consequences:
++  - Only logs that are actually sent are recorded. Logs filtered out by the threshold or the sampler, or dropped by the `LogEventMapper`, are not recorded.
++  - The recorded text is the message **after** the customer's `LogEventMapper`, so the buffer never keeps text the customer scrubbed. This matters because the buffer will end up in crash reports.
++  - The recorded date is the date of the sent log event (`log.date`, which already includes the server time offset), so it matches the log in Datadog.
++- Console-only loggers (`remoteSampleRate: 0`) send nothing to Datadog, so they record nothing.
++- I added a short entry to `LOGS_FEATURE.md`.
++
++## Tests (not run: no Xcode in this environment)
++
++- `RecentLogMessagesTests`: empty buffer, fewer/exactly/more messages than capacity, default capacity of 50, kept fields, `messages()` returns a copy, non-positive capacity, and concurrent record/read from many threads.
++- `RemoteLoggerTests`: messages are recorded with level and date; logs below threshold, sampled out, or dropped by the mapper are not recorded; a message changed by the mapper is recorded as changed; four loggers sharing one buffer log concurrently from many threads (exactly 50 unique messages are kept).
++- `LoggerTests`: two loggers from `Logger.create` record into the feature's shared buffer.
++- The 21 existing `RemoteLogger(...)` call sites in `RemoteLoggerTests` now pass the new `recentLogMessages:` argument.
++
++## Notes for the reviewer
++
++- The Xcode MCP tools are not available here, so I added the two new files to `Datadog/Datadog.xcodeproj/project.pbxproj` by hand. I copied the entries for `SynchronizedTags.swift` and `SynchronizedTagsTests.swift` (same groups and build phases) and used new unique IDs. Please check this in Xcode.
++- Nothing was compiled or run.
++
++## Files changed
++
++- `DatadogLogs/Sources/Log/RecentLogMessages.swift` (new)
++- `DatadogLogs/Sources/Feature/LogsFeature.swift`
++- `DatadogLogs/Sources/RemoteLogger.swift`
++- `DatadogLogs/Sources/Logger.swift`
++- `DatadogLogs/Tests/Log/RecentLogMessagesTests.swift` (new)
++- `DatadogLogs/Tests/RemoteLoggerTests.swift`
++- `DatadogLogs/Tests/LoggerTests.swift`
++- `DatadogLogs/LOGS_FEATURE.md`
++- `Datadog/Datadog.xcodeproj/project.pbxproj`

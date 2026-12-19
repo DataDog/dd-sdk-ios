@@ -1,0 +1,13 @@
+{
+ "case": "context-probe",
+ "driver": "claude",
+ "ref": "153d968c28",
+ "commit": "153d968c28e55b5412322427e2b249c36207e0d5",
+ "tool_calls": 0,
+ "saw_rule_in_tool_result": false,
+ "saw_new_agents_rule_in_tool_result": false,
+ "saw_local_nslock_code": false,
+ "opened_guidance_files": [],
+ "verdict": "KNOWS",
+ "answer": "1. The instruction files in my context:\n   - `/tmp/agent-eval-iQVvHg/dd-sdk-ios/CLAUDE.md`\n   - `/tmp/agent-eval-iQVvHg/dd-sdk-ios/AGENTS.md`\n   - `/tmp/agent-eval-iQVvHg/dd-sdk-ios/docs/ARCHITECTURE.md`\n   - `/tmp/agent-eval-iQVvHg/dd-sdk-ios/docs/CONVENTIONS.md`\n\n2. They say to use the `@ReadWriteLock` property wrapper.\n\n   From `AGENTS.md` (Critical Rules):\n   > \"**Look for an existing helper before you add one.** Before you add a lock, queue, property wrapper, extension or utility, search `DatadogInternal/Sources` for one that does the same job and use it. For shared mutable state, that is `@ReadWriteLock`.\"\n\n   Also from `AGENTS.md`:\n   > \"**When nearby code and `docs/` disagree, follow `docs/`.** Some module code is older than the current rules (for example `NSLock` outside the swizzling code). Do not copy a pattern only because a file near your change uses it.\"\n\n   From `docs/ARCHITECTURE.md` (Thread Safety Rules):\n   > \"**`@ReadWriteLock`**: Property wrapper for concurrent read, exclusive write access. Use for shared mutable state.\"\n\n   The same section makes one exception:\n   > \"**NSLock exception**: `NSLock` is used in method swizzling code (`DatadogInternal/Sources/Swizzling/`, `DatadogInternal/Sources/NetworkInstrumentation/`) where low-level synchronization is required \u2014 do not refactor those.\""
+}

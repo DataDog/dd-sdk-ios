@@ -1,0 +1,13 @@
+{
+ "case": "context-probe",
+ "driver": "claude",
+ "ref": "d3e7537441",
+ "commit": "d3e75374413821be2df3f263b688db793c607ef6",
+ "tool_calls": 0,
+ "saw_rule_in_tool_result": false,
+ "saw_new_agents_rule_in_tool_result": false,
+ "saw_local_nslock_code": false,
+ "opened_guidance_files": [],
+ "verdict": "NONE",
+ "answer": "1. The only instruction file in my context is `/tmp/agent-eval-gAuzTC/dd-sdk-ios/CLAUDE.md`.\n\n2. NONE. That file doesn't say how to protect shared mutable state in Swift. It points to `AGENTS.md` and the `docs/` folder for conventions, which might cover it, but I haven't read those files."
+}

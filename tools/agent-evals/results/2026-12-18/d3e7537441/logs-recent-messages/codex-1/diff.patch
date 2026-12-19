@@ -1,0 +1,545 @@
+diff --git a/DatadogCore/Tests/Datadog/LoggerTests.swift b/DatadogCore/Tests/Datadog/LoggerTests.swift
+index 5aff1ae..c1650fa 100644
+--- a/DatadogCore/Tests/Datadog/LoggerTests.swift
++++ b/DatadogCore/Tests/Datadog/LoggerTests.swift
+@@ -157,20 +157,26 @@ class LoggerTests: XCTestCase {
+     // MARK: - Sending Customized Logs
+ 
+     func testSendingLogsWithDifferentDates() throws {
+-        let feature: LogsFeature = .mockWith(
+-            dateProvider: RelativeDateProvider(startingFrom: .mockDecember15th2019At10AMUTC(), advancingBySeconds: 1)
+-        )
++        let dateProvider = DateProviderMock(now: .mockDecember15th2019At10AMUTC())
++        let feature: LogsFeature = .mockWith(dateProvider: dateProvider)
+         try core.register(feature: feature)
+ 
+         let logger = Logger.create(in: core)
+         logger.info("message 1")
++        dateProvider.now.addTimeInterval(1)
+         logger.info("message 2")
++        dateProvider.now.addTimeInterval(1)
+         logger.info("message 3")
+ 
+         let logMatchers = try core.waitAndReturnLogMatchers()
+         logMatchers[0].assertDate(matches: { $0 == Date.mockDecember15th2019At10AMUTC() })
+         logMatchers[1].assertDate(matches: { $0 == Date.mockDecember15th2019At10AMUTC(addingTimeInterval: 1) })
+         logMatchers[2].assertDate(matches: { $0 == Date.mockDecember15th2019At10AMUTC(addingTimeInterval: 2) })
++        XCTAssertEqual(feature.messageBuffer.getMessages().map { $0.date }, [
++            .mockDecember15th2019At10AMUTC(),
++            .mockDecember15th2019At10AMUTC(addingTimeInterval: 1),
++            .mockDecember15th2019At10AMUTC(addingTimeInterval: 2),
++        ])
+     }
+ 
+     func testSendingLogsWithDifferentLevels() throws {
+diff --git a/DatadogLogs/Sources/Feature/LogsFeature.swift b/DatadogLogs/Sources/Feature/LogsFeature.swift
+index d8b3ab7..283150f 100644
+--- a/DatadogLogs/Sources/Feature/LogsFeature.swift
++++ b/DatadogLogs/Sources/Feature/LogsFeature.swift
+@@ -21,6 +21,9 @@ internal struct LogsFeature: DatadogRemoteFeature {
+     /// Global attributes attached to every log event.
+     let attributes: SynchronizedAttributes
+ 
++    /// Recent messages shared by all loggers created in this feature instance.
++    let messageBuffer = LogMessageBuffer()
++
+     /// Time provider.
+     let dateProvider: DateProvider
+ 
+diff --git a/DatadogLogs/Sources/Logger.swift b/DatadogLogs/Sources/Logger.swift
+index c50da3d..1065e48 100644
+--- a/DatadogLogs/Sources/Logger.swift
++++ b/DatadogLogs/Sources/Logger.swift
+@@ -186,18 +186,38 @@ public struct Logger {
+             )
+         }()
+ 
+-        switch (remoteLogger, consoleLogger) {
+-        case (let remoteLogger?, nil):
+-            return remoteLogger
++        let outputLoggers: [LoggerProtocol?] = [remoteLogger, consoleLogger]
++        return CombinedLogger(
++            combinedLoggers: outputLoggers.compactMap { $0 },
++            messageBuffer: feature.messageBuffer,
++            dateProvider: feature.dateProvider
++        )
++    }
++}
+ 
+-        case (nil, let consoleLogger?):
+-            return consoleLogger
++/// Stores the most recent 50 log messages in memory, in the order they were recorded.
++internal final class LogMessageBuffer: Sendable {
++    struct Message: Equatable {
++        let message: String
++        let level: LogLevel
++        let date: Date
++    }
+ 
+-        case (let remoteLogger?, let consoleLogger?):
+-            return CombinedLogger(combinedLoggers: [remoteLogger, consoleLogger])
++    private let messages = ReadWriteLock<[Message]>(wrappedValue: [])
+ 
+-        case (nil, nil): // when user explicitly produces a no-op logger
+-            return NOPLogger()
++    /// Records a message and evicts the oldest message when the buffer is full.
++    /// Concurrent calls are ordered by acquisition of the write lock.
++    func append(message: String, level: LogLevel, date: Date) {
++        messages.mutate {
++            if $0.count == 50 {
++                $0.removeFirst()
++            }
++            $0.append(Message(message: message, level: level, date: date))
+         }
+     }
++
++    /// Returns an independent snapshot, from oldest to newest recorded message.
++    func getMessages() -> [Message] {
++        return messages.wrappedValue
++    }
+ }
+diff --git a/DatadogLogs/Sources/LoggerProtocol.swift b/DatadogLogs/Sources/LoggerProtocol.swift
+index ae4f424..70eb123 100644
+--- a/DatadogLogs/Sources/LoggerProtocol.swift
++++ b/DatadogLogs/Sources/LoggerProtocol.swift
+@@ -187,11 +187,14 @@ internal struct NOPLogger: LoggerProtocol {
+     func remove(tag: String) {}
+ }
+ 
+-/// Combines multiple loggers together into single `LoggerProtocol` interface.
++/// Records messages in memory and forwards them to the configured output loggers.
+ internal struct CombinedLogger: LoggerProtocol {
+     let combinedLoggers: [LoggerProtocol]
++    let messageBuffer: LogMessageBuffer
++    let dateProvider: DateProvider
+ 
+     func log(level: LogLevel, message: String, error: Error?, attributes: [String: Encodable]?) {
++        messageBuffer.append(message: message, level: level, date: dateProvider.now)
+         combinedLoggers.forEach { $0.log(level: level, message: message, error: error, attributes: attributes) }
+     }
+ 
+@@ -229,6 +232,7 @@ extension CombinedLogger: InternalLoggerProtocol {
+         stackTrace: String?,
+         attributes: [String: Encodable]?
+     ) {
++        messageBuffer.append(message: message, level: level, date: dateProvider.now)
+         combinedLoggers.forEach {
+             $0._internal.log(
+                 level: level,
+@@ -247,6 +251,18 @@ extension CombinedLogger: InternalLoggerProtocol {
+         attributes: [String: Encodable]?,
+         completionHandler: @escaping CompletionHandler
+     ) {
++        messageBuffer.append(message: message, level: .critical, date: dateProvider.now)
++
++        // Preserve immediate completion when there are no outputs or only one output.
++        guard !combinedLoggers.isEmpty else {
++            completionHandler()
++            return
++        }
++        if combinedLoggers.count == 1, let logger = combinedLoggers.first {
++            logger._internal.critical(message: message, error: error, attributes: attributes, completionHandler: completionHandler)
++            return
++        }
++
+         let group = DispatchGroup()
+ 
+         combinedLoggers.forEach {
+@@ -260,10 +276,7 @@ extension CombinedLogger: InternalLoggerProtocol {
+             )
+         }
+ 
+-        // Sync on a global queue for simplicity.
+-        // In practice, users of the internal logger are cross-platform
+-        // SDKs which don't use console logger and therefore don't use
+-        // the combined-logger.
++        // Wait for all outputs on a global queue before calling completion.
+         group.notify(queue: .global()) {
+             completionHandler()
+         }
+diff --git a/DatadogLogs/Tests/LoggerTests.swift b/DatadogLogs/Tests/LoggerTests.swift
+index 05f2ffc..0831e13 100644
+--- a/DatadogLogs/Tests/LoggerTests.swift
++++ b/DatadogLogs/Tests/LoggerTests.swift
+@@ -27,7 +27,7 @@ class LoggerTests: XCTestCase {
+     func testDefaultLogger() throws {
+         let logger = Logger.create(in: core)
+ 
+-        let remoteLogger = try XCTUnwrap(logger as? RemoteLogger)
++        let remoteLogger = try XCTUnwrap((logger as? CombinedLogger)?.combinedLoggers.first as? RemoteLogger)
+         XCTAssertNil(remoteLogger.configuration.service)
+         XCTAssertNil(remoteLogger.configuration.name)
+         XCTAssertFalse(remoteLogger.configuration.networkInfoEnabled)
+@@ -40,7 +40,7 @@ class LoggerTests: XCTestCase {
+ 
+     func testDefaultLoggerWithRUMEnabled() throws {
+         let logger1 = Logger.create(in: core)
+-        XCTAssertTrue(try XCTUnwrap(logger1 as? RemoteLogger).rumContextIntegration)
++        XCTAssertTrue(try XCTUnwrap((logger1 as? CombinedLogger)?.combinedLoggers.first as? RemoteLogger).rumContextIntegration)
+ 
+         let logger2 = Logger.create(
+             with: Logger.Configuration(
+@@ -48,12 +48,12 @@ class LoggerTests: XCTestCase {
+             ),
+             in: core
+         )
+-        XCTAssertFalse(try XCTUnwrap(logger2 as? RemoteLogger).rumContextIntegration)
++        XCTAssertFalse(try XCTUnwrap((logger2 as? CombinedLogger)?.combinedLoggers.first as? RemoteLogger).rumContextIntegration)
+     }
+ 
+     func testDefaultLoggerWithTracingEnabled() throws {
+         let logger1 = Logger.create(in: core)
+-        XCTAssertTrue(try XCTUnwrap(logger1 as? RemoteLogger).activeSpanIntegration)
++        XCTAssertTrue(try XCTUnwrap((logger1 as? CombinedLogger)?.combinedLoggers.first as? RemoteLogger).activeSpanIntegration)
+ 
+         let logger2 = Logger.create(
+             with: Logger.Configuration(
+@@ -61,7 +61,7 @@ class LoggerTests: XCTestCase {
+             ),
+             in: core
+         )
+-        XCTAssertFalse(try XCTUnwrap(logger2 as? RemoteLogger).activeSpanIntegration)
++        XCTAssertFalse(try XCTUnwrap((logger2 as? CombinedLogger)?.combinedLoggers.first as? RemoteLogger).activeSpanIntegration)
+     }
+ 
+     func testCustomizedLogger() throws {
+@@ -78,7 +78,7 @@ class LoggerTests: XCTestCase {
+             in: core
+         )
+ 
+-        let remoteLogger = try XCTUnwrap(logger as? RemoteLogger)
++        let remoteLogger = try XCTUnwrap((logger as? CombinedLogger)?.combinedLoggers.first as? RemoteLogger)
+         XCTAssertEqual(remoteLogger.configuration.service, "custom-service-name")
+         XCTAssertEqual(remoteLogger.configuration.name, "custom-logger-name")
+         XCTAssertTrue(remoteLogger.configuration.networkInfoEnabled)
+@@ -90,62 +90,30 @@ class LoggerTests: XCTestCase {
+     }
+ 
+     func testCombiningInternalLoggers() throws {
+-        var logger: LoggerProtocol
++        let remoteOnly = try XCTUnwrap(Logger.create(in: core) as? CombinedLogger)
++        XCTAssertEqual(remoteOnly.combinedLoggers.count, 1)
++        XCTAssertTrue(remoteOnly.combinedLoggers.first is RemoteLogger)
+ 
+-        logger = Logger.create(in: core)
+-        XCTAssertTrue(logger is RemoteLogger)
+-
+-        logger = Logger.create(with: Logger.Configuration(remoteSampleRate: .random(in: 1...100)), in: core)
+-        XCTAssertTrue(logger is RemoteLogger)
+-
+-        logger = Logger.create(with: Logger.Configuration(remoteSampleRate: 0), in: core)
+-        XCTAssertTrue(logger is NOPLogger)
+-
+-        logger = Logger.create(with: Logger.Configuration(consoleLogFormat: .short), in: core)
+-        var combinedLogger = try XCTUnwrap(logger as? CombinedLogger)
+-        XCTAssertTrue(combinedLogger.combinedLoggers[0] is RemoteLogger)
+-        XCTAssertTrue(combinedLogger.combinedLoggers[1] is ConsoleLogger)
+-
+-        logger = Logger.create(with: Logger.Configuration(consoleLogFormat: nil), in: core)
+-        XCTAssertTrue(logger is RemoteLogger)
+-
+-        logger = Logger.create(
+-            with: Logger.Configuration(
+-                remoteSampleRate: 100,
+-                consoleLogFormat: .short
+-            ),
+-            in: core
++        let both = try XCTUnwrap(
++            Logger.create(with: Logger.Configuration(consoleLogFormat: .short), in: core) as? CombinedLogger
+         )
+-        combinedLogger = try XCTUnwrap(logger as? CombinedLogger)
+-        XCTAssertTrue(combinedLogger.combinedLoggers[0] is RemoteLogger)
+-        XCTAssertTrue(combinedLogger.combinedLoggers[1] is ConsoleLogger)
++        XCTAssertEqual(both.combinedLoggers.count, 2)
++        XCTAssertTrue(both.combinedLoggers[0] is RemoteLogger)
++        XCTAssertTrue(both.combinedLoggers[1] is ConsoleLogger)
+ 
+-        logger = Logger.create(
+-            with: Logger.Configuration(
+-                remoteSampleRate: 0,
+-                consoleLogFormat: .short
+-            ),
+-            in: core
+-        )
+-        XCTAssertTrue(logger is ConsoleLogger)
+-
+-        logger = Logger.create(
+-            with: Logger.Configuration(
+-                remoteSampleRate: 100,
+-                consoleLogFormat: nil
+-            ),
+-            in: core
++        let consoleOnly = try XCTUnwrap(
++            Logger.create(
++                with: Logger.Configuration(remoteSampleRate: 0, consoleLogFormat: .short),
++                in: core
++            ) as? CombinedLogger
+         )
+-        XCTAssertTrue(logger is RemoteLogger)
++        XCTAssertEqual(consoleOnly.combinedLoggers.count, 1)
++        XCTAssertTrue(consoleOnly.combinedLoggers.first is ConsoleLogger)
+ 
+-        logger = Logger.create(
+-            with: Logger.Configuration(
+-                remoteSampleRate: 0,
+-                consoleLogFormat: nil
+-            ),
+-            in: core
++        let memoryOnly = try XCTUnwrap(
++            Logger.create(with: Logger.Configuration(remoteSampleRate: 0), in: core) as? CombinedLogger
+         )
+-        XCTAssertTrue(logger is NOPLogger)
++        XCTAssertTrue(memoryOnly.combinedLoggers.isEmpty)
+     }
+ 
+     func testWhenCriticalLoggedFromInternal_itCallCompletionOnce() throws {
+@@ -177,7 +145,224 @@ class LoggerTests: XCTestCase {
+         let logger = Logger.create(with: config, in: core)
+ 
+         // Then
+-        let remoteLogger = try XCTUnwrap(logger as? RemoteLogger)
++        let remoteLogger = try XCTUnwrap((logger as? CombinedLogger)?.combinedLoggers.first as? RemoteLogger)
+         XCTAssertEqual(remoteLogger.configuration.sampler.samplingRate, 100)
+     }
++
++    func testRecordsAllLogLevelsWithMessageAndDate() throws {
++        let date = Date.mockDecember15th2019At10AMUTC()
++        var configuration = Logs.Configuration()
++        configuration.dateProvider = DateProviderMock(now: date)
++        Logs.enable(with: configuration, in: core)
++        let logger = Logger.create(in: core)
++        let buffer = try XCTUnwrap(core.get(feature: LogsFeature.self)).messageBuffer
++
++        logger.debug("debug")
++        logger.info("info")
++        logger.notice("notice")
++        logger.warn("warn")
++        logger.error("error")
++        logger.critical("critical")
++
++        XCTAssertEqual(buffer.getMessages(), [
++            .init(message: "debug", level: .debug, date: date),
++            .init(message: "info", level: .info, date: date),
++            .init(message: "notice", level: .notice, date: date),
++            .init(message: "warn", level: .warn, date: date),
++            .init(message: "error", level: .error, date: date),
++            .init(message: "critical", level: .critical, date: date),
++        ])
++        XCTAssertEqual(core.events(ofType: LogEvent.self).count, 6)
++    }
++
++    func testSharesLast50MessagesAcrossLoggers() throws {
++        let firstLogger = Logger.create(in: core)
++        let secondLogger = Logger.create(in: core)
++        let buffer = try XCTUnwrap(core.get(feature: LogsFeature.self)).messageBuffer
++
++        for index in 0..<125 {
++            let logger = index.isMultiple(of: 2) ? firstLogger : secondLogger
++            logger.info("message \(index)")
++        }
++
++        XCTAssertEqual(buffer.getMessages().map { $0.message }, (75..<125).map { "message \($0)" })
++    }
++
++    func testRecordsMessagesOnceForEveryOutputConfiguration() throws {
++        let configurations: [Logger.Configuration] = [
++            .init(),
++            .init(consoleLogFormat: .short),
++            .init(remoteSampleRate: 0, consoleLogFormat: .short),
++            .init(remoteSampleRate: 0),
++            .init(remoteLogThreshold: .critical),
++        ]
++        let buffer = try XCTUnwrap(core.get(feature: LogsFeature.self)).messageBuffer
++
++        for (index, configuration) in configurations.enumerated() {
++            let logger = Logger.create(with: configuration, in: core)
++            logger.info("message \(index)")
++        }
++
++        XCTAssertEqual(buffer.getMessages().map { $0.message }, (0..<5).map { "message \($0)" })
++        XCTAssertEqual(buffer.getMessages().map { $0.level }, Array(repeating: .info, count: 5))
++        XCTAssertEqual(core.events(ofType: LogEvent.self).count, 2)
++    }
++
++    func testRecordsInternalMessagesOnceAndCallsCompletionForEveryOutputConfiguration() throws {
++        let configurations: [Logger.Configuration] = [
++            .init(),
++            .init(consoleLogFormat: .short),
++            .init(remoteSampleRate: 0, consoleLogFormat: .short),
++            .init(remoteSampleRate: 0),
++        ]
++        let buffer = try XCTUnwrap(core.get(feature: LogsFeature.self)).messageBuffer
++
++        for (index, configuration) in configurations.enumerated() {
++            let logger = Logger.create(with: configuration, in: core)
++            logger._internal.log(
++                level: .warn,
++                message: "internal \(index)",
++                errorKind: "kind",
++                errorMessage: "error message",
++                stackTrace: "stack",
++                attributes: nil
++            )
++            let completion = expectation(description: "critical completion \(index)")
++            completion.assertForOverFulfill = true
++            logger._internal.critical(
++                message: "critical \(index)",
++                error: nil,
++                attributes: nil,
++                completionHandler: completion.fulfill
++            )
++            wait(for: [completion], timeout: 0.5)
++        }
++
++        XCTAssertEqual(buffer.getMessages().map { $0.message }, (0..<4).flatMap { ["internal \($0)", "critical \($0)"] })
++        XCTAssertEqual(buffer.getMessages().map { $0.level }, (0..<4).flatMap { _ in [LogLevel.warn, .critical] })
++    }
++
++    func testInternalCriticalCompletionIsImmediateWithAtMostOneOutput() {
++        let configurations: [Logger.Configuration] = [
++            .init(),
++            .init(remoteSampleRate: 0, consoleLogFormat: .short),
++            .init(remoteSampleRate: 0),
++        ]
++        for configuration in configurations {
++            let logger = Logger.create(with: configuration, in: core)
++            var completionCount = 0
++
++            logger._internal.critical(message: "critical", error: nil, attributes: nil) {
++                completionCount += 1
++            }
++
++            XCTAssertEqual(completionCount, 1)
++        }
++    }
++
++    func testMessageBuffersAreIsolatedBetweenCoreInstances() throws {
++        let otherCore = SingleFeatureCoreMock<LogsFeature>()
++        Logs.enable(in: otherCore)
++        let firstLogger = Logger.create(in: core)
++        let secondLogger = Logger.create(in: otherCore)
++
++        firstLogger.info("first core")
++        secondLogger.info("second core")
++
++        let firstBuffer = try XCTUnwrap(core.get(feature: LogsFeature.self)).messageBuffer
++        let secondBuffer = try XCTUnwrap(otherCore.get(feature: LogsFeature.self)).messageBuffer
++        XCTAssertEqual(firstBuffer.getMessages().map { $0.message }, ["first core"])
++        XCTAssertEqual(secondBuffer.getMessages().map { $0.message }, ["second core"])
++    }
++
++    func testConcurrentLoggingAndSnapshots() throws {
++        let loggers = (0..<8).map { _ in Logger.create(in: core) }
++        let buffer = try XCTUnwrap(core.get(feature: LogsFeature.self)).messageBuffer
++
++        DispatchQueue.concurrentPerform(iterations: 16) { worker in
++            for sequence in 0..<100 {
++                loggers[worker % loggers.count].info("\(worker):\(sequence)")
++                let snapshot = buffer.getMessages()
++                XCTAssertLessThanOrEqual(snapshot.count, 50)
++                XCTAssertEqual(Set(snapshot.map { $0.message }).count, snapshot.count)
++            }
++        }
++
++        let snapshot = buffer.getMessages()
++        XCTAssertEqual(snapshot.count, 50)
++        XCTAssertEqual(core.events(ofType: LogEvent.self).count, 1_600)
++        let expectedMessages = Set((0..<16).flatMap { worker in (0..<100).map { "\(worker):\($0)" } })
++        XCTAssertTrue(Set(snapshot.map { $0.message }).isSubset(of: expectedMessages))
++        XCTAssertTrue(snapshot.allSatisfy { $0.level == .info })
++        for worker in 0..<16 {
++            let prefix = "\(worker):"
++            let sequences = snapshot.compactMap { entry -> Int? in
++                return entry.message.hasPrefix(prefix) ? Int(entry.message.dropFirst(prefix.count)) : nil
++            }
++            XCTAssertEqual(sequences, sequences.sorted())
++        }
++
++        for index in 0..<50 {
++            loggers[0].info("tail \(index)")
++        }
++        XCTAssertEqual(buffer.getMessages().map { $0.message }, (0..<50).map { "tail \($0)" })
++    }
++}
++
++final class LogMessageBufferTests: XCTestCase {
++    func testInitiallyEmpty() {
++        XCTAssertTrue(LogMessageBuffer().getMessages().isEmpty)
++    }
++
++    func testKeepsMostRecent50MessagesInRecordingOrder() {
++        let buffer = LogMessageBuffer()
++        let date = Date.mockDecember15th2019At10AMUTC()
++        var expected: [LogMessageBuffer.Message] = []
++
++        for index in 0..<175 {
++            // Dates intentionally move backwards: ordering follows recording, not the clock.
++            let message = LogMessageBuffer.Message(
++                message: "message \(index)",
++                level: index.isMultiple(of: 2) ? .info : .error,
++                date: date.addingTimeInterval(-Double(index))
++            )
++            buffer.append(message: message.message, level: message.level, date: message.date)
++            expected.append(message)
++
++            XCTAssertEqual(buffer.getMessages(), Array(expected.suffix(50)))
++        }
++    }
++
++    func testSnapshotsAreIndependentOfTheBuffer() {
++        let buffer = LogMessageBuffer()
++        let date = Date.mockDecember15th2019At10AMUTC()
++        buffer.append(message: "first", level: .debug, date: date)
++        var snapshot = buffer.getMessages()
++
++        for index in 0..<50 {
++            buffer.append(message: "message \(index)", level: .info, date: date)
++        }
++
++        XCTAssertEqual(snapshot, [.init(message: "first", level: .debug, date: date)])
++        snapshot.removeAll()
++        XCTAssertEqual(buffer.getMessages().map { $0.message }, (0..<50).map { "message \($0)" })
++    }
++
++    func testConcurrentWritesDoNotLoseMessagesBeforeCapacityIsReached() {
++        let buffer = LogMessageBuffer()
++        let date = Date.mockDecember15th2019At10AMUTC()
++
++        DispatchQueue.concurrentPerform(iterations: 50) { index in
++            buffer.append(message: "message \(index)", level: .info, date: date.addingTimeInterval(Double(index)))
++        }
++
++        let snapshot = buffer.getMessages()
++        XCTAssertEqual(snapshot.count, 50)
++        XCTAssertEqual(Set(snapshot.map { $0.message }), Set((0..<50).map { "message \($0)" }))
++        for entry in snapshot {
++            let index = Int(entry.message.dropFirst("message ".count))!
++            XCTAssertEqual(entry.level, .info)
++            XCTAssertEqual(entry.date, date.addingTimeInterval(Double(index)))
++        }
++    }
+ }
+diff --git a/EVAL_REPORT.md b/EVAL_REPORT.md
+new file mode 100644
+index 0000000..46f8d81
+--- /dev/null
++++ b/EVAL_REPORT.md
+@@ -0,0 +1,18 @@
++# Summary
++
++Added an internal, thread-safe buffer holding the latest 50 log messages with their text, level, and date. Each Logs feature instance shares its buffer across its loggers. Snapshots are independent values ordered from oldest to newest recorded message; concurrent writes and eviction happen under one lock.
++
++Logger calls are recorded once before forwarding to remote or console outputs, including messages excluded from remote upload. Public and cross-platform logging paths are covered, and critical completion behavior is preserved.
++
++Added unit coverage for capacity and eviction, message fields, ordering, snapshot independence, multiple logger and SDK instances, output configurations, internal logging, and concurrent logging and snapshot reads. Updated an existing date test to advance its clock explicitly and verify buffered dates.
++
++Builds and tests were not run, as requested; this environment has no Xcode. Reviewed call sites across the repository. Existing Swift files were used, so Xcode project registration needs no changes. No network or git commands were used.
++
++# Files changed
++
++- `DatadogLogs/Sources/Logger.swift`
++- `DatadogLogs/Sources/LoggerProtocol.swift`
++- `DatadogLogs/Sources/Feature/LogsFeature.swift`
++- `DatadogLogs/Tests/LoggerTests.swift`
++- `DatadogCore/Tests/Datadog/LoggerTests.swift`
++- `EVAL_REPORT.md`
