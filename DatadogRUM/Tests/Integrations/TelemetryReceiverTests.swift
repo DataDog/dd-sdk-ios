@@ -366,6 +366,7 @@ class TelemetryReceiverTests: XCTestCase {
         let mauiVersion: String? = .mockRandom()
         let unrealVersion: String? = .mockRandom()
         let useClientSideStats: Bool? = .mockRandom()
+        let useDisallowList: Bool? = .mockRandom()
         let useFirstPartyHosts: Bool? = .mockRandom()
         let useLocalEncryption: Bool? = .mockRandom()
         let useProxy: Bool? = .mockRandom()
@@ -400,6 +401,7 @@ class TelemetryReceiverTests: XCTestCase {
             mauiVersion: mauiVersion,
             unrealVersion: unrealVersion,
             useClientSideStats: useClientSideStats,
+            useDisallowList: useDisallowList,
             useFirstPartyHosts: useFirstPartyHosts,
             useLocalEncryption: useLocalEncryption,
             useProxy: useProxy,
@@ -442,6 +444,7 @@ class TelemetryReceiverTests: XCTestCase {
         XCTAssertEqual(event?.telemetry.configuration.mauiVersion, mauiVersion)
         XCTAssertEqual(event?.telemetry.configuration.unrealVersion, unrealVersion)
         XCTAssertEqual(event?.telemetry.configuration.useClientSideStats, useClientSideStats)
+        XCTAssertEqual(event?.telemetry.configuration.useDisallowList, useDisallowList)
         XCTAssertEqual(event?.telemetry.configuration.useFirstPartyHosts, useFirstPartyHosts)
         XCTAssertEqual(event?.telemetry.configuration.useLocalEncryption, useLocalEncryption)
         XCTAssertEqual(event?.telemetry.configuration.useProxy, useProxy)

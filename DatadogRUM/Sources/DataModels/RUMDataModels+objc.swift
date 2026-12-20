@@ -1495,6 +1495,10 @@ public class objc_RUMErrorEventDD: NSObject {
         root.swiftModel.dd.debugIds?.map { objc_RUMErrorEventDDDebugIds(swiftModel: $0) }
     }
 
+    public var exceptionReplay: objc_RUMErrorEventDDExceptionReplay? {
+        root.swiftModel.dd.exceptionReplay != nil ? objc_RUMErrorEventDDExceptionReplay(root: root) : nil
+    }
+
     public var formatVersion: NSNumber {
         root.swiftModel.dd.formatVersion as NSNumber
     }
@@ -1579,6 +1583,45 @@ public class objc_RUMErrorEventDDDebugIds: NSObject {
     }
 }
 
+@objc(DDRUMErrorEventDDExceptionReplay)
+@objcMembers
+@_spi(objc)
+public class objc_RUMErrorEventDDExceptionReplay: NSObject {
+    internal let root: objc_RUMErrorEvent
+
+    internal init(root: objc_RUMErrorEvent) {
+        self.root = root
+    }
+
+    public var exceptionId: String {
+        root.swiftModel.dd.exceptionReplay!.exceptionId
+    }
+
+    public var frames: [objc_RUMErrorEventDDExceptionReplayFrames] {
+        root.swiftModel.dd.exceptionReplay!.frames.map { objc_RUMErrorEventDDExceptionReplayFrames(swiftModel: $0) }
+    }
+}
+
+@objc(DDRUMErrorEventDDExceptionReplayFrames)
+@objcMembers
+@_spi(objc)
+public class objc_RUMErrorEventDDExceptionReplayFrames: NSObject {
+    internal var swiftModel: RUMErrorEvent.DD.ExceptionReplay.Frames
+    internal var root: objc_RUMErrorEventDDExceptionReplayFrames { self }
+
+    internal init(swiftModel: RUMErrorEvent.DD.ExceptionReplay.Frames) {
+        self.swiftModel = swiftModel
+    }
+
+    public var index: NSNumber {
+        root.swiftModel.index as NSNumber
+    }
+
+    public var snapshotId: String {
+        root.swiftModel.snapshotId
+    }
+}
+
 @objc(DDRUMErrorEventDDProfiling)
 @objcMembers
 @_spi(objc)
@@ -1587,6 +1630,10 @@ public class objc_RUMErrorEventDDProfiling: NSObject {
 
     internal init(root: objc_RUMErrorEvent) {
         self.root = root
+    }
+
+    public var collectionType: objc_RUMErrorEventDDProfilingCollectionType {
+        .init(swift: root.swiftModel.dd.profiling!.collectionType)
     }
 
     public var errorReason: objc_RUMErrorEventDDProfilingErrorReason {
@@ -1600,6 +1647,27 @@ public class objc_RUMErrorEventDDProfiling: NSObject {
     public var status: objc_RUMErrorEventDDProfilingStatus {
         .init(swift: root.swiftModel.dd.profiling!.status)
     }
+}
+
+@objc(DDRUMErrorEventDDProfilingCollectionType)
+@_spi(objc)
+public enum objc_RUMErrorEventDDProfilingCollectionType: Int {
+    internal init(swift: DDProfiling.CollectionType?) {
+        switch swift {
+        case nil: self = .none
+        case .early?: self = .early
+        }
+    }
+
+    internal var toSwift: DDProfiling.CollectionType? {
+        switch self {
+        case .none: return nil
+        case .early: return .early
+        }
+    }
+
+    case none
+    case early
 }
 
 @objc(DDRUMErrorEventDDProfilingErrorReason)
@@ -2294,6 +2362,10 @@ public class objc_RUMErrorEventError: NSObject {
         root.swiftModel.error.csp != nil ? objc_RUMErrorEventErrorCSP(root: root) : nil
     }
 
+    public var debugInfoCaptured: objc_RUMErrorEventErrorDebugInfoCaptured {
+        .init(swift: root.swiftModel.error.debugInfoCaptured)
+    }
+
     public var fingerprint: String? {
         set { root.swiftModel.error.fingerprint = newValue }
         get { root.swiftModel.error.fingerprint }
@@ -2541,6 +2613,27 @@ public enum objc_RUMErrorEventErrorCSPDisposition: Int {
     case none
     case enforce
     case report
+}
+
+@objc(DDRUMErrorEventErrorDebugInfoCaptured)
+@_spi(objc)
+public enum objc_RUMErrorEventErrorDebugInfoCaptured: Int {
+    internal init(swift: RUMErrorEvent.Error.DebugInfoCaptured?) {
+        switch swift {
+        case nil: self = .none
+        case .`true`?: self = .`true`
+        }
+    }
+
+    internal var toSwift: RUMErrorEvent.Error.DebugInfoCaptured? {
+        switch self {
+        case .none: return nil
+        case .`true`: return .`true`
+        }
+    }
+
+    case none
+    case `true`
 }
 
 @objc(DDRUMErrorEventErrorHandling)
@@ -3652,6 +3745,10 @@ public class objc_RUMLongTaskEventDDProfiling: NSObject {
         self.root = root
     }
 
+    public var collectionType: objc_RUMLongTaskEventDDProfilingCollectionType {
+        .init(swift: root.swiftModel.dd.profiling!.collectionType)
+    }
+
     public var errorReason: objc_RUMLongTaskEventDDProfilingErrorReason {
         .init(swift: root.swiftModel.dd.profiling!.errorReason)
     }
@@ -3663,6 +3760,27 @@ public class objc_RUMLongTaskEventDDProfiling: NSObject {
     public var status: objc_RUMLongTaskEventDDProfilingStatus {
         .init(swift: root.swiftModel.dd.profiling!.status)
     }
+}
+
+@objc(DDRUMLongTaskEventDDProfilingCollectionType)
+@_spi(objc)
+public enum objc_RUMLongTaskEventDDProfilingCollectionType: Int {
+    internal init(swift: DDProfiling.CollectionType?) {
+        switch swift {
+        case nil: self = .none
+        case .early?: self = .early
+        }
+    }
+
+    internal var toSwift: DDProfiling.CollectionType? {
+        switch self {
+        case .none: return nil
+        case .early: return .early
+        }
+    }
+
+    case none
+    case early
 }
 
 @objc(DDRUMLongTaskEventDDProfilingErrorReason)
@@ -8919,6 +9037,10 @@ public class objc_RUMViewEventDDProfiling: NSObject {
         self.root = root
     }
 
+    public var collectionType: objc_RUMViewEventDDProfilingCollectionType {
+        .init(swift: root.swiftModel.dd.profiling!.collectionType)
+    }
+
     public var errorReason: objc_RUMViewEventDDProfilingErrorReason {
         .init(swift: root.swiftModel.dd.profiling!.errorReason)
     }
@@ -8930,6 +9052,27 @@ public class objc_RUMViewEventDDProfiling: NSObject {
     public var status: objc_RUMViewEventDDProfilingStatus {
         .init(swift: root.swiftModel.dd.profiling!.status)
     }
+}
+
+@objc(DDRUMViewEventDDProfilingCollectionType)
+@_spi(objc)
+public enum objc_RUMViewEventDDProfilingCollectionType: Int {
+    internal init(swift: DDProfiling.CollectionType?) {
+        switch swift {
+        case nil: self = .none
+        case .early?: self = .early
+        }
+    }
+
+    internal var toSwift: DDProfiling.CollectionType? {
+        switch self {
+        case .none: return nil
+        case .early: return .early
+        }
+    }
+
+    case none
+    case early
 }
 
 @objc(DDRUMViewEventDDProfilingErrorReason)
@@ -11150,6 +11293,10 @@ public class objc_RUMViewUpdateEventDDProfiling: NSObject {
         self.root = root
     }
 
+    public var collectionType: objc_RUMViewUpdateEventDDProfilingCollectionType {
+        .init(swift: root.swiftModel.dd.profiling!.collectionType)
+    }
+
     public var errorReason: objc_RUMViewUpdateEventDDProfilingErrorReason {
         .init(swift: root.swiftModel.dd.profiling!.errorReason)
     }
@@ -11161,6 +11308,27 @@ public class objc_RUMViewUpdateEventDDProfiling: NSObject {
     public var status: objc_RUMViewUpdateEventDDProfilingStatus {
         .init(swift: root.swiftModel.dd.profiling!.status)
     }
+}
+
+@objc(DDRUMViewUpdateEventDDProfilingCollectionType)
+@_spi(objc)
+public enum objc_RUMViewUpdateEventDDProfilingCollectionType: Int {
+    internal init(swift: DDProfiling.CollectionType?) {
+        switch swift {
+        case nil: self = .none
+        case .early?: self = .early
+        }
+    }
+
+    internal var toSwift: DDProfiling.CollectionType? {
+        switch self {
+        case .none: return nil
+        case .early: return .early
+        }
+    }
+
+    case none
+    case early
 }
 
 @objc(DDRUMViewUpdateEventDDProfilingErrorReason)
@@ -13288,6 +13456,10 @@ public class objc_RUMVitalAppLaunchEventDDProfiling: NSObject {
         self.root = root
     }
 
+    public var collectionType: objc_RUMVitalAppLaunchEventDDProfilingCollectionType {
+        .init(swift: root.swiftModel.dd.profiling!.collectionType)
+    }
+
     public var errorReason: objc_RUMVitalAppLaunchEventDDProfilingErrorReason {
         .init(swift: root.swiftModel.dd.profiling!.errorReason)
     }
@@ -13299,6 +13471,27 @@ public class objc_RUMVitalAppLaunchEventDDProfiling: NSObject {
     public var status: objc_RUMVitalAppLaunchEventDDProfilingStatus {
         .init(swift: root.swiftModel.dd.profiling!.status)
     }
+}
+
+@objc(DDRUMVitalAppLaunchEventDDProfilingCollectionType)
+@_spi(objc)
+public enum objc_RUMVitalAppLaunchEventDDProfilingCollectionType: Int {
+    internal init(swift: DDProfiling.CollectionType?) {
+        switch swift {
+        case nil: self = .none
+        case .early?: self = .early
+        }
+    }
+
+    internal var toSwift: DDProfiling.CollectionType? {
+        switch self {
+        case .none: return nil
+        case .early: return .early
+        }
+    }
+
+    case none
+    case early
 }
 
 @objc(DDRUMVitalAppLaunchEventDDProfilingErrorReason)
@@ -14518,6 +14711,10 @@ public class objc_RUMVitalDurationEventDDProfiling: NSObject {
         self.root = root
     }
 
+    public var collectionType: objc_RUMVitalDurationEventDDProfilingCollectionType {
+        .init(swift: root.swiftModel.dd.profiling!.collectionType)
+    }
+
     public var errorReason: objc_RUMVitalDurationEventDDProfilingErrorReason {
         .init(swift: root.swiftModel.dd.profiling!.errorReason)
     }
@@ -14529,6 +14726,27 @@ public class objc_RUMVitalDurationEventDDProfiling: NSObject {
     public var status: objc_RUMVitalDurationEventDDProfilingStatus {
         .init(swift: root.swiftModel.dd.profiling!.status)
     }
+}
+
+@objc(DDRUMVitalDurationEventDDProfilingCollectionType)
+@_spi(objc)
+public enum objc_RUMVitalDurationEventDDProfilingCollectionType: Int {
+    internal init(swift: DDProfiling.CollectionType?) {
+        switch swift {
+        case nil: self = .none
+        case .early?: self = .early
+        }
+    }
+
+    internal var toSwift: DDProfiling.CollectionType? {
+        switch self {
+        case .none: return nil
+        case .early: return .early
+        }
+    }
+
+    case none
+    case early
 }
 
 @objc(DDRUMVitalDurationEventDDProfilingErrorReason)
@@ -15687,6 +15905,10 @@ public class objc_RUMVitalOperationStepEventDDProfiling: NSObject {
         self.root = root
     }
 
+    public var collectionType: objc_RUMVitalOperationStepEventDDProfilingCollectionType {
+        .init(swift: root.swiftModel.dd.profiling!.collectionType)
+    }
+
     public var errorReason: objc_RUMVitalOperationStepEventDDProfilingErrorReason {
         .init(swift: root.swiftModel.dd.profiling!.errorReason)
     }
@@ -15698,6 +15920,27 @@ public class objc_RUMVitalOperationStepEventDDProfiling: NSObject {
     public var status: objc_RUMVitalOperationStepEventDDProfilingStatus {
         .init(swift: root.swiftModel.dd.profiling!.status)
     }
+}
+
+@objc(DDRUMVitalOperationStepEventDDProfilingCollectionType)
+@_spi(objc)
+public enum objc_RUMVitalOperationStepEventDDProfilingCollectionType: Int {
+    internal init(swift: DDProfiling.CollectionType?) {
+        switch swift {
+        case nil: self = .none
+        case .early?: self = .early
+        }
+    }
+
+    internal var toSwift: DDProfiling.CollectionType? {
+        switch self {
+        case .none: return nil
+        case .early: return .early
+        }
+    }
+
+    case none
+    case early
 }
 
 @objc(DDRUMVitalOperationStepEventDDProfilingErrorReason)
@@ -17406,6 +17649,11 @@ public class objc_TelemetryConfigurationEventTelemetryConfiguration: NSObject {
         root.swiftModel.telemetry.configuration.useCrossSiteSessionCookie as NSNumber?
     }
 
+    public var useDisallowList: NSNumber? {
+        set { root.swiftModel.telemetry.configuration.useDisallowList = newValue?.boolValue }
+        get { root.swiftModel.telemetry.configuration.useDisallowList as NSNumber? }
+    }
+
     public var useExcludedActivityUrls: NSNumber? {
         root.swiftModel.telemetry.configuration.useExcludedActivityUrls as NSNumber?
     }
@@ -18550,4 +18798,4 @@ public class objc_TelemetryErrorEventView: NSObject {
 
 // swiftlint:enable force_unwrapping
 
-// Generated from https://github.com/DataDog/rum-events-format/tree/fd2e0202814580d211866a6f3c42cb5e9db075a9
+// Generated from https://github.com/DataDog/rum-events-format/tree/9c50236424cac85eda1d9f5ad4717affc24b4097
