@@ -623,7 +623,7 @@ class AppHangsMonitorTests: XCTestCase {
         watchdogThread.delegate?.hangStarted(.mockWith(startDate: currentDate.secondsAgo(1)))
 
         // When
-        XCTAssertFalse(monitor.receive(message: .payload(viewDuringHang), from: NOPDatadogCore()), "It must not block the message propagation")
+        XCTAssertFalse(monitor.receive(message: .payload(RUMViewEventPayload(viewDuringHang)), from: NOPDatadogCore()), "It must not block the message propagation")
         monitor.stop()
         let nextMonitor = startMonitorInAnotherProcess(now: currentDate)
         defer { nextMonitor.stop() }
@@ -647,9 +647,9 @@ class AppHangsMonitorTests: XCTestCase {
         watchdogThread.delegate?.hangStarted(.mockWith(startDate: currentDate.secondsAgo(1)))
 
         // When
-        _ = monitor.receive(message: .payload(RUMViewEvent.mockRandomWith(viewID: viewID, documentVersion: 7)), from: NOPDatadogCore())
-        _ = monitor.receive(message: .payload(RUMViewEvent.mockRandomWith(viewID: viewID, documentVersion: 3)), from: NOPDatadogCore())
-        _ = monitor.receive(message: .payload(RUMViewEvent.mockRandomWith(viewID: .mockRandom(), documentVersion: 9)), from: NOPDatadogCore())
+        _ = monitor.receive(message: .payload(RUMViewEventPayload(RUMViewEvent.mockRandomWith(viewID: viewID, documentVersion: 7))), from: NOPDatadogCore())
+        _ = monitor.receive(message: .payload(RUMViewEventPayload(RUMViewEvent.mockRandomWith(viewID: viewID, documentVersion: 3))), from: NOPDatadogCore())
+        _ = monitor.receive(message: .payload(RUMViewEventPayload(RUMViewEvent.mockRandomWith(viewID: .mockRandom(), documentVersion: 9))), from: NOPDatadogCore())
         monitor.stop()
         let nextMonitor = startMonitorInAnotherProcess(now: currentDate)
         defer { nextMonitor.stop() }
@@ -700,14 +700,14 @@ class AppHangsMonitorTests: XCTestCase {
         fatalErrorContext.view = view
 
         // When
-        _ = monitor.receive(message: .payload(RUMViewEvent.mockRandomWith(viewID: view.view.id, documentVersion: 4)), from: NOPDatadogCore())
+        _ = monitor.receive(message: .payload(RUMViewEventPayload(RUMViewEvent.mockRandomWith(viewID: view.view.id, documentVersion: 4))), from: NOPDatadogCore())
         XCTAssertNil(featureScope.dataStoreMock.value(forKey: RUMDataStore.Key.fatalAppHangKey.rawValue))
 
         // When
         let hang: AppHang = .mockRandom()
         watchdogThread.delegate?.hangStarted(hang)
         watchdogThread.delegate?.hangEnded(hang, duration: .mockAny())
-        _ = monitor.receive(message: .payload(RUMViewEvent.mockRandomWith(viewID: view.view.id, documentVersion: 5)), from: NOPDatadogCore())
+        _ = monitor.receive(message: .payload(RUMViewEventPayload(RUMViewEvent.mockRandomWith(viewID: view.view.id, documentVersion: 5))), from: NOPDatadogCore())
 
         // Then
         XCTAssertNil(featureScope.dataStoreMock.value(forKey: RUMDataStore.Key.fatalAppHangKey.rawValue))
@@ -722,11 +722,11 @@ class AppHangsMonitorTests: XCTestCase {
         fatalErrorContext.view = view
         let hang: AppHang = .mockRandom()
         watchdogThread.delegate?.hangStarted(hang)
-        _ = monitor.receive(message: .payload(RUMViewEvent.mockRandomWith(viewID: view.view.id, documentVersion: 4)), from: NOPDatadogCore())
+        _ = monitor.receive(message: .payload(RUMViewEventPayload(RUMViewEvent.mockRandomWith(viewID: view.view.id, documentVersion: 4))), from: NOPDatadogCore())
 
         // When
         watchdogThread.delegate?.hangCancelled(hang)
-        _ = monitor.receive(message: .payload(RUMViewEvent.mockRandomWith(viewID: view.view.id, documentVersion: 5)), from: NOPDatadogCore())
+        _ = monitor.receive(message: .payload(RUMViewEventPayload(RUMViewEvent.mockRandomWith(viewID: view.view.id, documentVersion: 5))), from: NOPDatadogCore())
 
         // Then
         XCTAssertNil(featureScope.dataStoreMock.value(forKey: RUMDataStore.Key.fatalAppHangKey.rawValue))
@@ -745,7 +745,7 @@ class AppHangsMonitorTests: XCTestCase {
 
         // When
         featureScope.contextMock.trackingConsent = .mockRandom(otherThan: .granted)
-        _ = monitor.receive(message: .payload(RUMViewEvent.mockRandomWith(viewID: viewID, documentVersion: 7)), from: NOPDatadogCore())
+        _ = monitor.receive(message: .payload(RUMViewEventPayload(RUMViewEvent.mockRandomWith(viewID: viewID, documentVersion: 7))), from: NOPDatadogCore())
         monitor.stop()
         let nextMonitor = startMonitorInAnotherProcess(now: currentDate)
         defer { nextMonitor.stop() }

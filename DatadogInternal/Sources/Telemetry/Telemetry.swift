@@ -162,6 +162,9 @@ public struct UsageTelemetry: SampledTelemetry {
         /// addViewLoadingTime API
         case addViewLoadingTime(ViewLoadingTime)
         /// addOperationStepVital API
+        case operationStepVital(OperationStepVital)
+        /// addOperationStepVital API
+        @available(*, deprecated, message: "Use `operationStepVital`. The RUM telemetry model will move to DatadogRUM in the next major version.")
         case addOperationStepVital(TelemetryUsageEvent.Telemetry.Usage.TelemetryCommonFeaturesUsage.AddOperationStepVital)
         /// GraphQL request detected
         case addGraphQLRequest

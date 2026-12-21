@@ -295,12 +295,12 @@ private extension DatadogProfiler {
             attributes = message.attributes
 
             // Capture vitals like TTFD that are not operation steps.
-            if message.operation.stepType == nil {
+            if message.operation.operationStepType == nil {
                 currentRUMVitals[message.operation.key] = message.operation
-            } else if message.operation.stepType == .start {
+            } else if message.operation.operationStepType == .start {
                 currentRUMVitals[message.operation.key] = message.operation
                 updateProfilerState(canProfile: shouldKeepProfilerRunning())
-            } else if message.operation.stepType == .end {
+            } else if message.operation.operationStepType == .end {
                 if var startVital = currentRUMVitals[message.operation.key] {
                     // Add duration to vital to help Profiling backend label correctly the samples of this vital
                     let duration = message.operation.date.timeIntervalSince(startVital.date)
@@ -610,7 +610,7 @@ private extension DatadogProfiler {
 
     var canWriteProfile: Bool {
         // Custom profiling is only handled by operation steps
-        let hasCustomProfilingData = currentRUMVitals.contains { $0.value.stepType == .start }
+        let hasCustomProfilingData = currentRUMVitals.contains { $0.value.operationStepType == .start }
         let hasContinuousProfilingVitals = operation == .continuousProfiling && currentRUMVitals.isEmpty == false
         let hasContinuousProfilingEvents = profilingSamplerProvider.continuousProfilingSampled == true
             && (hangs.isEmpty == false || longTasks.isEmpty == false)
@@ -728,16 +728,16 @@ private extension DurationEvent {
 
 private extension Dictionary where Key == String, Value == Vital {
     func ongoingOperations() -> [String: Vital] {
-        filter { $0.value.stepType == .start && $0.value.duration == nil }
+        filter { $0.value.operationStepType == .start && $0.value.duration == nil }
     }
 
     func hasCompletedOperations() -> Bool {
-        contains { $0.value.stepType == .start && $0.value.duration != nil }
+        contains { $0.value.operationStepType == .start && $0.value.duration != nil }
     }
 
     func hasCompletedAllOperations() -> Bool {
         hasCompletedOperations()
-            && contains { $0.value.stepType == .start && $0.value.duration == nil } == false
+            && contains { $0.value.operationStepType == .start && $0.value.duration == nil } == false
     }
 }
 

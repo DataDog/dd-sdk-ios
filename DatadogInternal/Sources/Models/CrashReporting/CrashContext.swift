@@ -77,8 +77,18 @@ public struct CrashContext: Codable, Equatable {
     /// Denotes the mobile application's process type, such as its main process or an app extension process.
     public let applicationBundleType: BundleType
 
+    /// The last RUM view in crashed app process, type-erased.
+    ///
+    /// The RUM module writes it and reads it back. Other modules do not need its concrete type.
+    /// It is encoded under the `lastRUMViewEvent` key, so contexts persisted by older SDK versions stay readable.
+    public var lastRUMView: AnyCodable?
+
     /// The last RUM view in crashed app process.
-    public var lastRUMViewEvent: RUMViewEvent?
+    @available(*, deprecated, message: "Use `lastRUMView`. The RUM view model will move to DatadogRUM in the next major version.")
+    public var lastRUMViewEvent: RUMViewEvent? {
+        get { try? lastRUMView?.decode(RUMViewEvent.self) }
+        set { lastRUMView = newValue.map { AnyCodable($0) } }
+    }
 
     /// State of the last RUM session in crashed app process.
     public var lastRUMSessionState: RUMSessionState?
@@ -111,7 +121,7 @@ public struct CrashContext: Codable, Equatable {
         carrierInfo: CarrierInfo?,
         lastIsAppInForeground: Bool,
         appLaunchDate: Date?,
-        lastRUMViewEvent: RUMViewEvent?,
+        lastRUMView: AnyCodable?,
         lastRUMSessionState: RUMSessionState?,
         lastRUMAttributes: RUMEventAttributes?,
         lastLogAttributes: LogEventAttributes?,
@@ -137,7 +147,7 @@ public struct CrashContext: Codable, Equatable {
         self.appLaunchDate = appLaunchDate
         self.remoteConfigurationId = remoteConfigurationId
         self.applicationBundleType = applicationBundleType
-        self.lastRUMViewEvent = lastRUMViewEvent
+        self.lastRUMView = lastRUMView
         self.lastRUMSessionState = lastRUMSessionState
         self.lastRUMAttributes = lastRUMAttributes
         self.lastLogAttributes = lastLogAttributes
@@ -146,7 +156,7 @@ public struct CrashContext: Codable, Equatable {
 
     public init(
         _ context: DatadogContext,
-        lastRUMViewEvent: RUMViewEvent?,
+        lastRUMView: AnyCodable?,
         lastRUMSessionState: RUMSessionState?,
         lastRUMAttributes: RUMEventAttributes?,
         lastLogAttributes: LogEventAttributes?,
@@ -170,13 +180,114 @@ public struct CrashContext: Codable, Equatable {
         self.remoteConfigurationId = context.remoteConfigurationId
         self.applicationBundleType = context.applicationBundleType
 
-        self.lastRUMViewEvent = lastRUMViewEvent
+        self.lastRUMView = lastRUMView
         self.lastRUMSessionState = lastRUMSessionState
         self.lastRUMAttributes = lastRUMAttributes
         self.lastLogAttributes = lastLogAttributes
         self.isRUMSessionStopped = isRUMSessionStopped
 
         self.appLaunchDate = context.launchInfo.launchPhaseDates[.processLaunch]
+    }
+
+    @available(*, deprecated, message: "Use `init(..., lastRUMView:, ...)`. The RUM view model will move to DatadogRUM in the next major version.")
+    public init(
+        serverTimeOffset: TimeInterval,
+        service: String,
+        env: String,
+        version: String,
+        buildNumber: String,
+        device: Device,
+        os: OperatingSystem,
+        sdkVersion: String,
+        source: String,
+        trackingConsent: TrackingConsent,
+        userInfo: UserInfo?,
+        accountInfo: AccountInfo?,
+        networkConnectionInfo: NetworkConnectionInfo?,
+        carrierInfo: CarrierInfo?,
+        lastIsAppInForeground: Bool,
+        appLaunchDate: Date?,
+        lastRUMViewEvent: RUMViewEvent?,
+        lastRUMSessionState: RUMSessionState?,
+        lastRUMAttributes: RUMEventAttributes?,
+        lastLogAttributes: LogEventAttributes?,
+        remoteConfigurationId: String? = nil,
+        applicationBundleType: BundleType = .iOSApp,
+        isRUMSessionStopped: Bool = false
+    ) {
+        self.init(
+            serverTimeOffset: serverTimeOffset,
+            service: service,
+            env: env,
+            version: version,
+            buildNumber: buildNumber,
+            device: device,
+            os: os,
+            sdkVersion: sdkVersion,
+            source: source,
+            trackingConsent: trackingConsent,
+            userInfo: userInfo,
+            accountInfo: accountInfo,
+            networkConnectionInfo: networkConnectionInfo,
+            carrierInfo: carrierInfo,
+            lastIsAppInForeground: lastIsAppInForeground,
+            appLaunchDate: appLaunchDate,
+            lastRUMView: lastRUMViewEvent.map { AnyCodable($0) },
+            lastRUMSessionState: lastRUMSessionState,
+            lastRUMAttributes: lastRUMAttributes,
+            lastLogAttributes: lastLogAttributes,
+            remoteConfigurationId: remoteConfigurationId,
+            applicationBundleType: applicationBundleType,
+            isRUMSessionStopped: isRUMSessionStopped
+        )
+    }
+
+    @available(*, deprecated, message: "Use `init(_:lastRUMView:...)`. The RUM view model will move to DatadogRUM in the next major version.")
+    public init(
+        _ context: DatadogContext,
+        lastRUMViewEvent: RUMViewEvent?,
+        lastRUMSessionState: RUMSessionState?,
+        lastRUMAttributes: RUMEventAttributes?,
+        lastLogAttributes: LogEventAttributes?,
+        isRUMSessionStopped: Bool = false
+    ) {
+        self.init(
+            context,
+            lastRUMView: lastRUMViewEvent.map { AnyCodable($0) },
+            lastRUMSessionState: lastRUMSessionState,
+            lastRUMAttributes: lastRUMAttributes,
+            lastLogAttributes: lastLogAttributes,
+            isRUMSessionStopped: isRUMSessionStopped
+        )
+    }
+
+    // MARK: - Codable
+
+    enum CodingKeys: String, CodingKey {
+        case appLaunchDate
+        case serverTimeOffset
+        case service
+        case env
+        case version
+        case buildNumber
+        case device
+        case os
+        case sdkVersion
+        case source
+        case trackingConsent
+        case userInfo
+        case accountInfo
+        case networkConnectionInfo
+        case carrierInfo
+        case lastIsAppInForeground
+        case remoteConfigurationId
+        case applicationBundleType
+        // Keep the historical key: crash contexts persisted by older SDK versions use it.
+        case lastRUMView = "lastRUMViewEvent"
+        case lastRUMSessionState
+        case lastLogAttributes
+        case lastRUMAttributes
+        case isRUMSessionStopped
     }
 
     public init(from decoder: Decoder) throws {
@@ -201,7 +312,7 @@ public struct CrashContext: Codable, Equatable {
         // Older, already-persisted crash contexts predate this field, so it must be decoded
         // leniently to avoid dropping crash reports captured by a prior SDK version.
         applicationBundleType = try container.decodeIfPresent(BundleType.self, forKey: .applicationBundleType) ?? .iOSApp
-        lastRUMViewEvent = try container.decodeIfPresent(RUMViewEvent.self, forKey: .lastRUMViewEvent)
+        lastRUMView = try container.decodeIfPresent(AnyCodable.self, forKey: .lastRUMView)
         lastRUMSessionState = try container.decodeIfPresent(RUMSessionState.self, forKey: .lastRUMSessionState)
         lastLogAttributes = try container.decodeIfPresent(LogEventAttributes.self, forKey: .lastLogAttributes)
         lastRUMAttributes = try container.decodeIfPresent(RUMEventAttributes.self, forKey: .lastRUMAttributes)

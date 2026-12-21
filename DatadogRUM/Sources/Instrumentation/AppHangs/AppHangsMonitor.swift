@@ -112,7 +112,8 @@ extension AppHangsMonitor: FeatureMessageReceiver {
     ///   - core: The core instance.
     /// - Returns: Always `false`, because it doesn't block the message propagation.
     func receive(message: FeatureMessage, from core: DatadogCoreProtocol) -> Bool {
-        if case let .payload(view as RUMViewEvent) = message {
+        if case let .payload(payload as RUMViewEventPayload) = message,
+           let view = try? payload.viewEvent.decode(RUMViewEvent.self) {
             fatalHangsHandler.update(view: view)
         }
         return false

@@ -99,7 +99,7 @@ internal struct CrashReportReceiver: FeatureMessageReceiver {
         }
 
         // RUMM-2516 if a cross-platform crash was reported, do not send its native version
-        if var lastRUMViewEvent = context.lastRUMViewEvent {
+        if var lastRUMViewEvent = decodeLastRUMViewEvent(from: context) {
             if let lastRUMAttributes = context.lastRUMAttributes {
                 // RUM-3588: If last RUM attributes are available, use them to replace view attributes as we know that
                 // global RUM attributes can be updated more often than attributes in `lastRUMView`.
@@ -120,12 +120,39 @@ internal struct CrashReportReceiver: FeatureMessageReceiver {
             return true
         }
 
+        // RUMM-2516 also applies when the last view cannot be decoded: read the crash count from the JSON tree.
+        if Self.crashCount(inUndecodedView: context.lastRUMView) >= 1 {
+            DD.logger.debug("There was a crash in previous session, but it is ignored due to another crash already present in the last view.")
+            return false
+        }
+
         if let lastRUMSessionState = context.lastRUMSessionState {
             sendCrashReportToPreviousSession(report, crashContext: context, lastRUMSessionStateInPreviousSession: lastRUMSessionState, using: adjustedCrashTimings)
             return true
         }
 
         return sendCrashReportToNewSession(report, crashContext: context, using: adjustedCrashTimings)
+    }
+
+    /// Decodes the type-erased last RUM view of the crash context.
+    /// A decoding failure is reported to telemetry, and the crash is then handled as if no view was active.
+    private func decodeLastRUMViewEvent(from context: CrashContext) -> RUMViewEvent? {
+        guard let lastRUMView = context.lastRUMView else {
+            return nil
+        }
+        do {
+            return try lastRUMView.decode(RUMViewEvent.self)
+        } catch {
+            featureScope.telemetry.error("Failed to decode the last RUM view event from the crash context", error: error)
+            return nil
+        }
+    }
+
+    /// Reads `view.crash.count` from a type-erased view that cannot be decoded as `RUMViewEvent`.
+    private static func crashCount(inUndecodedView view: AnyCodable?) -> Int {
+        let viewAttributes = (view?.value as? [String: Any])?["view"] as? [String: Any]
+        let crash = viewAttributes?["crash"] as? [String: Any]
+        return (crash?["count"] as? NSNumber)?.intValue ?? 0
     }
 
     /// If the crash occurred in an existing RUM session and we know its `lastRUMViewEvent` we send the error using that session UUID and link

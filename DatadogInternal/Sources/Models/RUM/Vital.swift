@@ -31,7 +31,12 @@ public struct Vital: Encodable, Equatable {
     /// Operation key of the vital
     public let operationKey: String?
     /// Step type of the vital ["start", "end"]
-    public let stepType: RUMVitalOperationStepEvent.Vital.StepType?
+    public let operationStepType: StepType?
+    /// Step type of the vital ["start", "end"]
+    @available(*, deprecated, message: "Use `operationStepType`. The RUM vital model will move to DatadogRUM in the next major version.")
+    public var stepType: RUMVitalOperationStepEvent.Vital.StepType? {
+        operationStepType.flatMap { RUMVitalOperationStepEvent.Vital.StepType(rawValue: $0.rawValue) }
+    }
     /// Date when the vital was created
     public let date: Date
     /// Interval between device and server time.
@@ -45,7 +50,7 @@ public struct Vital: Encodable, Equatable {
         id: String,
         name: String,
         operationKey: String? = nil,
-        stepType: RUMVitalOperationStepEvent.Vital.StepType? = nil,
+        operationStepType: StepType? = nil,
         date: Date = Date(),
         serverTimeOffset: TimeInterval = .zero,
         duration: Int64? = nil
@@ -53,11 +58,32 @@ public struct Vital: Encodable, Equatable {
         self.id = id
         self.name = name
         self.operationKey = operationKey
-        self.stepType = stepType
+        self.operationStepType = operationStepType
         self.date = date
         self.serverTimeOffset = serverTimeOffset
         self.duration = duration
         self.key = "\(name)-\(operationKey ?? "")"
+    }
+
+    @available(*, deprecated, message: "Use `init(id:name:operationKey:operationStepType:date:serverTimeOffset:duration:)`. The RUM vital model will move to DatadogRUM in the next major version.")
+    public init(
+        id: String,
+        name: String,
+        operationKey: String? = nil,
+        stepType: RUMVitalOperationStepEvent.Vital.StepType?,
+        date: Date = Date(),
+        serverTimeOffset: TimeInterval = .zero,
+        duration: Int64? = nil
+    ) {
+        self.init(
+            id: id,
+            name: name,
+            operationKey: operationKey,
+            operationStepType: stepType.flatMap { StepType(rawValue: $0.rawValue) },
+            date: date,
+            serverTimeOffset: serverTimeOffset,
+            duration: duration
+        )
     }
 
     public func encode(to encoder: Encoder) throws {
