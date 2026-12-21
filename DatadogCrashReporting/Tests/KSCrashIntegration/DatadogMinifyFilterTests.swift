@@ -48,47 +48,6 @@ class DatadogMinifyFilterTests: XCTestCase {
         try XCTAssertEqual(binaryImages[1].value(forKey: .imageAddress), 8_192)
     }
 
-    func testMinify_HandlesMultipleThreadsAndRecrashReport() throws {
-        // Given
-        let filter = DatadogMinifyFilter()
-        let json = """
-        {
-            "crash": {
-                "threads": [
-                    {"backtrace": {"contents": [{"object_addr": 4096}]}},
-                    {"backtrace": {"contents": [{"object_addr": 8192}]}}
-                ]
-            },
-            "recrash_report": {
-                "crash": {
-                    "threads": [
-                        {"backtrace": {"contents": [{"object_addr": 12288}]}}
-                    ]
-                }
-            },
-            "binary_images": [
-                {"image_addr": 4096},
-                {"image_addr": 8192},
-                {"image_addr": 12288},
-                {"image_addr": 36864}
-            ]
-        }
-        """.data(using: .utf8)!
-
-        let dict = try XCTUnwrap(JSONSerialization.jsonObject(with: json) as? [String: Any])
-        let report = CrashFieldDictionary(from: dict)
-
-        // When
-        let minified = try filter.minify(report: report)
-
-        // Then
-        let binaryImages: [CrashFieldDictionary] = try minified.value(forKey: .binaryImages)
-        XCTAssertEqual(binaryImages.count, 3)
-        try XCTAssertEqual(binaryImages[0].value(forKey: .imageAddress), 4_096)
-        try XCTAssertEqual(binaryImages[1].value(forKey: .imageAddress), 8_192)
-        try XCTAssertEqual(binaryImages[2].value(forKey: .imageAddress), 12_288)
-    }
-
     // MARK: - Stack Frame Limiting
 
     func testMinify_LimitsStackFramesWhenExceedingLimit() throws {

@@ -78,11 +78,6 @@ internal final class DatadogMinifyFilter: NSObject, CrashReportFilter {
             minifiedReport.setValue(forKey: .crash, .threads, value: threads)
         }
 
-        if var threads: [CrashFieldDictionary] = try report.valueIfPresent(forKey: .recrashReport, .crash, .threads) {
-            threads = try threads.map { try self.minify(thread: $0, objectAddresses: &objectAddresses) }
-            minifiedReport.setValue(forKey: .recrashReport, .crash, .threads, value: threads)
-        }
-
         // Filter binary images to keep only those referenced in backtraces
         let binaryImages: [CrashFieldDictionary] = try report.value(forKey: .binaryImages)
         minifiedReport[.binaryImages] = try binaryImages.filter { image in
