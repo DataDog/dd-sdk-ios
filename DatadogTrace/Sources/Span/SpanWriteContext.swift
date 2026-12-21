@@ -29,6 +29,9 @@ internal enum RUMContextOverride {
 /// It ensures that spans are constructed with the context valid at the moment of span creation (_start span_)
 /// instead of completion (_finish span_). This enables the proper linking of attributes from other products, like
 /// associating started span with the current RUM information.
+///
+/// The tracking consent and its revision are the exception: they come from the current context, because the
+/// writer stores the span under the current consent, and client-side stats must agree with it.
 internal final class LazySpanWriteContext: SpanWriteContext {
     /// Trace feature scope.
     let featureScope: FeatureScope
@@ -50,11 +53,13 @@ internal final class LazySpanWriteContext: SpanWriteContext {
     }
 
     func spanWriteContext(_ block: @escaping (DatadogContext, Writer) -> Void) {
-        // Ignore the current context and use the one captured at initialization:
-        featureScope.eventWriteContext { _, writer in
+        // Ignore the current context and use the one captured at initialization, except for its consent:
+        featureScope.eventWriteContext { currentContext, writer in
             guard var context = self.context else {
                 return // unexpected
             }
+            context.trackingConsent = currentContext.trackingConsent
+            context.trackingConsentRevision = currentContext.trackingConsentRevision
             switch self.rumContextOverride {
             case .preserve:
                 break

@@ -947,4 +947,22 @@ class SpanSnapshotTests: XCTestCase {
         XCTAssertEqual(uploadedSpans.map(\.applicationVersion), deployments.map(\.version), "Stats and uploaded spans report the same version")
         XCTAssertEqual(uploadedSpans.map(\.serviceName), deployments.map(\.service), "Stats and uploaded spans report the same service")
     }
+
+    func testWhenConsentIsGrantedWhileASpanIsOpen_itsSnapshotHasTheConsentItIsWrittenUnder() throws {
+        // Given
+        let core = PassthroughCoreMock(context: .mockWith(trackingConsent: .notGranted))
+        let capture = SpanSnapshotCapture()
+        let tracer: DatadogTracer = .mockWith(core: core, onSpanFinished: capture.capture)
+        let span = tracer.startSpan(operationName: "request")
+
+        // When
+        core.context.trackingConsent = .granted
+        core.context.trackingConsentRevision = 1
+        span.finish()
+
+        // Then
+        let snapshot = try XCTUnwrap(capture.snapshot)
+        XCTAssertFalse(snapshot.isWrittenWhileConsentIsNotGranted)
+        XCTAssertEqual(snapshot.trackingConsentRevision, 1)
+    }
 }

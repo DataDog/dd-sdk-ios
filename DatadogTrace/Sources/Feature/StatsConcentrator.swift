@@ -643,8 +643,26 @@ internal final class StatsConcentrator: @unchecked Sendable {
     ///
     /// A revocation does not increment `clearCount`, because it runs on `queue`, in order with the
     /// spans. Spans queued before it are aggregated, then dropped with the buckets in step 2, and spans
-    /// queued after it are dropped by the consent check in `add`. Counting it would also drop a span
+    /// queued after it are dropped by the consent checks in `add`. Counting it would also drop a span
     /// recorded after consent is granted again while the revocation is still queued.
+    ///
+    /// Consent changes reach the concentrator through the message bus, which can deliver them after
+    /// spans written under them, with no bound on the delay. So `add` decides with the consent of the
+    /// context each span was written under, not with the last consent received:
+    /// - a span written while consent is not granted is dropped, even if the concentrator has received
+    ///   a later grant;
+    /// - a span written before the last revocation received, `lastRevocationRevision`, is dropped,
+    ///   even if consent is granted again since, because stats from before a revocation are never
+    ///   uploaded;
+    /// - any other span is aggregated, including one written under a grant the concentrator has not
+    ///   received yet. A flush exports nothing while the last consent received is `.notGranted`, so
+    ///   its buckets wait for the grant. If a revocation is still on its way, it drops them in step 2,
+    ///   and no write passes the revision check before it arrives.
+    ///
+    /// When consent is revoked and granted again before the concentrator receives either change, it
+    /// cannot tell spans written after the grant from those written before the revocation once they
+    /// are aggregated, so the revocation drops both, and the spans written after the grant are left out
+    /// of stats.
     private struct WriteState {
         /// Incremented by `clearAllData()` and by consent revocation, so buckets exported before either
         /// can be told apart.
@@ -665,18 +683,21 @@ internal final class StatsConcentrator: @unchecked Sendable {
     // not export until the clock catches up, and which a forced flush exports with that earlier window.
     private var oldestTs: UInt64
 
-    /// The user's current tracking consent. `.granted` and `.pending` are both recording states;
-    /// `.notGranted` stops aggregation and drops any data buffered in memory. Confined to `queue`,
-    /// so consent transitions stay ordered with `add`, `flush`, and the revoke clear and cannot be
-    /// observed out of order across threads.
+    /// The last tracking consent received. `.granted` and `.pending` are both recording states;
+    /// `.notGranted` stops exports and drops any data buffered in memory. Spans are not gated by it,
+    /// but by the consent they were written under (see `WriteState`). Confined to `queue`, so consent
+    /// transitions stay ordered with `add`, `flush`, and the revoke clear and cannot be observed out of
+    /// order across threads.
     ///
     /// Starts at `.pending`, the SDK's default until consent is known. This is a record-but-hold
     /// state: spans in the startup window are aggregated, yet nothing is uploaded until the first
     /// context message confirms consent, because the flush writer is consent-gated and the buffer
     /// is cleared if consent turns out to be `.notGranted`. Defaulting to a recording state (rather
-    /// than `.notGranted`) avoids dropping spans that are stamped `_dd.compute_stats=0`, which would
-    /// otherwise leave the backend with no stats and no client bucket for that window.
+    /// than `.notGranted`) avoids holding back the stats of spans that are stamped `_dd.compute_stats=0`.
     private var currentConsent: TrackingConsent
+    /// The `DatadogContext.trackingConsentRevision` of the last revocation received, or `nil` before the
+    /// first. A span written under an earlier revision was written before it, and is dropped. Confined to `queue`.
+    private var lastRevocationRevision: UInt64?
 
     /// Creates a concentrator.
     ///
@@ -687,8 +708,8 @@ internal final class StatsConcentrator: @unchecked Sendable {
     /// - Parameters:
     ///   - now: Current time in nanoseconds, used to seed `oldestTs` (the earliest window that still
     ///     accepts spans).
-    ///   - initialConsent: Tracking consent at creation. `.granted`/`.pending` record, `.notGranted`
-    ///     drops. Defaults to `.pending` (record-but-hold) — see `currentConsent`.
+    ///   - initialConsent: Tracking consent at creation. `.granted`/`.pending` export, `.notGranted`
+    ///     exports nothing. Defaults to `.pending` (record-but-hold) — see `currentConsent`.
     ///   - bucketDuration: See `bucketDuration`. Defaults to `defaultBucketDuration`.
     ///   - bufferLen: See `bufferLen`. Defaults to `defaultBufferLen`.
     ///   - peerTagKeys: See `peerTagKeys`. Defaults to `defaultPeerTagKeys`.
@@ -735,7 +756,9 @@ internal final class StatsConcentrator: @unchecked Sendable {
     ///     example one finished at a future date, is recorded in that window, so it cannot create a
     ///     bucket the periodic flush does not export.
     func add(_ snapshot: SpanSnapshot, now: Nanoseconds) {
-        guard Self.isEligible(snapshot) else {
+        // Stats of a span written while consent is not granted must never be uploaded, whatever consent
+        // the concentrator receives later.
+        guard Self.isEligible(snapshot), !snapshot.isWrittenWhileConsentIsNotGranted else {
             return
         }
 
@@ -759,13 +782,12 @@ internal final class StatsConcentrator: @unchecked Sendable {
                 return
             }
 
-            // Drop the span when consent is not granted. Checking on the serial queue (rather than
-            // off-queue) keeps the decision ordered with consent changes and the revoke clear, so a
-            // span recorded around a revocation cannot slip past or be re-added after the buffer is
-            // cleared.
-            // TODO: RUM-19155 After consent is granted again, spans that finish before the message bus
-            // delivers the grant are dropped here, although their context is already granted.
-            guard currentConsent != .notGranted else {
+            // Drop a span written before the last revocation received. Checking on the serial queue
+            // keeps the decision ordered with consent changes and the revoke clear, so a span written
+            // before a revocation cannot be re-added after the buffer is cleared. The consent the
+            // concentrator received last is not checked: the message bus can deliver a grant after
+            // spans written under it.
+            if let lastRevocationRevision, snapshot.trackingConsentRevision < lastRevocationRevision {
                 return
             }
 
@@ -828,8 +850,9 @@ internal final class StatsConcentrator: @unchecked Sendable {
     func flushForStorage(now: Nanoseconds, force: Bool) -> (buckets: [ExportedBucket], clearGeneration: UInt64) {
         return queue.sync {
             applyPendingClear()
-            // Never export while consent is not granted. The storage writer already drops these
-            // writes, but returning early avoids needlessly serializing the sketches.
+            // Never export while the last consent received is not granted. The storage writer already
+            // drops these writes, and buckets can hold spans written under a grant the concentrator has
+            // not received yet, which stay buffered until a flush after it.
             guard currentConsent != .notGranted else {
                 return ([], appliedClearGeneration)
             }
@@ -948,12 +971,13 @@ internal final class StatsConcentrator: @unchecked Sendable {
         }
     }
 
-    /// Updates the tracking consent that gates aggregation.
+    /// Updates the tracking consent that gates exports.
     ///
     /// `.granted` and `.pending` are both recording states, so transitions between them need no
     /// action: data already written to storage is migrated by the core, and in-memory data keeps
     /// accumulating. Revoking consent (`→ .notGranted`) discards the in-memory buffer so spans
     /// aggregated before the revocation are never uploaded, even if consent is later re-granted.
+    /// Spans written before the revocation and added after it are dropped too.
     ///
     /// - Parameters:
     ///   - consent: The consent of the received context.
@@ -961,13 +985,20 @@ internal final class StatsConcentrator: @unchecked Sendable {
     func updateConsent(_ consent: TrackingConsent, revision: UInt64) {
         queue.async { [self] in
             currentConsent = consent
+            // The core sends a context message on every context change, so the same revocation can be
+            // received more than once. Only a new one clears: once a revocation is received, `add` keeps
+            // only spans written under a later grant, which a repeated message must not drop.
+            let isNewRevocation = consent == .notGranted && revision != lastRevocationRevision
+            if isNewRevocation {
+                lastRevocationRevision = revision
+            }
             // Revoking consent discards everything buffered in memory so spans aggregated before
             // the revocation are never uploaded, even if consent is later granted again. Running on
             // the queue orders this clear with any in-flight `add` and `flush` work, and the new
             // generation discards buckets already exported but not yet written.
             _writeState.mutate { state in
                 state.receivedConsentRevision = revision
-                if consent == .notGranted {
+                if isNewRevocation {
                     state.clearGeneration &+= 1
                 }
             }
