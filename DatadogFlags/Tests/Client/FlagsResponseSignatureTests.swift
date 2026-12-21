@@ -2517,6 +2517,53 @@ final class FlagsResponseSigningTests: XCTestCase {
         XCTAssertNil(repository.flagAssignment(for: "old"))
     }
 
+    /// In `observe`, the age timer follows the flags that a failed refresh restores. Verified flags at 0 s and
+    /// unverified flags at 30 s move the timer to 90 s. A failed refresh at 40 s restores the verified flags, so the
+    /// timer must fire at their deadline (60 s) and move the client to `error` with no flag read.
+    func testObserveFallbackReArmsTheAgeTimerOfTheRestoredVerifiedFlags() throws {
+        let clock = DateProviderMock(now: Date(timeIntervalSince1970: SigningChainFixture.now))
+        let (fetcher, calls) = try observeFallbackFetcher(clock: clock)
+        final class Timer {
+            let deadline: TimeInterval
+            let fire: () -> Void
+            var isCancelled = false
+            init(deadline: TimeInterval, fire: @escaping () -> Void) {
+                self.deadline = deadline
+                self.fire = fire
+            }
+        }
+        var timers: [Timer] = []
+        let repository = makeRepository(
+            fetcher,
+            clock: clock,
+            name: "observe-fallback-timer",
+            expireAfter: 60,
+            uptime: { clock.now.timeIntervalSince1970 },
+            scheduleExpirationCheck: { remaining, fire in
+                let timer = Timer(deadline: clock.now.timeIntervalSince1970 + remaining, fire: fire)
+                timers.append(timer)
+                return { timer.isCancelled = true }
+            },
+            scheduleExpiry: { _, _ in }
+        )
+        defer { repository.flush() }
+        for offset: TimeInterval in [0, 30, 40] {
+            clock.now = Date(timeIntervalSince1970: SigningChainFixture.now + offset)
+            try setContext(repository)
+        }
+        XCTAssertEqual(calls(), 3)
+        XCTAssertNotNil(repository.flagAssignment(for: "old"), "The failed refresh restores the verified flags")
+        let recorder = SigningStateRecorder()
+        repository.state.addListener(recorder)
+        defer { repository.state.removeListener(recorder) }
+
+        clock.now = Date(timeIntervalSince1970: SigningChainFixture.now + 60)
+        let due = timers.filter { !$0.isCancelled && $0.deadline <= clock.now.timeIntervalSince1970 }
+        XCTAssertEqual(due.map(\.deadline), [SigningChainFixture.now + 60])
+        due.forEach { $0.fire() }
+        XCTAssertEqual(recorder.states.last, .error, "The timer of the restored flags retires them")
+    }
+
     // MARK: - Leaf floor (minimum leaf not-before, DRAFT wire)
 
     /// `two-intermediates` has an older leaf than `rotated-lower-intermediate`. Both chains share the upper intermediate.
@@ -2683,7 +2730,7 @@ final class FlagsResponseSigningTests: XCTestCase {
             restarted.store(30, forKey: "anchor")
             XCTAssertEqual(try row.store().value(forKey: "anchor", waitForRead: true), 30, row.name)
         }
-        XCTAssertNil(DataStoreSigningFloorStore(dataStore: DataStoreMock()).value(forKey: "anchor", waitForRead: false))
+        XCTAssertNil(try DataStoreSigningFloorStore(dataStore: DataStoreMock()).value(forKey: "anchor", waitForRead: false))
     }
 
     func testKeychainStoreKeepsTheHighWaterMarkAcrossARestartAndIgnoresTheFileStore() throws {
@@ -2738,6 +2785,41 @@ final class FlagsResponseSigningTests: XCTestCase {
         unlocking.store(50, forKey: try highWaterMarkKey())
         locked.failingReads = 1
         XCTAssertEqual(try unlocking.value(forKey: try highWaterMarkKey(), waitForRead: false), 50)
+    }
+
+    /// Without a Keychain entitlement, a failed file read (an I/O error or an unreadable file) is not kept as
+    /// "no value". `required` rejects with `unavailable-client-state` and the next read applies the stored floor.
+    /// `observe` uses the values in memory and does not write the file over a value that it did not read.
+    func testFailedFileReadsFailClosedInRequiredAndAreReadAgain() throws {
+        let persisted = DataStoreMock()
+        let floor = try SigningChainFixture.credential("rotated-lower-intermediate").leafNotBefore()
+        DataStoreSigningFloorStore(dataStore: persisted).store(floor, forKey: try floorKey())
+        let failing = FailingDataStore(wrapping: persisted)
+        let store = {
+            KeychainSigningFloorStore(
+                fileStore: DataStoreSigningFloorStore(dataStore: failing),
+                keychain: self.missingEntitlementKeychain()
+            )
+        }
+
+        failing.failingReads = 1
+        let direct = store()
+        XCTAssertThrowsError(try direct.value(forKey: try floorKey(), waitForRead: true)) { error in
+            XCTAssertEqual(error as? FlagsSigningError, .unavailableClientState)
+        }
+        XCTAssertEqual(try direct.value(forKey: try floorKey(), waitForRead: true), floor)
+
+        failing.failingReads = 1
+        let required = try makeVerifier(store: store())
+        assertRejects(.unavailableClientState) { try verify(required) }
+        assertRejects(.revokedCertificate) { try verify(required) }
+
+        failing.failingReads = 2
+        let observe = store()
+        XCTAssertNil(try observe.value(forKey: try floorKey(), waitForRead: false))
+        observe.store(1, forKey: try floorKey())
+        XCTAssertEqual(try observe.value(forKey: try floorKey(), waitForRead: false), floor)
+        XCTAssertEqual(try DataStoreSigningFloorStore(dataStore: persisted).value(forKey: try floorKey(), waitForRead: true), floor)
     }
 
     /// A Keychain failure is logged with its status only, never with the key or the value. A read before the first
@@ -3214,6 +3296,41 @@ private final class SlowDataStore: DataStore {
 
     func value(forKey key: String, callback: @escaping (DataStoreValueResult) -> Void) {
         DispatchQueue.global().asyncAfter(deadline: .now() + delay) { [wrapped] in
+            wrapped.value(forKey: key, callback: callback)
+        }
+    }
+
+    func removeValue(forKey key: String) { wrapped.removeValue(forKey: key) }
+    func clearAllData() { wrapped.clearAllData() }
+    func flush() { wrapped.flush() }
+}
+
+/// Fails the next `failingReads` reads with `.error`, as the data store does for an I/O error or an unreadable file.
+private final class FailingDataStore: DataStore {
+    private let wrapped: DataStoreMock
+    private let lock = NSLock()
+    private var remainingFailures = 0
+    var failingReads: Int {
+        get { lock.lock(); defer { lock.unlock() }; return remainingFailures }
+        set { lock.lock(); remainingFailures = newValue; lock.unlock() }
+    }
+
+    init(wrapping wrapped: DataStoreMock) {
+        self.wrapped = wrapped
+    }
+
+    func setValue(_ value: Data, forKey key: String, version: DataStoreKeyVersion) {
+        wrapped.setValue(value, forKey: key, version: version)
+    }
+
+    func value(forKey key: String, callback: @escaping (DataStoreValueResult) -> Void) {
+        lock.lock()
+        let fails = remainingFailures > 0
+        remainingFailures = max(0, remainingFailures - 1)
+        lock.unlock()
+        if fails {
+            callback(.error(ErrorMock("unreadable file")))
+        } else {
             wrapped.value(forKey: key, callback: callback)
         }
     }
