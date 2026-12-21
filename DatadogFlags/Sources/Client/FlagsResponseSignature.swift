@@ -911,7 +911,8 @@ internal protocol FlagsSigningFloorStore: AnyObject {
     /// it throws `FlagsSigningError.unavailableClientState`: `required` must never skip a floor. Without `waitForRead`
     /// (`observe`), a failed Keychain read gives the value in memory. A read of the file store (no Keychain
     /// entitlement) waits up to 0.5 s. If it is not done, the result is the in-memory value, and a later lookup reads
-    /// the file again.
+    /// the file again. A failed file read is also read again later: `required` throws
+    /// `FlagsSigningError.unavailableClientState`, and `observe` gives the in-memory value.
     func value(forKey key: String, waitForRead: Bool) throws -> UInt64?
     func store(_ value: UInt64, forKey key: String)
 }
@@ -943,8 +944,8 @@ internal final class DataStoreSigningFloorStore: FlagsSigningFloorStore {
         self.readTimeout = readTimeout
     }
 
-    func value(forKey key: String, waitForRead: Bool) -> UInt64? {
-        if let read = read(forKey: key, waitForRead: waitForRead) {
+    func value(forKey key: String, waitForRead: Bool) throws -> UInt64? {
+        if let read = try read(forKey: key, waitForRead: waitForRead) {
             return read
         }
         lock.lock()
@@ -952,8 +953,10 @@ internal final class DataStoreSigningFloorStore: FlagsSigningFloorStore {
         return values[key] ?? nil
     }
 
-    /// Returns `.none` when the read did not finish in time (`observe` only), and `.some(nil)` when no value is stored.
-    func read(forKey key: String, waitForRead: Bool) -> UInt64?? {
+    /// Returns `.none` when the read did not finish in time or failed (`observe` only), and `.some(nil)` when no value
+    /// is stored. A failed read is not kept, so the next lookup reads the file again. With `waitForRead` (`required`),
+    /// a failed read throws `FlagsSigningError.unavailableClientState`: `required` must never skip a floor.
+    func read(forKey key: String, waitForRead: Bool) throws -> UInt64?? {
         lock.lock()
         if let cached = values[key] {
             lock.unlock()
@@ -965,10 +968,15 @@ internal final class DataStoreSigningFloorStore: FlagsSigningFloorStore {
         let group = DispatchGroup()
         group.enter()
         var read: UInt64??
+        var failed = false
         dataStore.value(forKey: Self.keyPrefix + key) { [lock] result in
-            let value = result.data().flatMap { String(data: $0, encoding: .utf8) }.flatMap(UInt64.init)
             lock.lock()
-            read = .some(value)
+            if case .error = result {
+                // An I/O error or a file in a format that the data store cannot read. The data store logs it.
+                failed = true
+            } else {
+                read = .some(result.data().flatMap { String(data: $0, encoding: .utf8) }.flatMap(UInt64.init))
+            }
             lock.unlock()
             group.leave()
         }
@@ -979,8 +987,11 @@ internal final class DataStoreSigningFloorStore: FlagsSigningFloorStore {
         }
         lock.lock()
         defer { lock.unlock() }
+        if failed && waitForRead {
+            throw FlagsSigningError.unavailableClientState
+        }
         guard let read else {
-            // `observe` only: the read did not finish in time. Try again on the next verification.
+            // `observe` only: the read did not finish in time or failed. Try again on the next verification.
             return .none
         }
         let merged = [values[key] ?? nil, read].compactMap { $0 }.max()
@@ -1109,7 +1120,7 @@ internal final class KeychainSigningFloorStore: FlagsSigningFloorStore {
         let useFile = usesFileStore
         lock.unlock()
         if useFile {
-            return fileValue(forKey: key, waitForRead: waitForRead)
+            return try fileValue(forKey: key, waitForRead: waitForRead)
         }
         keychainLock.lock()
         if wasRead {
@@ -1130,7 +1141,7 @@ internal final class KeychainSigningFloorStore: FlagsSigningFloorStore {
         } catch let failure as SystemFlagsKeychain.Failure where failure.status == errSecMissingEntitlement {
             keychainLock.unlock()
             useFileStore()
-            return fileValue(forKey: key, waitForRead: waitForRead)
+            return try fileValue(forKey: key, waitForRead: waitForRead)
         } catch {
             let known = values[key]
             keychainLock.unlock()
@@ -1195,8 +1206,8 @@ internal final class KeychainSigningFloorStore: FlagsSigningFloorStore {
         lock.unlock()
     }
 
-    private func fileValue(forKey key: String, waitForRead: Bool) -> UInt64? {
-        let read = fileStore?.value(forKey: key, waitForRead: waitForRead)
+    private func fileValue(forKey key: String, waitForRead: Bool) throws -> UInt64? {
+        let read = try fileStore?.value(forKey: key, waitForRead: waitForRead)
         keychainLock.lock()
         defer { keychainLock.unlock() }
         let merged = [values[key], read].compactMap { $0 }.max()
@@ -1210,7 +1221,8 @@ internal final class KeychainSigningFloorStore: FlagsSigningFloorStore {
         // The file is the store. Write it only after its value was read, so a lower value never replaces it.
         // `observe` waits for that read at most the short read timeout. The write is the maximum in memory, so a floor
         // that only memory kept after a read timeout is not lost.
-        let read = fileStore?.read(forKey: key, waitForRead: false)
+        // Without `waitForRead`, a failed read gives `.none`, so the file is not written.
+        let read = try? fileStore?.read(forKey: key, waitForRead: false)
         keychainLock.lock()
         defer { keychainLock.unlock() }
         let target = max(values[key] ?? 0, value)

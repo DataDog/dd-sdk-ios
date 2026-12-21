@@ -1316,6 +1316,10 @@ internal final class FlagsRepository {
                !isPastExpirationDeadline(matchingFlagsData),
                matchingFlagsData.obfuscation == nil || state.supportsFlagKeyObfuscation {
                 state.flagsData = matchingFlagsData
+                // The age timer follows the served flags. A newer install can have moved it to a later deadline.
+                if let deadline = matchingFlagsData.expirationDeadline, state.expirationCheckDeadline != deadline {
+                    scheduleExpirationCheck(at: deadline, remaining: deadline - uptime(), in: &state)
+                }
                 // An eligible fallback re-establishes a usable assignment set.
                 state.assignmentSubjectIsolationRequired = false
                 publish = firstFlags.reserve(keys: matchingFlagsData.allFlagKeys)
