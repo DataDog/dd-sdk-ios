@@ -18,7 +18,7 @@
       "kind": "files",
       "prefix": "response-signing/rc-detached/feature-flags-v1/",
       "destination": "DatadogFlags/Fixtures/feature-flags-v1-chain",
-      "commit": "214118a5dc3a77fda018e28f8aadf134736d677f",
+      "commit": "54ccf0b81cb428ea34b1bd58ce737e8dd31d0ea9",
       "files": {
         "LICENSE": "LICENSE",
         "NOTICE": "NOTICE"
