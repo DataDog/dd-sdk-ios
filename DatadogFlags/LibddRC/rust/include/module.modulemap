@@ -1,0 +1,4 @@
+module DDRCVerifyFFI {
+    header "ddrc_verify.h"
+    export *
+}

@@ -14,6 +14,65 @@ import DatadogInternal
 final class FlagAssignmentsFetcherTests: XCTestCase {
     private let featureScope = FeatureScopeMock()
 
+    // MARK: - Signed payload seam (PROTOTYPE)
+
+    private struct FakeSignedPayloadVerifier: FlagsSignedPayloadVerifying {
+        let rejection: String?
+        func addCertificates(_ certificatesDER: [Data]) throws {}
+        func rejection(payload: Data, detachedSignature: Data) -> String? { rejection }
+    }
+
+    private func fetchSigned(
+        mode: FlagsSignedPayloadCheck.Mode,
+        rejection: String?,
+        signatureHeader: Bool = true
+    ) -> Result<FlagAssignmentsResponse, FlagsError> {
+        let headers = signatureHeader ? [FlagsSignedPayloadCheck.signatureHeader: "CgEA"] : [:]
+        let response = HTTPURLResponse(url: .mockAny(), statusCode: 200, httpVersion: nil, headerFields: headers)!
+        let fetcher = FlagAssignmentsFetcher(
+            customEndpoint: nil,
+            customHeaders: nil,
+            flagSelection: nil,
+            featureScope: featureScope,
+            fetch: { _, complete in complete(.success((.mockAnyFlagAssignmentsResponse(), response))) },
+            signedPayloadCheck: FlagsSignedPayloadCheck(mode: mode, verifier: FakeSignedPayloadVerifier(rejection: rejection))
+        )
+        let done = expectation(description: "signed fetch")
+        var result: Result<FlagAssignmentsResponse, FlagsError>!
+        fetcher.flagAssignments(for: .mockAny()) {
+            result = $0
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 1)
+        return result
+    }
+
+    func testSignedPayloadRequiredModeAcceptsVerifiedPayload() {
+        guard case .success = fetchSigned(mode: .required, rejection: nil) else {
+            return XCTFail("a verified payload must decode")
+        }
+    }
+
+    func testSignedPayloadRequiredModeRejectsFailedVerification() {
+        guard case .failure(.invalidResponse) = fetchSigned(mode: .required, rejection: "ChainVerify:CertExpired") else {
+            return XCTFail("required mode must reject")
+        }
+        XCTAssertEqual(featureScope.telemetryMock.messages.compactMap { $0.asDebug?.id }, ["flags:signed-payload:ChainVerify:CertExpired"])
+    }
+
+    func testSignedPayloadRequiredModeRejectsMissingSignature() {
+        guard case .failure(.invalidResponse) = fetchSigned(mode: .required, rejection: nil, signatureHeader: false) else {
+            return XCTFail("required mode must reject a response with no signature")
+        }
+    }
+
+    func testSignedPayloadObserveModeAcceptsFailedVerification() {
+        guard case .success = fetchSigned(mode: .observe, rejection: "Signature") else {
+            return XCTFail("observe mode must not reject")
+        }
+        XCTAssertEqual(featureScope.telemetryMock.messages.compactMap { $0.asDebug?.id }, ["flags:signed-payload:Signature"])
+    }
+
     func testFetcherAppliesOptOutAdmission() throws {
         for accepted in [false, true] {
             let cutoff = accepted ? "2026-10-21T12:00:00Z" : "2026-10-22T12:00:00Z"
