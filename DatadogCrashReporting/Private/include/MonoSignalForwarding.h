@@ -7,7 +7,7 @@
 #ifndef DD_MONO_SIGNAL_FORWARDING_H_
 #define DD_MONO_SIGNAL_FORWARDING_H_
 
-#include <stdbool.h>
+#include <signal.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -20,29 +20,14 @@ extern "C" {
  * handlers. KSCrash installs its handlers after Mono's, so without forwarding every caught `NullReferenceException`
  * is reported as a crash and disables crash reporting for the rest of the session.
  *
- * Call `dd_mono_forwarding_capture_previous_handlers()` right before KSCrash installs, and
- * `dd_mono_forwarding_install()` right after. Without Mono, nothing is installed.
+ * The forwarding handler sends Mono first the faults it can recover from, and every other fault to KSCrash.
  */
 
 /**
- * Saves the current SIGSEGV and SIGBUS handlers and checks whether they belong to Mono, through the
- * `mono_jit_info_table_find` and `mono_domain_get` exports of the handler's image.
- *
- * Does nothing if the forwarding handler is already installed (Crash Reporting enabled more than once).
- *
- * @return `true` if both handlers belong to Mono, or if forwarding is already installed.
+ * The forwarding handler for SIGSEGV and SIGBUS. If Mono recovers from the fault (it moved PC or SP to throw a
+ * `NullReferenceException`), it returns without calling KSCrash.
  */
-bool dd_mono_forwarding_capture_previous_handlers(void);
-
-/**
- * If the captured handlers belong to Mono, saves the SIGSEGV and SIGBUS handlers installed since then (KSCrash's)
- * and installs a handler on top of them that forwards to Mono first the faults Mono can recover from.
- *
- * Does nothing if it's already installed.
- *
- * @return `true` if the forwarding handler is installed for both signals.
- */
-bool dd_mono_forwarding_install(void);
+void dd_mono_forwarding_handle_signal(int signum, siginfo_t *info, void *context);
 
 #ifdef __cplusplus
 }

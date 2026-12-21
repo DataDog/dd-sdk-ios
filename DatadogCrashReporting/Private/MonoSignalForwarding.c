@@ -7,9 +7,9 @@
 #include "MonoSignalForwarding.h"
 #include "MonoSignalForwarding_testing.h"
 
-#include <dlfcn.h>
 #include <signal.h>
 #include <stdatomic.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,8 +39,7 @@ static struct sigaction kscrash_actions[FORWARDED_SIGNALS_COUNT];
 static dd_mono_find_managed_code_fn find_managed_code = NULL;
 static dd_mono_get_current_domain_fn get_current_domain = NULL;
 
-/// Whether the forwarding handler is installed, for both signals. Crash Reporting can be enabled more than once, and by
-/// then the current handlers are the forwarding handler itself: capturing them again would make it forward to itself.
+/// Whether the forwarding handler is installed, for both signals.
 static atomic_bool forwarding_enabled = false;
 
 /// Mono's implicit null checks only cover addresses up to 4 KB, whatever the system page size (16 KB on iOS arm64):
@@ -59,15 +58,6 @@ static int signal_index(int signum) {
 
 static bool forwarding_installed(void) {
     return atomic_load_explicit(&forwarding_enabled, memory_order_acquire);
-}
-
-static void *handler_address(const struct sigaction *action) {
-    if (!(action->sa_flags & SA_SIGINFO)) {
-        return NULL;
-    }
-    void *address = NULL;
-    memcpy(&address, &action->sa_sigaction, sizeof(address));
-    return address;
 }
 
 // MARK: - Registers
@@ -93,122 +83,6 @@ static bool read_registers(const void *context, uintptr_t *pc, uintptr_t *sp) {
     return true;
 }
 
-// MARK: - Mono detection
-
-/// Whether `action` is a handler from an image that exports Mono's embedding API. If so, returns that API.
-static bool find_mono_api(const struct sigaction *action,
-                          dd_mono_find_managed_code_fn *find,
-                          dd_mono_get_current_domain_fn *get_domain) {
-    void *address = handler_address(action);
-    Dl_info handler_image;
-    if (address == NULL || dladdr(address, &handler_image) == 0 || handler_image.dli_fname == NULL) {
-        return false;
-    }
-    void *image = dlopen(handler_image.dli_fname, RTLD_NOW | RTLD_NOLOAD);
-    if (image == NULL) {
-        return false;
-    }
-    void *find_symbol = dlsym(image, "mono_jit_info_table_find");
-    void *domain_symbol = dlsym(image, "mono_domain_get");
-    // Mono is never unloaded, so its functions stay valid without our reference.
-    dlclose(image);
-    // `dlsym` also searches the image's dependencies: only Mono's own image counts, not one linking it.
-    Dl_info find_image;
-    Dl_info domain_image;
-    if (find_symbol == NULL || domain_symbol == NULL ||
-        dladdr(find_symbol, &find_image) == 0 || find_image.dli_fbase != handler_image.dli_fbase ||
-        dladdr(domain_symbol, &domain_image) == 0 || domain_image.dli_fbase != handler_image.dli_fbase) {
-        return false;
-    }
-    memcpy(find, &find_symbol, sizeof(*find));
-    memcpy(get_domain, &domain_symbol, sizeof(*get_domain));
-    return true;
-}
-
-/// Signals for which Mono always installs handlers other than its SIGSEGV/SIGBUS one
-/// (`mono_runtime_posix_install_handlers` in mini-posix.c).
-static const int mono_other_signals[] = { SIGFPE, SIGABRT, SIGILL };
-#define MONO_OTHER_SIGNALS_COUNT (sizeof(mono_other_signals) / sizeof(mono_other_signals[0]))
-
-/// Whether the current handlers have Mono's layout: one handler for both SIGSEGV and SIGBUS, and other handlers from
-/// the same image for SIGFPE, SIGABRT and SIGILL. With Mono linked statically, another handler in the app executable
-/// also passes the image check; a crash reporter usually installs one handler for every signal, so it doesn't match.
-static bool has_mono_handler_layout(const struct sigaction previous[FORWARDED_SIGNALS_COUNT]) {
-    _Static_assert(FORWARDED_SIGNALS_COUNT == 2, "SIGSEGV and SIGBUS");
-    void *fault_handler = handler_address(&previous[0]);
-    Dl_info fault_image;
-    if (fault_handler == NULL || handler_address(&previous[1]) != fault_handler ||
-        dladdr(fault_handler, &fault_image) == 0) {
-        return false;
-    }
-    for (size_t i = 0; i < MONO_OTHER_SIGNALS_COUNT; i++) {
-        struct sigaction other;
-        if (sigaction(mono_other_signals[i], NULL, &other) != 0) {
-            return false;
-        }
-        void *other_handler = handler_address(&other);
-        Dl_info other_image;
-        if (other_handler == NULL || other_handler == fault_handler || dladdr(other_handler, &other_image) == 0 ||
-            other_image.dli_fbase != fault_image.dli_fbase) {
-            return false;
-        }
-    }
-    return true;
-}
-
-bool dd_mono_forwarding_capture_previous_handlers(void) {
-    if (forwarding_installed()) {
-        return true;
-    }
-    struct sigaction previous[FORWARDED_SIGNALS_COUNT];
-    for (size_t i = 0; i < FORWARDED_SIGNALS_COUNT; i++) {
-        if (sigaction(forwarded_signals[i], NULL, &previous[i]) != 0) {
-            return false;
-        }
-    }
-    if (!has_mono_handler_layout(previous)) {
-        return false;
-    }
-    // The layout guarantees SIGSEGV and SIGBUS share one handler, so checking one of them is enough.
-    if (!find_mono_api(&previous[0], &find_managed_code, &get_current_domain)) {
-        return false;
-    }
-    memcpy(mono_actions, previous, sizeof(mono_actions));
-    return true;
-}
-
-bool dd_mono_forwarding_install(void) {
-    if (forwarding_installed()) {
-        return true;
-    }
-    if (find_managed_code == NULL) {
-        return false;
-    }
-    struct sigaction current[FORWARDED_SIGNALS_COUNT];
-    for (size_t i = 0; i < FORWARDED_SIGNALS_COUNT; i++) {
-        if (sigaction(forwarded_signals[i], NULL, &current[i]) != 0) {
-            return false;
-        }
-        // Nothing replaced Mono's handler (KSCrash didn't install): forwarding would change nothing.
-        void *current_handler = handler_address(&current[i]);
-        if (current_handler == NULL || current_handler == handler_address(&mono_actions[i])) {
-            return false;
-        }
-    }
-    memcpy(kscrash_actions, current, sizeof(kscrash_actions));
-    atomic_store_explicit(&forwarding_enabled, true, memory_order_release);
-    for (size_t i = 0; i < FORWARDED_SIGNALS_COUNT; i++) {
-        // Same flags and mask as KSCrash's handler, so KSCrash runs as if the kernel called it.
-        struct sigaction forwarding = current[i];
-        forwarding.sa_sigaction = dd_mono_forwarding_handle_signal;
-        forwarding.sa_flags |= SA_SIGINFO;
-        if (sigaction(forwarded_signals[i], &forwarding, NULL) != 0) {
-            return false;
-        }
-    }
-    return true;
-}
-
 // MARK: - Signal handler
 
 /// Whether Mono can recover from the fault by throwing a managed exception, with the same tests as Mono's handler:
@@ -229,7 +103,7 @@ void dd_mono_forwarding_handle_signal(int signum, siginfo_t *info, void *context
     if (i < 0 || !forwarding_installed()) {
         return;
     }
-    // Both handlers are `SA_SIGINFO` ones: capture and install reject any other.
+    // Both handlers are `SA_SIGINFO` ones.
     uintptr_t pc = 0;
     uintptr_t sp = 0;
     if (info != NULL && read_registers(context, &pc, &sp) && mono_may_recover(info, pc)) {

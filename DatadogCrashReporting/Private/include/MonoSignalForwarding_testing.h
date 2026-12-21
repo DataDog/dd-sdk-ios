@@ -19,12 +19,9 @@ typedef void *(*dd_mono_find_managed_code_fn)(void *domain, void *address);
 /** Mono's `mono_domain_get`: the current thread's domain, or NULL if it isn't running managed code. */
 typedef void *(*dd_mono_get_current_domain_fn)(void);
 
-/** The forwarding handler installed by `dd_mono_forwarding_install`. */
-void dd_mono_forwarding_handle_signal(int signum, siginfo_t *info, void *context);
-
 /**
- * Sets the state `dd_mono_forwarding_install` sets for `signum` (SIGSEGV or SIGBUS), without changing the
- * process signal handlers.
+ * Sets the state the forwarding handler uses for `signum` (SIGSEGV or SIGBUS), Mono's and KSCrash's handlers and
+ * Mono's API, and enables forwarding, without changing the process signal handlers.
  */
 void dd_mono_forwarding_set_for_testing(int signum,
                                         const struct sigaction *mono,
