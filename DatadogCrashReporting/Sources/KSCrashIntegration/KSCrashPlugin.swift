@@ -33,6 +33,7 @@ internal class KSCrashPlugin: NSObject, CrashReportingPlugin {
             kscrash.reportStore?.sink = CrashReportFilterPipeline(
                 filters: [
                     DatadogTypeSafeFilter(),
+                    DatadogRecrashFilter(),
                     DatadogMinifyFilter(),
                     DatadogDiagnosticFilter(),
                     DatadogCrashReportFilter(telemetry: telemetry)
