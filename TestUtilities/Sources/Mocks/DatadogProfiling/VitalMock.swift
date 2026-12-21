@@ -27,7 +27,7 @@ extension Vital: AnyMockable, RandomMockable {
         id: String = .mockAny(),
         name: String = .mockAny(),
         operationKey: String? = .mockAny(),
-        stepType: RUMVitalOperationStepEvent.Vital.StepType? = .start,
+        stepType: Vital.StepType? = .start,
         date: Date = .mockAny(),
         serverTimeOffset: TimeInterval = .zero,
         duration: Int64? = nil
@@ -36,7 +36,7 @@ extension Vital: AnyMockable, RandomMockable {
             id: id,
             name: name,
             operationKey: operationKey,
-            stepType: stepType,
+            operationStepType: stepType,
             date: date,
             serverTimeOffset: serverTimeOffset,
             duration: duration
