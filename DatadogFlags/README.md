@@ -266,6 +266,11 @@ If PR creation fails, the workflow retains the signed update branch for inspecti
 Merge the upstream fixture contract before merging its consumer PRs.
 The update workflow never merges or publishes an SDK release.
 
+## Shared rules decoding tests
+
+`RulesConfigurationDecoderTests` also runs the shared UFC protobuf decoding vectors of [ffe-system-test-data](https://github.com/DataDog/ffe-system-test-data) (`ufc-protobuf-decoding/decoding-vectors.json`). Each vector gives protobuf bytes and whether the rules decoder must accept or reject them. The expected outcomes are those of SwiftProtobuf 1.41.0, and the Android SDK checks the same vectors.
+The `ufc-protobuf-decoding` source in `ci/feature-flags-precomputed-fixtures.json` pins them. `make feature-flags-fixtures-pull` fetches them into the git-ignored `DatadogFlags/Fixtures/ufc-protobuf-decoding` folder, with the same checks as the precomputed fixtures.
+
 ## Evaluation telemetry privacy
 
 Evaluation telemetry is protected by default. Each event sends the targeting key as `sha256_` followed by the lowercase hex SHA-256 of its UTF-8 bytes, and omits the evaluation context. An empty targeting key is sent as an empty string. With the default experimentation opt-out mode (`.disabled`), an evaluation made before a flags configuration is available sends its event with the targeting key omitted. With `.immediate` or `.futureExperimentsOnly`, an evaluation for a requested context whose configuration is still loading sends that context's targeting key in protected form. In both consent modes, the SDK omits a targeting key that fails strict UTF-8 encoding, such as one with an unpaired UTF-16 surrogate, and still counts the evaluation.

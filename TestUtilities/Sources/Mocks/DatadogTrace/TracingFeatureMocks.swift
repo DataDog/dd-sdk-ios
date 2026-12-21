@@ -455,7 +455,9 @@ extension SpanSnapshot {
         isMeasured: Bool = false,
         peerTags: [String: String] = [:],
         serviceSource: String = "",
-        deployment: DeploymentIdentity = .mockAny()
+        deployment: DeploymentIdentity = .mockAny(),
+        trackingConsent: TrackingConsent = .granted,
+        trackingConsentRevision: UInt64 = 0
     ) -> SpanSnapshot {
         return SpanSnapshot(
             traceID: traceID,
@@ -474,7 +476,9 @@ extension SpanSnapshot {
             isMeasured: isMeasured,
             peerTags: peerTags,
             serviceSource: serviceSource,
-            deployment: deployment
+            deployment: deployment,
+            isWrittenWhileConsentIsNotGranted: trackingConsent == .notGranted,
+            trackingConsentRevision: trackingConsentRevision
         )
     }
 }
