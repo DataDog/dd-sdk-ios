@@ -7,12 +7,6 @@
 #ifndef DD_MONO_SIGNAL_FORWARDING_H_
 #define DD_MONO_SIGNAL_FORWARDING_H_
 
-#include <signal.h>
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /**
  * Lets Mono (.NET MAUI) handle the faults it can recover from before KSCrash reports them.
  *
@@ -22,15 +16,5 @@ extern "C" {
  *
  * The forwarding handler sends Mono first the faults it can recover from, and every other fault to KSCrash.
  */
-
-/**
- * The forwarding handler for SIGSEGV and SIGBUS. If Mono recovers from the fault (it moved PC or SP to throw a
- * `NullReferenceException`), it returns without calling KSCrash.
- */
-void dd_mono_forwarding_handle_signal(int signum, siginfo_t *info, void *context);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif /* DD_MONO_SIGNAL_FORWARDING_H_ */

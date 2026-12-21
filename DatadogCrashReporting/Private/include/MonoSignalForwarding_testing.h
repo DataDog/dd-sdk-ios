@@ -20,6 +20,12 @@ typedef void *(*dd_mono_find_managed_code_fn)(void *domain, void *address);
 typedef void *(*dd_mono_get_current_domain_fn)(void);
 
 /**
+ * The forwarding handler for SIGSEGV and SIGBUS. If Mono recovers from the fault (it moved PC or SP to throw a
+ * `NullReferenceException`), it returns without calling KSCrash.
+ */
+void dd_mono_forwarding_handle_signal(int signum, siginfo_t *info, void *context);
+
+/**
  * Sets the state the forwarding handler uses for `signum` (SIGSEGV or SIGBUS), Mono's and KSCrash's handlers and
  * Mono's API, and enables forwarding, without changing the process signal handlers.
  */
