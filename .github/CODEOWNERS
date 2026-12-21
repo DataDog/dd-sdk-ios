@@ -10,7 +10,9 @@
 
 ## Feature Flags
 
-/DatadogFlags/ @DataDog/rum-mobile @DataDog/rum-mobile-ios @DataDog/feature-flagging-and-experimentation-sdk
+# Flags-only paths. FFE reviews these without RUM Mobile approval.
+/DatadogFlags/ @DataDog/feature-flagging-and-experimentation-sdk
+/Datadog/IntegrationUnitTests/Flags/FlagsEvaluationIntegrationTests.swift @DataDog/feature-flagging-and-experimentation-sdk
 
 # Shared FFE fixture pin and importer. FFE updates the pin without other team approval.
 /ci/feature-flags-precomputed-fixtures.json @DataDog/feature-flagging-and-experimentation-sdk
