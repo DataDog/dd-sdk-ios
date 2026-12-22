@@ -1,13 +1,14 @@
 ---
-last_updated: 2026-12-16
+last_updated: 2026-12-22
 sdk_version: 3.24.0
-verified_against_commit: 5fab4bfc7
+verified_against_commit: 8a5df4122
 tracked_files:
   - DatadogSessionReplay/Sources/SessionReplay.swift
   - DatadogSessionReplay/Sources/SessionReplayConfiguration.swift
   - DatadogSessionReplay/Sources/SessionReplayConfiguration+RemoteConfiguration.swift
   - DatadogSessionReplay/Sources/SessionReplayPrivacyOverrides.swift
   - DatadogSessionReplay/Sources/SessionReplayPrivacyView.swift
+  - DatadogSessionReplay/Sources/SessionReplayPrivacyModifiers.swift
   - DatadogInternal/Sources/Models/SessionReplay/SessionReplayConfiguration.swift
 ---
 
@@ -121,7 +122,15 @@ myInteractiveView.dd.sessionReplayPrivacyOverrides.touchPrivacy = .hide
 myView.dd.sessionReplayPrivacyOverrides.hide = true  // Render as opaque wireframe
 
 // 6. (Optional) Per-view privacy overrides (SwiftUI)
-// Use SessionReplayPrivacyView to wrap SwiftUI content (iOS 16+)
+// On iOS 17 and later, use view modifiers to mask, unmask, or hide content
+ProfileHeader(user: user)
+    .sessionReplayMasked([.text, .images])
+Text(account.planName)
+    .sessionReplayUnmasked(.text)
+CardDetails(card: card)
+    .sessionReplayHidden()
+
+// For other privacy levels, or on iOS 16, wrap the content in SessionReplayPrivacyView
 SessionReplayPrivacyView(
     textAndInputPrivacy: .maskAll,
     imagePrivacy: .maskAll,
@@ -151,6 +160,9 @@ SessionReplayPrivacyView(
   - Access via `view.dd.sessionReplayPrivacyOverrides`
   - Override text, image, touch privacy per view
   - Hide specific views entirely
+- **`DatadogSessionReplay/Sources/SessionReplayPrivacyModifiers.swift`** - SwiftUI privacy modifiers (iOS 17+)
+  - `sessionReplayMasked(_:)`, `sessionReplayUnmasked(_:)`, `sessionReplayHidden(_:)`
+  - `SessionReplayContentKinds`: `.text`, `.images`, `.touches`
 - **`DatadogSessionReplay/Sources/SessionReplayPrivacyView.swift`** - SwiftUI per-view privacy control (iOS 16+)
   - Use `SessionReplayPrivacyView { ... }` wrapper
   - Same privacy options as UIKit overrides
@@ -165,6 +177,7 @@ SessionReplayPrivacyView(
 
 ### Implementation
 - **`DatadogSessionReplay/Sources/Feature/SessionReplayFeature.swift`** - Internal feature implementation
+- **`DatadogSessionReplay/Sources/SessionReplayPrivacyMarker.swift`** - Internal marker behind the SwiftUI modifiers and `SessionReplayPrivacyView` on iOS 17+. It writes the overrides onto the container view that `geometryGroup()` creates for the content.
 - **`DatadogSessionReplay/WebP/`** - Vendored WebP encoder (`DatadogWebP` SPM target, iOS and Mac Catalyst only; compiled into the pod on iOS) used to encode composition tree image resources
 
 ## Configuration Categories
@@ -196,8 +209,34 @@ view.dd.sessionReplayPrivacyOverrides.touchPrivacy = .show
 view.dd.sessionReplayPrivacyOverrides.hide = true  // Completely hide view and subviews
 ```
 
+**SwiftUI modifiers (iOS 17+):**
+
+| Kind | `sessionReplayMasked(_:)` | `sessionReplayUnmasked(_:)` |
+| --- | --- | --- |
+| `.text` | `.maskAll` | `.maskSensitiveInputs` (sensitive inputs stay masked) |
+| `.images` | `.maskAll` | `.maskNone` |
+| `.touches` | `.hide` | `.show` |
+
+- Kinds not in the set inherit from the enclosing view, and the innermost modifier wins.
+- `sessionReplayHidden()` records a placeholder for the view and its descendants. `sessionReplayHidden(false)` adds no override.
+- To toggle an override, pass an empty set or `false` instead of removing the modifier, so the view keeps its identity and state.
+- Each modifier also applies `geometryGroup()`, which isolates the view's geometry from its parent.
+
+```swift
+Form {
+    Section("Plan") {
+        Text(account.planName)
+            .sessionReplayUnmasked(.text)
+    }
+    Section("Billing") {
+        BillingDetails(account: account)
+    }
+}
+.sessionReplayMasked([.text, .images])
+```
+
 **SwiftUI (iOS 16+):**
-`SessionReplayPrivacyView` defaults to `isActive: true`. Set it to `false` to leave content unmodified. All privacy overrides, including `hide`, default to `nil` (inherit); the optional `core` parameter defaults to the default Core instance.
+Use `SessionReplayPrivacyView` on iOS 16, or for privacy levels the modifiers don't offer. It defaults to `isActive: true`. Set it to `false` to leave content unmodified. All privacy overrides, including `hide`, default to `nil` (inherit); the optional `core` parameter defaults to the default Core instance. On iOS 17+ it applies the overrides like the modifiers. On iOS 16 it hosts the content in a nested `UIHostingController`.
 
 ```swift
 SessionReplayPrivacyView(
@@ -234,6 +273,7 @@ When `Datadog.Configuration.remoteConfiguration` is set, Core fetches and caches
 1. Increase privacy levels in configuration
 2. Use per-view overrides for specific views: `view.dd.sessionReplayPrivacyOverrides`
 3. Set `hide = true` to completely hide sensitive views, this will also hide subviews
+4. In SwiftUI, use `.sessionReplayMasked(_:)` or `.sessionReplayHidden()` (iOS 17+), or `SessionReplayPrivacyView` (iOS 16)
 
 ### "Images not showing in replay"
 1. Check `imagePrivacyLevel` setting
@@ -248,6 +288,10 @@ When `Datadog.Configuration.remoteConfiguration` is set, Core fetches and caches
 ### "SwiftUI views not recorded"
 1. Enable SwiftUI feature flag: `featureFlags: [.swiftui: true]`
 2. Note: Session Replay SwiftUI is experimental, and some components are not supported
+
+### "SwiftUI privacy modifier has no effect"
+1. The modifiers require iOS 17. On iOS 16, use `SessionReplayPrivacyView`.
+2. A modifier inside flattened content (`.drawingGroup()`, a `Canvas` symbol, or a chart annotation) has no effect. Apply it around the flattened content instead.
 
 ### Available feature flags
 `FeatureFlags` is a `[FeatureFlag: Bool]` dictionary. `.defaults` has an entry for every flag, including the deprecated `.screenChangeScheduling`, all set to `false`. An omitted flag falls back to its entry in `.defaults`, or `false` if no default is declared. Every flag and its resolved value is reported in Session Replay configuration telemetry as `sr.<flag>:<value>`. Only enabled flags are reported in RUM events.
