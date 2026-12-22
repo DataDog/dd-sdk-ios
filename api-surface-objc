@@ -76,6 +76,12 @@ public final class objc_Configuration: NSObject
     public func setServerDateProvider(_ serverDateProvider: objc_ServerDateProvider)
     public var bundle: Bundle
     public var additionalConfiguration: [String: Any]
+    public var source: String?
+    public var appVersion: String?
+    public var sdkVersion: String?
+    public var variant: String?
+    public var buildId: String?
+    public var nativeSourceType: String?
     public var backgroundTasksEnabled: Bool
     public func setRemoteConfiguration(_ remoteConfiguration: objc_RemoteConfiguration?)
     public init(clientToken: String, env: String)
