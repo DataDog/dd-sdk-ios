@@ -138,7 +138,8 @@ internal class OTelSpan: OpenTelemetryApi.Span {
             startTime: startTime,
             tags: [:],
             eventBuilder: eventBuilder,
-            eventWriter: eventWriter
+            eventWriter: eventWriter,
+            keepsServiceForBareContextChildren: true
         )
         updateStatsService(from: attributes)
     }
