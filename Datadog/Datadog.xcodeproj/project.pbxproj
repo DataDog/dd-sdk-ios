@@ -513,6 +513,8 @@
 		5BB771BA2FEF3A3E00C95960 /* LayerRecordBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BB771B92FEF3A3E00C95960 /* LayerRecordBuilder.swift */; };
 		5BB771BC2FEF3A6F00C95960 /* LayerRecordBuilderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BB771BB2FEF3A6F00C95960 /* LayerRecordBuilderTests.swift */; };
 		5BBDF1C32E97B33800670CEB /* FallbackFlagsClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BBDF1C22E97B33300670CEB /* FallbackFlagsClient.swift */; };
+		5BC9740230D98EE2000DF19F /* SessionReplayPrivacyMarker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BC9740130D98EE2000DF19F /* SessionReplayPrivacyMarker.swift */; };
+		5BC9740430D98F18000DF19F /* SessionReplayPrivacyMarkerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BC9740330D98F18000DF19F /* SessionReplayPrivacyMarkerTests.swift */; };
 		5BCBC0CD2DF85B6A0094DCC2 /* SessionReplayPrivacyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BCBC0CC2DF85AFE0094DCC2 /* SessionReplayPrivacyView.swift */; };
 		5BD25CED3019E3260064A649 /* EmbeddedContentMessage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BD25CEC3019E3260064A649 /* EmbeddedContentMessage.swift */; };
 		5BD25CEF3019E32E0064A649 /* UIView+SessionReplaySlotID.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BD25CEE3019E32E0064A649 /* UIView+SessionReplaySlotID.swift */; };
@@ -2597,6 +2599,8 @@
 		5BB771B92FEF3A3E00C95960 /* LayerRecordBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LayerRecordBuilder.swift; sourceTree = "<group>"; };
 		5BB771BB2FEF3A6F00C95960 /* LayerRecordBuilderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LayerRecordBuilderTests.swift; sourceTree = "<group>"; };
 		5BBDF1C22E97B33300670CEB /* FallbackFlagsClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FallbackFlagsClient.swift; sourceTree = "<group>"; };
+		5BC9740130D98EE2000DF19F /* SessionReplayPrivacyMarker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionReplayPrivacyMarker.swift; sourceTree = "<group>"; };
+		5BC9740330D98F18000DF19F /* SessionReplayPrivacyMarkerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionReplayPrivacyMarkerTests.swift; sourceTree = "<group>"; };
 		5BCBC0CC2DF85AFE0094DCC2 /* SessionReplayPrivacyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionReplayPrivacyView.swift; sourceTree = "<group>"; };
 		5BD25CEC3019E3260064A649 /* EmbeddedContentMessage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbeddedContentMessage.swift; sourceTree = "<group>"; };
 		5BD25CEE3019E32E0064A649 /* UIView+SessionReplaySlotID.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UIView+SessionReplaySlotID.swift"; sourceTree = "<group>"; };
@@ -4903,6 +4907,7 @@
 				61054E032A6EE10A00AAA894 /* Writers */,
 				D2023A8C2FFE588C00A80981 /* SessionReplayConfiguration+RemoteConfiguration.swift */,
 				826924573D8F728125FF50DC /* WebP */,
+				5BC9740130D98EE2000DF19F /* SessionReplayPrivacyMarker.swift */,
 			);
 			name = DatadogSessionReplay;
 			path = ../DatadogSessionReplay/Sources;
@@ -4926,6 +4931,7 @@
 				D2A434AD2A8E426C0028E329 /* DDSessionReplayTests.swift */,
 				96E863752C9C7E800023BF78 /* DDSessionReplayOverridesTests.swift */,
 				D2023A932FFE59C500A80981 /* SessionReplayConfiguration+RemoteConfigurationTests.swift */,
+				5BC9740330D98F18000DF19F /* SessionReplayPrivacyMarkerTests.swift */,
 			);
 			name = DatadogSessionReplayTests;
 			path = ../DatadogSessionReplay/Tests;
@@ -9730,6 +9736,7 @@
 				5B1877CD2FDC5744005AC2CE /* UIImage+DominantColor.swift in Sources */,
 				5BA5ABF12FF7B058004EEE75 /* CALayerSnapshot+Mask.swift in Sources */,
 				759200042FD2000100000001 /* CALayerSnapshot+ImageSnapshot.swift in Sources */,
+				5BC9740230D98EE2000DF19F /* SessionReplayPrivacyMarker.swift in Sources */,
 				962D72BC2CF6436700F86EF0 /* GraphicsImage.swift in Sources */,
 				5BB771B82FEA7A2800C95960 /* SRWireframe+CALayerSnapshot.swift in Sources */,
 				5B25BA723088C20200FA058F /* UIImage+ContentHash.swift in Sources */,
@@ -9967,6 +9974,7 @@
 				61054FBB2A6EE1BA00AAA894 /* UISwitchRecorderTests.swift in Sources */,
 				A7F651302B7655DE004B0EDB /* UIImageResourceTests.swift in Sources */,
 				61054F972A6EE1BA00AAA894 /* UIImage+SessionReplayTests.swift in Sources */,
+				5BC9740430D98F18000DF19F /* SessionReplayPrivacyMarkerTests.swift in Sources */,
 				5BD25CF33019F6410064A649 /* EmbeddedContentViewRecorderTests.swift in Sources */,
 				5B9CB9E72E420ACB005485E6 /* ImageRendererTests.swift in Sources */,
 				61054FB02A6EE1BA00AAA894 /* ViewTreeSnapshotBuilderTests.swift in Sources */,
