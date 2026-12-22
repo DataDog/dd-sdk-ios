@@ -202,7 +202,10 @@ extension AppRunStep {
             // Advances the mocked clocks in lockstep with the real sleep, in small slices, so samples
             // taken by the collector's real timer mid-wait get distinct, progressing timestamps instead
             // of all reading the same frozen mock time until a single jump at the end.
+            // A slice can take longer than asked on a busy machine, so the clocks advance by the real time
+            // measured, and the wait ends after `duration` of real time.
             let slice: TimeInterval = 0.1
+            let start = DispatchTime.now()
             var elapsed: TimeInterval = 0
             while elapsed < duration {
                 let sleepInterval = min(slice, duration - elapsed)
@@ -210,9 +213,10 @@ extension AppRunStep {
                 DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + sleepInterval) { expectation.fulfill() }
                 let result = XCTWaiter().wait(for: [expectation], timeout: sleepInterval + 2)
                 XCTAssertEqual(result, .completed, "Timed out waiting \(sleepInterval)s of real time")
-                app.advanceTime(by: sleepInterval)
-                app.advanceMediaTime(by: sleepInterval)
-                elapsed += sleepInterval
+                let now = TimeInterval(DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000_000
+                app.advanceTime(by: now - elapsed)
+                app.advanceMediaTime(by: now - elapsed)
+                elapsed = now
             }
         }
     }
