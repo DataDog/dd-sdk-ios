@@ -185,6 +185,38 @@ public struct CrossPlatformAttributes {
     public static let instrumentationType = "_dd.instrumentation_type"
 }
 
+/// Error information that Datadog cross-platform SDKs pass with an error. It replaces the `_dd.error.source_type`,
+/// `_dd.error.is_crash` and `_dd.error.include_binary_images` keys of `CrossPlatformAttributes`.
+///
+/// **For Datadog internal use only. Subject to changes.**
+public struct InternalErrorAttributes: Equatable {
+    /// The platform of the error stack trace, such as `flutter` or `react-native`, sent as `error.source_type`.
+    /// The value must be a known RUM error source type. RUM sends `ios` instead of a value it doesn't know.
+    /// When `nil`, RUM reads the `_dd.error.source_type` attribute.
+    public let sourceType: String?
+    /// Whether the error crashed the host application.
+    public let isCrash: Bool
+    /// Whether to add the binary images of the process to the error, to symbolicate a stack trace
+    /// that was not collected by native Crash Reporting, such as a Unity IL2CPP stack trace.
+    /// It requires Crash Reporting to be enabled.
+    public let includeBinaryImages: Bool
+    /// A custom fingerprint used to group the error in Error Tracking.
+    /// When `nil`, RUM reads the `_dd.error.fingerprint` attribute.
+    public let fingerprint: String?
+
+    public init(
+        sourceType: String? = nil,
+        isCrash: Bool = false,
+        includeBinaryImages: Bool = false,
+        fingerprint: String? = nil
+    ) {
+        self.sourceType = sourceType
+        self.isCrash = isCrash
+        self.includeBinaryImages = includeBinaryImages
+        self.fingerprint = fingerprint
+    }
+}
+
 /// HTTP header names used to pass GraphQL metadata from the application to the SDK.
 /// These headers are read from intercepted requests and mapped to internal attributes.
 public struct GraphQLHeaders {
