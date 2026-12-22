@@ -4705,7 +4705,6 @@
 			isa = PBXGroup;
 			children = (
 				5B4F376B2E93C5D90093778F /* FlagsEvaluationIntegrationTests.swift */,
-				5B4F37682E93C5B80093778F /* FlagsRUMIntegrationTests.swift */,
 			);
 			path = Flags;
 			sourceTree = "<group>";
@@ -6621,6 +6620,7 @@
 				A757AE8F2D3815AC00C772FA /* AnonymousIdentifierTests.swift */,
 				6167E6DC2B811A8300C3CA2D /* AppHangsMonitoringTests.swift */,
 				D2AB895D2F71780900040F58 /* DeterministicSamplingIntegrationTests.swift */,
+				5B4F37682E93C5B80093778F /* FlagsRUMIntegrationTests.swift */,
 				1117AA052D09A39400F86B29 /* RUMAttributesIntegrationTests.swift */,
 				D26152302F432C990054EB7D /* RUMDebuggingTests.swift */,
 				094B553E2F76C63100BAB8B5 /* RUMResourceTraceIntegrationTests.swift */,
