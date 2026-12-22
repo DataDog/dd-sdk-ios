@@ -241,6 +241,9 @@ internal protocol RUMErrorCommand: RUMCommand {
     var binaryImages: [BinaryImage]? { get }
     /// Indicates whether any stack trace information in `stack` or `threads` was truncated due to stack trace minimization.
     var isStackTraceTruncated: Bool? { get }
+    /// Error information sent by a cross-platform SDK. Its `isCrash` and `sourceType` are already
+    /// resolved in `isCrash` and `errorSourceType`.
+    var internalAttributes: InternalErrorAttributes? { get }
     /// A completion closure called when processing the command is completed.
     /// Processing the command includes writing data.
     var completionHandler: CompletionHandler { get }
@@ -270,6 +273,7 @@ internal struct RUMAddCurrentViewErrorCommand: RUMErrorCommand {
     let threads: [DDThread]?
     let binaryImages: [BinaryImage]?
     let isStackTraceTruncated: Bool?
+    let internalAttributes: InternalErrorAttributes?
     let missedEventType: SessionEndedMetric.MissedEventType? = .error
     let completionHandler: CompletionHandler
 
@@ -339,11 +343,20 @@ internal struct RUMAddCurrentViewErrorCommand: RUMErrorCommand {
         isStackTraceTruncated: Bool?,
         globalAttributes: [AttributeKey: AttributeValue],
         attributes: [AttributeKey: AttributeValue],
-        completionHandler: @escaping CompletionHandler
+        completionHandler: @escaping CompletionHandler,
+        internalAttributes: InternalErrorAttributes? = nil
     ) {
         var attributes = attributes
-        let isCrossPlatformCrash: Bool? = attributes.removeValue(forKey: CrossPlatformAttributes.errorIsCrash)?.dd.decode()
-        let crossPlatformSourceType = RUMErrorSourceType.extract(from: &attributes)
+        // Legacy keys are always removed, so that they are not sent in the event context.
+        let legacyIsCrash: Bool? = attributes.removeValue(forKey: CrossPlatformAttributes.errorIsCrash)?.dd.decode()
+        let isCrossPlatformCrash = internalAttributes?.isCrash ?? legacyIsCrash
+        let legacySourceType = RUMErrorSourceType.extract(from: &attributes)
+        let crossPlatformSourceType: RUMErrorSourceType?
+        if let sourceType = internalAttributes?.sourceType {
+            crossPlatformSourceType = RUMErrorSourceType(rawValue: sourceType)
+        } else {
+            crossPlatformSourceType = legacySourceType
+        }
 
         self.time = time
         self.globalAttributes = globalAttributes
@@ -357,6 +370,7 @@ internal struct RUMAddCurrentViewErrorCommand: RUMErrorCommand {
         self.threads = threads
         self.binaryImages = binaryImages
         self.isStackTraceTruncated = isStackTraceTruncated
+        self.internalAttributes = internalAttributes
         self.completionHandler = completionHandler
     }
 }
@@ -385,6 +399,7 @@ internal struct RUMAddCurrentViewAppHangCommand: RUMErrorCommand {
     let threads: [DDThread]?
     let binaryImages: [BinaryImage]?
     let isStackTraceTruncated: Bool?
+    let internalAttributes: InternalErrorAttributes? = nil
 
     /// The duration of hang.
     let hangDuration: TimeInterval
@@ -414,6 +429,7 @@ internal struct RUMAddCurrentViewMemoryWarningCommand: RUMErrorCommand {
     let threads: [DDThread]?
     let binaryImages: [BinaryImage]?
     let isStackTraceTruncated: Bool?
+    let internalAttributes: InternalErrorAttributes? = nil
 
     let missedEventType: SessionEndedMetric.MissedEventType? = .error
 
