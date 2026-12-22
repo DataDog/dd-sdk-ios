@@ -40,9 +40,9 @@ class SwiftUIWireframesBuilderTests: XCTestCase {
             renderer: renderer,
             imageRenderer: .init(),
             shapeResourceBuilder: .init(),
-            textObfuscator: TextObfuscatorMock(),
+            textAndInputPrivacy: .mockAny(),
             fontScalingEnabled: true,
-            imagePrivacyLevel: .maskNone,
+            imagePrivacy: .maskNone,
             attributes: .mockRandom()
         )
 

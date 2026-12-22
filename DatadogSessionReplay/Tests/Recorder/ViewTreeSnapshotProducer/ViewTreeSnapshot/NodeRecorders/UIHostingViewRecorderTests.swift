@@ -168,6 +168,73 @@ class UIHostingViewRecorderTests: XCTestCase {
         XCTAssertEqual(wireframe.height, 50, accuracy: 5)
     }
 
+    // MARK: Privacy overrides
+    @available(iOS 17.0, *)
+    func testTextInsideNestedOverridesGetsTheInnermostPrivacy() throws {
+        // Given
+        struct MockView: View {
+            var body: some View {
+                VStack {
+                    Text("Outside")
+                    VStack {
+                        Text("Masked")
+                        Text("Inner")
+                            .background(SessionReplayPrivacyMarker(textAndInputPrivacy: .maskSensitiveInputs))
+                            .geometryGroup()
+                    }
+                    .background(SessionReplayPrivacyMarker(textAndInputPrivacy: .maskAll))
+                    .geometryGroup()
+                }
+            }
+        }
+
+        // When
+        let wireframes = try render(MockView())
+
+        // Then
+        XCTAssertEqual(wireframes.compactMap { $0.textWireframe?.text }, ["Outside", "xxxxxx", "Inner"])
+    }
+
+    @available(iOS 17.0, *)
+    func testImageInsideOverrideGetsItsPrivacy() throws {
+        // Given
+        struct MockView: View {
+            var body: some View {
+                MockImageView(imageName: Constants.bundledImageName)
+                    .background(SessionReplayPrivacyMarker(imagePrivacy: .maskAll))
+                    .geometryGroup()
+            }
+        }
+
+        // When
+        let wireframes = try render(MockView())
+
+        // Then
+        XCTAssertEqual(wireframes.count, 1)
+        XCTAssertNotNil(wireframes.first?.placeholderWireframe)
+    }
+
+    @available(iOS 17.0, *)
+    func testHiddenContentIsNotRecorded() throws {
+        // Given
+        struct MockView: View {
+            var body: some View {
+                VStack {
+                    Text("Shown")
+                    Text("Hidden")
+                        .background(SessionReplayPrivacyMarker(hide: true))
+                        .geometryGroup()
+                }
+            }
+        }
+
+        // When
+        let wireframes = try render(MockView())
+
+        // Then
+        XCTAssertEqual(wireframes.compactMap { $0.textWireframe?.text }, ["Shown"])
+    }
+
     // MARK: Other cases
     func testNestedViews() throws {
         struct MockNestedView: View {
@@ -294,6 +361,12 @@ private struct MockTextView: View {
     var body: some View {
         Text("Hello, World!")
             .font(.system(size: 28))
+    }
+}
+
+private extension SessionReplayPrivacyMarker {
+    init(textAndInputPrivacy: TextAndInputPrivacyLevel? = nil, imagePrivacy: ImagePrivacyLevel? = nil, hide: Bool? = nil) {
+        self.init(textAndInputPrivacy: textAndInputPrivacy, imagePrivacy: imagePrivacy, touchPrivacy: nil, hide: hide)
     }
 }
 #endif

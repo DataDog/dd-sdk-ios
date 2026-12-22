@@ -18,7 +18,6 @@ internal class UIHostingViewRecorder: NodeRecorder {
 
     /// An option for overriding default semantics from parent recorder.
     var semanticsOverride: (UIView, ViewAttributes) -> NodeSemantics?
-    var textObfuscator: (ViewTreeRecordingContext, ViewAttributes) -> TextObfuscating
 
     private let imageRenderer = ImageRenderer()
     private let shapeResourceBuilder = ShapeResourceBuilder()
@@ -33,14 +32,10 @@ internal class UIHostingViewRecorder: NodeRecorder {
 
     init(
         identifier: UUID,
-        semanticsOverride: @escaping (UIView, ViewAttributes) -> NodeSemantics? = { _, _ in nil },
-        textObfuscator: @escaping (ViewTreeRecordingContext, ViewAttributes) -> TextObfuscating = { context, viewAttributes in
-            return viewAttributes.resolveTextAndInputPrivacyLevel(in: context).staticTextObfuscator
-        }
+        semanticsOverride: @escaping (UIView, ViewAttributes) -> NodeSemantics? = { _, _ in nil }
     ) {
         self.identifier = identifier
         self.semanticsOverride = semanticsOverride
-        self.textObfuscator = textObfuscator
     }
 
     func semantics(of view: UIView, with attributes: ViewAttributes, in context: ViewTreeRecordingContext) -> NodeSemantics? {
@@ -78,9 +73,9 @@ internal class UIHostingViewRecorder: NodeRecorder {
             renderer: renderer.renderer,
             imageRenderer: imageRenderer,
             shapeResourceBuilder: shapeResourceBuilder,
-            textObfuscator: textObfuscator(context, attributes),
+            textAndInputPrivacy: attributes.resolveTextAndInputPrivacyLevel(in: context),
             fontScalingEnabled: false,
-            imagePrivacyLevel: attributes.resolveImagePrivacyLevel(in: context),
+            imagePrivacy: attributes.resolveImagePrivacyLevel(in: context),
             attributes: attributes
         )
 
