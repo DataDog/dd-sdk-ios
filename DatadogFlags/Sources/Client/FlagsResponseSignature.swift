@@ -709,8 +709,9 @@ extension Flags {
     ///
     /// Optional response signing.
     ///
-    /// The SDK pins the Remote Config root R1 for the Datadog flags endpoints of each site: `https://compute.ff-cdn.<site>`
-    /// (the default endpoint when `customFlagsEndpoint` is not set) and `https://preview.ff-cdn.<site>`.
+    /// The SDK pins the Remote Config root R1 for the Datadog flags endpoints of each site:
+    /// `https://compute.ff-cdn.<site>` (the default endpoint when `customFlagsEndpoint` is not set) and
+    /// `https://preview.ff-cdn.<site>`.
     /// For a custom or proxy endpoint, `observe` has no effect: the SDK logs a warning and sends the ordinary request.
     /// For a custom or proxy endpoint, `required` fails closed: the SDK logs an error, sends no assignment request,
     /// and returns `FlagsError.responseSigningFailed(reason: .unsupportedSite)` on every fetch.
