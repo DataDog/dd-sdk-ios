@@ -58,18 +58,7 @@ workflow:
 
 .test-pipeline-job:
   rules:
-    - if: '$CI_COMMIT_BRANCH == $DEVELOP_BRANCH || $CI_COMMIT_BRANCH == $MAIN_BRANCH' # always on main branches
-    - if: '$CI_COMMIT_BRANCH' # when on other branch with following changes compared to develop
-      changes:
-        paths:
-          - "Datadog*/**/*"
-          - "IntegrationTests/**/*"
-          - "SmokeTests/**/*"
-          - "TestUtilities/**/*"
-          - "tools/**/*"
-          - "ci/**/*" # the shared Flags fixture pin and fetch script that unit tests use
-          - "*" # match any file in the root directory
-        compare_to: 'develop' # cannot use $DEVELOP_BRANCH var due to: https://gitlab.com/gitlab-org/gitlab/-/issues/369916
+    - when: never # CIEXE-2353 smoke branch: rest of Group A ran in 163686129
 
 .benchmark-pipeline-job:
   rules: 
@@ -517,9 +506,8 @@ RUM FIT:
 # SPM suites run in every test pipeline.
 Smoke Tests (iOS):
   extends: .smoke-tests-ios
-  rules: 
-    - !reference [.test-pipeline-job, rules]
-    - !reference [.tag-pipeline-job, rules]
+  rules:
+    - if: '$CI_COMMIT_BRANCH' # CIEXE-2353 smoke branch: skipped in 163686129 after SR failures
   parallel:
     matrix:
       - SUITE: &smoke-test-suites
@@ -528,9 +516,8 @@ Smoke Tests (iOS):
 
 Smoke Tests (tvOS):
   extends: .smoke-tests-tvos
-  rules: 
-    - !reference [.test-pipeline-job, rules]
-    - !reference [.tag-pipeline-job, rules]
+  rules:
+    - if: '$CI_COMMIT_BRANCH' # CIEXE-2353 smoke branch: skipped in 163686129 after SR failures
   parallel:
     matrix:
       - SUITE: *smoke-test-suites
@@ -560,8 +547,7 @@ Release Smoke Tests (tvOS):
 Smoke Tests (macOS):
   stage: smoke-test
   rules:
-    - !reference [.test-pipeline-job, rules]
-    - !reference [.tag-pipeline-job, rules]
+    - if: '$CI_COMMIT_BRANCH' # CIEXE-2353 smoke branch: skipped in 163686129 after SR failures
   dependencies: []
   id_tokens:
     <<: *dd-octo-sts-id-token
@@ -575,9 +561,8 @@ Smoke Tests (macOS):
 
 SPM Build (Swift 6.2):
   stage: smoke-test
-  rules: 
-    - !reference [.test-pipeline-job, rules]
-    - !reference [.tag-pipeline-job, rules]
+  rules:
+    - if: '$CI_COMMIT_BRANCH' # CIEXE-2353 smoke branch: skipped in 163686129 after SR failures
   dependencies: []
   script:
     - ./tools/runner-setup.sh --xcode "$DEFAULT_XCODE" --iOS --tvOS --visionOS --watchOS
