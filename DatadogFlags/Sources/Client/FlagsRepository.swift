@@ -1255,6 +1255,11 @@ internal final class FlagsRepository {
         var reportedError = error
         var log = false
         var logStale = false
+        // A signing rejection stays visible after the age limit: its reason tells the app what failed.
+        var isSigningRejection = false
+        if case .responseSigningFailed = error {
+            isSigningRejection = true
+        }
         _repositoryState.mutate { state in
             guard contextUpdateID == state.contextUpdateID else {
                 return
@@ -1265,7 +1270,7 @@ internal final class FlagsRepository {
                 guard case .assignmentAuthorizationFailed = error else {
                     // An older response for this context can be over `expireAfter` while this request is in flight.
                     // The client serves defaults, and the limit stays the cause until a new response arrives.
-                    if state.hasExpiredFlags && state.expiredContext == context {
+                    if state.hasExpiredFlags && state.expiredContext == context && !isSigningRejection {
                         reportedError = .flagsExpired
                     }
                     return
@@ -1337,8 +1342,9 @@ internal final class FlagsRepository {
                 state.flagsData = nil
                 newState = .error
                 // After the age limit retired the flags, the limit stays the cause until a new response arrives.
-                // A typed authorization rejection stays visible: the app must renew its token.
-                if expiredForRequest && !isAuthorizationRejection {
+                // A typed authorization rejection stays visible: the app must renew its token. A signing rejection
+                // stays visible too.
+                if expiredForRequest && !isAuthorizationRejection && !isSigningRejection {
                     reportedError = .flagsExpired
                 }
             }
