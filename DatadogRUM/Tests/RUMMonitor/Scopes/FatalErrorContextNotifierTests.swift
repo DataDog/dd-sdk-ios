@@ -73,7 +73,8 @@ class FatalErrorContextNotifierTests: XCTestCase {
         // Then
         let messages = featureScope.messagesSent()
         XCTAssertEqual(messages.count, 1)
-        let viewEventMessage = try XCTUnwrap(messages.firstPayload as? RUMViewEvent)
+        let viewEventPayload = try XCTUnwrap(messages.firstPayload as? RUMViewEventPayload)
+        let viewEventMessage = try viewEventPayload.viewEvent.decode(RUMViewEvent.self)
         DDAssertJSONEqual(newViewEvent, viewEventMessage)
     }
 

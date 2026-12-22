@@ -192,3 +192,28 @@ internal extension DDCrashReport.Meta {
         )
     }
 }
+
+// MARK: - Mappings from RUM-free types in DatadogInternal
+
+extension Vital.StepType {
+    /// Maps the RUM vital step type to the RUM-free step type that other modules read.
+    init(_ stepType: RUMVitalOperationStepEvent.Vital.StepType) {
+        switch stepType {
+        case .start: self = .start
+        case .update: self = .update
+        case .retry: self = .retry
+        case .end: self = .end
+        }
+    }
+}
+
+extension TelemetryUsageEvent.Telemetry.Usage.TelemetryCommonFeaturesUsage.AddOperationStepVital.ActionType {
+    /// Maps the RUM-free telemetry action type to the RUM telemetry model.
+    init(_ actionType: UsageTelemetry.Event.OperationStepVital.ActionType) {
+        switch actionType {
+        case .start: self = .start
+        case .succeed: self = .succeed
+        case .fail: self = .fail
+        }
+    }
+}

@@ -74,6 +74,53 @@ class CrashContextCoreProviderTests: XCTestCase {
         XCTAssertEqual(provider.currentCrashContext?.lastRUMViewEvent?.view.id, viewEvent.view.id)
     }
 
+    func testItStoresRUMViewEventPayload() throws {
+        // Given
+        let provider = CrashContextCoreProvider()
+        let core = PassthroughCoreMock()
+        let viewEvent: RUMViewEvent = .mockRandom()
+
+        // When
+        XCTAssertTrue(provider.receive(message: .context(.mockAny()), from: core))
+        XCTAssertTrue(provider.receive(message: .payload(RUMViewEventPayload(viewEvent)), from: core))
+        provider.flush()
+
+        // Then
+        let lastRUMView = try XCTUnwrap(provider.currentCrashContext?.lastRUMView)
+        XCTAssertEqual(try lastRUMView.decode(RUMViewEvent.self).view.id, viewEvent.view.id)
+    }
+
+    func testCrashContextKeepsTheLegacyJSONKeyForTheLastView() throws {
+        // Given
+        let viewEvent: RUMViewEvent = .mockRandom()
+        var context: CrashContext = .mockWith(lastRUMViewEvent: nil)
+        context.lastRUMView = AnyCodable(viewEvent)
+
+        // When
+        let data = try JSONEncoder().encode(context)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let decoded = try JSONDecoder().decode(CrashContext.self, from: data)
+
+        // Then
+        XCTAssertNotNil(json["lastRUMViewEvent"], "Crash contexts persisted by older SDK versions use this key")
+        XCTAssertNil(json["lastRUMView"])
+        let decodedView = try XCTUnwrap(decoded.lastRUMView)
+        XCTAssertFalse(decodedView.value is RUMViewEvent, "After decoding, the view is a JSON tree")
+        XCTAssertEqual(try decodedView.decode(RUMViewEvent.self).view.id, viewEvent.view.id)
+    }
+
+    func testCrashContextDecodesAContextPersistedWithTheTypedView() throws {
+        // Given: a context encoded through the deprecated typed API, as an older SDK version does
+        let viewEvent: RUMViewEvent = .mockRandom()
+        let persisted = try JSONEncoder().encode(CrashContext.mockWith(lastRUMViewEvent: viewEvent))
+
+        // When
+        let decoded = try JSONDecoder().decode(CrashContext.self, from: persisted)
+
+        // Then
+        XCTAssertEqual(try decoded.lastRUMView?.decode(RUMViewEvent.self).view.id, viewEvent.view.id)
+    }
+
     func testItResetsRUMViewEventOnViewReset() {
         // Given
         let provider = CrashContextCoreProvider()

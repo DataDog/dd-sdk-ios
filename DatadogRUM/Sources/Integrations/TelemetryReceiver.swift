@@ -373,6 +373,14 @@ private extension TelemetryUsageEvent.Telemetry.Usage {
                     )
                 )
             )
+        case .operationStepVital(let operationStepVital):
+            self = .telemetryCommonFeaturesUsage(
+                value: .addOperationStepVital(
+                    value: .init(
+                        actionType: .init(operationStepVital.actionType)
+                    )
+                )
+            )
         case .addOperationStepVital(let addOperationStepVital):
             self = .telemetryCommonFeaturesUsage(
                 value: .addOperationStepVital(
