@@ -293,8 +293,8 @@ public final class objc_Configuration: NSObject {
     }
 
     /// The `source` sent with all events, such as `flutter` or `react-native`.
-    /// Replaces the default `ios`.
-    /// It is set by cross-platform SDKs and is not part of the public API.
+    /// Replaces the default `ios`. RUM and Session Replay send `ios` instead of a value they don't know.
+    /// It is intended for cross-platform SDKs only.
     public var source: String? {
         get { sdkConfiguration._internal.source }
         set { sdkConfiguration._internal_mutation { $0.source = newValue } }
@@ -302,7 +302,7 @@ public final class objc_Configuration: NSObject {
 
     /// The application version sent with all events. When the SDK is initialized, it takes precedence
     /// over `version` and the version read from `Info.plist`.
-    /// It is set by cross-platform SDKs and is not part of the public API.
+    /// It is intended for cross-platform SDKs only.
     public var appVersion: String? {
         get { sdkConfiguration._internal.appVersion }
         set { sdkConfiguration._internal_mutation { $0.appVersion = newValue } }
@@ -310,7 +310,7 @@ public final class objc_Configuration: NSObject {
 
     /// The SDK version sent with all events, usually the version of the cross-platform SDK.
     /// Replaces the version of the native SDK.
-    /// It is set by cross-platform SDKs and is not part of the public API.
+    /// It is intended for cross-platform SDKs only.
     public var sdkVersion: String? {
         get { sdkConfiguration._internal.sdkVersion }
         set { sdkConfiguration._internal_mutation { $0.sdkVersion = newValue } }
@@ -318,7 +318,7 @@ public final class objc_Configuration: NSObject {
 
     /// The build variant (flavor) of the application, added to event tags as `variant`.
     /// iOS has no native equivalent.
-    /// It is set by cross-platform SDKs and is not part of the public API.
+    /// It is intended for cross-platform SDKs only.
     public var variant: String? {
         get { sdkConfiguration._internal.variant }
         set { sdkConfiguration._internal_mutation { $0.variant = newValue } }
@@ -326,15 +326,16 @@ public final class objc_Configuration: NSObject {
 
     /// A unique ID for this build of the application, used for symbolication and deobfuscation.
     /// It is sent in addition to the version and build number.
-    /// It is set by cross-platform SDKs and is not part of the public API.
+    /// It is intended for cross-platform SDKs only.
     public var buildId: String? {
         get { sdkConfiguration._internal.buildId }
         set { sdkConfiguration._internal_mutation { $0.buildId = newValue } }
     }
 
     /// Replaces the default `ios` `error.source_type` of fatal errors (crashes, fatal app hangs and watchdog terminations).
-    /// Used by platforms that add their own information to native crashes, such as Unity IL2CPP.
-    /// It is set by cross-platform SDKs and is not part of the public API.
+    /// Used by platforms that add their own information to native crashes, such as Unity IL2CPP (`ios+il2cpp`).
+    /// The value must be a known RUM error source type.
+    /// It is intended for cross-platform SDKs only.
     public var nativeSourceType: String? {
         get { sdkConfiguration._internal.nativeSourceType }
         set { sdkConfiguration._internal_mutation { $0.nativeSourceType = newValue } }

@@ -57,7 +57,7 @@ extension InternalExtension where ExtendedType == Datadog.Configuration {
     }
 
     /// The `source` sent with all events, such as `flutter` or `react-native`.
-    /// Replaces the default `ios`.
+    /// Replaces the default `ios`. RUM and Session Replay send `ios` instead of a value they don't know.
     public var source: String? {
         get { type.crossPlatform.source }
         set { type.crossPlatform.source = newValue }
@@ -92,7 +92,8 @@ extension InternalExtension where ExtendedType == Datadog.Configuration {
     }
 
     /// Replaces the default `ios` `error.source_type` of fatal errors (crashes, fatal app hangs and watchdog terminations).
-    /// Used by platforms that add their own information to native crashes, such as Unity IL2CPP.
+    /// Used by platforms that add their own information to native crashes, such as Unity IL2CPP (`ios+il2cpp`).
+    /// The value must be a known RUM error source type.
     public var nativeSourceType: String? {
         get { type.crossPlatform.nativeSourceType }
         set { type.crossPlatform.nativeSourceType = newValue }
