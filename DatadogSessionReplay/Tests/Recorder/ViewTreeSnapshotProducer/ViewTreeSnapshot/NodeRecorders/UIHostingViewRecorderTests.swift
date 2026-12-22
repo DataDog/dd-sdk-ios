@@ -235,6 +235,29 @@ class UIHostingViewRecorderTests: XCTestCase {
         XCTAssertEqual(wireframes.compactMap { $0.textWireframe?.text }, ["Shown"])
     }
 
+    @available(iOS 17.0, *)
+    func testSessionReplayPrivacyViewAppliesItsPrivacyOnlyWhenActive() throws {
+        // Given
+        struct MockView: View {
+            var body: some View {
+                VStack {
+                    SessionReplayPrivacyView(isActive: false, textAndInputPrivacy: .maskAll) {
+                        Text("Shown")
+                    }
+                    SessionReplayPrivacyView(textAndInputPrivacy: .maskAll) {
+                        Text("Masked")
+                    }
+                }
+            }
+        }
+
+        // When
+        let wireframes = try render(MockView())
+
+        // Then
+        XCTAssertEqual(wireframes.compactMap { $0.textWireframe?.text }, ["Shown", "xxxxxx"])
+    }
+
     // MARK: Other cases
     func testNestedViews() throws {
         struct MockNestedView: View {
