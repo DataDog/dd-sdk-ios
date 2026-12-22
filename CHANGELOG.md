@@ -1,6 +1,5 @@
 # Unreleased
 
-- [FEATURE] Flags: Add experimental response signing through `Flags.Configuration.experimentalResponseSigning`. It works on the Datadog flags endpoints of every site and is off by default; `off` sends no extra headers. Adds `FlagsError.responseSigningFailed(reason:)` with a typed `Flags.ResponseSigningFailureReason`; exhaustive switches need the new case. See [#3357][]
 # 3.24.0 / 17-12-2026
 
 - [FEATURE] Add macOS support for native AppKit and SwiftUI apps on macOS 12.0 and later, through Swift Package Manager. RUM, Logs, Trace, Crash Reporting, WebView Tracking, and Feature Flags are available. Session Replay and Profiling are not available on macOS, and Mac Catalyst apps are not supported. See [#3440][]
@@ -1394,7 +1393,6 @@ Release `2.0` introduces breaking changes. Follow the [Migration Guide](MIGRATIO
 [#3321]: https://github.com/DataDog/dd-sdk-ios/pull/3321
 [#3319]: https://github.com/DataDog/dd-sdk-ios/pull/3319
 [#3344]: https://github.com/DataDog/dd-sdk-ios/pull/3344
-[#3357]: https://github.com/DataDog/dd-sdk-ios/pull/3357
 [#3351]: https://github.com/DataDog/dd-sdk-ios/pull/3351
 [#3339]: https://github.com/DataDog/dd-sdk-ios/pull/3339
 [#3353]: https://github.com/DataDog/dd-sdk-ios/pull/3353
