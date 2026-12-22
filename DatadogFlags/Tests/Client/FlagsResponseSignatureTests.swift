@@ -1166,14 +1166,6 @@ extension FlagsError {
     }
 }
 
-extension Flags.Configuration {
-    /// Response signing is internal in this SDK version, so tests set it after the public initializer.
-    init(customFlagsEndpoint: URL?, experimentalResponseSigning: Flags.ResponseSigningConfiguration) {
-        self.init(customFlagsEndpoint: customFlagsEndpoint)
-        self.experimentalResponseSigning = experimentalResponseSigning
-    }
-}
-
 private typealias Transport = (URLRequest, @escaping (Result<(Data, HTTPURLResponse), Error>) -> Void) -> Void
 
 private let signingTestEndpoint = URL(string: "https://flags.example.test/precompute-assignments")!
@@ -1663,8 +1655,7 @@ final class FlagsResponseSigningTests: XCTestCase {
             (.expiredProof, .expiredProof, "expired-proof"),
             (.unsupportedSite, .unsupportedSite, "unsupported-site"),
             (.revokedCertificate, .revokedCertificate, "revoked-certificate"),
-            // The public type is open, so a new reason code needs no new constant.
-            (.unavailableClientState, .init(rawValue: "unavailable-client-state"), "unavailable-client-state")
+            (.unavailableClientState, .unavailableClientState, "unavailable-client-state")
         ]
         for (code, publicReason, raw) in codes {
             XCTAssertEqual(code.rawValue, raw)

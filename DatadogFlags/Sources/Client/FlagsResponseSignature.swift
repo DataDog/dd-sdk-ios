@@ -694,7 +694,7 @@ internal enum FlagsResponseSignature {
 extension Flags {
     /// Experimental. The API can change or be removed in a minor release, based on customer feedback.
     ///
-    /// Controls optional verification of assignment responses.
+    /// Controls optional verification of assignment responses. New modes can be added in a minor release.
     public enum ResponseSigningMode {
         /// Preserve ordinary request and cache behavior without signing work.
         case off
@@ -709,11 +709,11 @@ extension Flags {
     ///
     /// Optional response signing.
     ///
-    /// The SDK pins the Remote Config root R1 for the Datadog flags endpoint of each site (`https://compute.ff-cdn.<site>`),
-    /// the default endpoint when `customFlagsEndpoint` is not set.
+    /// The SDK pins the Remote Config root R1 for the Datadog flags endpoints of each site: `https://compute.ff-cdn.<site>`
+    /// (the default endpoint when `customFlagsEndpoint` is not set) and `https://preview.ff-cdn.<site>`.
     /// For a custom or proxy endpoint, `observe` has no effect: the SDK logs a warning and sends the ordinary request.
     /// For a custom or proxy endpoint, `required` fails closed: the SDK logs an error, sends no assignment request,
-    /// and returns `FlagsError.networkError` wrapping `FlagsSigningError.unsupportedSite` on every fetch.
+    /// and returns `FlagsError.responseSigningFailed(reason: .unsupportedSite)` on every fetch.
     ///
     /// A proof is valid for at most 5 minutes, and the SDK does not refresh on its own: set the evaluation context more
     /// often than that. In `required` mode, when a proof expires, the client state changes to `error` and evaluations
@@ -1103,6 +1103,8 @@ internal final class KeychainSigningFloorStore: FlagsSigningFloorStore {
     private var readKeys: Set<String> = []
     /// `true` after a Keychain call returned `errSecMissingEntitlement`.
     private var usesFileStore = false
+    /// The Keychain statuses that this store already logged. `keychainLock` guards it.
+    private var reportedFailureStatuses: Set<String> = []
     private var keychainLock: NSLock { shared.lock }
     private var values: [String: UInt64] {
         get { shared.values }
@@ -1186,8 +1188,10 @@ internal final class KeychainSigningFloorStore: FlagsSigningFloorStore {
             failedStatus = .some(Self.status(of: error))
         }
         values[key] = max(values[key] ?? 0, target)
+        // Log each Keychain status once for this store, so a repeated failure does not log on every fetch.
+        let logFailure = failedStatus.map { reportedFailureStatuses.insert(Self.describe($0)).inserted } ?? false
         keychainLock.unlock()
-        if let failedStatus {
+        if logFailure, let failedStatus {
             DD.logger.warn(
                 "Flag response signing: the Keychain returned \(Self.describe(failedStatus)), so signing floors are kept in memory only."
             )

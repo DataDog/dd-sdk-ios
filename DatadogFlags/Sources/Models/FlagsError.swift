@@ -100,5 +100,7 @@ extension Flags {
         public static let unsupportedSite = Self(rawValue: "unsupported-site")
         /// Draft revocation rule: the leaf is older than the stored minimum leaf not-before value.
         public static let revokedCertificate = Self(rawValue: "revoked-certificate")
+        /// The stored signing floors cannot be read, for example before the first unlock. `required` mode only.
+        public static let unavailableClientState = Self(rawValue: "unavailable-client-state")
     }
 }

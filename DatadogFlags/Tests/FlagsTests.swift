@@ -18,6 +18,7 @@ final class FlagsTests: XCTestCase {
         XCTAssertNil(config.customExposureEndpoint)
         XCTAssertEqual(config.initializationTimeout, 5)
         XCTAssertNil(config.flagSelection)
+        XCTAssertEqual(config.experimentalResponseSigning.mode, .off)
     }
 
     func testConfigurationInitializerSetsInitializationTimeout() {
@@ -150,6 +151,7 @@ final class FlagsTests: XCTestCase {
             let fetcher = try XCTUnwrap(
                 core.get(feature: FlagsFeature.self)?.flagAssignmentsFetcher as? FlagAssignmentsFetcher
             )
+            XCTAssertEqual(fetcher.responseSigningMode, mode)
             let retainedClient = FlagsClient.create(in: core)
             let scoped = expectation(description: "scope established")
             fetcher.resolveResponseSigningCacheScope { scope in
@@ -173,6 +175,39 @@ final class FlagsTests: XCTestCase {
             }
             wait(for: [rejected], timeout: 2)
         }
+    }
+
+    /// `required` on a custom endpoint fails closed through the public API: no request, a typed reason, defaults.
+    func testRequiredSigningOnACustomEndpointFailsClosedThroughThePublicAPI() throws {
+        let dd = DD.mockWith(logger: CoreLoggerMock())
+        defer { dd.reset() }
+        let core = DatadogCoreProxy()
+        defer { try? core.flushAndTearDown() }
+        Flags.enable(
+            with: .init(
+                customFlagsEndpoint: URL(string: "https://flags-proxy.example.test/precompute-assignments"),
+                trackExposures: false,
+                trackEvaluations: false,
+                rumIntegrationEnabled: false,
+                experimentalResponseSigning: .init(mode: .required)
+            ),
+            in: core
+        )
+        XCTAssertTrue(dd.logger.errorMessages.contains { $0.contains("Remove `required`, or use `observe`.") })
+
+        let client = FlagsClient.create(in: core)
+        let completed = expectation(description: "context update completes")
+        var result: Result<Void, FlagsError>?
+        client.setEvaluationContext(.init(targetingKey: "user")) {
+            result = $0
+            completed.fulfill()
+        }
+        wait(for: [completed], timeout: 5)
+        guard case .failure(.responseSigningFailed(reason: .unsupportedSite))? = result else {
+            return XCTFail("expected responseSigningFailed(unsupported-site), got \(String(describing: result))")
+        }
+        XCTAssertEqual(client.state.currentState, .error)
+        XCTAssertTrue(client.getBooleanValue(key: "flag", defaultValue: true))
     }
 
     func testDroppedFlagSelectionIsReportedOnceWhenTheFeatureIsEnabledAndIsNotSent() throws {

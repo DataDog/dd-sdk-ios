@@ -124,9 +124,15 @@ final class FlagsSigningChainVerifierTests: XCTestCase {
             .deletingLastPathComponent() // Tests
             .deletingLastPathComponent() // DatadogFlags
             .appendingPathComponent("Fixtures/datadog-chains/\(name)-chain.json")
+        #if targetEnvironment(simulator) || os(macOS)
+        // The chains are in the repository, so a missing file is a failure: a skip would hide the chain tests.
         guard FileManager.default.fileExists(atPath: url.path) else {
-            throw XCTSkip("A physical device cannot read the build machine's checkout through `#filePath`.")
+            XCTFail("Missing fixture `\(url.lastPathComponent)` in `DatadogFlags/Fixtures/datadog-chains`")
+            throw CocoaError(.fileNoSuchFile)
         }
+        #else
+        throw XCTSkip("A physical device cannot read the build machine's checkout through `#filePath`.")
+        #endif
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
         let leaf = try XCTUnwrap((object["leaf_b64"] as? String).flatMap { Data(base64Encoded: $0) })
         let intermediates = try XCTUnwrap(object["intermediates_b64"] as? [String]).compactMap { Data(base64Encoded: $0) }

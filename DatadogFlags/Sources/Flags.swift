@@ -122,7 +122,8 @@ public enum Flags {
         ///
         /// A context update completes with ``FlagsError/flagsExpired`` when its response is already over the
         /// limit, or when it fails after the limit retired the flags of the same context. A failure for another context
-        /// reports its own error. A ``FlagsError/assignmentAuthorizationFailed`` failure keeps its own error. Before the
+        /// reports its own error. A ``FlagsError/assignmentAuthorizationFailed`` or
+        /// ``FlagsError/responseSigningFailed(reason:)`` failure keeps its own error. Before the
         /// first context update, the client state stays ``FlagsClientState/notReady``.
         ///
         /// `nil` or `.infinity` is no limit. A negative value or NaN is 0: the client serves no flags.

@@ -1833,6 +1833,7 @@ public enum FlagsError: Error
         public static let expiredProof = Self(rawValue: "expired-proof")
         public static let unsupportedSite = Self(rawValue: "unsupported-site")
         public static let revokedCertificate = Self(rawValue: "revoked-certificate")
+        public static let unavailableClientState = Self(rawValue: "unavailable-client-state")
 public struct FlagsEvaluationContext: Equatable, Codable
     public let targetingKey: String
     public let attributes: [String: AnyValue]

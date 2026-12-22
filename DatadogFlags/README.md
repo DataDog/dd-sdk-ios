@@ -129,7 +129,9 @@ Flags.enable(with: .init(
 - The sites are `datadoghq.com`, `us3.datadoghq.com`, `us5.datadoghq.com`, `datadoghq.eu`, `ap1.datadoghq.com`, `ap2.datadoghq.com`, `uk1.datadoghq.com` and `datad0g.com` (staging).
 - For staging, set `customFlagsEndpoint` to `https://compute.ff-cdn.datad0g.com/precompute-assignments`. `DatadogSite` has no staging case.
 - A custom or proxy `customFlagsEndpoint` has no built-in root. In `observe`, the SDK logs a warning and sends ordinary requests. In `required`, the SDK logs an error, sends no assignment request and returns the `unsupported-site` reason.
+- `us1_fed` and `us2_fed` use the `datadoghq.com` flags endpoint, so signing verifies against that site.
 - There is no API to add a root. Leaf and intermediate certificates rotate on the server and do not need an SDK update.
+- The root R1 is valid until 2046. A new root needs an SDK update. Older SDKs then fail with `invalid-certificate`.
 
 ### Required mode
 
@@ -138,13 +140,17 @@ Flags.enable(with: .init(
 - When a refresh of the same context fails before the signature expires, the client keeps the flags and its state changes to `stale`.
 - The first verified response can take more time than an ordinary response. Set `initializationTimeout` higher than that time. If not, the first context update can complete with `.initializationTimedOut`.
 - A redirect fails the request, also in `observe`.
-- The SDK stores only two signing values in the Keychain: the minimum leaf not-before value and the highest verified `issued-at`. They contain no flag data. When the Keychain cannot be read, for example before the first unlock, `required` rejects the response with `unavailable-client-state`.
+- There is no server-side switch for `required`. If the edge stops signing, `required` returns defaults within 5 minutes, and only an app update changes the mode. Test with `observe` first.
+- The SDK stores two signing floors in the Keychain: the minimum leaf not-before value and the highest verified `issued-at`. They contain no flag data.
+  - The Keychain items stay after a reinstall and after `Datadog.clearAllData()`. Apps that share the default Keychain access group share the signing floors.
+  - Without a Keychain entitlement, the SDK stores the signing floors in its own data directory.
+  - When the stored signing floors cannot be read, for example before the first unlock, `required` rejects the response with `unavailable-client-state`.
 
 ### Signing errors and reason codes
 
-`FlagsError.responseSigningFailed(reason:)` has a `Flags.ResponseSigningFailureReason`. Its `rawValue` is a code from the table below. All Datadog flags SDKs use the same codes. New codes can be added in a minor release, so a `switch` over the reason needs a `default` case. `unavailable-client-state` has no constant yet, so compare its `rawValue`.
+`FlagsError.responseSigningFailed(reason:)` has a `Flags.ResponseSigningFailureReason`. Its `rawValue` is a code from the table below. All Datadog flags SDKs use the same codes. New codes can be added in a minor release, so a `switch` over the reason needs a `default` case.
 
-The SDK also logs each code once: `Flag response signing failed (<code>): <what failed>. <fix hint>.` `required` logs an error. `observe` logs a warning and adds "Flags are not verified."
+The SDK also logs each code and rule once for each client: `Flag response signing failed (<code>): <what failed>. <fix hint>.` `required` logs an error. `observe` logs a warning and adds "Flags are not verified."
 
 | Code | What failed | Fix hint |
 | --- | --- | --- |
@@ -165,7 +171,7 @@ The SDK also logs each code once: `Flag response signing failed (<code>): <what 
 
 The SDK sends a `flags.response_signing` telemetry event for each signing result. The event goes through RUM telemetry, so it needs RUM and it is sampled. `observe` sends verified and unverified results. `required` sends unverified results only. `off` sends nothing.
 
-The event has only these fields: `mode`, `result`, `reason`, `rule`, `sdk_version`, `site`, `anchors`, `anchor` and, in `observe`, `signing_skipped`. It never contains flag keys or values, tokens, nonces, certificates, URLs or the evaluation context.
+The event attributes are only `mode`, `result`, `reason`, `rule`, `sdk_version`, `site`, `anchors`, `anchor` and, in `observe`, `signing_skipped`. RUM telemetry adds its standard fields, such as the application, session and view IDs, the device and the OS. The event never contains flag keys or values, tokens, nonces, certificates, URLs or the evaluation context.
 
 ### Protocol
 

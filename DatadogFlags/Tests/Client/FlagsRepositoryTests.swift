@@ -5693,6 +5693,17 @@ extension FlagsExpireAfterTests {
         }
         XCTAssertEqual(repository.state.currentState, .error)
         XCTAssertEqual(repository.evaluationSnapshot(for: "flag").error, .general)
+        XCTAssertNil(repository.flagAssignments())
+
+        // A later verified response serves flags again.
+        var recovery: Result<Void, FlagsError>?
+        repository.setEvaluationContext(context) { recovery = $0 }
+        pendingFetches.removeFirst()(success)
+        guard case .success? = recovery else {
+            return XCTFail("expected success, got \(String(describing: recovery))")
+        }
+        XCTAssertEqual(repository.state.currentState, .ready)
+        XCTAssertNotNil(repository.flagAssignments())
         repository.flush()
     }
 
@@ -5720,6 +5731,8 @@ extension FlagsExpireAfterTests {
             return XCTFail("expected responseSigningFailed(missing-proof), got \(String(describing: latestResult))")
         }
         XCTAssertEqual(repository.state.currentState, .error)
+        XCTAssertEqual(repository.evaluationSnapshot(for: "flag").error, .general)
+        XCTAssertNil(repository.flagAssignments())
         repository.flush()
     }
 
