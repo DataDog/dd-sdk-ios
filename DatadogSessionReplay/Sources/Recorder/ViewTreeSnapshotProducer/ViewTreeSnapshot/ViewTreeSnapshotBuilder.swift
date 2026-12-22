@@ -58,7 +58,7 @@ internal struct ViewTreeSnapshotBuilder {
             heatmapCache: heatmapCache,
             clip: viewportView.bounds
         )
-        let nodes = rootViews.flatMap { viewTreeRecorder.record($0, in: context) }
+        let nodes = viewTreeRecorder.record(rootViews, in: context)
         let snapshot = ViewTreeSnapshot(
             date: recorderContext.date.addingTimeInterval(recorderContext.viewServerTimeOffset ?? 0),
             context: recorderContext,

@@ -293,6 +293,42 @@ class ViewTreeSnapshotBuilderTests: XCTestCase {
         XCTAssertEqual(labelTexts, ["Base", "Cancel your flight"])
     }
 
+    func testWhenRootViewsHaveMatchingSubtrees_itAssignsDistinctHeatmapIdentifiers() throws {
+        // Given
+        func createWindow() -> (window: UIWindow, label: UILabel) {
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+            window.isHidden = false
+            let label = UILabel(frame: CGRect(x: 10, y: 10, width: 100, height: 20))
+            label.text = "Label"
+            window.addSubview(label)
+            return (window, label)
+        }
+        let base = createWindow()
+        let overlay = createWindow()
+
+        let core = FeatureRegistrationCoreMock()
+        let registry = HeatmapIdentifierRegistryMock()
+        try core.register(heatmapIdentifierRegistry: registry)
+        let builder = ViewTreeSnapshotBuilder(
+            additionalNodeRecorders: [],
+            core: core,
+            featureFlags: .allEnabled
+        )
+        let context = Recorder.Context.mockWith(rumContext: .mockWith(viewPath: "Home"))
+
+        // When
+        _ = builder.createSnapshot(of: base.window, with: context)
+        let singleWindowIdentifier = try XCTUnwrap(registry.identifiers[ObjectIdentifier(base.label.layer)])
+
+        _ = builder.createSnapshot(of: [base.window, overlay.window], viewportView: base.window, with: context)
+        let baseIdentifier = try XCTUnwrap(registry.identifiers[ObjectIdentifier(base.label.layer)])
+        let overlayIdentifier = try XCTUnwrap(registry.identifiers[ObjectIdentifier(overlay.label.layer)])
+
+        // Then
+        XCTAssertNotEqual(baseIdentifier, overlayIdentifier)
+        XCTAssertEqual(baseIdentifier, singleWindowIdentifier, "Presenting an overlay should not change identifiers in the base window")
+    }
+
     func testKeyWindowObserverFiltersAndOrdersRelevantWindows() {
         // Given
         let normalWindow1 = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))

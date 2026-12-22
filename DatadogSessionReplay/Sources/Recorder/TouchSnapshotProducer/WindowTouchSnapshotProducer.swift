@@ -8,10 +8,12 @@
 import Foundation
 import UIKit
 
-/// Produces `TouchSnapshots` of the key window in current application.
+/// Produces `TouchSnapshots` of the relevant window(s) in current application.
 internal class WindowTouchSnapshotProducer: TouchSnapshotProducer, UIEventHandler {
     /// Finds the right window to capture touches in.
     private let windowObserver: AppWindowObserver
+    /// If `true`, only touches in the key window are captured. It must match the windows captured in visual snapshots.
+    private let keyWindowOnly: Bool
     /// Generates persisted IDs for `UITouch` objects.
     private let idsGenerator = TouchIdentifierGenerator()
 
@@ -19,9 +21,11 @@ internal class WindowTouchSnapshotProducer: TouchSnapshotProducer, UIEventHandle
     private var buffer: [TouchSnapshot.Touch] = []
 
     init(
-        windowObserver: AppWindowObserver
+        windowObserver: AppWindowObserver,
+        keyWindowOnly: Bool = false
     ) {
         self.windowObserver = windowObserver
+        self.keyWindowOnly = keyWindowOnly
     }
 
     func takeSnapshot(context: TouchSnapshotContext) -> TouchSnapshot? {
@@ -57,8 +61,9 @@ internal class WindowTouchSnapshotProducer: TouchSnapshotProducer, UIEventHandle
             return
         }
 
-        let windows = windowObserver.relevantWindows
-        guard !windows.isEmpty, let coordinateWindow = windowObserver.relevantWindow ?? windows.first else {
+        let keyWindow = windowObserver.relevantWindow
+        let windows = keyWindowOnly ? [keyWindow].compactMap { $0 } : windowObserver.relevantWindows
+        guard !windows.isEmpty, let coordinateWindow = keyWindow ?? windows.first else {
             return
         }
 

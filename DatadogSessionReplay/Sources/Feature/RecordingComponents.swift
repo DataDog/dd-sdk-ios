@@ -143,7 +143,8 @@ internal struct RecordingComponents {
         )
 
         let keyWindowObserver = KeyWindowObserver()
-        let touchSnapshotProducer = WindowTouchSnapshotProducer(windowObserver: keyWindowObserver)
+        // Layer snapshots only capture the key window, so touches must be limited to it as well.
+        let touchSnapshotProducer = WindowTouchSnapshotProducer(windowObserver: keyWindowObserver, keyWindowOnly: true)
         let screenChangeFilter = ScreenChangeFilter()
         let layerRecorder = LayerRecorder(
             snapshotBuilder: LayerTreeSnapshotBuilder(

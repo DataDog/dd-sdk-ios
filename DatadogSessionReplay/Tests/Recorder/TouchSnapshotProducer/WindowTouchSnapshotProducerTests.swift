@@ -19,6 +19,20 @@ internal class AppWindowObserverMock: AppWindowObserver {
     }
 }
 
+private final class PerWindowTouchEventMock: UIEvent {
+    private let touchesByWindow: [UIWindow: Set<UITouch>]
+
+    init(touchesByWindow: [UIWindow: Set<UITouch>]) {
+        self.touchesByWindow = touchesByWindow
+    }
+
+    override var type: UIEvent.EventType { .touches }
+
+    override func touches(for window: UIWindow) -> Set<UITouch>? {
+        return touchesByWindow[window]
+    }
+}
+
 class WindowTouchSnapshotProducerTests: XCTestCase {
     private let mockWindowObserver = AppWindowObserverMock()
     private let mockApplication = UIApplication.shared
@@ -274,20 +288,6 @@ class WindowTouchSnapshotProducerTests: XCTestCase {
     }
 
     func testWhenTouchOccursInOverlayWindow_itIsRecorded() throws {
-        final class PerWindowTouchEventMock: UIEvent {
-            private let touchesByWindow: [UIWindow: Set<UITouch>]
-
-            init(touchesByWindow: [UIWindow: Set<UITouch>]) {
-                self.touchesByWindow = touchesByWindow
-            }
-
-            override var type: UIEvent.EventType { .touches }
-
-            override func touches(for window: UIWindow) -> Set<UITouch>? {
-                return touchesByWindow[window]
-            }
-        }
-
         // Given
         let keyWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
         let overlayWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
@@ -307,6 +307,36 @@ class WindowTouchSnapshotProducerTests: XCTestCase {
 
         // Then
         XCTAssertEqual(snapshot.touches.count, 1)
+    }
+
+    func testWhenKeyWindowOnly_itIgnoresTouchesInOverlayWindow() throws {
+        // Given
+        let keyWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+        let overlayWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+        mockWindowObserver.relevantWindow = keyWindow
+        mockWindowObserver.relevantWindowsOverride = [keyWindow, overlayWindow]
+
+        let producer = WindowTouchSnapshotProducer(
+            windowObserver: mockWindowObserver,
+            keyWindowOnly: true
+        )
+
+        // When
+        producer.notify_sendEvent(
+            application: mockApplication,
+            event: PerWindowTouchEventMock(touchesByWindow: [overlayWindow: [UITouchMock(phase: .began)]])
+        )
+        let overlaySnapshot = producer.takeSnapshot(context: .mockAny())
+
+        producer.notify_sendEvent(
+            application: mockApplication,
+            event: PerWindowTouchEventMock(touchesByWindow: [keyWindow: [UITouchMock(phase: .began)]])
+        )
+        let keyWindowSnapshot = producer.takeSnapshot(context: .mockAny())
+
+        // Then
+        XCTAssertNil(overlaySnapshot)
+        XCTAssertEqual(keyWindowSnapshot?.touches.count, 1)
     }
 }
 #endif
