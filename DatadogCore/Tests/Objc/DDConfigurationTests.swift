@@ -90,27 +90,27 @@ class DDConfigurationTests: XCTestCase {
         XCTAssertEqual(objcConfig.sdkConfiguration._internal.additionalConfiguration["additional"] as? String, "config")
 
         let source: String = .mockRandom()
-        objcConfig.source = source
+        objcConfig._internal_source = source
         XCTAssertEqual(objcConfig.sdkConfiguration._internal.source, source)
 
         let appVersion: String = .mockRandom()
-        objcConfig.appVersion = appVersion
+        objcConfig._internal_appVersion = appVersion
         XCTAssertEqual(objcConfig.sdkConfiguration._internal.appVersion, appVersion)
 
         let sdkVersion: String = .mockRandom()
-        objcConfig.sdkVersion = sdkVersion
+        objcConfig._internal_sdkVersion = sdkVersion
         XCTAssertEqual(objcConfig.sdkConfiguration._internal.sdkVersion, sdkVersion)
 
         let variant: String = .mockRandom()
-        objcConfig.variant = variant
+        objcConfig._internal_variant = variant
         XCTAssertEqual(objcConfig.sdkConfiguration._internal.variant, variant)
 
         let buildId: String = .mockRandom()
-        objcConfig.buildId = buildId
+        objcConfig._internal_buildId = buildId
         XCTAssertEqual(objcConfig.sdkConfiguration._internal.buildId, buildId)
 
         let nativeSourceType: String = .mockRandom()
-        objcConfig.nativeSourceType = nativeSourceType
+        objcConfig._internal_nativeSourceType = nativeSourceType
         XCTAssertEqual(objcConfig.sdkConfiguration._internal.nativeSourceType, nativeSourceType)
 
         class ObjCDataEncryption: objc_DataEncryption {

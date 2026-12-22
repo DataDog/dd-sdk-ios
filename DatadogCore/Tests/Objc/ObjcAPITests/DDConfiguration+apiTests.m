@@ -67,12 +67,12 @@
     configuration.batchSize = DDBatchSizeMedium;
     configuration.uploadFrequency = DDUploadFrequencyAverage;
     configuration.additionalConfiguration = @{@"additional": @"config"};
-    configuration.source = @"flutter";
-    configuration.appVersion = @"1.0.0";
-    configuration.sdkVersion = @"2.0.0";
-    configuration.variant = @"staging";
-    configuration.buildId = @"build-id";
-    configuration.nativeSourceType = @"ios+il2cpp";
+    configuration._internal_source = @"flutter";
+    configuration._internal_appVersion = @"1.0.0";
+    configuration._internal_sdkVersion = @"2.0.0";
+    configuration._internal_variant = @"staging";
+    configuration._internal_buildId = @"build-id";
+    configuration._internal_nativeSourceType = @"ios+il2cpp";
     [configuration setEncryption:[CustomDDDataEncryption new]];
     configuration.backgroundTasksEnabled = true;
     [configuration setRemoteConfiguration:[[DDRemoteConfiguration alloc] initWithId:@"abc-123"]];

@@ -292,55 +292,6 @@ public final class objc_Configuration: NSObject {
         set { sdkConfiguration._internal_mutation { $0.additionalConfiguration = newValue } }
     }
 
-    /// The `source` sent with all events, such as `flutter` or `react-native`.
-    /// Replaces the default `ios`. RUM and Session Replay send `ios` instead of a value they don't know.
-    /// It is intended for cross-platform SDKs only.
-    public var source: String? {
-        get { sdkConfiguration._internal.source }
-        set { sdkConfiguration._internal_mutation { $0.source = newValue } }
-    }
-
-    /// The application version sent with all events. When the SDK is initialized, it takes precedence
-    /// over `version` and the version read from `Info.plist`.
-    /// It is intended for cross-platform SDKs only.
-    public var appVersion: String? {
-        get { sdkConfiguration._internal.appVersion }
-        set { sdkConfiguration._internal_mutation { $0.appVersion = newValue } }
-    }
-
-    /// The SDK version sent with all events, usually the version of the cross-platform SDK.
-    /// Replaces the version of the native SDK.
-    /// It is intended for cross-platform SDKs only.
-    public var sdkVersion: String? {
-        get { sdkConfiguration._internal.sdkVersion }
-        set { sdkConfiguration._internal_mutation { $0.sdkVersion = newValue } }
-    }
-
-    /// The build variant (flavor) of the application, added to event tags as `variant`.
-    /// iOS has no native equivalent.
-    /// It is intended for cross-platform SDKs only.
-    public var variant: String? {
-        get { sdkConfiguration._internal.variant }
-        set { sdkConfiguration._internal_mutation { $0.variant = newValue } }
-    }
-
-    /// A unique ID for this build of the application, used for symbolication and deobfuscation.
-    /// It is sent in addition to the version and build number.
-    /// It is intended for cross-platform SDKs only.
-    public var buildId: String? {
-        get { sdkConfiguration._internal.buildId }
-        set { sdkConfiguration._internal_mutation { $0.buildId = newValue } }
-    }
-
-    /// Replaces the default `ios` `error.source_type` of fatal errors (crashes, fatal app hangs and watchdog terminations).
-    /// Used by platforms that add their own information to native crashes, such as Unity IL2CPP (`ios+il2cpp`).
-    /// The value must be a known RUM error source type.
-    /// It is intended for cross-platform SDKs only.
-    public var nativeSourceType: String? {
-        get { sdkConfiguration._internal.nativeSourceType }
-        set { sdkConfiguration._internal_mutation { $0.nativeSourceType = newValue } }
-    }
-
     /// Flag that determines if UIApplication methods [`beginBackgroundTask(expirationHandler:)`](https://developer.apple.com/documentation/uikit/uiapplication/1623031-beginbackgroundtaskwithexpiratio) and [`endBackgroundTask:`](https://developer.apple.com/documentation/uikit/uiapplication/1622970-endbackgroundtask)
     /// are utilized to perform background uploads. It may extend the amount of time the app is operating in background by 30 seconds.
     ///
@@ -370,5 +321,56 @@ public final class objc_Configuration: NSObject {
     ///             To filter events on different environments (e.g. "staging" or "production").
     public init(clientToken: String, env: String) {
         sdkConfiguration = .init(clientToken: clientToken, env: env)
+    }
+}
+
+/// Typed configuration for Datadog cross-platform SDKs that use the Objective-C API, such as Kotlin Multiplatform.
+extension objc_Configuration {
+    /// **For Datadog internal use only. Subject to changes.**
+    ///
+    /// Same as `Datadog.Configuration._internal.source`.
+    public var _internal_source: String? {
+        get { sdkConfiguration._internal.source }
+        set { sdkConfiguration._internal_mutation { $0.source = newValue } }
+    }
+
+    /// **For Datadog internal use only. Subject to changes.**
+    ///
+    /// Same as `Datadog.Configuration._internal.appVersion`.
+    public var _internal_appVersion: String? {
+        get { sdkConfiguration._internal.appVersion }
+        set { sdkConfiguration._internal_mutation { $0.appVersion = newValue } }
+    }
+
+    /// **For Datadog internal use only. Subject to changes.**
+    ///
+    /// Same as `Datadog.Configuration._internal.sdkVersion`.
+    public var _internal_sdkVersion: String? {
+        get { sdkConfiguration._internal.sdkVersion }
+        set { sdkConfiguration._internal_mutation { $0.sdkVersion = newValue } }
+    }
+
+    /// **For Datadog internal use only. Subject to changes.**
+    ///
+    /// Same as `Datadog.Configuration._internal.variant`.
+    public var _internal_variant: String? {
+        get { sdkConfiguration._internal.variant }
+        set { sdkConfiguration._internal_mutation { $0.variant = newValue } }
+    }
+
+    /// **For Datadog internal use only. Subject to changes.**
+    ///
+    /// Same as `Datadog.Configuration._internal.buildId`.
+    public var _internal_buildId: String? {
+        get { sdkConfiguration._internal.buildId }
+        set { sdkConfiguration._internal_mutation { $0.buildId = newValue } }
+    }
+
+    /// **For Datadog internal use only. Subject to changes.**
+    ///
+    /// Same as `Datadog.Configuration._internal.nativeSourceType`.
+    public var _internal_nativeSourceType: String? {
+        get { sdkConfiguration._internal.nativeSourceType }
+        set { sdkConfiguration._internal_mutation { $0.nativeSourceType = newValue } }
     }
 }
