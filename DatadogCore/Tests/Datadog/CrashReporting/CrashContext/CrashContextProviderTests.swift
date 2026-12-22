@@ -71,14 +71,14 @@ class CrashContextProviderTests: XCTestCase {
 
         // When
         XCTAssertTrue(provider.receive(message: .context(sdkContext), from: NOPDatadogCore()))
-        XCTAssertTrue(provider.receive(message: .payload(rumView), from: NOPDatadogCore()))
+        XCTAssertTrue(provider.receive(message: .payload(RUMViewEventPayload(rumView)), from: NOPDatadogCore()))
 
         // Then
         provider.flush()
         let crashContext = try XCTUnwrap(latestCrashContext)
         XCTAssertEqual(crashContext, provider.currentCrashContext)
         DDAssert(crashContext: crashContext, includes: sdkContext)
-        DDAssertJSONEqual(crashContext.lastRUMViewEvent, rumView, "Last RUM view must be available")
+        DDAssertJSONEqual(crashContext.lastRUMView, rumView, "Last RUM view must be available")
     }
 
     func testWhenSDKContextIsReceivedAfterRUMView_itNotifiesNewCrashContext() throws {
@@ -91,7 +91,7 @@ class CrashContextProviderTests: XCTestCase {
 
         // When
         XCTAssertTrue(provider.receive(message: .context(.mockRandom()), from: NOPDatadogCore())) // receive initial SDK context
-        XCTAssertTrue(provider.receive(message: .payload(rumView), from: NOPDatadogCore()))
+        XCTAssertTrue(provider.receive(message: .payload(RUMViewEventPayload(rumView)), from: NOPDatadogCore()))
         XCTAssertTrue(provider.receive(message: .context(nextSDKContext), from: NOPDatadogCore()))
 
         // Then
@@ -99,7 +99,7 @@ class CrashContextProviderTests: XCTestCase {
         let crashContext = try XCTUnwrap(latestCrashContext)
         XCTAssertEqual(crashContext, provider.currentCrashContext)
         DDAssert(crashContext: crashContext, includes: nextSDKContext)
-        DDAssertJSONEqual(crashContext.lastRUMViewEvent, rumView, "Last RUM view must be available even after next SDK context update")
+        DDAssertJSONEqual(crashContext.lastRUMView, rumView, "Last RUM view must be available even after next SDK context update")
     }
 
     // MARK: - Receiving RUM View Reset
@@ -114,7 +114,7 @@ class CrashContextProviderTests: XCTestCase {
 
         // When
         XCTAssertTrue(provider.receive(message: .context(sdkContext), from: NOPDatadogCore())) // receive initial SDK context
-        XCTAssertTrue(provider.receive(message: .payload(rumView), from: NOPDatadogCore()))
+        XCTAssertTrue(provider.receive(message: .payload(RUMViewEventPayload(rumView)), from: NOPDatadogCore()))
         XCTAssertTrue(provider.receive(message: .payload(RUMPayloadMessages.viewReset), from: NOPDatadogCore()))
 
         // Then
@@ -122,7 +122,7 @@ class CrashContextProviderTests: XCTestCase {
         let crashContext = try XCTUnwrap(latestCrashContext)
         XCTAssertEqual(crashContext, provider.currentCrashContext)
         DDAssert(crashContext: crashContext, includes: sdkContext)
-        XCTAssertNil(crashContext.lastRUMViewEvent, "Last RUM view must reset")
+        XCTAssertNil(crashContext.lastRUMView, "Last RUM view must reset")
     }
 
     func testWhenSDKContextIsReceivedAfterRUMViewReset_thenItNotifiesNewCrashContext() throws {
@@ -135,7 +135,7 @@ class CrashContextProviderTests: XCTestCase {
 
         // When
         XCTAssertTrue(provider.receive(message: .context(.mockRandom()), from: NOPDatadogCore())) // receive initial SDK context
-        XCTAssertTrue(provider.receive(message: .payload(rumView), from: NOPDatadogCore()))
+        XCTAssertTrue(provider.receive(message: .payload(RUMViewEventPayload(rumView)), from: NOPDatadogCore()))
         XCTAssertTrue(provider.receive(message: .payload(RUMPayloadMessages.viewReset), from: NOPDatadogCore()))
         XCTAssertTrue(provider.receive(message: .context(nextSDKContext), from: NOPDatadogCore()))
 
@@ -144,7 +144,7 @@ class CrashContextProviderTests: XCTestCase {
         let crashContext = try XCTUnwrap(latestCrashContext)
         XCTAssertEqual(crashContext, provider.currentCrashContext)
         DDAssert(crashContext: crashContext, includes: nextSDKContext)
-        XCTAssertNil(crashContext.lastRUMViewEvent, "Last RUM view must reset even after next SDK context update")
+        XCTAssertNil(crashContext.lastRUMView, "Last RUM view must reset even after next SDK context update")
     }
 
     // MARK: - Receiving RUM Session State
@@ -288,7 +288,7 @@ class CrashContextProviderTests: XCTestCase {
             closures: [
                 { _ = provider.currentCrashContext },
                 { _ = provider.receive(message: .context(.mockRandom()), from: NOPDatadogCore()) },
-                { _ = provider.receive(message: .payload(viewEvent), from: NOPDatadogCore()) },
+                { _ = provider.receive(message: .payload(RUMViewEventPayload(viewEvent)), from: NOPDatadogCore()) },
                 { _ = provider.receive(message: .payload(RUMPayloadMessages.viewReset), from: NOPDatadogCore()) },
                 { _ = provider.receive(message: .payload(sessionState), from: NOPDatadogCore()) },
             ],
