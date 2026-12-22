@@ -171,7 +171,7 @@ The event has only these fields: `mode`, `result`, `reason`, `rule`, `sdk_versio
 
 - [`PROFILE.md`](https://github.com/DataDog/ffe-system-test-data/blob/4d8f2153aa83fe380380cbc393c0181692bda9e2/response-signing/v1/PROFILE.md) in ffe-system-test-data defines the v1 protocol: the request, the covered headers, the verifier rules and their rule codes, and the certificate rules.
 - libdd-rc, the Remote Config verifier, decides each chain verdict. The SDK adds these rules: P-256 with SHA-256 only, a leaf lifetime of at most 120 days and 5 minutes, a response of at most 2 MiB and a request body of at most 1 MiB.
-- The verifier never uses a time before the SDK release date or before the highest verified `issued-at`. So a device clock set to the past cannot make an expired certificate valid.
+- The verifier never uses a time before a date that is compiled into the SDK, or before the highest verified `issued-at`. So a device clock set to the past cannot make an older expired certificate valid.
 
 ### Covered headers
 
