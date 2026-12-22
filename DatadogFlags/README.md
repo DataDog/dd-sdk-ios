@@ -127,13 +127,13 @@ A usable token is a nonempty string containing only printable ASCII characters w
 
 A usable token creates a subject boundary as soon as the context update begins:
 
-- Retained assignments for a different targeting key are unavailable while the download is in progress and after it fails. Evaluation returns the application default with `.general`.
+- Retained assignments for a different targeting key are unavailable while the download is in progress and after it fails. Evaluation returns the application default with `FlagEvaluationError.general`.
 - Retained assignments for the same targeting key remain eligible as a fallback. After a failed refresh, the client becomes stale and the assignments retain their original downloaded context for evaluation and telemetry.
 - Experimentation opt-out modes continue to require their stricter full-context and policy match.
 
-The same boundary is established when the endpoint returns HTTP 401 with a JSON:API `errors` entry whose `code` is exactly `ASSIGNMENT_AUTHORIZATION_FAILED`, even if no token was sent. Without eligible assignments, evaluations return the application default with `.general`. Removing the token or retrying does not restore another subject's retained assignments while this failure remains unresolved.
+The same boundary is established when the endpoint returns HTTP 401 with a JSON:API `errors` entry whose `code` is exactly `ASSIGNMENT_AUTHORIZATION_FAILED`, even if no token was sent. Without eligible assignments, evaluations return the application default with `FlagEvaluationError.general`. Removing the token or retrying does not restore another subject's retained assignments while this failure remains unresolved.
 
-A successful download or eligible same-subject stale fallback recovers the client and ends this boundary, matching the browser provider. Without a usable token or an `ASSIGNMENT_AUTHORIZATION_FAILED` rejection, the SDK does not establish a boundary, and evaluation follows the ordinary iOS behavior. With experimentation opt-out disabled, previous assignments may remain available while a later download is pending; if the download fails, only an exact-context fallback is eligible. Applications using subject authorization should include the appropriate token in each complete context update that requires it. Overlapping requests still cannot install superseded authorization results after recovery.
+A successful download or eligible same-subject stale fallback recovers the client and ends this boundary, matching the browser provider. Without a usable token or an `ASSIGNMENT_AUTHORIZATION_FAILED` rejection, the SDK does not establish a boundary, and evaluation follows the ordinary iOS behavior. With the experimentation opt-out mode set to `.disabled`, previous assignments may remain available while a later download is pending. If the download fails, only an exact-context fallback is eligible. Applications using subject authorization should include the appropriate token in each complete context update that requires it. Overlapping requests still cannot install superseded authorization results after recovery.
 
 Customer proxies must forward `DD-Assignment-Token`. Assignment requests follow HTTP redirects. Configure `customFlagsEndpoint` with its final HTTPS URL to avoid forwarding `DD-Assignment-Token` to a redirect destination. The SDK does not automatically refresh tokens, retry context updates, or verify signed assignment response payloads.
 
@@ -186,30 +186,31 @@ Acknowledgment timestamps follow the same format and compare the normalized inst
 The Precompute service continues through remaining allocations. If none match, evaluation returns the application's default value.
 `.futureExperimentsOnly` mode leaves older allocations available. This mode does not prove prior enrollment or preserve a previous assignment.
 
-Malformed strings, nulls, and non-string values return `invalidContext` without making a request.
-The SDK does not guess the subject's preference. Disabled mode ignores the attribute.
+For malformed strings, nulls, and non-string values, the context update fails with `FlagsError.invalidContext` without making a request, and evaluations return defaults with `FlagEvaluationError.invalidContext`.
+The SDK does not guess the subject's preference. `.disabled` mode ignores the attribute.
 
 The Precompute service must acknowledge experimentation opt-out before the client accepts its assignments.
 `.futureExperimentsOnly` mode requires the service to acknowledge the same mode and cutoff instant, compared at nanosecond precision.
 When no opt-out applies, the client rejects responses containing an opt-out mode or cutoff, or a true opt-out acknowledgment.
 An unsupported service cannot silently return experimental assignments. The SDK uses only cached assignments
 that match the current context and opt-out policy. Otherwise, it returns application defaults.
-A missing acknowledgment reports `invalidResponse` through the context completion and sets the client to `error` when no matching cache exists.
+A missing acknowledgment reports `FlagsError.invalidResponse` through the context completion and sets the client to `.error` when no matching cache exists.
 A later `setEvaluationContext` call can fetch assignments again.
 
 With either enabled mode, context isolation also applies when the timestamp attribute is absent.
-Before the first context update, evaluations return defaults with `providerNotReady`. During a valid context update or after a fetch failure,
-evaluations without readable assignments return `providerNotReady`. They return `general` instead when a subject-authorization boundary is active or the flags reached `expireAfter`.
-A malformed timestamp returns `invalidContext`. Disabled mode keeps previous assignments available while a refresh is pending.
+Before the first context update, evaluations return defaults with `FlagEvaluationError.providerNotReady`. During a valid context update or after a fetch failure,
+evaluations without readable assignments return `FlagEvaluationError.providerNotReady`. They return `FlagEvaluationError.general` instead when a subject-authorization boundary is active or the flags reached `expireAfter`.
+A malformed timestamp returns `FlagEvaluationError.invalidContext`. `.disabled` mode keeps previous assignments available while a refresh is pending.
 An invalid context does not overwrite or delete the last successful disk snapshot.
 Snapshots with an opt-out policy use cache version 3, or version 4 when they also need original numeric tokens. Older SDKs that support only versions 1 or 2 cannot restore them.
 The current SDK still reads unfiltered snapshots in versions 1 and 2. Filtered snapshots from earlier development builds using those versions are rejected.
 
 Experimentation opt-out does not disable evaluation telemetry or RUM flag annotations.
 With either enabled mode, pending, failed, and invalid contexts retain the requested subject identity in evaluation telemetry.
+By default, that identity is protected, as described in [Evaluation telemetry privacy](#evaluation-telemetry-privacy).
 The independent [`enableEvaluationTelemetryOptOutParameter`](#evaluation-telemetry-control) option can suppress that telemetry without changing assignments or exposures. Excluded experiment allocations do not produce exposures.
 Older allocations retained by `.futureExperimentsOnly` mode still produce their normal exposures. No withdrawal event is added.
-Immediate withdrawal can change an enrolled subject's experience. Account for that change in experiment analysis.
+Withdrawal in `.immediate` mode can change an enrolled subject's experience. Account for that change in experiment analysis.
 
 Client configuration is fixed for each client name. Creating a client with an existing name returns the existing client, which keeps its original configuration.
 
@@ -273,13 +274,13 @@ The `ufc-protobuf-decoding` source in `ci/feature-flags-precomputed-fixtures.jso
 
 ## Evaluation telemetry privacy
 
-Evaluation telemetry is protected by default. Each event sends the targeting key as `sha256_` followed by the lowercase hex SHA-256 of its UTF-8 bytes, and omits the evaluation context. An empty targeting key is sent as an empty string. With the default experimentation opt-out mode (`.disabled`), an evaluation made before a flags configuration is available sends its event with the targeting key omitted. With `.immediate` or `.futureExperimentsOnly`, an evaluation for a requested context whose configuration is still loading sends that context's targeting key in protected form. In both consent modes, the SDK omits a targeting key that fails strict UTF-8 encoding, such as one with an unpaired UTF-16 surrogate, and still counts the evaluation.
+Evaluation telemetry is protected by default. Each event sends the targeting key as `sha256_` followed by the lowercase hex SHA-256 of its UTF-8 bytes, and omits the evaluation context. An empty targeting key is sent as an empty string. With the default experimentation opt-out mode (`.disabled`), an evaluation made before a flags configuration is available sends its event with the targeting key omitted. With `.immediate` or `.futureExperimentsOnly`, an evaluation for a requested context whose configuration is still loading sends that context's targeting key in protected form. The SDK omits a targeting key that fails strict UTF-8 encoding, such as one with an unpaired UTF-16 surrogate. It still counts the evaluation. This applies whether the key is sent in protected or raw form.
 
 The raw targeting key and the evaluation context are sent only when the flags configuration for the evaluated context enables full evaluation data. The SDK keeps that setting with the configuration it applies to, including when the configuration is restored from disk. A refresh changes later evaluations only. Events that are waiting to be sent keep the setting that applied when the flag was evaluated.
 
 Evaluation errors are reported only as `PROVIDER_NOT_READY`, `PROVIDER_FATAL`, `FLAG_NOT_FOUND`, `PARSE_ERROR`, `TYPE_MISMATCH`, `TARGETING_KEY_MISSING`, `INVALID_CONTEXT`, or `GENERAL`. Any other error is reported as `GENERAL`.
 
-These rules apply to evaluation telemetry only. They do not change assignment requests, targeting, or exposure events. The [evaluation telemetry control](#evaluation-telemetry-control) still suppresses evaluation telemetry for opted-out subjects.
+These rules apply to evaluation telemetry only. They do not change assignment requests, targeting, or exposure events. The [evaluation telemetry control](#evaluation-telemetry-control) still suppresses evaluation telemetry for subjects with `dd_evaluation_telemetry_opt_out` set to `true`.
 
 ## Split features and exposures
 
@@ -295,7 +296,7 @@ The flags configuration can carry `features` for the split that serves a flag. E
 - To record exposures in your own data store, use the `ExposureHook` of the Datadog OpenFeature provider ([dd-openfeature-provider-swift](https://github.com/DataDog/dd-openfeature-provider-swift)). It receives each evaluation with the exposure decision that the SDK uses for Datadog.
 - The SDK makes one exposure decision for each evaluation. An exposure is a successful evaluation of an allocation that logs exposures. The provider's hook also requires a non-blank allocation key and variant.
 - Each client deduplicates exposures in memory, for up to 5,000 subject and flag pairs. The cache keeps the latest assignment for each subject and flag. After an exposure of another assignment, an eviction, or an app restart, the next exposure is new. Clients keep deduplicating while tracking consent is denied. Once Flags observes consent changing from denied to pending or granted, each client starts with an empty cache.
-- With `trackExposures` set to `false`, the SDK stops sending exposures to Datadog and keeps deduplicating them, so the provider's hook keeps correct decisions. `FlagsClient.Configuration.trackExposures` set to `false` goes further for one client: its evaluations are not exposures, for Datadog or for the hook. Evaluation counts keep their usual behaviour.
+- With `trackExposures` set to `false`, the SDK stops sending exposures to Datadog and keeps deduplicating them, so the provider's hook keeps correct decisions. `FlagsClient.Configuration.trackExposures` set to `false` goes further for one client: its evaluations are not exposures, for Datadog or for the hook. Evaluation counts keep their usual behavior.
 - The SDK records an exposure when the flag resolves in the native client. OpenFeature Swift hooks are non-throwing, so the result that the provider returns is final. Inside an OpenFeature `MultiProvider`, the SDK records exposures for every evaluation of the Datadog provider. A strategy that evaluates every provider and picks one, such as a comparison strategy, can make the SDK record an exposure for a result that the app discards.
 - Evaluations through the internal bridge (React Native) record exposures in the same cache.
 - Evaluations made directly through `FlagsClient` on the same client also record exposures in this cache and skip the provider's `ExposureHook`. When you use the hook, evaluate those flags through OpenFeature.
