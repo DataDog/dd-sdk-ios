@@ -458,6 +458,42 @@ class ViewTreeRecorderTests: XCTestCase {
         XCTAssertNil(builder!.imageResource)
     }
 
+    @available(iOS 17.0, *)
+    func testUIKitViewInsideSwiftUIContentWithPrivacyOverrideGetsItsPrivacy() {
+        // Given
+        struct MockLabel: UIViewRepresentable {
+            func makeUIView(context: Context) -> UILabel {
+                let label = UILabel()
+                label.text = "Label"
+                return label
+            }
+            func updateUIView(_ uiView: UILabel, context: Context) {}
+        }
+
+        struct MockView: View {
+            var body: some View {
+                MockLabel()
+                    .background(SessionReplayPrivacyMarker(textAndInputPrivacy: .maskAll, imagePrivacy: nil, touchPrivacy: nil, hide: nil))
+                    .geometryGroup()
+            }
+        }
+
+        let host = UIHostingController(rootView: MockView())
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.layoutIfNeeded()
+        defer { window.isHidden = true }
+
+        // When
+        let recorder = ViewTreeRecorder(nodeRecorders: createDefaultNodeRecorders(featureFlags: .allEnabled))
+        let nodes = recorder.record(host.view, in: .mockWith(coordinateSpace: host.view))
+
+        // Then
+        let wireframes = nodes.flatMap { $0.wireframesBuilder.buildWireframes(with: WireframesBuilder()) }
+        XCTAssertEqual(wireframes.compactMap { $0.textWireframe?.text }, ["xxxxx"])
+    }
+
     func testItPropagateClippingIntersection() {
         let nodeRecorder = NodeRecorderMock(resultForView: { _ in
             MockSemantics(subtreeStrategy: .record, nodeNames: [], resourcesIdentifiers: [])

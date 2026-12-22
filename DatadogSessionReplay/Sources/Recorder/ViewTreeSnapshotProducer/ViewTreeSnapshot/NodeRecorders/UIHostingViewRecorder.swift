@@ -39,9 +39,10 @@ internal class UIHostingViewRecorder: NodeRecorder {
     }
 
     func semantics(of view: UIView, with attributes: ViewAttributes, in context: ViewTreeRecordingContext) -> NodeSemantics? {
-        // Ignore views of type `SwiftUI._UIGraphicsView`
+        // Ignore views of type `SwiftUI._UIGraphicsView`, but record the UIKit views inside
+        // the container of content with a privacy marker
         if let cls = _UIGraphicsViewClass, type(of: view).isSubclass(of: cls) {
-            return IgnoredElement(subtreeStrategy: .ignore)
+            return IgnoredElement(subtreeStrategy: view.dd._privacyOverrides == nil ? .ignore : .record)
         }
 
         do {
