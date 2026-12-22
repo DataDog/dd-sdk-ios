@@ -200,7 +200,8 @@ A later `setEvaluationContext` call can fetch assignments again.
 With either enabled mode, context isolation also applies when the timestamp attribute is absent.
 Before the first context update, evaluations return defaults with `FlagEvaluationError.providerNotReady`. During a valid context update or after a fetch failure,
 evaluations without readable assignments return `FlagEvaluationError.providerNotReady`. They return `FlagEvaluationError.general` instead when a subject-authorization boundary is active or the flags reached `expireAfter`.
-A malformed timestamp returns `FlagEvaluationError.invalidContext`. `.disabled` mode keeps previous assignments available while a refresh is pending.
+A malformed timestamp returns `FlagEvaluationError.invalidContext`. In `.disabled` mode, previous assignments can remain available while a refresh is pending.
+Some rules, such as a subject-authorization boundary or `expireAfter`, can make them unavailable.
 An invalid context does not overwrite or delete the last successful disk snapshot.
 Snapshots with an opt-out policy use cache version 3, or version 4 when they also need original numeric tokens. Older SDKs that support only versions 1 or 2 cannot restore them.
 The current SDK still reads unfiltered snapshots in versions 1 and 2. Filtered snapshots from earlier development builds using those versions are rejected.
@@ -280,7 +281,7 @@ The raw targeting key and the evaluation context are sent only when the flags co
 
 Evaluation errors are reported only as `PROVIDER_NOT_READY`, `PROVIDER_FATAL`, `FLAG_NOT_FOUND`, `PARSE_ERROR`, `TYPE_MISMATCH`, `TARGETING_KEY_MISSING`, `INVALID_CONTEXT`, or `GENERAL`. Any other error is reported as `GENERAL`.
 
-These rules apply to evaluation telemetry only. They do not change assignment requests, targeting, or exposure events. The [evaluation telemetry control](#evaluation-telemetry-control) still suppresses evaluation telemetry for subjects with `dd_evaluation_telemetry_opt_out` set to `true`.
+These rules apply to evaluation telemetry only. They do not change assignment requests, targeting, or exposure events. When a client enables [`enableEvaluationTelemetryOptOutParameter`](#evaluation-telemetry-control), it still suppresses evaluation telemetry for subjects with `dd_evaluation_telemetry_opt_out` set to Boolean `true`.
 
 ## Split features and exposures
 
