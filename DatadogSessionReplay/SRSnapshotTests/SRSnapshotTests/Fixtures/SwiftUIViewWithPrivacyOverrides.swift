@@ -6,21 +6,14 @@
 
 import SwiftUI
 import DatadogSessionReplay
-import DatadogInternal
 import SRFixtures
 
-@available(iOS 16.0, *)
+@available(iOS 17.0, *)
 struct SwiftUIViewWithPrivacyOverrides: View {
-    private let core: DatadogCoreProtocol
-
-    init(core: DatadogCoreProtocol) {
-        self.core = core
-    }
-
     var body: some View {
-        SessionReplayPrivacyView(imagePrivacy: .maskNonBundledOnly, core: core) {
+        SessionReplayPrivacyView(imagePrivacy: .maskNonBundledOnly) {
             VStack(spacing: 10) {
-                SessionReplayPrivacyView(textAndInputPrivacy: .maskAllInputs, core: core) {
+                SessionReplayPrivacyView(textAndInputPrivacy: .maskAllInputs) {
                     Text("Hello, SwiftUI!")
                         .font(.headline)
 
@@ -33,15 +26,14 @@ struct SwiftUIViewWithPrivacyOverrides: View {
                         .padding(8)
                 }
 
-                SessionReplayPrivacyView(hide: true, core: core) {
-                    Button(action: {}) {
-                        Text("SwiftUI Button")
-                            .padding()
-                            .foregroundStyle(.background)
-                            .background(Color.blue)
-                            .cornerRadius(8)
-                    }
+                Button(action: {}) {
+                    Text("SwiftUI Button")
+                        .padding()
+                        .foregroundStyle(.background)
+                        .background(Color.blue)
+                        .cornerRadius(8)
                 }
+                .sessionReplayHidden()
 
                 Divider()
                     .frame(height: 2)
@@ -67,9 +59,8 @@ struct SwiftUIViewWithPrivacyOverrides: View {
 
                 List {
                     Text("Item 1")
-                    SessionReplayPrivacyView(textAndInputPrivacy: .maskAll, core: core) {
-                        Text("Item 2")
-                    }
+                    Text("Item 2")
+                        .sessionReplayMasked(.text)
                 }.frame(height: 140)
             }
         }

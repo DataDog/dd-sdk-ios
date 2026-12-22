@@ -10,9 +10,9 @@ import SwiftUI
 import UIKit
 import DatadogInternal
 
-/// Applies Session Replay privacy overrides to the SwiftUI content it's attached to.
+/// A view that applies Session Replay privacy overrides to the content it marks.
 ///
-/// Put the marker in the content's background, then group the content:
+/// Place the marker in the content's background, then group the content with `geometryGroup()`:
 ///
 /// ```swift
 /// content
@@ -20,7 +20,8 @@ import DatadogInternal
 ///     .geometryGroup()
 /// ```
 ///
-/// The group gives the content its own container view, and the marker writes the overrides onto it.
+/// The group gives the content its own container view, and the marker writes its overrides onto that view.
+/// A `nil` override keeps the privacy of the enclosing view.
 internal struct SessionReplayPrivacyMarker: UIViewRepresentable {
     let textAndInputPrivacy: TextAndInputPrivacyLevel?
     let imagePrivacy: ImagePrivacyLevel?
@@ -40,12 +41,11 @@ internal struct SessionReplayPrivacyMarker: UIViewRepresentable {
     }
 }
 
-/// Writes its overrides onto the container view that `.geometryGroup()` creates for the content.
+/// The UIKit view that writes a privacy marker's overrides onto the content's container view.
 ///
-/// The marker writes nothing if the container's frame differs from the marker's, since that means the container
-/// isn't the content's own. The content then keeps the privacy of its surroundings.
+/// If the container's bounds differ from the marker's, the container holds more than the content, so the
+/// marker writes nothing and the content keeps the privacy of its enclosing view.
 internal final class SessionReplayPrivacyMarkerView: UIView {
-    /// The overrides to write. Call ``updateContainer()`` after changing them.
     let overrides = SessionReplayPrivacyOverrides()
 
     private(set) weak var container: UIView? {

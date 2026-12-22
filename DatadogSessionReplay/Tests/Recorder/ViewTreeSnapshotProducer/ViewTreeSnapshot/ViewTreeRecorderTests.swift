@@ -473,8 +473,7 @@ class ViewTreeRecorderTests: XCTestCase {
         struct MockView: View {
             var body: some View {
                 MockLabel()
-                    .background(SessionReplayPrivacyMarker(textAndInputPrivacy: .maskAll, imagePrivacy: nil, touchPrivacy: nil, hide: nil))
-                    .geometryGroup()
+                    .sessionReplayMasked(.text)
             }
         }
 

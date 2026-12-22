@@ -71,18 +71,10 @@ private struct NestedTouchPrivacyView: View {
             VStack(spacing: 20) {
                 Text("Touches shown")
                 Text("Touches hidden")
-                    .background(SessionReplayPrivacyMarker(touchPrivacy: .hide))
-                    .geometryGroup()
+                    .sessionReplayMasked(.touches)
             }
-            .background(SessionReplayPrivacyMarker(touchPrivacy: .show))
-            .geometryGroup()
+            .sessionReplayUnmasked(.touches)
         }
-    }
-}
-
-private extension SessionReplayPrivacyMarker {
-    init(touchPrivacy: TouchPrivacyLevel) {
-        self.init(textAndInputPrivacy: nil, imagePrivacy: nil, touchPrivacy: touchPrivacy, hide: nil)
     }
 }
 

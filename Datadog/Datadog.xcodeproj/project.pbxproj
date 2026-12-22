@@ -516,6 +516,7 @@
 		5BC9740230D98EE2000DF19F /* SessionReplayPrivacyMarker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BC9740130D98EE2000DF19F /* SessionReplayPrivacyMarker.swift */; };
 		5BC9740430D98F18000DF19F /* SessionReplayPrivacyMarkerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BC9740330D98F18000DF19F /* SessionReplayPrivacyMarkerTests.swift */; };
 		5BC9740630DA754C000DF19F /* WindowTouchSnapshotProducerSwiftUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BC9740530DA754C000DF19F /* WindowTouchSnapshotProducerSwiftUITests.swift */; };
+		5BC9740830DAB0D1000DF19F /* SessionReplayPrivacyModifiers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BC9740730DAB0D1000DF19F /* SessionReplayPrivacyModifiers.swift */; };
 		5BCBC0CD2DF85B6A0094DCC2 /* SessionReplayPrivacyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BCBC0CC2DF85AFE0094DCC2 /* SessionReplayPrivacyView.swift */; };
 		5BD25CED3019E3260064A649 /* EmbeddedContentMessage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BD25CEC3019E3260064A649 /* EmbeddedContentMessage.swift */; };
 		5BD25CEF3019E32E0064A649 /* UIView+SessionReplaySlotID.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BD25CEE3019E32E0064A649 /* UIView+SessionReplaySlotID.swift */; };
@@ -2603,6 +2604,7 @@
 		5BC9740130D98EE2000DF19F /* SessionReplayPrivacyMarker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionReplayPrivacyMarker.swift; sourceTree = "<group>"; };
 		5BC9740330D98F18000DF19F /* SessionReplayPrivacyMarkerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionReplayPrivacyMarkerTests.swift; sourceTree = "<group>"; };
 		5BC9740530DA754C000DF19F /* WindowTouchSnapshotProducerSwiftUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowTouchSnapshotProducerSwiftUITests.swift; sourceTree = "<group>"; };
+		5BC9740730DAB0D1000DF19F /* SessionReplayPrivacyModifiers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionReplayPrivacyModifiers.swift; sourceTree = "<group>"; };
 		5BCBC0CC2DF85AFE0094DCC2 /* SessionReplayPrivacyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionReplayPrivacyView.swift; sourceTree = "<group>"; };
 		5BD25CEC3019E3260064A649 /* EmbeddedContentMessage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbeddedContentMessage.swift; sourceTree = "<group>"; };
 		5BD25CEE3019E32E0064A649 /* UIView+SessionReplaySlotID.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UIView+SessionReplaySlotID.swift"; sourceTree = "<group>"; };
@@ -4910,6 +4912,7 @@
 				D2023A8C2FFE588C00A80981 /* SessionReplayConfiguration+RemoteConfiguration.swift */,
 				826924573D8F728125FF50DC /* WebP */,
 				5BC9740130D98EE2000DF19F /* SessionReplayPrivacyMarker.swift */,
+				5BC9740730DAB0D1000DF19F /* SessionReplayPrivacyModifiers.swift */,
 			);
 			name = DatadogSessionReplay;
 			path = ../DatadogSessionReplay/Sources;
@@ -9861,6 +9864,7 @@
 				9380690AB8942B697A314FF7 /* webp_enc.c in Sources */,
 				CD3B5A3EE7EAA4BD3FB81538 /* bit_writer_utils.c in Sources */,
 				700E026C6F48C82DF66E4EF6 /* color_cache_utils.c in Sources */,
+				5BC9740830DAB0D1000DF19F /* SessionReplayPrivacyModifiers.swift in Sources */,
 				E58A3932A5AB56CC4CE27C72 /* filters_utils.c in Sources */,
 				D65FB663C512999CC6AF2E0C /* huffman_encode_utils.c in Sources */,
 				175A3A85B041482AD23B8953 /* palette.c in Sources */,

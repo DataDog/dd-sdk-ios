@@ -179,11 +179,9 @@ class UIHostingViewRecorderTests: XCTestCase {
                     VStack {
                         Text("Masked")
                         Text("Inner")
-                            .background(SessionReplayPrivacyMarker(textAndInputPrivacy: .maskSensitiveInputs))
-                            .geometryGroup()
+                            .sessionReplayUnmasked(.text)
                     }
-                    .background(SessionReplayPrivacyMarker(textAndInputPrivacy: .maskAll))
-                    .geometryGroup()
+                    .sessionReplayMasked(.text)
                 }
             }
         }
@@ -201,8 +199,7 @@ class UIHostingViewRecorderTests: XCTestCase {
         struct MockView: View {
             var body: some View {
                 MockImageView(imageName: Constants.bundledImageName)
-                    .background(SessionReplayPrivacyMarker(imagePrivacy: .maskAll))
-                    .geometryGroup()
+                    .sessionReplayMasked(.images)
             }
         }
 
@@ -222,8 +219,7 @@ class UIHostingViewRecorderTests: XCTestCase {
                 VStack {
                     Text("Shown")
                     Text("Hidden")
-                        .background(SessionReplayPrivacyMarker(hide: true))
-                        .geometryGroup()
+                        .sessionReplayHidden()
                 }
             }
         }
@@ -384,12 +380,6 @@ private struct MockTextView: View {
     var body: some View {
         Text("Hello, World!")
             .font(.system(size: 28))
-    }
-}
-
-private extension SessionReplayPrivacyMarker {
-    init(textAndInputPrivacy: TextAndInputPrivacyLevel? = nil, imagePrivacy: ImagePrivacyLevel? = nil, hide: Bool? = nil) {
-        self.init(textAndInputPrivacy: textAndInputPrivacy, imagePrivacy: imagePrivacy, touchPrivacy: nil, hide: hide)
     }
 }
 #endif
