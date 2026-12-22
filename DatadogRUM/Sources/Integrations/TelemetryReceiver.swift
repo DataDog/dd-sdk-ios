@@ -381,14 +381,6 @@ private extension TelemetryUsageEvent.Telemetry.Usage {
                     )
                 )
             )
-        case .addOperationStepVital(let addOperationStepVital):
-            self = .telemetryCommonFeaturesUsage(
-                value: .addOperationStepVital(
-                    value: .init(
-                        actionType: addOperationStepVital.actionType
-                    )
-                )
-            )
         case .addGraphQLRequest:
             self = .telemetryCommonFeaturesUsage(value: .graphQLRequest(value: .init()))
         case .trackWebView:

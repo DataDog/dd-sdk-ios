@@ -7,7 +7,7 @@
 import Foundation
 
 public struct Vital: Encodable, Equatable {
-    /// Step type of a feature operation vital. The raw values match `RUMVitalOperationStepEvent.Vital.StepType`.
+    /// Step type of a feature operation vital. The raw values match the RUM vital step type in `DatadogRUM`.
     public enum StepType: String, Equatable {
         case start
         case update
@@ -32,11 +32,6 @@ public struct Vital: Encodable, Equatable {
     public let operationKey: String?
     /// Step type of the vital ["start", "end"]
     public let operationStepType: StepType?
-    /// Step type of the vital ["start", "end"]
-    @available(*, deprecated, message: "Use `operationStepType`. The RUM vital model will move to DatadogRUM in the next major version.")
-    public var stepType: RUMVitalOperationStepEvent.Vital.StepType? {
-        operationStepType.flatMap { RUMVitalOperationStepEvent.Vital.StepType(rawValue: $0.rawValue) }
-    }
     /// Date when the vital was created
     public let date: Date
     /// Interval between device and server time.
@@ -63,27 +58,6 @@ public struct Vital: Encodable, Equatable {
         self.serverTimeOffset = serverTimeOffset
         self.duration = duration
         self.key = "\(name)-\(operationKey ?? "")"
-    }
-
-    @available(*, deprecated, message: "Use `init(id:name:operationKey:operationStepType:date:serverTimeOffset:duration:)`. The RUM vital model will move to DatadogRUM in the next major version.")
-    public init(
-        id: String,
-        name: String,
-        operationKey: String? = nil,
-        stepType: RUMVitalOperationStepEvent.Vital.StepType?,
-        date: Date = Date(),
-        serverTimeOffset: TimeInterval = .zero,
-        duration: Int64? = nil
-    ) {
-        self.init(
-            id: id,
-            name: name,
-            operationKey: operationKey,
-            operationStepType: stepType.flatMap { StepType(rawValue: $0.rawValue) },
-            date: date,
-            serverTimeOffset: serverTimeOffset,
-            duration: duration
-        )
     }
 
     public func encode(to encoder: Encoder) throws {

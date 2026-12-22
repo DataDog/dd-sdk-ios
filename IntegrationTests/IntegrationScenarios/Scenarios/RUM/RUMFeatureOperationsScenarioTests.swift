@@ -8,6 +8,7 @@ import HTTPServerMock
 import TestUtilities
 import XCTest
 import DatadogInternal
+import DatadogRUM
 
 private extension ExampleApplication {
     func tapStartLoginFlow() {

@@ -1201,7 +1201,7 @@ class RUMMonitorTests: XCTestCase {
 
         let lastRUMViewEventSent: RUMViewEvent = try rumEventMatchers[0].model()
 
-        let currentLastRUMViewEventSent = try XCTUnwrap(crashReporter.crashContextProvider.currentCrashContext?.lastRUMViewEvent)
+        let currentLastRUMViewEventSent = try XCTUnwrap(crashReporter.crashContextProvider.currentCrashContext?.lastRUMView?.decode(RUMViewEvent.self))
         DDAssertJSONEqual(currentLastRUMViewEventSent, lastRUMViewEventSent)
     }
 

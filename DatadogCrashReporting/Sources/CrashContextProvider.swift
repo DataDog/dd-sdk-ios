@@ -67,9 +67,6 @@ extension CrashContextCoreProvider: FeatureMessageReceiver {
         case let .payload(payload as RUMViewEventPayload):
             // A new RUM view means tracking resumed, if it was stopped with `stopSession()`.
             queue.async { self.update(viewEvent: payload.viewEvent, isRUMSessionStopped: false) }
-        case let .payload(viewEvent as RUMViewEvent):
-            // Legacy message. Remove it when the RUM view model moves to DatadogRUM.
-            queue.async { self.update(viewEvent: AnyCodable(viewEvent), isRUMSessionStopped: false) }
         case let .payload(message as String) where message == RUMPayloadMessages.viewReset:
             queue.async { self.update(viewEvent: nil, isRUMSessionStopped: self.isRUMSessionStopped) }
         case let .payload(message as String) where message == RUMPayloadMessages.sessionStop:

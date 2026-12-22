@@ -7,6 +7,7 @@
 import XCTest
 import TestUtilities
 import DatadogInternal
+import DatadogRUM
 
 @testable import DatadogCrashReporting
 
@@ -66,12 +67,12 @@ class CrashContextCoreProviderTests: XCTestCase {
 
         // When
         XCTAssertTrue(provider.receive(message: .context(context), from: core))
-        XCTAssertTrue(provider.receive(message: .payload(viewEvent), from: core))
+        XCTAssertTrue(provider.receive(message: .payload(RUMViewEventPayload(viewEvent)), from: core))
         provider.flush()
 
         // Then
-        XCTAssertNotNil(provider.currentCrashContext?.lastRUMViewEvent)
-        XCTAssertEqual(provider.currentCrashContext?.lastRUMViewEvent?.view.id, viewEvent.view.id)
+        XCTAssertNotNil(provider.currentCrashContext?.decodedLastRUMView)
+        XCTAssertEqual(provider.currentCrashContext?.decodedLastRUMView?.view.id, viewEvent.view.id)
     }
 
     func testItStoresRUMViewEventPayload() throws {
@@ -129,17 +130,17 @@ class CrashContextCoreProviderTests: XCTestCase {
         let viewEvent: RUMViewEvent = .mockRandom()
 
         XCTAssertTrue(provider.receive(message: .context(context), from: core))
-        XCTAssertTrue(provider.receive(message: .payload(viewEvent), from: core))
+        XCTAssertTrue(provider.receive(message: .payload(RUMViewEventPayload(viewEvent)), from: core))
         provider.flush()
 
-        XCTAssertNotNil(provider.currentCrashContext?.lastRUMViewEvent)
+        XCTAssertNotNil(provider.currentCrashContext?.decodedLastRUMView)
 
         // When
         XCTAssertTrue(provider.receive(message: .payload(RUMPayloadMessages.viewReset), from: core))
         provider.flush()
 
         // Then
-        XCTAssertNil(provider.currentCrashContext?.lastRUMViewEvent)
+        XCTAssertNil(provider.currentCrashContext?.decodedLastRUMView)
     }
 
     // MARK: - RUM Session State Tests
@@ -170,7 +171,7 @@ class CrashContextCoreProviderTests: XCTestCase {
         var notifiedContexts: [CrashContext] = []
         provider.onCrashContextChange = { notifiedContexts.append($0) }
         XCTAssertTrue(provider.receive(message: .context(.mockAny()), from: core))
-        XCTAssertTrue(provider.receive(message: .payload(RUMViewEvent.mockRandom()), from: core))
+        XCTAssertTrue(provider.receive(message: .payload(RUMViewEventPayload(RUMViewEvent.mockRandom())), from: core))
         provider.flush()
         notifiedContexts.removeAll()
 
@@ -181,7 +182,7 @@ class CrashContextCoreProviderTests: XCTestCase {
         // Then
         XCTAssertEqual(notifiedContexts.count, 1, "A crash must never see the stop without the view reset, or the opposite")
         let context = try XCTUnwrap(notifiedContexts.first)
-        XCTAssertNil(context.lastRUMViewEvent)
+        XCTAssertNil(context.decodedLastRUMView)
         XCTAssertTrue(context.isRUMSessionStopped)
     }
 
@@ -256,12 +257,12 @@ class CrashContextCoreProviderTests: XCTestCase {
 
         // When
         let viewEvent: RUMViewEvent = .mockRandom()
-        XCTAssertTrue(provider.receive(message: .payload(viewEvent), from: core))
+        XCTAssertTrue(provider.receive(message: .payload(RUMViewEventPayload(viewEvent)), from: core))
         provider.flush()
 
         // Then
         XCTAssertEqual(provider.currentCrashContext?.isRUMSessionStopped, false, "A new view means tracking resumed")
-        XCTAssertEqual(provider.currentCrashContext?.lastRUMViewEvent?.view.id, viewEvent.view.id)
+        XCTAssertEqual(provider.currentCrashContext?.decodedLastRUMView?.view.id, viewEvent.view.id)
     }
 
     // MARK: - Callback Tests
@@ -301,4 +302,9 @@ class CrashContextCoreProviderTests: XCTestCase {
         // Then
         XCTAssertFalse(handled)
     }
+}
+
+private extension CrashContext {
+    /// The last RUM view, decoded as the RUM module reads it.
+    var decodedLastRUMView: RUMViewEvent? { try? lastRUMView?.decode(RUMViewEvent.self) }
 }
