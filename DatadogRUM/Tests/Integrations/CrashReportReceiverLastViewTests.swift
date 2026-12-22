@@ -51,6 +51,45 @@ class CrashReportReceiverLastViewTests: XCTestCase {
         XCTAssertNil(featureScope.telemetryMock.messages.firstError())
     }
 
+    func testGivenLastViewWithFeatureFlagsPersistedAsJSON_itKeepsEveryFlagValueOnTheFatalErrorAndTheView() throws {
+        // Given
+        // Every value type that a flag evaluation can annotate the view with (`RUMFlagEvaluationMessage.value`).
+        let flags: [String: Encodable] = [
+            "string-flag": "variant-a",
+            "bool-flag": true,
+            "int-flag": 42,
+            "double-flag": 0.25,
+            "object-flag": AnyEncodable(["color": "blue", "size": 3, "nested": ["on": false]] as [String: Any]),
+            "array-flag": AnyEncodable(["a", 1, true] as [Any]),
+            "null-flag": AnyEncodable(nil as String?),
+        ]
+        let view: RUMViewEvent = .mockRandomWith(crashCount: 0, featureFlags: .init(featureFlagsInfo: flags))
+
+        // The whole crash context goes through JSON, as it does on disk before the next app launch.
+        var context = crashContext(lastRUMView: AnyCodable(view))
+        context = try JSONDecoder().decode(CrashContext.self, from: JSONEncoder().encode(context))
+        XCTAssertFalse(context.lastRUMView?.value is RUMViewEvent, "The value must be a JSON tree, as after an app restart")
+
+        // When
+        let crash = Crash(report: .mockWith(date: Date()), context: context)
+        XCTAssertTrue(createReceiver().receive(message: .payload(crash), from: NOPDatadogCore()))
+
+        // Then
+        let error = try XCTUnwrap(featureScope.eventsWritten(ofType: RUMErrorEvent.self).first)
+        let sentView = try XCTUnwrap(featureScope.eventsWritten(ofType: RUMViewEvent.self).first)
+        DDAssertJSONEqual(
+            AnyEncodable(error.featureFlags?.featureFlagsInfo),
+            AnyEncodable(flags),
+            "The fatal error must keep every flag annotation of the last view"
+        )
+        DDAssertJSONEqual(
+            AnyEncodable(sentView.featureFlags?.featureFlagsInfo),
+            AnyEncodable(flags),
+            "The updated view must keep every flag annotation"
+        )
+        XCTAssertNil(featureScope.telemetryMock.messages.firstError())
+    }
+
     func testGivenUndecodableLastView_itReportsTelemetryAndUsesTheSessionState() throws {
         // Given
         let persisted = try JSONDecoder().decode(AnyCodable.self, from: #"{"view":{"id":"abc"}}"#.data(using: .utf8)!)
