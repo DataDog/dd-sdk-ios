@@ -540,6 +540,7 @@ public extension RUMMonitorProtocol
 public extension RUMMonitorProtocol
     var _internal: DatadogInternalInterface?
 public struct DatadogInternalInterface
+    public func addError(at time: Date,message: String,type: String?,stack: String?,source: RUMErrorSource,attributes: [AttributeKey: AttributeValue],internalAttributes: InternalErrorAttributes)
     public func addLongTask(at time: Date,duration: TimeInterval,attributes: [AttributeKey: AttributeValue] = [:])
     public func updatePerformanceMetric(at time: Date,metric: PerformanceMetric,value: Double,attributes: [AttributeKey: AttributeValue] = [:])
     public func setInternalViewAttribute(at time: Date,key: AttributeKey,value: AttributeValue)

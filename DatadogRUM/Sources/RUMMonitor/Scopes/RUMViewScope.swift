@@ -781,11 +781,13 @@ extension RUMViewScope {
         var commandAttributes = command.globalAttributes
             .merging(attributes) { $1 }
             .merging(command.attributes) { $1 }
-        let errorFingerprint: String? = commandAttributes.removeValue(forKey: RUM.Attributes.errorFingerprint)?.dd.decode()
+        let attributesFingerprint: String? = commandAttributes.removeValue(forKey: RUM.Attributes.errorFingerprint)?.dd.decode()
+        let errorFingerprint = command.internalAttributes?.fingerprint ?? attributesFingerprint
         let timeSinceAppStart = command.time.timeIntervalSince(context.launchInfo.processLaunchDate).dd.toInt64Milliseconds
 
         var binaryImages = command.binaryImages?.compactMap { $0.toRUMDataFormat }
-        if commandAttributes.removeValue(forKey: CrossPlatformAttributes.includeBinaryImages)?.dd.decode() == true {
+        let legacyIncludeBinaryImages: Bool? = commandAttributes.removeValue(forKey: CrossPlatformAttributes.includeBinaryImages)?.dd.decode()
+        if (command.internalAttributes?.includeBinaryImages ?? legacyIncludeBinaryImages) == true {
             // Don't try to get binary images if we already have them.
             if binaryImages == nil {
                 do {

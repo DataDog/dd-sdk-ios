@@ -56,6 +56,43 @@ public struct DatadogInternalInterface {
         monitor.process(command: addErrorCommand)
     }
 
+    /// Adds a RUM error to the current view, with error information from a cross-platform SDK.
+    /// Values in `internalAttributes` take precedence over the matching keys in `attributes`.
+    /// - Parameters:
+    ///   - time: the time of this command in cross-platform SDK
+    ///   - message: the message of the error
+    ///   - type: the type of the error
+    ///   - stack: the stack trace of the error
+    ///   - source: the origin of the error
+    ///   - attributes: custom attributes to attach to the error
+    ///   - internalAttributes: error information from the cross-platform SDK, such as the error source type
+    public func addError(
+        at time: Date,
+        message: String,
+        type: String?,
+        stack: String?,
+        source: RUMErrorSource,
+        attributes: [AttributeKey: AttributeValue],
+        internalAttributes: InternalErrorAttributes
+    ) {
+        let addErrorCommand = RUMAddCurrentViewErrorCommand(
+            time: time,
+            message: message,
+            type: type,
+            stack: stack,
+            source: RUMInternalErrorSource(source),
+            isCrash: nil,
+            threads: nil,
+            binaryImages: nil,
+            isStackTraceTruncated: nil,
+            globalAttributes: [:],
+            attributes: attributes,
+            completionHandler: NOPCompletionHandler,
+            internalAttributes: internalAttributes
+        )
+        monitor.process(command: addErrorCommand)
+    }
+
     /// Adds RUM long task to current view.
     /// - Parameters:
     ///   - time: the time of this command in cross-platform SDK
