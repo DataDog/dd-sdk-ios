@@ -14,7 +14,7 @@ import WebKit
 /// Real User Monitoring allows you to monitor web views and eliminate blind spots in your hybrid iOS applications.
 ///
 /// # Prerequisites:
-/// Set up the web page you want rendered on your mobile iOS application with the RUM Browser SDK
+/// Set up the web page you want rendered on your application with the RUM Browser SDK
 /// first. For more information, see [RUM Browser Monitoring](https://docs.datadoghq.com/real_user_monitoring/browser/#npm).
 ///
 /// You can perform the following:
