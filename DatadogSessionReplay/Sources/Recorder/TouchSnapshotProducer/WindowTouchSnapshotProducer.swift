@@ -105,7 +105,8 @@ internal class WindowTouchSnapshotProducer: TouchSnapshotProducer, UIEventHandle
             return nil
         }
 
-        var view: UIView? = initialView
+        // In SwiftUI we need to start from the content's privacy marker if there is one
+        var view: UIView? = initialView.privacyMarker(at: touch.location(in: initialView)) ?? initialView
         while view != nil {
             if let touchPrivacy = view?.dd._privacyOverrides?.touchPrivacy {
                 return touchPrivacy
@@ -114,6 +115,26 @@ internal class WindowTouchSnapshotProducer: TouchSnapshotProducer, UIEventHandle
         }
         return nil
    }
+}
+
+private extension UIView {
+    /// Returns the innermost privacy marker in this view's hierarchy that covers the point, given in this view's coordinates.
+    func privacyMarker(at point: CGPoint) -> SessionReplayPrivacyMarkerView? {
+        if let marker = self as? SessionReplayPrivacyMarkerView {
+            return marker
+        }
+
+        // Content sits in front of its background marker, so searching front to back
+        // reaches inner markers before outer ones.
+        for subview in subviews.reversed() {
+            let point = subview.convert(point, from: self)
+            if subview.bounds.contains(point), let marker = subview.privacyMarker(at: point) {
+                return marker
+            }
+        }
+
+        return nil
+    }
 }
 
 internal extension UITouch.Phase {
