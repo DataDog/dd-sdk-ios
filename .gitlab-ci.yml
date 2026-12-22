@@ -32,8 +32,7 @@ variables:
 
 default:
   tags:
-    - macos:sequoia-arm64
-    - specific:true
+    - macos:sequoia-lockscreen-test # CIEXE-2353 test branch: lockscreen test runner only, do not merge
   interruptible: true # a pending/running job may be canceled by a newer push to the same branch
 
 # On any branch other than a known stable branch, cancel interruptible jobs from
