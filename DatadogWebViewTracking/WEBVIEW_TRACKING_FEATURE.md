@@ -1,7 +1,7 @@
 ---
-last_updated: 2026-11-27
-sdk_version: 3.23.0
-verified_against_commit: 278e4432a
+last_updated: 2026-12-22
+sdk_version: 3.24.0
+verified_against_commit: 75f3d9599
 tracked_files:
   - DatadogWebViewTracking/Sources/WebViewTracking.swift
   - DatadogWebViewTracking/Sources/ObjC/WebViewTracking+objc.swift
@@ -40,6 +40,8 @@ Datadog.initialize(
 RUM.enable(
     with: RUM.Configuration(
         applicationID: "<rum_application_id>",
+        // Required for native replay: track the UIViewController displaying the WebView.
+        uiKitViewsPredicate: DefaultUIKitRUMViewsPredicate(),
         // Optional: sets the trace sampling decision shared with Browser SDK.
         urlSessionTracking: RUM.Configuration.URLSessionTracking(
             firstPartyHostsTracing: .trace(hosts: ["api.example.com"], sampleRate: 20)
@@ -163,7 +165,7 @@ flowchart TD
   - A wildcard pattern must have exactly one `*`, contain a `.`, have a `.` and at least one more character right after the `*`, and use only `a-z`, `0-9`, `.`, `-`, and `*` (case-insensitive). Valid patterns are lowercased (`*.example.com`, `preview-*.shopist.io`). Other patterns are dropped.
   - Any other entry is dropped.
   - Each replaced or dropped entry prints a console warning that contains `The allowed WebView host configured for Datadog SDK is not valid`.
-- Hosts are fixed for the WebView's lifetime. To change them, call `disable` then `enable` again.
+- To change `hosts`, call `disable`, call `enable` with the new hosts, then reload the page or navigate again. The new allowlist is injected only when a new document loads.
 
 ### Logs Sampling
 - `logsSampleRate` (default: `100`, range `0...100`) keeps a random percentage of web logs. Each log is sampled on its own, before it reaches the message bus.

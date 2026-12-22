@@ -1,7 +1,7 @@
 ---
 last_updated: 2026-12-16
 sdk_version: 3.24.0
-verified_against_commit: 5fab4bfc7
+verified_against_commit: d38553d0a
 tracked_files:
   - DatadogSessionReplay/Sources/SessionReplay.swift
   - DatadogSessionReplay/Sources/SessionReplayConfiguration.swift
