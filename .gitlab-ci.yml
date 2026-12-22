@@ -92,9 +92,7 @@ ENV check:
 Build Dependencies:
   stage: pre
   rules:
-    - !reference [.test-pipeline-job, rules]
-    - !reference [.release-pipeline-job, rules]
-    - !reference [.tag-pipeline-job, rules]
+    - if: '$CI_COMMIT_BRANCH' # CIEXE-2353 extras branch: needed by SPI Docs Build
   artifacts:
     paths:
       - Carthage/Build
