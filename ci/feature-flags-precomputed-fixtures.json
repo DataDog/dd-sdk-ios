@@ -17,10 +17,8 @@
       "name": "feature-flags-v1-chain",
       "kind": "files",
       "prefix": "response-signing/rc-detached/feature-flags-v1/",
-      "update": false,
-      "note": "update false keeps this pin in the weekly --update run, because main has no feature-flags-v1 folder before ffe-system-test-data#95 merges. Remove it when the pin moves to the #95 merge commit.",
       "destination": "DatadogFlags/Fixtures/feature-flags-v1-chain",
-      "commit": "97dbcf6c9a042de4ab6740ee95daffdff44d10ab",
+      "commit": "214118a5dc3a77fda018e28f8aadf134736d677f",
       "files": {
         "LICENSE": "LICENSE",
         "NOTICE": "NOTICE"
@@ -31,7 +29,18 @@
       "kind": "files",
       "prefix": "response-signing/v1/",
       "destination": "DatadogFlags/Fixtures/response-signing-v1",
-      "commit": "97dbcf6c9a042de4ab6740ee95daffdff44d10ab",
+      "commit": "4d8f2153aa83fe380380cbc393c0181692bda9e2",
+      "files": {
+        "LICENSE": "LICENSE",
+        "NOTICE": "NOTICE"
+      }
+    },
+    {
+      "name": "response-signing-chain",
+      "kind": "files",
+      "prefix": "response-signing/chain/",
+      "destination": "DatadogFlags/Fixtures/response-signing-chain",
+      "commit": "4d8f2153aa83fe380380cbc393c0181692bda9e2",
       "files": {
         "LICENSE": "LICENSE",
         "NOTICE": "NOTICE"

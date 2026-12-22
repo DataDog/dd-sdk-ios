@@ -1611,6 +1611,8 @@
 		F6658CCBCEA07D3DFEEED4DF /* utils.c in Sources */ = {isa = PBXBuildFile; fileRef = B32B1B28D1FBF82D94B38106 /* utils.c */; };
 		FEC77985DB5E76A0A671F31A /* iterator_enc.c in Sources */ = {isa = PBXBuildFile; fileRef = C592E4EC852917925C30E97F /* iterator_enc.c */; };
 		FFE000000000000000000001 /* CanonicalPrecomputedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFE000000000000000000002 /* CanonicalPrecomputedTests.swift */; };
+		094D58BE30AB256F002F188C /* LongTaskObserverBackgroundStateProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 094D58BD30AB256F002F188C /* LongTaskObserverBackgroundStateProvider.swift */; };
+		09564C8030AB2C560065F8E4 /* LongTaskObserverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09564C7F30AB2C560065F8E4 /* LongTaskObserverTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -3752,6 +3754,8 @@
 		FDDC501DA710A686413A156F /* backward_references_enc.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = backward_references_enc.h; sourceTree = "<group>"; };
 		FF72612C40D11804DA4522FB /* quant_levels_dec_utils.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = quant_levels_dec_utils.h; sourceTree = "<group>"; };
 		FFE000000000000000000002 /* CanonicalPrecomputedTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanonicalPrecomputedTests.swift; sourceTree = "<group>"; };
+		094D58BD30AB256F002F188C /* LongTaskObserverBackgroundStateProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LongTaskObserverBackgroundStateProvider.swift; sourceTree = "<group>"; };
+		09564C7F30AB2C560065F8E4 /* LongTaskObserverTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LongTaskObserverTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -6720,6 +6724,7 @@
 				6167E6D82B80047900C3CA2D /* AppHangs */,
 				3CFF4F9C2C0DBEEA006F191D /* WatchdogTerminations */,
 				61C713BB2A3C95AD00FA735A /* RUMInstrumentationTests.swift */,
+				09564C7E30AB2C2E0065F8E4 /* LongTasks */,
 			);
 			path = Instrumentation;
 			sourceTree = "<group>";
@@ -6907,6 +6912,7 @@
 			isa = PBXGroup;
 			children = (
 				9E359F4D26CD518D001E25E9 /* LongTaskObserver.swift */,
+				094D58BD30AB256F002F188C /* LongTaskObserverBackgroundStateProvider.swift */,
 			);
 			path = LongTasks;
 			sourceTree = "<group>";
@@ -8234,6 +8240,14 @@
 				674F5CACF3B63463C48E4833 /* types.h */,
 			);
 			path = webp;
+			sourceTree = "<group>";
+		};
+		09564C7E30AB2C2E0065F8E4 /* LongTasks */ = {
+			isa = PBXGroup;
+			children = (
+				09564C7F30AB2C560065F8E4 /* LongTaskObserverTests.swift */,
+			);
+			path = LongTasks;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -10554,6 +10568,7 @@
 				A0A0A0A0A0A0A0A0A0A00004 /* TimeseriesSessionCollector.swift in Sources */,
 				9EC6A08AD3CC41ABFFA16C2E /* TimeseriesMemoryReader.swift in Sources */,
 				615E2B8E2D39444300D85243 /* ViewEndedController.swift in Sources */,
+				094D58BE30AB256F002F188C /* LongTaskObserverBackgroundStateProvider.swift in Sources */,
 				D29A9F8029DD85BB005C54A4 /* UIViewControllerHandler.swift in Sources */,
 				D29A9F5929DD85BB005C54A4 /* RUMCommand.swift in Sources */,
 				D29A9F8C29DD861C005C54A4 /* ValuePublisher.swift in Sources */,
@@ -10740,6 +10755,7 @@
 				96155A292D79A4E50029034E /* SwiftUIViewNameExtractorIntegrationTests.swift in Sources */,
 				3C4CF99B2C47DAA5006DE1C0 /* MemoryWarningMocks.swift in Sources */,
 				5B1D02942E8ED6C000AB2391 /* FlagEvaluationReceiverTests.swift in Sources */,
+				09564C8030AB2C560065F8E4 /* LongTaskObserverTests.swift in Sources */,
 				3C43A3882C188974000BFB21 /* WatchdogTerminationMonitorTests.swift in Sources */,
 				B21F9B173E636896FBBF638B /* WatchdogTerminationReporterTests.swift in Sources */,
 				D29A9F9D29DDB483005C54A4 /* ValuePublisherTests.swift in Sources */,

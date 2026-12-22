@@ -56,3 +56,11 @@ public enum FlagsError: Error {
     /// new response arrives.
     case flagsExpired
 }
+
+extension FlagsError {
+    /// The error of a response signing failure. Response signing is internal in this SDK version and has no public
+    /// error case, so the reason is the underlying error of `networkError`.
+    static func responseSigningFailed(_ reason: FlagsSigningError) -> FlagsError {
+        .networkError(reason)
+    }
+}
