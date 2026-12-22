@@ -323,3 +323,54 @@ public final class objc_Configuration: NSObject {
         sdkConfiguration = .init(clientToken: clientToken, env: env)
     }
 }
+
+/// Typed configuration for Datadog cross-platform SDKs that use the Objective-C API, such as Kotlin Multiplatform.
+extension objc_Configuration {
+    /// **For Datadog internal use only. Subject to changes.**
+    ///
+    /// Same as `Datadog.Configuration._internal.source`.
+    public var _internal_source: String? {
+        get { sdkConfiguration._internal.source }
+        set { sdkConfiguration._internal_mutation { $0.source = newValue } }
+    }
+
+    /// **For Datadog internal use only. Subject to changes.**
+    ///
+    /// Same as `Datadog.Configuration._internal.appVersion`.
+    public var _internal_appVersion: String? {
+        get { sdkConfiguration._internal.appVersion }
+        set { sdkConfiguration._internal_mutation { $0.appVersion = newValue } }
+    }
+
+    /// **For Datadog internal use only. Subject to changes.**
+    ///
+    /// Same as `Datadog.Configuration._internal.sdkVersion`.
+    public var _internal_sdkVersion: String? {
+        get { sdkConfiguration._internal.sdkVersion }
+        set { sdkConfiguration._internal_mutation { $0.sdkVersion = newValue } }
+    }
+
+    /// **For Datadog internal use only. Subject to changes.**
+    ///
+    /// Same as `Datadog.Configuration._internal.variant`.
+    public var _internal_variant: String? {
+        get { sdkConfiguration._internal.variant }
+        set { sdkConfiguration._internal_mutation { $0.variant = newValue } }
+    }
+
+    /// **For Datadog internal use only. Subject to changes.**
+    ///
+    /// Same as `Datadog.Configuration._internal.buildId`.
+    public var _internal_buildId: String? {
+        get { sdkConfiguration._internal.buildId }
+        set { sdkConfiguration._internal_mutation { $0.buildId = newValue } }
+    }
+
+    /// **For Datadog internal use only. Subject to changes.**
+    ///
+    /// Same as `Datadog.Configuration._internal.nativeSourceType`.
+    public var _internal_nativeSourceType: String? {
+        get { sdkConfiguration._internal.nativeSourceType }
+        set { sdkConfiguration._internal_mutation { $0.nativeSourceType = newValue } }
+    }
+}

@@ -485,4 +485,41 @@ class DatadogConfigurationTests: XCTestCase {
         // Then
         XCTAssertEqual(context.nativeSourceOverride, nativeSourceType)
     }
+
+    func testGivenTypedValuesAndLegacyKeys_itPrefersTypedValues() throws {
+        // Given
+        var configuration = defaultConfig
+        configuration.version = "public-version"
+        configuration.additionalConfiguration = [
+            CrossPlatformAttributes.ddsource: "legacy-source",
+            CrossPlatformAttributes.version: "legacy-version",
+            CrossPlatformAttributes.sdkVersion: "legacy-sdk-version",
+            CrossPlatformAttributes.variant: "legacy-variant",
+            CrossPlatformAttributes.buildId: "legacy-build-id",
+            CrossPlatformAttributes.nativeSourceType: "legacy-native-source-type"
+        ]
+        configuration._internal_mutation {
+            $0.source = "source"
+            $0.appVersion = "version"
+            $0.sdkVersion = "sdk-version"
+            $0.variant = "variant"
+            $0.buildId = "build-id"
+            $0.nativeSourceType = "native-source-type"
+        }
+
+        // When
+        Datadog.initialize(with: configuration, trackingConsent: .mockRandom())
+        defer { Datadog.flushAndDeinitialize() }
+
+        let core = try XCTUnwrap(CoreRegistry.default as? DatadogCore)
+        let context = core.contextProvider.read()
+
+        // Then
+        XCTAssertEqual(context.source, "source")
+        XCTAssertEqual(context.version, "version")
+        XCTAssertEqual(context.sdkVersion, "sdk-version")
+        XCTAssertEqual(context.variant, "variant")
+        XCTAssertEqual(context.buildId, "build-id")
+        XCTAssertEqual(context.nativeSourceOverride, "native-source-type")
+    }
 }

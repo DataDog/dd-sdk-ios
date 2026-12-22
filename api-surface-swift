@@ -16,6 +16,12 @@ public struct _TelemetryProxy
     public func error(id: String, message: String, kind: String?, stack: String?)
 [?] extension InternalExtension where ExtendedType == Datadog.Configuration
     public var additionalConfiguration: [String: Any]
+    public var source: String?
+    public var appVersion: String?
+    public var sdkVersion: String?
+    public var variant: String?
+    public var buildId: String?
+    public var nativeSourceType: String?
 public enum Datadog
     public static var verbosityLevel: CoreLoggerLevel?
     public static func isInitialized(instanceName name: String = CoreRegistry.defaultInstanceName) -> Bool

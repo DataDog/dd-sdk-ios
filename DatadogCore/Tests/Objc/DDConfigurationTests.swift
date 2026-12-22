@@ -89,6 +89,30 @@ class DDConfigurationTests: XCTestCase {
         objcConfig.additionalConfiguration = ["additional": "config"]
         XCTAssertEqual(objcConfig.sdkConfiguration._internal.additionalConfiguration["additional"] as? String, "config")
 
+        let source: String = .mockRandom()
+        objcConfig._internal_source = source
+        XCTAssertEqual(objcConfig.sdkConfiguration._internal.source, source)
+
+        let appVersion: String = .mockRandom()
+        objcConfig._internal_appVersion = appVersion
+        XCTAssertEqual(objcConfig.sdkConfiguration._internal.appVersion, appVersion)
+
+        let sdkVersion: String = .mockRandom()
+        objcConfig._internal_sdkVersion = sdkVersion
+        XCTAssertEqual(objcConfig.sdkConfiguration._internal.sdkVersion, sdkVersion)
+
+        let variant: String = .mockRandom()
+        objcConfig._internal_variant = variant
+        XCTAssertEqual(objcConfig.sdkConfiguration._internal.variant, variant)
+
+        let buildId: String = .mockRandom()
+        objcConfig._internal_buildId = buildId
+        XCTAssertEqual(objcConfig.sdkConfiguration._internal.buildId, buildId)
+
+        let nativeSourceType: String = .mockRandom()
+        objcConfig._internal_nativeSourceType = nativeSourceType
+        XCTAssertEqual(objcConfig.sdkConfiguration._internal.nativeSourceType, nativeSourceType)
+
         class ObjCDataEncryption: objc_DataEncryption {
             func encrypt(data: Data) throws -> Data { data }
             func decrypt(data: Data) throws -> Data { data }

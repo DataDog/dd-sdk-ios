@@ -258,6 +258,10 @@ extension Datadog {
         /// This can be used to tweak internal features of the SDK.
         internal var additionalConfiguration: [String: Any] = [:]
 
+        /// Values that cross-platform SDKs set through `_internal` to describe themselves.
+        /// Each value takes precedence over the matching key in `additionalConfiguration`.
+        internal var crossPlatform = CrossPlatformConfiguration()
+
         /// Default date provider used by the SDK and all products.
         internal var dateProvider: DateProvider = SystemDateProvider()
 

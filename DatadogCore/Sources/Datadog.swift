@@ -392,7 +392,11 @@ extension DatadogCore {
             Datadog.verbosityLevel = .debug
         }
 
-        let applicationVersion = configuration.additionalConfiguration[CrossPlatformAttributes.version] as? String
+        let crossPlatform = configuration.crossPlatform
+        let additionalConfiguration = configuration.additionalConfiguration
+
+        let applicationVersion = crossPlatform.appVersion
+            ?? additionalConfiguration[CrossPlatformAttributes.version] as? String
             ?? configuration.version
             ?? configuration.bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
             ?? configuration.bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String
@@ -405,11 +409,18 @@ extension DatadogCore {
         let bundleType = BundleType(bundle: configuration.bundle)
         let bundleIdentifier = configuration.bundle.bundleIdentifier ?? "unknown"
         let service = configuration.service ?? configuration.bundle.bundleIdentifier ?? "ios"
-        let source = configuration.additionalConfiguration[CrossPlatformAttributes.ddsource] as? String ?? "ios"
-        let variant = configuration.additionalConfiguration[CrossPlatformAttributes.variant] as? String
-        let sdkVersion = configuration.additionalConfiguration[CrossPlatformAttributes.sdkVersion] as? String ?? __sdkVersion
-        let buildId = configuration.additionalConfiguration[CrossPlatformAttributes.buildId] as? String
-        let nativeSourceType = configuration.additionalConfiguration[CrossPlatformAttributes.nativeSourceType] as? String
+        let source = crossPlatform.source
+            ?? additionalConfiguration[CrossPlatformAttributes.ddsource] as? String
+            ?? "ios"
+        let variant = crossPlatform.variant
+            ?? additionalConfiguration[CrossPlatformAttributes.variant] as? String
+        let sdkVersion = crossPlatform.sdkVersion
+            ?? additionalConfiguration[CrossPlatformAttributes.sdkVersion] as? String
+            ?? __sdkVersion
+        let buildId = crossPlatform.buildId
+            ?? additionalConfiguration[CrossPlatformAttributes.buildId] as? String
+        let nativeSourceType = crossPlatform.nativeSourceType
+            ?? additionalConfiguration[CrossPlatformAttributes.nativeSourceType] as? String
 
         let performance = PerformancePreset(
             batchSize: debug ? .small : configuration.batchSize,
