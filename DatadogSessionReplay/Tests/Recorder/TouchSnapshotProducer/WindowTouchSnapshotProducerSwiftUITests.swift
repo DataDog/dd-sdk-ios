@@ -61,6 +61,45 @@ struct WindowTouchSnapshotProducerSwiftUITests {
         // Then
         #expect(producer.resolveTouchOverride(for: touch) == nil)
     }
+
+    enum Concealment: CaseIterable {
+        case hidden
+        case transparent
+    }
+
+    @available(iOS 17, *)
+    @Test("A touch ignores the touch privacy of SwiftUI content that isn't visible", arguments: Concealment.allCases)
+    func touchIgnoresContentThatIsNotVisible(concealment: Concealment) throws {
+        // Given
+        let hostingController = UIHostingController(rootView: Text("Touches shown").sessionReplayUnmasked(.touches))
+        let viewController = UIViewController()
+        viewController.view.dd.sessionReplayPrivacyOverrides.touchPrivacy = .hide
+        viewController.view.addSubview(hostingController.view)
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = viewController
+        window.makeKeyAndVisible()
+        hostingController.view.frame = viewController.view.bounds
+        hostingController.view.layoutIfNeeded()
+        defer { window.isHidden = true }
+
+        // The screen conceals the content after SwiftUI shows it
+        switch concealment {
+        case .hidden:
+            hostingController.view.isHidden = true
+        case .transparent:
+            hostingController.view.alpha = 0
+        }
+
+        let screen = try #require(viewController.view)
+        let content = try #require(screen.frame(ofContentWith: .show))
+        let producer = WindowTouchSnapshotProducer(windowObserver: AppWindowObserverMock())
+
+        // When
+        let touch = UITouchMock(location: CGPoint(x: content.midX, y: content.midY), view: screen)
+
+        // Then
+        #expect(producer.resolveTouchOverride(for: touch) == .hide)
+    }
 }
 
 @available(iOS 17, *)

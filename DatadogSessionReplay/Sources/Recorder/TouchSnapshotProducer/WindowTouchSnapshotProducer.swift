@@ -118,15 +118,15 @@ internal class WindowTouchSnapshotProducer: TouchSnapshotProducer, UIEventHandle
 }
 
 private extension UIView {
-    /// Returns the innermost privacy marker in this view's hierarchy that covers the point, given in this view's coordinates.
+    /// Returns the innermost privacy marker of visible content that covers the point, given in this view's coordinates.
     func privacyMarker(at point: CGPoint) -> SessionReplayPrivacyMarkerView? {
         if let marker = self as? SessionReplayPrivacyMarkerView {
             return marker
         }
 
         // Content sits in front of its background marker, so searching front to back
-        // reaches inner markers before outer ones.
-        for subview in subviews.reversed() {
+        // reaches inner markers before outer ones. Like hit testing, skip hidden or transparent views.
+        for subview in subviews.reversed() where !subview.isHidden && subview.alpha >= 0.01 {
             let point = subview.convert(point, from: self)
             if subview.bounds.contains(point), let marker = subview.privacyMarker(at: point) {
                 return marker
