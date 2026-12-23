@@ -211,7 +211,7 @@ internal final class DDSpan: OTSpan, @unchecked Sendable {
             // peer/dimension tags the upload dropped or renamed, a divergence
             // the backend cannot correct because `_dd.compute_stats=0` suppresses its recomputation.
             if let onSpanFinished {
-                event = SpanSanitizer().sanitize(span: event)
+                event = SpanSanitizer(reservesStatsTags: true).sanitize(span: event)
                 // Compare pre-mapper services at finish. Do not wait for the parent's mapper or
                 // reclassify this child if the parent's service changes later.
                 let crossesServiceBoundary = parentService?.service.map { parent in

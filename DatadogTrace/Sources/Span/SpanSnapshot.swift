@@ -94,7 +94,7 @@ extension SpanSnapshot {
         let httpStatusCode: UInt32 = {
             // OpenTelemetry's stable HTTP conventions use `http.response.status_code`; the OpenTracing
             // `http.status_code` is the fallback.
-            guard let raw = event.tags["http.response.status_code"] ?? event.tags[OTTags.httpStatusCode],
+            guard let raw = event.tags[SpanTags.httpResponseStatusCode] ?? event.tags[OTTags.httpStatusCode],
                   let intValue = Int(raw),
                   let uint32 = UInt32(exactly: intValue) else {
                 return 0
@@ -107,7 +107,7 @@ extension SpanSnapshot {
         let parentSpanID = event.parentID == .invalid ? nil : event.parentID
         let isTopLevel = parentSpanID == nil || isServiceEntry || event.tags[SpanTags.topLevel] == "1"
         let isMeasured = event.tags[SpanTags.measured] == "1"
-        let serviceSource = event.tags["_dd.svc_src"] ?? ""
+        let serviceSource = event.tags[SpanTags.serviceSource] ?? ""
 
         var peerTags: [String: String] = [:]
         for key in SpanSnapshot.peerTagKeys {

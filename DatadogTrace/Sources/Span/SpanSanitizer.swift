@@ -16,6 +16,11 @@ internal struct SpanSanitizer {
         SpanTags.measured
     ]
 
+    /// Whether stats-control tags are kept outside the attribute budget. Set it to `true` only when
+    /// client-side stats are enabled, so spans of apps without client-side stats are limited exactly
+    /// as before the feature existed.
+    let reservesStatsTags: Bool
+
     private let attributesSanitizer = AttributesSanitizer(featureName: "Span")
 
     func sanitize(span: SpanEvent) -> SpanEvent {
@@ -27,11 +32,14 @@ internal struct SpanSanitizer {
         }
         var sanitizedTags = attributesSanitizer.sanitizeKeys(for: span.tags)
 
-        // Keep stats-control tags outside the attribute budget. Dropping them would either
-        // re-enable backend stats or make client-side stats skip otherwise eligible spans.
-        let reservedTags = Self.reservedTagKeys.reduce(into: [String: String]()) { reservedTags, key in
-            if let value = sanitizedTags.removeValue(forKey: key) {
-                reservedTags[key] = value
+        // With client-side stats, keep stats-control tags outside the attribute budget. Dropping them
+        // would either re-enable backend stats or make client-side stats skip otherwise eligible spans.
+        var reservedTags: [String: String] = [:]
+        if reservesStatsTags {
+            for key in Self.reservedTagKeys {
+                if let value = sanitizedTags.removeValue(forKey: key) {
+                    reservedTags[key] = value
+                }
             }
         }
 
