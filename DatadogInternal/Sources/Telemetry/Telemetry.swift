@@ -185,6 +185,23 @@ public struct UsageTelemetry: SampledTelemetry {
                 self.overwritten = overwritten
             }
         }
+
+        /// Describes the properties of `addOperationStepVital` usage telemetry.
+        public struct OperationStepVital {
+            /// The operation step that the app reported.
+            public enum ActionType: String {
+                case start
+                case succeed
+                case fail
+            }
+
+            /// The operation step that the app reported.
+            public let actionType: ActionType
+
+            public init(actionType: ActionType) {
+                self.actionType = actionType
+            }
+        }
     }
 
     /// The default sample rate for usage telemetry events (15%), applied in addition to the telemetry sample rate (20% by default).

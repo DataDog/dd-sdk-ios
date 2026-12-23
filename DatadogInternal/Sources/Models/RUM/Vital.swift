@@ -7,6 +7,14 @@
 import Foundation
 
 public struct Vital: Encodable, Equatable {
+    /// Step type of a feature operation vital. The raw values match `RUMVitalOperationStepEvent.Vital.StepType`.
+    public enum StepType: String, Equatable {
+        case start
+        case update
+        case retry
+        case end
+    }
+
     enum CodingKeys: String, CodingKey {
         case id
         case type
