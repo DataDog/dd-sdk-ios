@@ -926,7 +926,6 @@ class RUMSessionScopeTests: XCTestCase {
     func testWhenSampledSessionIsStopped_itStopsSavingItsViewsForWatchdogTerminations() throws {
         let featureScope = FeatureScopeMock()
         let watchdogTermination = WatchdogTerminationMonitor(
-            appStateManager: .mockRandom(),
             checker: .mockRandom(),
             storage: NOPDatadogCore().storage,
             feature: featureScope,
@@ -955,7 +954,6 @@ class RUMSessionScopeTests: XCTestCase {
     func testWhenNotSampledSessionIsStopped_itSavesTheStopForWatchdogTerminations() throws {
         let featureScope = FeatureScopeMock()
         let watchdogTermination = WatchdogTerminationMonitor(
-            appStateManager: .mockRandom(),
             checker: .mockRandom(),
             storage: NOPDatadogCore().storage,
             feature: featureScope,
