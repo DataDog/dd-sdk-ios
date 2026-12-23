@@ -37,7 +37,7 @@ class RUMMonitorTests: XCTestCase {
     // MARK: - Current Session Id
     func testWhenSessionIsSampledIn_itReturnsCurrentSessionId() throws {
         // Given
-        var capturedSession: String?
+        nonisolated(unsafe) var capturedSession: String?
         config.dateProvider = RelativeDateProvider(startingFrom: Date(), advancingBySeconds: 1)
         config.sessionSampleRate = .maxSampleRate
         config.onSessionStart = { session, sampled in
