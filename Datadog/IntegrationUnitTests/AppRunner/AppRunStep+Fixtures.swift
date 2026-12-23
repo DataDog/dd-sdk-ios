@@ -32,12 +32,49 @@ extension AppRunStep {
         })
     }
 
+    #if !os(macOS)
     static func appEntersBackground(after dt: TimeInterval) -> AppRunStep {
         return AppRunStep({ app in
             app.advanceTime(by: dt)
             app.transitionToBackground()
         })
     }
+    #else
+    static func appBecomesInactive(after dt: TimeInterval) -> AppRunStep {
+        return AppRunStep({ app in
+            app.advanceTime(by: dt)
+            app.transitionToInactive()
+        })
+    }
+
+    static func appIsHidden(after dt: TimeInterval) -> AppRunStep {
+        return AppRunStep({ app in
+            app.advanceTime(by: dt)
+            app.hide()
+        })
+    }
+
+    static func screenLocks(after dt: TimeInterval) -> AppRunStep {
+        return AppRunStep({ app in
+            app.advanceTime(by: dt)
+            app.lockScreen()
+        })
+    }
+
+    static func macSleeps(after dt: TimeInterval) -> AppRunStep {
+        return AppRunStep({ app in
+            app.advanceTime(by: dt)
+            app.systemWillSleep()
+        })
+    }
+
+    static func macWakes(after dt: TimeInterval) -> AppRunStep {
+        return AppRunStep({ app in
+            app.advanceTime(by: dt)
+            app.systemDidWake()
+        })
+    }
+    #endif
 
     static func appDisplaysFirstFrame(after dt: TimeInterval = 0) -> AppRunStep {
         return AppRunStep({ app in
@@ -91,14 +128,14 @@ extension AppRunStep {
     }
 
     #if !os(watchOS)
-    static func startAutomaticView(after dt: TimeInterval, viewController: UIViewController) -> AppRunStep {
+    static func startAutomaticView(after dt: TimeInterval, viewController: DDViewController) -> AppRunStep {
         return AppRunStep({ app in
             app.advanceTime(by: dt)
             app.viewDidAppear(vc: viewController)
         })
     }
 
-    static func stopAutomaticView(after dt: TimeInterval, viewController: UIViewController) -> AppRunStep {
+    static func stopAutomaticView(after dt: TimeInterval, viewController: DDViewController) -> AppRunStep {
         return AppRunStep({ app in
             app.advanceTime(by: dt)
             app.viewDidDisappear(vc: viewController)
@@ -165,7 +202,10 @@ extension AppRunStep {
             // Advances the mocked clocks in lockstep with the real sleep, in small slices, so samples
             // taken by the collector's real timer mid-wait get distinct, progressing timestamps instead
             // of all reading the same frozen mock time until a single jump at the end.
+            // A slice can take longer than asked on a busy machine, so the clocks advance by the real time
+            // measured, and the wait ends after `duration` of real time.
             let slice: TimeInterval = 0.1
+            let start = DispatchTime.now()
             var elapsed: TimeInterval = 0
             while elapsed < duration {
                 let sleepInterval = min(slice, duration - elapsed)
@@ -173,9 +213,10 @@ extension AppRunStep {
                 DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + sleepInterval) { expectation.fulfill() }
                 let result = XCTWaiter().wait(for: [expectation], timeout: sleepInterval + 2)
                 XCTAssertEqual(result, .completed, "Timed out waiting \(sleepInterval)s of real time")
-                app.advanceTime(by: sleepInterval)
-                app.advanceMediaTime(by: sleepInterval)
-                elapsed += sleepInterval
+                let now = TimeInterval(DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000_000
+                app.advanceTime(by: now - elapsed)
+                app.advanceMediaTime(by: now - elapsed)
+                elapsed = now
             }
         }
     }

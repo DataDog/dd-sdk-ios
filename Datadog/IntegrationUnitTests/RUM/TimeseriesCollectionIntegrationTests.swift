@@ -68,7 +68,7 @@ class TimeseriesCollectionIntegrationTests: RUMSessionTestsBase {
         // pauses the collector and flushes its buffered batch)
         let when = given
             .when(.waitRealTime(collectionDuration))
-            .and(.appEntersBackground(after: 0))
+            .and(.pauseCollection)
             .and(.flushDatadogContext())
 
         // Then
@@ -104,11 +104,11 @@ class TimeseriesCollectionIntegrationTests: RUMSessionTestsBase {
         // backgrounded and resume once foregrounded again
         let when = given
             .when(.waitRealTime(foregroundDuration))
-            .and(.appEntersBackground(after: 0))
+            .and(.pauseCollection)
             .and(.waitRealTime(foregroundDuration))
-            .and(.appBecomesActive(after: 0))
+            .and(.resumeCollection)
             .and(.waitRealTime(foregroundDuration))
-            .and(.appEntersBackground(after: 0))
+            .and(.pauseCollection)
             .and(.waitRealTime(foregroundDuration))
             .and(.flushDatadogContext())
 
@@ -154,7 +154,7 @@ class TimeseriesCollectionIntegrationTests: RUMSessionTestsBase {
                 app.rum.addAction(type: .custom, name: "after expiry")
             })
             .and(.waitRealTime(collectionDuration))
-            .and(.appEntersBackground(after: 0))
+            .and(.pauseCollection)
 
         // Expiry flushes the first batch; backgrounding flushes the resumed session's batch.
         let sessions = try when.then()
@@ -175,6 +175,28 @@ class TimeseriesCollectionIntegrationTests: RUMSessionTestsBase {
             DDAssertEqual(Double(sampleCount), expected, accuracy: Double(dataPointsTolerance))
         }
         XCTAssertEqual(dateProvider.now, wallDate)
+    }
+}
+
+@MainActor
+private extension AppRunStep {
+    /// Pauses timeseries collection, which flushes the buffered samples. Apps pause in the background, and on macOS,
+    /// where apps have no background state, while the Mac sleeps.
+    static var pauseCollection: AppRunStep {
+        #if os(macOS)
+        .macSleeps(after: 0)
+        #else
+        .appEntersBackground(after: 0)
+        #endif
+    }
+
+    /// Resumes timeseries collection after `pauseCollection`.
+    static var resumeCollection: AppRunStep {
+        #if os(macOS)
+        .macWakes(after: 0)
+        #else
+        .appBecomesActive(after: 0)
+        #endif
     }
 }
 

@@ -4,6 +4,9 @@
  * Copyright 2019-Present Datadog, Inc.
  */
 
+// Slow frames are not tracked on macOS.
+#if !os(macOS)
+
 import XCTest
 import TestUtilities
 @testable import DatadogRUM
@@ -84,3 +87,5 @@ final class RUMViewHitchesIntegrationTests: XCTestCase {
         XCTAssertGreaterThan(slowFramesCount, 0)
     }
 }
+
+#endif

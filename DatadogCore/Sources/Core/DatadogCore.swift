@@ -717,7 +717,7 @@ extension DatadogContextProvider {
             appStateHistory: appStateHistory,
             applicationNotificationCenter: notificationCenterProvider.applicationCenter,
             workspaceNotificationCenter: notificationCenterProvider.workspaceCenter,
-            applicationStateProvider: DefaultMacOSApplicationStateProvider(),
+            appStateProvider: appStateProvider,
             dateProvider: dateProvider
         )
         self.subscribe(\.applicationStateHistory, to: applicationStatePublisher)

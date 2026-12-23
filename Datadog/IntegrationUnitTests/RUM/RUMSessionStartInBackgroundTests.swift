@@ -10,6 +10,8 @@ import TestUtilities
 @testable import DatadogCore
 @testable import DatadogRUM
 
+// These scenarios rely on the iOS app lifecycle (background, prewarm), which macOS doesn't have.
+#if !os(macOS)
 @MainActor
 class RUMSessionStartInBackgroundTests: RUMSessionTestsBase {
     // MARK: - Scenarios for enabling RUM in background
@@ -189,3 +191,4 @@ class RUMSessionStartInBackgroundTests: RUMSessionTestsBase {
         }
     }
 }
+#endif

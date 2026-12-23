@@ -6,6 +6,9 @@
 
 // TODO: RUM-16908 Merge into `RUMViewHitchesIntegration` once `viewUpdates` feature flag is removed
 
+// Slow frames are not tracked on macOS.
+#if !os(macOS)
+
 import XCTest
 import TestUtilities
 @testable import DatadogRUM
@@ -252,3 +255,5 @@ final class RUMViewHitchesIntegration_Tests: XCTestCase {
         return !reconstructed.isActive && reconstructed.slowFramesCount > 0
     }
 }
+
+#endif

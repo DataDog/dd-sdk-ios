@@ -4,14 +4,14 @@
  * Copyright 2019-Present Datadog, Inc.
  */
 
+// TODO: RUMM-2034 Remove this flag once we have a host application for tests
+#if os(iOS)
+
 import XCTest
 import UIKit
 import DatadogInternal
 @testable import TestUtilities
 @testable import DatadogRUM
-
-// TODO: RUMM-2034 Remove this flag once we have a host application for tests
-#if os(iOS)
 
 class RUMDebuggingTests: XCTestCase {
     func testWhenOneRUMViewIsActive_itDisplaysSingleRUMViewOutline() throws {
