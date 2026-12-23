@@ -8,10 +8,12 @@
 import Foundation
 import UIKit
 
-/// Produces `TouchSnapshots` of the key window in current application.
+/// Produces `TouchSnapshots` of the relevant window(s) in current application.
 internal class WindowTouchSnapshotProducer: TouchSnapshotProducer, UIEventHandler {
     /// Finds the right window to capture touches in.
     private let windowObserver: AppWindowObserver
+    /// If `true`, only touches in the key window are captured. It must match the windows captured in visual snapshots.
+    private let keyWindowOnly: Bool
     /// Generates persisted IDs for `UITouch` objects.
     private let idsGenerator = TouchIdentifierGenerator()
 
@@ -19,9 +21,11 @@ internal class WindowTouchSnapshotProducer: TouchSnapshotProducer, UIEventHandle
     private var buffer: [TouchSnapshot.Touch] = []
 
     init(
-        windowObserver: AppWindowObserver
+        windowObserver: AppWindowObserver,
+        keyWindowOnly: Bool = false
     ) {
         self.windowObserver = windowObserver
+        self.keyWindowOnly = keyWindowOnly
     }
 
     func takeSnapshot(context: TouchSnapshotContext) -> TouchSnapshot? {
@@ -53,34 +57,44 @@ internal class WindowTouchSnapshotProducer: TouchSnapshotProducer, UIEventHandle
     /// touches to a buffer for later snapshot creation. Touches are only recorded
     /// if they are not excluded by any `touchPrivacy` override set on the view or its ancestors.
     func notify_sendEvent(application: UIApplication, event: UIEvent) {
-        guard event.type == .touches,
-            let window = windowObserver.relevantWindow,
-            let touches = event.touches(for: window)
-        else {
+        guard event.type == .touches else {
             return
         }
 
-        for touch in touches {
-            guard let phase = touch.phase.dd else {
+        let keyWindow = windowObserver.relevantWindow
+        let windows = keyWindowOnly ? [keyWindow].compactMap { $0 } : windowObserver.relevantWindows
+        guard !windows.isEmpty, let coordinateWindow = keyWindow ?? windows.first else {
+            return
+        }
+
+        var recordedTouches: Set<UITouch> = []
+        for window in windows {
+            guard let touches = event.touches(for: window) else {
                 continue
             }
 
-            let touchId = idsGenerator.touchIdentifier(for: touch)
+            for touch in touches where recordedTouches.insert(touch).inserted {
+                guard let phase = touch.phase.dd else {
+                    continue
+                }
 
-            // Capture the touch privacy override when the touch begins
-            if phase == .down, let privacyOverride = resolveTouchOverride(for: touch) {
-                touch.touchPrivacyOverride = privacyOverride
-            }
+                let touchId = idsGenerator.touchIdentifier(for: touch)
 
-            buffer.append(
-                TouchSnapshot.Touch(
-                    id: touchId,
-                    phase: phase,
-                    date: Date(),
-                    position: touch.location(in: window),
-                    touchOverride: touch.touchPrivacyOverride
+                // Capture the touch privacy override when the touch begins
+                if phase == .down, let privacyOverride = resolveTouchOverride(for: touch) {
+                    touch.touchPrivacyOverride = privacyOverride
+                }
+
+                buffer.append(
+                    TouchSnapshot.Touch(
+                        id: touchId,
+                        phase: phase,
+                        date: Date(),
+                        position: touch.location(in: coordinateWindow),
+                        touchOverride: touch.touchPrivacyOverride
+                    )
                 )
-            )
+            }
         }
     }
 

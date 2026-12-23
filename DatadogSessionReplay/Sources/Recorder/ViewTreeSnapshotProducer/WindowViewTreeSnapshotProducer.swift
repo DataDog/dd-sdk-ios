@@ -8,18 +8,19 @@
 import Foundation
 import UIKit
 
-/// Produces `ViewTreeSnapshot` of the key window in current application.
+/// Produces `ViewTreeSnapshot` of the relevant window(s) in current application.
 internal struct WindowViewTreeSnapshotProducer: ViewTreeSnapshotProducer {
-    /// Finds the right window to capture snapshot in.
+    /// Finds the right window(s) to capture snapshot in.
     let windowObserver: AppWindowObserver
-    /// Builds snapshot from the app window.
+    /// Builds snapshot from the app window(s).
     let snapshotBuilder: ViewTreeSnapshotBuilder
 
     func takeSnapshot(with context: Recorder.Context) throws -> ViewTreeSnapshot? {
-        guard let window = windowObserver.relevantWindow else {
+        let windows = windowObserver.relevantWindows
+        guard !windows.isEmpty, let viewportWindow = windowObserver.relevantWindow ?? windows.first else {
             return nil
         }
-        return snapshotBuilder.createSnapshot(of: window, with: context)
+        return snapshotBuilder.createSnapshot(of: windows, viewportView: viewportWindow, with: context)
     }
 }
 #endif

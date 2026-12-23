@@ -28,8 +28,24 @@ internal struct ViewTreeRecorder {
 
     /// Creates `Nodes` for given view and its subtree hierarchy.
     func record(_ anyView: UIView, in context: ViewTreeRecordingContext) -> [Node] {
+        return record([anyView], in: context)
+    }
+
+    /// Creates `Nodes` for given root views and their subtree hierarchies, in the order of `rootViews`.
+    ///
+    /// Root views of the same type are indexed like siblings, so that matching subtrees in different roots
+    /// receive distinct heatmap identifiers.
+    func record(_ rootViews: [UIView], in context: ViewTreeRecordingContext) -> [Node] {
         var nodes: [Node] = []
-        recordRecursively(nodes: &nodes, view: anyView, typeIndex: 0, context: context, overrides: anyView.dd._privacyOverrides)
+        for (rootView, typeIndex) in zip(rootViews, typeIndices(for: rootViews)) {
+            recordRecursively(
+                nodes: &nodes,
+                view: rootView,
+                typeIndex: typeIndex,
+                context: context,
+                overrides: rootView.dd._privacyOverrides
+            )
+        }
         return nodes
     }
 
