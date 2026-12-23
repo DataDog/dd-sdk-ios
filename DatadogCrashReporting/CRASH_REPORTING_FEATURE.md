@@ -1,7 +1,7 @@
 ---
-last_updated: 2026-11-10
-sdk_version: 3.21.0
-verified_against_commit: 2006e3fd8
+last_updated: 2026-12-21
+sdk_version: 3.24.0
+verified_against_commit: 64a71284b
 tracked_files:
   - DatadogCrashReporting/Sources/CrashReporting.swift
   - DatadogCrashReporting/Sources/CrashReportingPlugin.swift
@@ -123,7 +123,7 @@ flowchart TD
     Provider --> Inject["plugin.inject(context:) → kscrash_setUserInfoJSON"]
     Crash(["Crash"]) --> Store["KSCrash report on disk (1 kept)"]
     Store --> Read["Next launch: readPendingCrashReport"]
-    Read --> Filters["TypeSafe → Minify → Diagnostic → DatadogCrashReport"]
+    Read --> Filters["TypeSafe → Recrash → Minify → Diagnostic → DatadogCrashReport"]
     Filters --> Send["Crash payload on message bus"]
     Read --> Launch["LaunchReport(didCrash:) set in core context"]
     Send --> RUM["RUM CrashReportReceiver → RUM error + view update"]
@@ -158,6 +158,7 @@ These types are `public` in `DatadogInternal` because `CrashReportingPlugin` use
 - **`DatadogCrashReporting/Sources/CrashReportSender.swift`** — Sends the `Crash` payload on the message bus. Drops reports recorded without `.granted` consent.
 - **`DatadogCrashReporting/Sources/KSCrashIntegration/KSCrashPlugin.swift`** — Default plugin. KSCrash install configuration: monitors, storage path, report count.
 - **`DatadogCrashReporting/Sources/KSCrashIntegration/KSCrashBacktrace.swift`** — Thread backtrace generation for App Hangs (`nil` on watchOS).
+- **`DatadogCrashReporting/Sources/KSCrashIntegration/DatadogRecrashFilter.swift`** — Converts recrash reports (a second fault while KSCrash writes a report) into a standard report: reports the original crash and fills its missing sections from the second fault.
 - **`DatadogCrashReporting/Sources/KSCrashIntegration/DatadogMinifyFilter.swift`** — Keeps at most 200 stack frames and sets `wasTruncated`.
 - **`DatadogCrashReporting/Sources/KSCrashIntegration/DatadogDiagnosticFilter.swift`** — Builds the crash type and message (signal names, exception reasons).
 - **`DatadogCrashReporting/Sources/KSCrashIntegration/DatadogCrashReportFilter.swift`** — Converts a KSCrash report into a `DDCrashReport`.
