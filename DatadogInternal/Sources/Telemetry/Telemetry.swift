@@ -162,7 +162,7 @@ public struct UsageTelemetry: SampledTelemetry {
         /// addViewLoadingTime API
         case addViewLoadingTime(ViewLoadingTime)
         /// addOperationStepVital API
-        case addOperationStepVital(TelemetryUsageEvent.Telemetry.Usage.TelemetryCommonFeaturesUsage.AddOperationStepVital)
+        case addOperationStepVital(OperationStepVital)
         /// GraphQL request detected
         case addGraphQLRequest
         /// trackWebView API
@@ -183,6 +183,23 @@ public struct UsageTelemetry: SampledTelemetry {
                 self.noActiveView = noActiveView
                 self.noView = noView
                 self.overwritten = overwritten
+            }
+        }
+
+        /// Describes the properties of `addOperationStepVital` usage telemetry.
+        public struct OperationStepVital {
+            /// Operations step type.
+            public enum ActionType: String {
+                case start
+                case succeed
+                case fail
+            }
+
+            /// Operations step type.
+            public let actionType: ActionType
+
+            public init(actionType: ActionType) {
+                self.actionType = actionType
             }
         }
     }

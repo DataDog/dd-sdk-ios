@@ -7,6 +7,14 @@
 import Foundation
 
 public struct Vital: Encodable, Equatable {
+    /// Step type of a feature operation vital. The raw values match `RUMVitalOperationStepEvent.Vital.StepType`.
+    public enum StepType: String, Equatable {
+        case start
+        case update
+        case retry
+        case end
+    }
+
     enum CodingKeys: String, CodingKey {
         case id
         case type
@@ -23,7 +31,7 @@ public struct Vital: Encodable, Equatable {
     /// Operation key of the vital
     public let operationKey: String?
     /// Step type of the vital ["start", "end"]
-    public let stepType: RUMVitalOperationStepEvent.Vital.StepType?
+    public let stepType: StepType?
     /// Date when the vital was created
     public let date: Date
     /// Interval between device and server time.
@@ -37,7 +45,7 @@ public struct Vital: Encodable, Equatable {
         id: String,
         name: String,
         operationKey: String? = nil,
-        stepType: RUMVitalOperationStepEvent.Vital.StepType? = nil,
+        stepType: StepType? = nil,
         date: Date = Date(),
         serverTimeOffset: TimeInterval = .zero,
         duration: Int64? = nil

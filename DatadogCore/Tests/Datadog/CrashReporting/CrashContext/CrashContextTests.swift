@@ -6,6 +6,7 @@
 
 import XCTest
 import DatadogInternal
+import DatadogRUM
 import TestUtilities
 
 @testable import DatadogCore
@@ -43,7 +44,7 @@ class CrashContextTests: XCTestCase {
         // Then
         let deserializedContext = try decoder.decode(CrashContext.self, from: serializedContext)
         DDAssertJSONEqual(
-            deserializedContext.lastRUMViewEvent,
+            try XCTUnwrap(deserializedContext.lastRUMViewEvent).decode(RUMViewEvent.self),
             randomRUMViewEvent
         )
     }

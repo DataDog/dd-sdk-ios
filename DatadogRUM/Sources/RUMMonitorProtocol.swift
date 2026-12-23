@@ -12,15 +12,15 @@ import AppKit
 import Foundation
 import DatadogInternal
 
-// swiftlint:disable duplicate_imports
-@_exported import enum DatadogInternal.RUMMethod
-// swiftlint:enable duplicate_imports
-
 /// The type of RUM resource.
 public typealias RUMResourceType = RUMResourceEvent.Resource.ResourceType
 
 /// The type of RUM feature operation failure reason.
-public typealias RUMFeatureOperationFailureReason = RUMVitalOperationStepEvent.Vital.FailureReason
+public enum RUMFeatureOperationFailureReason: String, Codable {
+    case error = "error"
+    case abandoned = "abandoned"
+    case other = "other"
+}
 
 /// The type of a RUM action.
 public enum RUMActionType {

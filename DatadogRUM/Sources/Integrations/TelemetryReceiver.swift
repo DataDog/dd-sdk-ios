@@ -377,7 +377,7 @@ private extension TelemetryUsageEvent.Telemetry.Usage {
             self = .telemetryCommonFeaturesUsage(
                 value: .addOperationStepVital(
                     value: .init(
-                        actionType: addOperationStepVital.actionType
+                        actionType: .init(rawValue: addOperationStepVital.actionType.rawValue) ?? .start
                     )
                 )
             )
