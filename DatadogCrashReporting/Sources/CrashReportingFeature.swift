@@ -29,6 +29,11 @@ internal final class CrashReportingFeature: DatadogFeature, CrashReportingConfig
     /// Telemetry interface.
     let telemetry: Telemetry
 
+    #if os(macOS)
+    /// Reports the `NSException`s that AppKit catches. The Feature keeps it, so it is unswizzled with the Feature.
+    var appKitExceptionReporter: AppKitExceptionReporter?
+    #endif
+
     init(
         crashReportingPlugin: CrashReportingPlugin,
         crashContextProvider: CrashContextProvider,
