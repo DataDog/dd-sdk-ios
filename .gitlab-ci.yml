@@ -454,6 +454,23 @@ Tools Tests:
     - ./tools/runner-setup.sh --python
     - make tools-test
 
+Flags Protobuf Conformance:
+  stage: test
+  rules:
+    - if: '$CI_COMMIT_BRANCH' # when on branch with following changes compared to develop
+      changes:
+        paths:
+          - "DatadogFlags/Sources/Rules/**/*"
+          - "DatadogFlags/Protos/**/*"
+          - "ci/feature-flags-precomputed-fixtures.json"
+          - "tools/flags-protobuf-conformance/**/*"
+        compare_to: 'develop'
+  dependencies: []
+  script:
+    - ./tools/runner-setup.sh --xcode "$DEFAULT_XCODE"
+    - make clean repo-setup ENV=ci
+    - make flags-protobuf-conformance
+
 Benchmark Build:
   stage: smoke-test
   rules:
