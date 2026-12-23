@@ -30,6 +30,10 @@ For regular releases, use the unprefixed messages in `dd-sdk-ios:prepare-release
 Always show the user what will be committed and get explicit approval before running `git commit`.
 When invoked from `dd-sdk-ios:prepare-release`, approval already given there for the same changes and message satisfies this requirement.
 
+After staging, run `python3 scripts/foundation.py run --event pre-commit` from
+the repository root. Resolve failures before committing; see
+`docs/DEVELOPMENT.md` for Foundation details.
+
 1. Run `git diff --staged` and show the output
 2. Propose the commit message following the format below
 3. Ask: "Shall I commit with this message?"
