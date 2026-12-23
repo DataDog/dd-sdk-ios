@@ -54,15 +54,21 @@ internal enum FlagsSigningChainVerifier {
     /// The longest leaf validity, `notAfter - notBefore`: 120 days and 5 minutes, as in the profile.
     static let maximumLeafLifetime: TimeInterval = 120 * 86_400 + 300
 
+    /// The sites with Datadog flags endpoints that serve signed assignments, as in the browser SDK.
+    static let signingSites = [
+        "datad0g.com", "ap1.datadoghq.com", "ap2.datadoghq.com", "uk1.datadoghq.com", "datadoghq.eu",
+        "us5.datadoghq.com", "us3.datadoghq.com", "datadoghq.com"
+    ]
     /// The host prefixes of the flags endpoints of a site: the precompute host (the default) and the legacy host. They
     /// share the signing leaf of their DC.
     static let endpointPrefixes = ["compute.", "preview."]
 
-    /// One entry for each environment. Only staging (`datad0g.com`) serves signed assignments. An environment can
-    /// have more than one root, so a new root can be added before the old root is removed.
-    static let environments: [Environment] = [
-        Environment(endpointHost: "preview.ff-cdn.datad0g.com", trust: Trust(roots: [stagingRoot], site: "datad0g.com"))
-    ]
+    /// One entry for each Datadog flags endpoint that serves signed assignments, as in the browser SDK. Each one pins
+    /// the Remote Config root R1. An environment can have more than one root, so a new root can be added before the
+    /// old root is removed. A custom or proxy endpoint has no entry (fail closed).
+    static let environments: [Environment] = signingSites.flatMap { site in
+        endpointPrefixes.map { Environment(endpointHost: $0 + "ff-cdn." + site, trust: Trust(roots: [remoteConfigRootR1], site: site)) }
+    }
 
     /// The trust of an `https` endpoint on the default port, with no user or password. `nil` for every other endpoint.
     static func trust(for endpoint: URL?) -> Trust? {
@@ -76,19 +82,19 @@ internal enum FlagsSigningChainVerifier {
         return environments.first { $0.endpointHost == host }?.trust
     }
 
-    /// `CN=Datadog Customer Signing Root CA - staging`, the built-in staging anchor.
-    /// SHA-256 of the DER: `0e469f3cecc9cd51fd64373879636540512d56e99eecd70361c78b98c47ea934`.
-    /// Subject key identifier: `aa5e91e52cdb130d175eed1010a501c0ef45d60d`. Valid until 2036-11-16.
+    /// `CN=Attestation Root R1, O=Datadog Inc., OU=Remote Config`, the built-in anchor of every environment.
+    /// SHA-256 of the DER: `dd6943ca4f8395eb7ea2cccae04cab3274db9b4b5808d66ad89665ea2a04c681`.
+    /// Subject key identifier: `45165290ae19fe0ccb95f015e2921362d1bc26e6`. Valid until 2046-05-21.
     /// Leaf and intermediate certificates rotate on the server and are never pinned.
-    static let stagingRoot: Data = {
+    static let remoteConfigRootR1: Data = {
         let base64 =
-            "MIIB0TCCAXigAwIBAgIUeuKLTmp+6/G7at2Gdr8kEvQXr+MwCgYIKoZIzj0EAwIwNTEzMDEGA1UEAxMqRGF0YWRvZyBDdXN0b21l" +
-            "ciBTaWduaW5nIFJvb3QgQ0EgLSBzdGFnaW5nMB4XDTI2MTExOTIzNTYzOVoXDTM2MTExNjIzNTcwOVowNTEzMDEGA1UEAxMqRGF0" +
-            "YWRvZyBDdXN0b21lciBTaWduaW5nIFJvb3QgQ0EgLSBzdGFnaW5nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEnqgqgmas0ot4" +
-            "6nCUq418zkd+SCG5EzGmtxKAFSAT4rGTtmylNee/9Asw5nKeV5eLN5Ki7zZ/3wBgIBL/owvov6NmMGQwDgYDVR0PAQH/BAQDAgEG" +
-            "MBIGA1UdEwEB/wQIMAYBAf8CAQIwHQYDVR0OBBYEFKpekeUs2xMNF17tEBClAcDvRdYNMB8GA1UdIwQYMBaAFKpekeUs2xMNF17t" +
-            "EBClAcDvRdYNMAoGCCqGSM49BAMCA0cAMEQCIC6R3Cx6TgUbrKOr+jG2wvrbmNLt97tVUqEOne3nKrdtAiAXfSsjQefOVfiEFg+5" +
-            "G3ksGZzZTkfOPxf0Zl1WOqmrgA=="
+            "MIICADCCAaWgAwIBAgIUBk5sIl4XbuauwyNzh1hevGPnc/swCgYIKoZIzj0EAwIwTTEcMBoGA1UEAwwTQXR0ZXN0YXRpb24gUm9v" +
+            "dCBSMTEVMBMGA1UECgwMRGF0YWRvZyBJbmMuMRYwFAYDVQQLDA1SZW1vdGUgQ29uZmlnMB4XDTI2MDUyNjA5MTUwOFoXDTQ2MDUy" +
+            "MTA5MTUwOFowTTEcMBoGA1UEAwwTQXR0ZXN0YXRpb24gUm9vdCBSMTEVMBMGA1UECgwMRGF0YWRvZyBJbmMuMRYwFAYDVQQLDA1S" +
+            "ZW1vdGUgQ29uZmlnMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEZIvKNQvhd0NlUA8NgBKaa20DZ6Pqf7s7uP8AJIxzihgIpAi5" +
+            "G3v+t8+ecB58wWoiGwXbkgFW+ox5heVjBmoDXaNjMGEwHQYDVR0OBBYEFEUWUpCuGf4My5XwFeKSE2LRvCbmMB8GA1UdIwQYMBaA" +
+            "FEUWUpCuGf4My5XwFeKSE2LRvCbmMA4GA1UdDwEB/wQEAwIBBjAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0kAMEYCIQDz" +
+            "DN/Aub8HLlbWQIYfwvdDKJBx7eCQjMvuQqOmFHOVcwIhAL6LmT+gT/cGnErlagI9JR7lCo3gpPBxZ4XCEI9QPRG6"
         // swiftlint:disable:next force_unwrapping
         return Data(base64Encoded: base64)!
     }()

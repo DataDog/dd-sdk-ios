@@ -63,9 +63,13 @@ public enum Flags {
         /// Default: `nil`.
         public var customFlagsHeaders: [String: String]?
 
-        /// Optional assignment response verification. Internal in this SDK version: no public option sets it, so it
-        /// is always off in apps. Default: off.
-        internal var experimentalResponseSigning = ResponseSigningConfiguration()
+        /// Experimental. The API can change or be removed in a minor release, based on customer feedback.
+        ///
+        /// Optional assignment response verification. Default: off.
+        /// It works on the Datadog flags endpoint of each site, the default when `customFlagsEndpoint` is not set.
+        /// On a custom or proxy endpoint, `observe` is ignored with a warning, and `required` fails closed with an error.
+        /// Required mode keeps verified flags in memory only and returns defaults after a restart and after proof expiry.
+        public var experimentalResponseSigning: ResponseSigningConfiguration
 
         /// The maximum time to wait for the first evaluation context to become ready.
         ///
@@ -118,7 +122,8 @@ public enum Flags {
         ///
         /// A context update completes with ``FlagsError/flagsExpired`` when its response is already over the
         /// limit, or when it fails after the limit retired the flags of the same context. A failure for another context
-        /// reports its own error. A ``FlagsError/assignmentAuthorizationFailed`` failure keeps its own error. Before the
+        /// reports its own error. A ``FlagsError/assignmentAuthorizationFailed`` or
+        /// ``FlagsError/responseSigningFailed(reason:)`` failure keeps its own error. Before the
         /// first context update, the client state stays ``FlagsClientState/notReady``.
         ///
         /// `nil` or `.infinity` is no limit. A negative value or NaN is 0: the client serves no flags.
@@ -193,6 +198,7 @@ public enum Flags {
         ///   - flagSelection: Loads only the flags that match these tags or key patterns. Default: `nil`.
         ///   - staleAfter: The age after which served flags have reason `STALE`, in seconds. Default: `nil` (no limit).
         ///   - expireAfter: The maximum age of served flags from the start of their request, in seconds. Default: `nil` (no limit).
+        ///   - experimentalResponseSigning: Experimental. Optional verification on the Datadog flags endpoints. Default: off.
         public init(
             gracefulModeEnabled: Bool = true,
             customFlagsEndpoint: URL? = nil,
@@ -206,7 +212,8 @@ public enum Flags {
             rumIntegrationEnabled: Bool = true,
             flagSelection: FlagSelection? = nil,
             staleAfter: TimeInterval? = nil,
-            expireAfter: TimeInterval? = nil
+            expireAfter: TimeInterval? = nil,
+            experimentalResponseSigning: ResponseSigningConfiguration = .init()
         ) {
             self.gracefulModeEnabled = gracefulModeEnabled
             self.customFlagsEndpoint = customFlagsEndpoint
@@ -218,9 +225,45 @@ public enum Flags {
             self.trackEvaluations = trackEvaluations
             self.evaluationFlushInterval = evaluationFlushInterval
             self.rumIntegrationEnabled = rumIntegrationEnabled
+            self.experimentalResponseSigning = experimentalResponseSigning
             self.flagSelection = flagSelection
             self.staleAfter = staleAfter
             self.expireAfter = expireAfter
+        }
+
+        // Kept so binaries built against earlier releases still link.
+        /// Creates a configuration for the Datadog Flags feature without response signing.
+        public init(
+            gracefulModeEnabled: Bool,
+            customFlagsEndpoint: URL?,
+            customFlagsHeaders: [String: String]?,
+            initializationTimeout: TimeInterval?,
+            customExposureEndpoint: URL?,
+            trackExposures: Bool,
+            customEvaluationEndpoint: URL?,
+            trackEvaluations: Bool,
+            evaluationFlushInterval: TimeInterval,
+            rumIntegrationEnabled: Bool,
+            flagSelection: FlagSelection?,
+            staleAfter: TimeInterval?,
+            expireAfter: TimeInterval?
+        ) {
+            self.init(
+                gracefulModeEnabled: gracefulModeEnabled,
+                customFlagsEndpoint: customFlagsEndpoint,
+                customFlagsHeaders: customFlagsHeaders,
+                initializationTimeout: initializationTimeout,
+                customExposureEndpoint: customExposureEndpoint,
+                trackExposures: trackExposures,
+                customEvaluationEndpoint: customEvaluationEndpoint,
+                trackEvaluations: trackEvaluations,
+                evaluationFlushInterval: evaluationFlushInterval,
+                rumIntegrationEnabled: rumIntegrationEnabled,
+                flagSelection: flagSelection,
+                staleAfter: staleAfter,
+                expireAfter: expireAfter,
+                experimentalResponseSigning: .init()
+            )
         }
 
         // Kept so binaries built against earlier releases still link.
