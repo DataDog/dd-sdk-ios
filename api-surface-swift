@@ -1581,6 +1581,16 @@ public enum SessionReplay
 [?] extension SessionReplay.Configuration.FeatureFlags
     public static var defaults: Self
     public subscript(flag: Key) -> Bool
+[?] extension View
+    public func sessionReplayMasked(_ kinds: SessionReplayContentKinds) -> some View
+    public func sessionReplayUnmasked(_ kinds: SessionReplayContentKinds) -> some View
+    public func sessionReplayHidden(_ isHidden: Bool = true) -> some View
+public struct SessionReplayContentKinds: OptionSet, Sendable
+    public let rawValue: UInt
+    public init(rawValue: UInt)
+    public static let text = SessionReplayContentKinds(rawValue: 1 << 0)
+    public static let images = SessionReplayContentKinds(rawValue: 1 << 1)
+    public static let touches = SessionReplayContentKinds(rawValue: 1 << 2)
 [?] extension DatadogExtension where ExtendedType: UIView
     public var sessionReplayPrivacyOverrides: SessionReplayPrivacyOverrides
 public final class SessionReplayPrivacyOverrides

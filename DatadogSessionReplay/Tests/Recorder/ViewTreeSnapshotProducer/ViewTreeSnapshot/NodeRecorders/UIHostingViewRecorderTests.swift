@@ -168,6 +168,92 @@ class UIHostingViewRecorderTests: XCTestCase {
         XCTAssertEqual(wireframe.height, 50, accuracy: 5)
     }
 
+    // MARK: Privacy overrides
+    @available(iOS 17.0, *)
+    func testTextInsideNestedOverridesGetsTheInnermostPrivacy() throws {
+        // Given
+        struct MockView: View {
+            var body: some View {
+                VStack {
+                    Text("Outside")
+                    VStack {
+                        Text("Masked")
+                        Text("Inner")
+                            .sessionReplayUnmasked(.text)
+                    }
+                    .sessionReplayMasked(.text)
+                }
+            }
+        }
+
+        // When
+        let wireframes = try render(MockView())
+
+        // Then
+        XCTAssertEqual(wireframes.compactMap { $0.textWireframe?.text }, ["Outside", "xxxxxx", "Inner"])
+    }
+
+    @available(iOS 17.0, *)
+    func testImageInsideOverrideGetsItsPrivacy() throws {
+        // Given
+        struct MockView: View {
+            var body: some View {
+                MockImageView(imageName: Constants.bundledImageName)
+                    .sessionReplayMasked(.images)
+            }
+        }
+
+        // When
+        let wireframes = try render(MockView())
+
+        // Then
+        XCTAssertEqual(wireframes.count, 1)
+        XCTAssertNotNil(wireframes.first?.placeholderWireframe)
+    }
+
+    @available(iOS 17.0, *)
+    func testHiddenContentIsNotRecorded() throws {
+        // Given
+        struct MockView: View {
+            var body: some View {
+                VStack {
+                    Text("Shown")
+                    Text("Hidden")
+                        .sessionReplayHidden()
+                }
+            }
+        }
+
+        // When
+        let wireframes = try render(MockView())
+
+        // Then
+        XCTAssertEqual(wireframes.compactMap { $0.textWireframe?.text }, ["Shown"])
+    }
+
+    @available(iOS 17.0, *)
+    func testSessionReplayPrivacyViewAppliesItsPrivacyOnlyWhenActive() throws {
+        // Given
+        struct MockView: View {
+            var body: some View {
+                VStack {
+                    SessionReplayPrivacyView(isActive: false, textAndInputPrivacy: .maskAll) {
+                        Text("Shown")
+                    }
+                    SessionReplayPrivacyView(textAndInputPrivacy: .maskAll) {
+                        Text("Masked")
+                    }
+                }
+            }
+        }
+
+        // When
+        let wireframes = try render(MockView())
+
+        // Then
+        XCTAssertEqual(wireframes.compactMap { $0.textWireframe?.text }, ["Shown", "xxxxxx"])
+    }
+
     // MARK: Other cases
     func testNestedViews() throws {
         struct MockNestedView: View {

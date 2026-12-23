@@ -183,4 +183,17 @@ final class SRLayerSnapshotTests: LayerSnapshotTestCase {
             shouldRecord: shouldRecord
         )
     }
+
+    func testPrivacyModifiers() async throws {
+        guard #available(iOS 17.0, *) else {
+            throw XCTSkip("Privacy modifiers require iOS 17")
+        }
+
+        try await takeLayerSnapshotFor(
+            PrivacyModifiersFixtureView(),
+            with: [.maskAll, .maskSensitiveInputs],
+            imagePrivacyLevel: .maskNone,
+            shouldRecord: shouldRecord
+        )
+    }
 }

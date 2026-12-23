@@ -227,24 +227,12 @@ final class SRSnapshotTests: SnapshotTestCase {
         )
     }
 
-    @available(iOS 16.0, *)
+    @available(iOS 17.0, *)
     func testSwiftUIWithPrivacyOverrides() throws {
-        let core = FeatureRegistrationCoreMock()
-        // SwiftUI privacy overrides only work when SessionReplay is enabled
-        SessionReplay.enable(
-            with: .init(
-                // Just to silence the deprecation warning (these are trumped by `takeSnapshotFor` parameters)
-                textAndInputPrivacyLevel: .maskSensitiveInputs,
-                imagePrivacyLevel: .maskNone,
-                touchPrivacyLevel: .show
-            ),
-            in: core
-        )
-
         // Mask none
         try takeSnapshotFor(
             SwiftUIFixture {
-                SwiftUIViewWithPrivacyOverrides(core: core)
+                SwiftUIViewWithPrivacyOverrides()
             },
             with: [.maskSensitiveInputs],
             imagePrivacyLevel: .maskNone,
