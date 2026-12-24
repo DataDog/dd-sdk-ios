@@ -6,7 +6,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 This is the Datadog SDK for iOS, tvOS, and macOS — a modular Swift/Objective-C library for observability (Logs, Traces, RUM, Session Replay, Crash Reporting, WebView Tracking, and Feature Flags).
 
-**Start with `AGENTS.md`** — it is the entry point to all SDK documentation. Follow its pointers to `docs/` for deeper context on architecture, conventions, testing, and development recipes.
+**Start with `AGENTS.md`** — it is the entry point to all SDK documentation. These files are loaded into every session, because their rules apply to every code change:
+
+@AGENTS.md
+@docs/ARCHITECTURE.md
+@docs/CONVENTIONS.md
+
+Follow the pointers in `AGENTS.md` to the other files in `docs/` when your task needs them.
 
 ## Available Skills
 
