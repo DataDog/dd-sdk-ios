@@ -145,6 +145,7 @@ internal class AppRunner {
         appStateProvider = nil
         appLaunchHandler = nil
         core = nil
+        datadogCore = nil
     }
 
     // swiftlint:disable implicitly_unwrapped_optional
@@ -164,6 +165,8 @@ internal class AppRunner {
     private var firstWindow: NSWindow?
     #endif
     private var core: DatadogCoreProxy!
+    /// The core wrapped by `core`, to read the app state the SDK has received.
+    private var datadogCore: DatadogCore?
     // swiftlint:enable implicitly_unwrapped_optional
     private var appStateObservers: [NSObjectProtocol] = []
 
@@ -250,6 +253,7 @@ internal class AppRunner {
         appStateProvider.current = .active
         appLaunchHandler.simulateDidBecomeActive(date: dateProvider.now)
         notificationCenterProvider.applicationCenter.post(name: ApplicationNotifications.didBecomeActive, object: nil)
+        assertSDKAppState(.active)
     }
 
     /// Simulates transition to the inactive state, when another app becomes active.
@@ -257,6 +261,7 @@ internal class AppRunner {
         precondition(currentState == .active, "The app is not ACTIVE")
         appStateProvider.current = .inactive
         notificationCenterProvider.applicationCenter.post(name: ApplicationNotifications.didResignActive, object: nil)
+        assertSDKAppState(.inactive)
     }
 
     /// Simulates the user hiding the app.
@@ -264,6 +269,7 @@ internal class AppRunner {
         precondition(currentState != .hidden, "The app is already HIDDEN")
         appStateProvider.current = .hidden
         notificationCenterProvider.applicationCenter.post(name: ApplicationNotifications.didHide, object: nil)
+        assertSDKAppState(.hidden)
     }
 
     /// Simulates the lock screen showing while the app is active.
@@ -271,16 +277,32 @@ internal class AppRunner {
         precondition(currentState == .active, "The app is not ACTIVE")
         appStateProvider.current = .lockScreen
         notificationCenterProvider.applicationCenter.post(name: ApplicationNotifications.didResignActive, object: nil)
+        assertSDKAppState(.lockScreen)
     }
 
     /// Simulates the Mac going to sleep. The app keeps its state, but the SDK reports SLEEPING until `systemDidWake()`.
     func systemWillSleep() {
         notificationCenterProvider.workspaceCenter.post(name: WorkspaceNotifications.willSleep, object: nil)
+        assertSDKAppState(.sleeping)
     }
 
     /// Simulates the Mac waking up from sleep.
     func systemDidWake() {
         notificationCenterProvider.workspaceCenter.post(name: WorkspaceNotifications.didWake, object: nil)
+        assertSDKAppState(currentState)
+    }
+
+    /// Checks that the SDK received the transition. On macOS `isRunningInForeground` is always `true`, so the RUM
+    /// assertions pass even if the SDK misses a state change.
+    private func assertSDKAppState(_ expected: AppState) {
+        guard let datadogCore else {
+            return // The SDK is not initialized yet.
+        }
+        XCTAssertEqual(
+            datadogCore.contextProvider.read().applicationStateHistory.currentState,
+            expected,
+            "The SDK did not receive the app state transition"
+        )
     }
     #endif
 
@@ -367,9 +389,9 @@ internal class AppRunner {
         config.serverDateProvider = ServerDateProviderMock()
         sdkSetup(&config)
         do {
-            core = DatadogCoreProxy(
-                core: try DatadogCore(configuration: config, trackingConsent: .granted, instanceName: .mockAny())
-            )
+            let datadogCore = try DatadogCore(configuration: config, trackingConsent: .granted, instanceName: .mockAny())
+            self.datadogCore = datadogCore
+            core = DatadogCoreProxy(core: datadogCore)
         } catch {
             preconditionFailure("\(error)")
         }
