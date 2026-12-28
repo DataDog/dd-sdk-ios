@@ -748,7 +748,6 @@ class RUMSessionScopeTests: XCTestCase {
         let otherViewIdentity = ViewIdentifier("other-view")
         let commandsSentInBackground: [(Date) -> [RUMCommand]] = [
             { [RUMStopViewCommand.mockWith(time: $0, identity: suspendedViewIdentity)] },
-            { [RUMStopActiveViewCommand(time: $0, attributes: [:])] },
             {
                 [
                     RUMStartViewCommand.mockWith(time: $0, identity: otherViewIdentity, instrumentationType: .manual),
@@ -872,31 +871,6 @@ class RUMSessionScopeTests: XCTestCase {
             XCTAssertEqual(scope.viewScopes.count, 1, "No view should be restarted")
             XCTAssertTrue(scope.viewScopes.first === startedView)
         }
-    }
-
-    func testGivenActiveView_whenStopActiveViewCommandIsProcessed_itStopsTheView() throws {
-        // Given
-        let sessionStartTime = Date()
-        let scope: RUMSessionScope = .mockWith(parent: parent, startTime: sessionStartTime)
-
-        let startCommandTime = sessionStartTime.addingTimeInterval(1)
-        _ = scope.process(
-            command: RUMStartViewCommand.mockWith(time: startCommandTime, identity: ViewIdentifier("view"), instrumentationType: .swiftuiAutomatic),
-            context: context,
-            writer: writer
-        )
-        let startedView = try XCTUnwrap(scope.viewScopes.first)
-
-        // When
-        _ = scope.process(
-            command: RUMStopActiveViewCommand(time: startCommandTime.addingTimeInterval(1), attributes: [:]),
-            context: context,
-            writer: writer
-        )
-
-        // Then
-        XCTAssertFalse(startedView.isActiveView, "The active view should be stopped, whatever its instrumentation type")
-        XCTAssertTrue(scope.viewScopes.isEmpty)
     }
 
     // MARK: - Sampling

@@ -383,8 +383,6 @@ internal class RUMSessionScope: RUMScope, RUMContextProvider {
             case let startViewCommand as RUMStartViewCommand:
                 // Start view scope explicitly on receiving "start view" command
                 startView(on: startViewCommand, context: context)
-            case let stopActiveViewCommand as RUMStopActiveViewCommand:
-                stopActiveView(on: stopActiveViewCommand, context: context, writer: writer)
             case let appLifecycleCommand as RUMHandleAppLifecycleEventCommand where appLifecycleCommand.event == .didEnterBackground:
                 hadApplicationLaunchViewWhenEnteringBackground = activeView?.viewPath == RUMOffViewEventsHandlingRule.Constants.applicationLaunchViewURL
                 if dependencies.trackViewsAutomaticStopOnBackground {
@@ -566,23 +564,6 @@ internal class RUMSessionScope: RUMScope, RUMContextProvider {
         )
     }
 
-    /// Stops the currently active view (if any), regardless of its identity. Backs the public no-argument `stopView()` API.
-    ///
-    /// This is a no-op if there is no active view.
-    private func stopActiveView(on command: RUMStopActiveViewCommand, context: DatadogContext, writer: Writer) {
-        guard let activeView = activeView else {
-            return
-        }
-
-        let stopCommand = RUMStopViewCommand(
-            time: command.time,
-            globalAttributes: command.globalAttributes,
-            attributes: command.attributes,
-            identity: activeView.identity
-        )
-        viewScopes = viewScopes.scopes(byPropagating: stopCommand, context: context, writer: writer)
-    }
-
     /// Stops the currently active manually-tracked view (if any) when the app enters background, mirroring the behavior
     /// already applied to automatically-tracked (UIKit/SwiftUI) views by `RUMViewsHandler`. The view's identity is
     /// remembered so it can be restarted on `.willEnterForeground` (see `restartSuspendedManualViewIfNeeded`).
@@ -633,8 +614,8 @@ internal class RUMSessionScope: RUMScope, RUMContextProvider {
         viewScopes = viewScopes.scopes(byPropagating: startCommand, context: context, writer: writer)
     }
 
-    /// Drops the manually-tracked view suspended on `.didEnterBackground` if the app explicitly stops it, stops the
-    /// active view, or starts another manual view before returning to foreground.
+    /// Drops the manually-tracked view suspended on `.didEnterBackground` if the app explicitly stops it
+    /// or starts another manual view before returning to foreground.
     ///
     /// Automatic starts (e.g. `RUMViewsHandler` restarting its view on `.willEnterForeground`) don't drop it.
     private func invalidateSuspendedManualViewIfNeeded(on command: RUMCommand) {
@@ -644,8 +625,6 @@ internal class RUMSessionScope: RUMScope, RUMContextProvider {
 
         switch command {
         case let command as RUMStopViewCommand where command.identity == suspendedManualView.identity:
-            self.suspendedManualView = nil
-        case is RUMStopActiveViewCommand:
             self.suspendedManualView = nil
         case let command as RUMStartViewCommand where command.instrumentationType == .manual:
             self.suspendedManualView = nil

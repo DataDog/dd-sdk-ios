@@ -622,7 +622,6 @@ public protocol RUMMonitorViewProtocol: AnyObject
     func stopView(viewController: UIViewController,attributes: [AttributeKey: AttributeValue])
     func startView(key: String,name: String?,attributes: [AttributeKey: AttributeValue])
     func stopView(key: String,attributes: [AttributeKey: AttributeValue])
-    func stopView()
     func addTiming(name: String)
     func addViewLoadingTime(overwrite: Bool)
 public enum PerformanceMetric
