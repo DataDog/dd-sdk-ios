@@ -98,6 +98,7 @@ public final class CrashReporting {
         }
     }
 
+    @MainActor
     internal static func enableOrThrow(
         with plugin: CrashReportingPlugin,
         in core: DatadogCoreProtocol,

@@ -12,6 +12,7 @@ import DatadogInternal
 
 @testable import DatadogCrashReporting
 
+@MainActor
 class AppKitExceptionReporterTests: XCTestCase {
     private let exception = NSException(
         name: .invalidArgumentException,

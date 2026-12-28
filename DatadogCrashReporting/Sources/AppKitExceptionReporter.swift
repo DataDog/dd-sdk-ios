@@ -18,6 +18,7 @@ import DatadogInternal
 /// `reportException:` is also called for exceptions that nothing caught: AppKit installs an uncaught exception handler
 /// that calls it, and the crash reporter forwards uncaught exceptions to that handler after writing the crash report.
 /// To tell the two apart, `install()` also installs the `UncaughtExceptionMarker`.
+@MainActor
 internal final class AppKitExceptionReporter {
     let reportException: ReportException
 
@@ -184,6 +185,7 @@ internal enum UncaughtExceptionMarker {
 
     /// Creates `NSApplication.shared`, and with it AppKit's uncaught exception handler, before the crash reporter installs
     /// its own. `Datadog.initialize` usually has created it already.
+    @MainActor
     static func prepareApplication() {
         _ = NSApplication.shared
     }
@@ -192,6 +194,7 @@ internal enum UncaughtExceptionMarker {
     ///
     /// Installing it again would make it forward to a handler installed after it, which forwards back to the marker.
     /// It is never removed, as a handler installed after it may forward to it.
+    @MainActor
     static func install() {
         guard !isInstalled else {
             return
