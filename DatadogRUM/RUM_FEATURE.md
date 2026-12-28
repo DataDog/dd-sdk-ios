@@ -243,7 +243,7 @@ monitor.stopView(key: "ProductList")
 ### Public API
 - **`DatadogRUM/Sources/RUMMonitor.swift`** - Access point for manual RUM tracking via `RUMMonitor.shared()`. Both `RUM.enable(with:in:)` and `RUMMonitor.shared(in:)` accept an optional Core instance and use the default instance when omitted.
 - **`DatadogRUM/Sources/RUMMonitorProtocol.swift`** - Full API for manual RUM instrumentation
-  - Views (inherited from `RUMMonitorViewProtocol`): `startView()`, `stopView()` by string key on all platforms, or by view controller except on watchOS, or with no argument to stop the active view; `addTiming(name:)`; experimental SPI `addViewLoadingTime(overwrite:)`
+  - Views (inherited from `RUMMonitorViewProtocol`): `startView()`, `stopView()` by string key on all platforms, or by view controller except on watchOS; `addTiming(name:)`; experimental SPI `addViewLoadingTime(overwrite:)`
   - View attributes: `addViewAttribute(forKey:value:)`, `addViewAttributes(_:)`, `removeViewAttribute(forKey:)`, `removeViewAttributes(forKeys:)` affect the current view
   - Global attributes: `addAttribute(forKey:value:)`, `addAttributes(_:)`, `removeAttribute(forKey:)`, `removeAttributes(forKeys:)` affect subsequent RUM events
   - Errors: `addError()` accepts a message or an `Error`; `RUMErrorSource` cases are `.source`, `.network`, `.webview`, `.console`, `.logger`, and `.custom`. Use a string value for `RUM.Attributes.errorFingerprint` to supply a custom error fingerprint.
