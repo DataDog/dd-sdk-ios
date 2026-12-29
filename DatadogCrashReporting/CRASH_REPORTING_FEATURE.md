@@ -1,7 +1,7 @@
 ---
-last_updated: 2026-11-10
-sdk_version: 3.21.0
-verified_against_commit: 2006e3fd8
+last_updated: 2026-12-22
+sdk_version: 3.24.0
+verified_against_commit: 26f66ed66
 tracked_files:
   - DatadogCrashReporting/Sources/CrashReporting.swift
   - DatadogCrashReporting/Sources/CrashReportingPlugin.swift
@@ -179,6 +179,7 @@ These types are `public` in `DatadogInternal` because `CrashReportingPlugin` use
 - KSCrash monitors: `.signal`, `.cppException`, `.nsException`, `.system` (`.system` collects device and app info; it is not a crash monitor). The Mach exception monitor is disabled on purpose. Datadog relies on BSD signals instead.
 - KSCrash's `__cxa_throw` swapping is disabled, as it could terminate the process in some setups ([#2659](https://github.com/DataDog/dd-sdk-ios/issues/2659)). C++ exceptions are still captured through the terminate handler.
 - One crash report is stored at a time. Stack traces are capped at 200 frames.
+- **.NET MAUI apps on Mono**: Mono turns null accesses in C# code into `NullReferenceException`s with its own SIGSEGV and SIGBUS handlers, which KSCrash replaces. When the replaced handlers are Mono's and Mono's `mono_jit_info_table_find` and `mono_domain_get` are exported, Datadog installs a handler on top of KSCrash's that sends Mono first the faults it can recover from (a data access at an address up to 4 KB, in managed code). If Mono recovers, no crash is reported and crash reporting stays on. Every other fault is reported as before. Without Mono, nothing is installed. See [".NET MAUI: caught `NullReferenceException`s reported as crashes"](#net-maui-caught-nullreferenceexceptions-reported-as-crashes).
 
 ## Linking Crashes to RUM Sessions
 
@@ -221,6 +222,13 @@ Symbolication is supported only for crashes on physical devices, not on simulato
 7. watchOS: signal-based crashes (Swift runtime traps, `EXC_BAD_ACCESS`) are not captured.
 8. `CrashReporting.enable()` was called before `Datadog.initialize()`. The console shows `Datadog SDK must be initialized before calling CrashReporting.enable().`
 9. Another crash reporter is installed. See ["Using Datadog with another crash reporter"](#using-datadog-with-another-crash-reporter-firebase-crashlytics-sentry-bugsnag-etc).
+
+### .NET MAUI: caught `NullReferenceException`s reported as crashes
+Each one is reported as a `SIGSEGV` (or `SIGBUS`) crash, and later crashes in the same session are not reported, because KSCrash disables its monitors after the first one. This means Datadog did not detect Mono when Crash Reporting was enabled:
+1. Mono's API is not exported. On device, Mono is linked into the app executable, which only exports the symbols in its export list. The app, or the Datadog .NET MAUI SDK, has to add `mono_jit_info_table_find` and `mono_domain_get` to it ([DataDog/dd-sdk-maui#115](https://github.com/DataDog/dd-sdk-maui/pull/115)). Check a Release device build with `nm -gU <app binary> | grep -E "_mono_(domain_get|jit_info_table_find)$"`.
+2. Another handler replaced Mono's SIGSEGV, SIGBUS, SIGFPE, SIGABRT or SIGILL handler before Crash Reporting was enabled (for example another crash reporter). Datadog then can't tell Mono's handlers apart, and installs nothing.
+
+Known limitations: if Mono's lookup or Mono's handler hangs or faults on a forwarded fault, the crash is not reported. A handler shared by exactly SIGSEGV and SIGBUS, installed in the app executable before Crash Reporting while Mono's other handlers stay, is mistaken for Mono's and called first.
 
 ### "Warning: RUM feature must be enabled, but RUM is enabled"
 The warning is logged whenever no message bus receiver accepts the `Crash` payload. `CrashReportReceiver` also rejects it when the crash is a duplicate of one already on the last view, or when no session existed and the new session is sampled out. In those cases the warning is misleading. RUM is enabled, and the crash was dropped on purpose.

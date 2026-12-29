@@ -8,6 +8,7 @@ import XCTest
 import TestUtilities
 @testable import DatadogCrashReporting
 import KSCrashRecording
+import DatadogCrashReportingPrivate.Testing
 
 final class KSCrashPluginTests: XCTestCase {
     // MARK: - Configuration Tests
@@ -48,6 +49,26 @@ final class KSCrashPluginTests: XCTestCase {
         XCTAssertNotEqual(config1.installPath, config2.installPath)
     }
     #endif
+
+    // MARK: - Mono Signal Forwarding Tests
+
+    func testInit_withoutMono_keepsKSCrashSignalHandler() throws {
+        #if os(watchOS)
+        throw XCTSkip("KSCrash has no signal monitor on watchOS")
+        #else
+        // When
+        _ = try KSCrashPlugin()
+
+        // Then
+        var current = sigaction()
+        sigaction(SIGSEGV, nil, &current)
+        let handler = unsafeBitCast(current.__sigaction_u.__sa_sigaction, to: UnsafeRawPointer?.self)
+        let forwardingHandler: @convention(c) (Int32, UnsafeMutablePointer<__siginfo>?, UnsafeMutableRawPointer?) -> Void = dd_mono_forwarding_handle_signal
+        XCTAssertNotEqual(current.sa_flags & SA_SIGINFO, 0, "KSCrash's signal handler should be installed")
+        XCTAssertNotNil(handler, "KSCrash's signal handler should be installed")
+        XCTAssertNotEqual(handler, unsafeBitCast(forwardingHandler, to: UnsafeRawPointer?.self))
+        #endif
+    }
 
     func testCStringFromContextAppendsTrailingNullTerminator() {
         // Given
