@@ -1141,6 +1141,7 @@ final class RUMAttributesIntegration_Tests: XCTestCase {
 
     func testStopActionAttributes_areAddedToContinuousUserAction() throws {
         // Given
+        rumConfig.dateProvider = DateProviderMock() // Fixed time, so the action can't expire before `stopAction`
         RUM.enable(with: rumConfig, in: core)
 
         let monitor = RUMMonitor.shared(in: core)
