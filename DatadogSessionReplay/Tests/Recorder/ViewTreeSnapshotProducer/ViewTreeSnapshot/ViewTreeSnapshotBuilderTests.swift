@@ -257,5 +257,117 @@ class ViewTreeSnapshotBuilderTests: XCTestCase {
         XCTAssertNil(weakEmbeddedContentView)
         XCTAssertTrue(nextSnapshot.embeddedContentSlots.isEmpty)
     }
+
+    func testWhenCreatingSnapshotOfMultipleRootViews_itRecordsAllInBackToFrontOrder() throws {
+        // Given
+        let baseWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+        baseWindow.isHidden = false
+        baseWindow.backgroundColor = .white
+        let baseLabel = UILabel(frame: CGRect(x: 10, y: 10, width: 100, height: 20))
+        baseLabel.text = "Base"
+        baseWindow.addSubview(baseLabel)
+
+        let overlayWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+        overlayWindow.isHidden = false
+        let alertLabel = UILabel(frame: CGRect(x: 40, y: 200, width: 240, height: 40))
+        alertLabel.text = "Cancel your flight"
+        overlayWindow.addSubview(alertLabel)
+
+        let builder = ViewTreeSnapshotBuilder(
+            additionalNodeRecorders: [],
+            core: PassthroughCoreMock(),
+            featureFlags: .allEnabled
+        )
+
+        // When
+        let snapshot = builder.createSnapshot(
+            of: [baseWindow, overlayWindow],
+            viewportView: baseWindow,
+            with: .mockAny()
+        )
+
+        // Then
+        XCTAssertEqual(snapshot.viewportSize, baseWindow.bounds.size)
+        let labelTexts = snapshot.nodes
+            .compactMap { ($0.wireframesBuilder as? UILabelWireframesBuilder)?.text }
+        XCTAssertEqual(labelTexts, ["Base", "Cancel your flight"])
+    }
+
+    func testWhenRootViewsHaveMatchingSubtrees_itAssignsDistinctHeatmapIdentifiers() throws {
+        // Given
+        func createWindow() -> (window: UIWindow, label: UILabel) {
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+            window.isHidden = false
+            let label = UILabel(frame: CGRect(x: 10, y: 10, width: 100, height: 20))
+            label.text = "Label"
+            window.addSubview(label)
+            return (window, label)
+        }
+        let base = createWindow()
+        let overlay = createWindow()
+
+        let core = FeatureRegistrationCoreMock()
+        let registry = HeatmapIdentifierRegistryMock()
+        try core.register(heatmapIdentifierRegistry: registry)
+        let builder = ViewTreeSnapshotBuilder(
+            additionalNodeRecorders: [],
+            core: core,
+            featureFlags: .allEnabled
+        )
+        let context = Recorder.Context.mockWith(rumContext: .mockWith(viewPath: "Home"))
+
+        // When
+        _ = builder.createSnapshot(of: base.window, with: context)
+        let singleWindowIdentifier = try XCTUnwrap(registry.identifiers[ObjectIdentifier(base.label.layer)])
+
+        _ = builder.createSnapshot(of: [base.window, overlay.window], viewportView: base.window, with: context)
+        let baseIdentifier = try XCTUnwrap(registry.identifiers[ObjectIdentifier(base.label.layer)])
+        let overlayIdentifier = try XCTUnwrap(registry.identifiers[ObjectIdentifier(overlay.label.layer)])
+
+        // Then
+        XCTAssertNotEqual(baseIdentifier, overlayIdentifier)
+        XCTAssertEqual(baseIdentifier, singleWindowIdentifier, "Presenting an overlay should not change identifiers in the base window")
+    }
+
+    func testKeyWindowObserverFiltersAndOrdersRelevantWindows() {
+        // Given
+        let normalWindow1 = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+        normalWindow1.windowLevel = .normal
+        normalWindow1.isHidden = false
+
+        let normalWindow2 = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+        normalWindow2.windowLevel = .normal
+        normalWindow2.isHidden = false
+
+        let alertWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+        alertWindow.windowLevel = .alert
+        alertWindow.isHidden = false
+
+        let hiddenWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+        hiddenWindow.windowLevel = .alert
+        hiddenWindow.isHidden = true
+
+        let transparentWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+        transparentWindow.windowLevel = .alert
+        transparentWindow.isHidden = false
+        transparentWindow.alpha = 0
+
+        let emptyWindow = UIWindow(frame: .zero)
+        emptyWindow.windowLevel = .alert
+        emptyWindow.isHidden = false
+
+        // When
+        let result = KeyWindowObserver.relevantWindows(from: [
+            alertWindow,
+            normalWindow1,
+            hiddenWindow,
+            transparentWindow,
+            emptyWindow,
+            normalWindow2
+        ])
+
+        // Then
+        XCTAssertEqual(result, [normalWindow1, normalWindow2, alertWindow])
+    }
 }
 #endif
