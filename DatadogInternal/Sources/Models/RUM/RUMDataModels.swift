@@ -12,6 +12,12 @@ public protocol RUMDataModel: Codable {}
 
 /// Profiling context
 public struct DDProfiling: Codable, Equatable {
+    /// How the current Profiler instance was started. This attribute is only present if the Profiler instance was not started by the SDK itself.
+    ///
+    /// Possible values:
+    /// - `early`: The Profiler instance was started by the early collection package, a standalone snippet evaluated as the first script of the page, before the SDK bundle. Its first collected profile covers the pre-SDK window (from the snippet evaluation to the SDK takeover).
+    public let collectionType: CollectionType?
+
     /// The reason the Profiler encountered an error. This attribute is only present if the status is `error`.
     ///
     /// Possible values:
@@ -44,6 +50,7 @@ public struct DDProfiling: Codable, Equatable {
     public let status: Status?
 
     public enum CodingKeys: String, CodingKey {
+        case collectionType = "collection_type"
         case errorReason = "error_reason"
         case quotaReason = "quota_reason"
         case status = "status"
@@ -52,6 +59,10 @@ public struct DDProfiling: Codable, Equatable {
     /// Profiling context
     ///
     /// - Parameters:
+    ///   - collectionType: How the current Profiler instance was started. This attribute is only present if the Profiler instance was not started by the SDK itself.
+    ///
+    /// Possible values:
+    /// - `early`: The Profiler instance was started by the early collection package, a standalone snippet evaluated as the first script of the page, before the SDK bundle. Its first collected profile covers the pre-SDK window (from the snippet evaluation to the SDK takeover).
     ///   - errorReason: The reason the Profiler encountered an error. This attribute is only present if the status is `error`.
     ///
     /// Possible values:
@@ -78,13 +89,23 @@ public struct DDProfiling: Codable, Equatable {
     /// - `stopped`: The Profiler is stopped.
     /// - `error`: The Profiler encountered an error. See `error_reason` for more details.
     public init(
+        collectionType: CollectionType? = nil,
         errorReason: ErrorReason? = nil,
         quotaReason: QuotaReason? = nil,
         status: Status? = nil
     ) {
+        self.collectionType = collectionType
         self.errorReason = errorReason
         self.quotaReason = quotaReason
         self.status = status
+    }
+
+    /// How the current Profiler instance was started. This attribute is only present if the Profiler instance was not started by the SDK itself.
+    ///
+    /// Possible values:
+    /// - `early`: The Profiler instance was started by the early collection package, a standalone snippet evaluated as the first script of the page, before the SDK bundle. Its first collected profile covers the pre-SDK window (from the snippet evaluation to the SDK takeover).
+    public enum CollectionType: String, Codable {
+        case early = "early"
     }
 
     /// The reason the Profiler encountered an error. This attribute is only present if the status is `error`.
@@ -1756,6 +1777,9 @@ public struct RUMErrorEvent: RUMDataModel, Equatable {
         /// Mapping of source file URLs to their debug IDs for source map deobfuscation
         public let debugIds: [DebugIds]?
 
+        /// Exception Replay snapshots captured for the stack frames of the error
+        public let exceptionReplay: ExceptionReplay?
+
         /// Version of the RUM event format
         public let formatVersion: Int64 = 2
 
@@ -1784,6 +1808,7 @@ public struct RUMErrorEvent: RUMDataModel, Equatable {
             case browserSdkVersion = "browser_sdk_version"
             case configuration = "configuration"
             case debugIds = "debug_ids"
+            case exceptionReplay = "exception_replay"
             case formatVersion = "format_version"
             case parentSpanId = "parent_span_id"
             case profiling = "profiling"
@@ -1800,6 +1825,7 @@ public struct RUMErrorEvent: RUMDataModel, Equatable {
         ///   - browserSdkVersion: Browser SDK version
         ///   - configuration: Subset of the SDK configuration options in use during its execution
         ///   - debugIds: Mapping of source file URLs to their debug IDs for source map deobfuscation
+        ///   - exceptionReplay: Exception Replay snapshots captured for the stack frames of the error
         ///   - parentSpanId: parent span identifier in decimal format
         ///   - profiling: Profiling context
         ///   - rulePsr: trace sample rate in decimal format
@@ -1811,6 +1837,7 @@ public struct RUMErrorEvent: RUMDataModel, Equatable {
             browserSdkVersion: String? = nil,
             configuration: Configuration? = nil,
             debugIds: [DebugIds]? = nil,
+            exceptionReplay: ExceptionReplay? = nil,
             parentSpanId: String? = nil,
             profiling: DDProfiling? = nil,
             rulePsr: Double? = nil,
@@ -1822,6 +1849,7 @@ public struct RUMErrorEvent: RUMDataModel, Equatable {
             self.browserSdkVersion = browserSdkVersion
             self.configuration = configuration
             self.debugIds = debugIds
+            self.exceptionReplay = exceptionReplay
             self.parentSpanId = parentSpanId
             self.profiling = profiling
             self.rulePsr = rulePsr
@@ -1903,6 +1931,60 @@ public struct RUMErrorEvent: RUMDataModel, Equatable {
             ) {
                 self.id = id
                 self.url = url
+            }
+        }
+
+        /// Exception Replay snapshots captured for the stack frames of the error
+        public struct ExceptionReplay: Codable, Equatable {
+            /// UUID of the captured exception, also set as `exceptionId` on each of its snapshots
+            public let exceptionId: String
+
+            /// Stack frames of the error that have a snapshot, from the innermost frame outwards
+            public let frames: [Frames]
+
+            public enum CodingKeys: String, CodingKey {
+                case exceptionId = "exception_id"
+                case frames = "frames"
+            }
+
+            /// Exception Replay snapshots captured for the stack frames of the error
+            ///
+            /// - Parameters:
+            ///   - exceptionId: UUID of the captured exception, also set as `exceptionId` on each of its snapshots
+            ///   - frames: Stack frames of the error that have a snapshot, from the innermost frame outwards
+            public init(
+                exceptionId: String,
+                frames: [Frames]
+            ) {
+                self.exceptionId = exceptionId
+                self.frames = frames
+            }
+
+            /// Association between a stack frame and its snapshot
+            public struct Frames: Codable, Equatable {
+                /// Index of the frame in `error.stack`, starting at 0 for the innermost frame
+                public let index: Int64
+
+                /// UUID of the Live Debugger snapshot captured for the frame
+                public let snapshotId: String
+
+                public enum CodingKeys: String, CodingKey {
+                    case index = "index"
+                    case snapshotId = "snapshot_id"
+                }
+
+                /// Association between a stack frame and its snapshot
+                ///
+                /// - Parameters:
+                ///   - index: Index of the frame in `error.stack`, starting at 0 for the innermost frame
+                ///   - snapshotId: UUID of the Live Debugger snapshot captured for the frame
+                public init(
+                    index: Int64,
+                    snapshotId: String
+                ) {
+                    self.index = index
+                    self.snapshotId = snapshotId
+                }
             }
         }
 
@@ -2111,6 +2193,9 @@ public struct RUMErrorEvent: RUMDataModel, Equatable {
         /// Content Security Violation properties
         public let csp: CSP?
 
+        /// Whether Exception Replay captured snapshots for this error. A string rather than a boolean, to match the `error.debug_info_captured` span tag that Error Tracking reads for backend errors
+        public let debugInfoCaptured: DebugInfoCaptured?
+
         /// Fingerprint used for Error Tracking custom grouping
         public var fingerprint: String?
 
@@ -2164,6 +2249,7 @@ public struct RUMErrorEvent: RUMDataModel, Equatable {
             case category = "category"
             case causes = "causes"
             case csp = "csp"
+            case debugInfoCaptured = "debug_info_captured"
             case fingerprint = "fingerprint"
             case handling = "handling"
             case handlingStack = "handling_stack"
@@ -2189,6 +2275,7 @@ public struct RUMErrorEvent: RUMDataModel, Equatable {
         ///   - category: The specific category of the error. It provides a high-level grouping for different types of errors.
         ///   - causes: Causes of the error
         ///   - csp: Content Security Violation properties
+        ///   - debugInfoCaptured: Whether Exception Replay captured snapshots for this error. A string rather than a boolean, to match the `error.debug_info_captured` span tag that Error Tracking reads for backend errors
         ///   - fingerprint: Fingerprint used for Error Tracking custom grouping
         ///   - handling: Whether the error has been handled manually in the source code or not
         ///   - handlingStack: Handling call stack
@@ -2210,6 +2297,7 @@ public struct RUMErrorEvent: RUMDataModel, Equatable {
             category: Category? = nil,
             causes: [Causes]? = nil,
             csp: CSP? = nil,
+            debugInfoCaptured: DebugInfoCaptured? = nil,
             fingerprint: String? = nil,
             handling: Handling? = nil,
             handlingStack: String? = nil,
@@ -2231,6 +2319,7 @@ public struct RUMErrorEvent: RUMDataModel, Equatable {
             self.category = category
             self.causes = causes
             self.csp = csp
+            self.debugInfoCaptured = debugInfoCaptured
             self.fingerprint = fingerprint
             self.handling = handling
             self.handlingStack = handlingStack
@@ -2391,6 +2480,11 @@ public struct RUMErrorEvent: RUMDataModel, Equatable {
                 case enforce = "enforce"
                 case report = "report"
             }
+        }
+
+        /// Whether Exception Replay captured snapshots for this error. A string rather than a boolean, to match the `error.debug_info_captured` span tag that Error Tracking reads for backend errors
+        public enum DebugInfoCaptured: String, Codable {
+            case `true` = "true"
         }
 
         /// Whether the error has been handled manually in the source code or not
@@ -14329,6 +14423,9 @@ public struct TelemetryConfigurationEvent: RUMDataModel, Equatable {
             /// Whether a secure cross-site session cookie is used (deprecated)
             public let useCrossSiteSessionCookie: Bool?
 
+            /// Whether the client has provided a list of URL patterns to exclude from resource tracking
+            public var useDisallowList: Bool?
+
             /// Whether the request origins list to ignore when computing the page activity is used
             public let useExcludedActivityUrls: Bool?
 
@@ -14469,6 +14566,7 @@ public struct TelemetryConfigurationEvent: RUMDataModel, Equatable {
                 case useBeforeSend = "use_before_send"
                 case useClientSideStats = "use_client_side_stats"
                 case useCrossSiteSessionCookie = "use_cross_site_session_cookie"
+                case useDisallowList = "use_disallow_list"
                 case useExcludedActivityUrls = "use_excluded_activity_urls"
                 case useFirstPartyHosts = "use_first_party_hosts"
                 case useLocalEncryption = "use_local_encryption"
@@ -14583,6 +14681,7 @@ public struct TelemetryConfigurationEvent: RUMDataModel, Equatable {
             ///   - useBeforeSend: Whether beforeSend callback function is used
             ///   - useClientSideStats: Whether tracing feature's client-side-stats generation is enabled
             ///   - useCrossSiteSessionCookie: Whether a secure cross-site session cookie is used (deprecated)
+            ///   - useDisallowList: Whether the client has provided a list of URL patterns to exclude from resource tracking
             ///   - useExcludedActivityUrls: Whether the request origins list to ignore when computing the page activity is used
             ///   - useFirstPartyHosts: Whether the client has provided a list of first party hosts
             ///   - useLocalEncryption: Whether local encryption is used
@@ -14693,6 +14792,7 @@ public struct TelemetryConfigurationEvent: RUMDataModel, Equatable {
                 useBeforeSend: Bool? = nil,
                 useClientSideStats: Bool? = nil,
                 useCrossSiteSessionCookie: Bool? = nil,
+                useDisallowList: Bool? = nil,
                 useExcludedActivityUrls: Bool? = nil,
                 useFirstPartyHosts: Bool? = nil,
                 useLocalEncryption: Bool? = nil,
@@ -14803,6 +14903,7 @@ public struct TelemetryConfigurationEvent: RUMDataModel, Equatable {
                 self.useBeforeSend = useBeforeSend
                 self.useClientSideStats = useClientSideStats
                 self.useCrossSiteSessionCookie = useCrossSiteSessionCookie
+                self.useDisallowList = useDisallowList
                 self.useExcludedActivityUrls = useExcludedActivityUrls
                 self.useFirstPartyHosts = useFirstPartyHosts
                 self.useLocalEncryption = useLocalEncryption
@@ -16882,4 +16983,4 @@ extension TelemetryUsageEvent.Telemetry {
     }
 }
 
-// Generated from https://github.com/DataDog/rum-events-format/tree/fd2e0202814580d211866a6f3c42cb5e9db075a9
+// Generated from https://github.com/DataDog/rum-events-format/tree/9c50236424cac85eda1d9f5ad4717affc24b4097

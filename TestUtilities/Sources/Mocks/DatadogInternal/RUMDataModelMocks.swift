@@ -852,6 +852,7 @@ extension TelemetryConfigurationEvent: RandomMockable {
                     useBeforeSend: nil,
                     useClientSideStats: .mockRandom(),
                     useCrossSiteSessionCookie: nil,
+                    useDisallowList: .mockRandom(),
                     useExcludedActivityUrls: nil,
                     useFirstPartyHosts: .mockRandom(),
                     useLocalEncryption: .mockRandom(),

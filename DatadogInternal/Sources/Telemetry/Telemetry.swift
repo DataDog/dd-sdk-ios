@@ -64,6 +64,7 @@ public struct ConfigurationTelemetry: Equatable {
     public let useAllowedTracingUrls: Bool?
     public let useBeforeSend: Bool?
     public let useClientSideStats: Bool?
+    public let useDisallowList: Bool?
     public let useExcludedActivityUrls: Bool?
     public let useFirstPartyHosts: Bool?
     public let useLocalEncryption: Bool?
@@ -490,6 +491,7 @@ extension Telemetry {
         useAllowedTracingUrls: Bool? = nil,
         useBeforeSend: Bool? = nil,
         useClientSideStats: Bool? = nil,
+        useDisallowList: Bool? = nil,
         useExcludedActivityUrls: Bool? = nil,
         useFirstPartyHosts: Bool? = nil,
         useLocalEncryption: Bool? = nil,
@@ -555,6 +557,7 @@ extension Telemetry {
             useAllowedTracingUrls: useAllowedTracingUrls,
             useBeforeSend: useBeforeSend,
             useClientSideStats: useClientSideStats,
+            useDisallowList: useDisallowList,
             useExcludedActivityUrls: useExcludedActivityUrls,
             useFirstPartyHosts: useFirstPartyHosts,
             useLocalEncryption: useLocalEncryption,
@@ -713,6 +716,7 @@ extension ConfigurationTelemetry {
             useAllowedTracingUrls: other.useAllowedTracingUrls ?? useAllowedTracingUrls,
             useBeforeSend: other.useBeforeSend ?? useBeforeSend,
             useClientSideStats: other.useClientSideStats ?? useClientSideStats,
+            useDisallowList: other.useDisallowList ?? useDisallowList,
             useExcludedActivityUrls: other.useExcludedActivityUrls ?? useExcludedActivityUrls,
             useFirstPartyHosts: other.useFirstPartyHosts ?? useFirstPartyHosts,
             useLocalEncryption: other.useLocalEncryption ?? useLocalEncryption,
