@@ -228,4 +228,127 @@ class RUMMonitorProtocol_InternalTests: XCTestCase {
         let context = try XCTUnwrap(error.context)
         XCTAssertTrue(context.contextInfo.isEmpty)
     }
+
+    // MARK: - Views and Actions
+
+    private let time: Date = .mockDecember15th2019At10AMUTC()
+
+    func testWhenStartingAndStoppingView_itUsesGivenTimeAndInstrumentationType() throws {
+        // Given
+        let subscriber = RUMCommandSubscriberMock()
+        let interface = DatadogInternalInterface(monitor: subscriber)
+
+        // When
+        interface.startView(at: time, key: "key", name: "name", instrumentationType: "flutter", attributes: ["custom": "start"])
+        interface.stopView(at: time.addingTimeInterval(1), key: "key", attributes: ["custom": "stop"])
+
+        // Then
+        XCTAssertEqual(subscriber.receivedCommands.count, 2)
+        let start = try XCTUnwrap(subscriber.receivedCommands.first as? RUMStartViewCommand)
+        XCTAssertEqual(start.time, time)
+        XCTAssertEqual(start.identity, ViewIdentifier("key"))
+        XCTAssertEqual(start.name, "name")
+        XCTAssertEqual(start.path, "key")
+        XCTAssertEqual(start.instrumentationType, .crossPlatform("flutter"))
+        XCTAssertEqual(start.attributes as? [String: String], ["custom": "start"])
+
+        let stop = try XCTUnwrap(subscriber.receivedCommands.last as? RUMStopViewCommand)
+        XCTAssertEqual(stop.time, time.addingTimeInterval(1))
+        XCTAssertEqual(stop.identity, ViewIdentifier("key"))
+        XCTAssertEqual(stop.attributes as? [String: String], ["custom": "stop"])
+    }
+
+    func testWhenStartingViewWithoutInstrumentationType_itReadsAttributeKey() throws {
+        // Given
+        let subscriber = RUMCommandSubscriberMock()
+        let interface = DatadogInternalInterface(monitor: subscriber)
+        let attributes = [CrossPlatformAttributes.instrumentationType: "react-native"]
+
+        // When
+        interface.startView(at: time, key: "key", name: nil, instrumentationType: nil, attributes: attributes)
+        interface.startView(at: time, key: "key", name: nil, instrumentationType: "flutter", attributes: attributes)
+        interface.startView(at: time, key: "key", name: nil, instrumentationType: nil)
+
+        // Then
+        let commands = subscriber.receivedCommands.compactMap { $0 as? RUMStartViewCommand }
+        XCTAssertEqual(commands.map { $0.instrumentationType }, [.crossPlatform("react-native"), .crossPlatform("flutter"), .manual])
+        XCTAssertEqual(commands.map { $0.name }, ["key", "key", "key"])
+        XCTAssertTrue(commands.allSatisfy { $0.attributes.isEmpty })
+    }
+
+    func testWhenStartingAndStoppingAction_itUsesGivenTime() throws {
+        // Given
+        let subscriber = RUMCommandSubscriberMock()
+        let interface = DatadogInternalInterface(monitor: subscriber)
+
+        // When
+        interface.startAction(at: time, type: .scroll, name: "start", attributes: ["custom": "start"])
+        interface.stopAction(at: time.addingTimeInterval(1), type: .swipe, name: "stop", attributes: ["custom": "stop"])
+
+        // Then
+        XCTAssertEqual(subscriber.receivedCommands.count, 2)
+        let start = try XCTUnwrap(subscriber.receivedCommands.first as? RUMStartUserActionCommand)
+        XCTAssertEqual(start.time, time)
+        XCTAssertEqual(start.actionType, .scroll)
+        XCTAssertEqual(start.name, "start")
+        XCTAssertEqual(start.instrumentation, .manual)
+        XCTAssertEqual(start.attributes as? [String: String], ["custom": "start"])
+
+        let stop = try XCTUnwrap(subscriber.receivedCommands.last as? RUMStopUserActionCommand)
+        XCTAssertEqual(stop.time, time.addingTimeInterval(1))
+        XCTAssertEqual(stop.actionType, .swipe)
+        XCTAssertEqual(stop.name, "stop")
+        XCTAssertEqual(stop.attributes as? [String: String], ["custom": "stop"])
+    }
+
+    func testWhenViewAndActionAttributesContainTimestamp_itKeepsGivenTime() throws {
+        // Given
+        let subscriber = RUMCommandSubscriberMock()
+        let interface = DatadogInternalInterface(monitor: subscriber)
+        let attributes = [CrossPlatformAttributes.timestampInMilliseconds: Int64(1_000)]
+
+        // When
+        interface.startView(at: time, key: "key", name: nil, instrumentationType: nil, attributes: attributes)
+        interface.stopView(at: time, key: "key", attributes: attributes)
+        interface.startAction(at: time, type: .scroll, name: "action", attributes: attributes)
+        interface.stopAction(at: time, type: .scroll, name: nil, attributes: attributes)
+
+        // Then
+        XCTAssertEqual(subscriber.receivedCommands.count, 4)
+        XCTAssertTrue(subscriber.receivedCommands.allSatisfy { $0.time == time && $0.attributes.isEmpty })
+    }
+
+    func testWhenAddingActionWithTimestampAttribute_itUsesTheAttribute() throws {
+        // Given
+        let monitor = createMonitor()
+        monitor.startView(key: "key")
+
+        // When
+        monitor._internal?.addAction(
+            at: time,
+            type: .custom,
+            name: "action",
+            heatmapAttributes: nil,
+            attributes: [CrossPlatformAttributes.timestampInMilliseconds: Int64(1_000)]
+        )
+
+        // Then
+        let action = try XCTUnwrap(featureScope.eventsWritten(ofType: RUMActionEvent.self).last { $0.action.type == .custom })
+        XCTAssertEqual(action.date, 1_000)
+    }
+
+    func testWhenSettingInteractionToNextViewTime_itSetsInternalViewAttributeInNanoseconds() throws {
+        // Given
+        let subscriber = RUMCommandSubscriberMock()
+        let interface = DatadogInternalInterface(monitor: subscriber)
+
+        // When
+        interface.setInteractionToNextViewTime(at: time, value: 0.25)
+
+        // Then
+        let command = try XCTUnwrap(subscriber.lastReceivedCommand as? RUMAddViewAttributesCommand)
+        XCTAssertEqual(command.time, time)
+        XCTAssertTrue(command.areInternalAttributes)
+        XCTAssertEqual(command.attributes as? [String: Int64], [CrossPlatformAttributes.customINVValue: 250_000_000])
+    }
 }
