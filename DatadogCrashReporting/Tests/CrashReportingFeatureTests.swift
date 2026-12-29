@@ -102,6 +102,7 @@ class CrashReportingFeatureTests: XCTestCase {
         XCTAssertEqual(CrashReportingFeature.name, Feature.crashReporting)
     }
 
+    @MainActor
     func testByDefault_itRegistersBacktraceReporterWithAppHangBacktracesEnabled() throws {
         // Given
         let core = FeatureRegistrationCoreMock()
@@ -121,6 +122,7 @@ class CrashReportingFeatureTests: XCTestCase {
         )
     }
 
+    @MainActor
     func testWhenAppHangBacktracesAreDisabled_itStillRegistersBacktraceReporter() throws {
         // Given
         let core = FeatureRegistrationCoreMock()
@@ -142,6 +144,7 @@ class CrashReportingFeatureTests: XCTestCase {
         XCTAssertEqual(appHangBacktraceEnabled(in: core), false)
     }
 
+    @MainActor
     func testGivenPluginWithNoBacktraceReporter_whenAppHangBacktracesAreDisabled_itStillRecordsTheOptOut() throws {
         // Given
         let core = FeatureRegistrationCoreMock()
@@ -168,6 +171,7 @@ class CrashReportingFeatureTests: XCTestCase {
         )
     }
 
+    @MainActor
     func testGivenPluginWithNoBacktraceReporter_whenAppHangBacktracesAreDisabled_itStillAcceptsALaterReporter() throws {
         // Given
         let core = FeatureRegistrationCoreMock()
@@ -197,6 +201,7 @@ class CrashReportingFeatureTests: XCTestCase {
         )
     }
 
+    @MainActor
     func testGivenBacktraceReporterAlreadyRegistered_whenAppHangBacktracesAreDisabled_itStillRecordsTheOptOut() throws {
         // Given (a backtrace reporter was registered before Crash Reporting was enabled)
         let core = FeatureRegistrationCoreMock()
