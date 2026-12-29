@@ -887,6 +887,7 @@ final class RUMAttributesIntegrationTests: XCTestCase {
 
     func testGlobalAttributes_areAddedToActionEvents() throws {
         // Given
+        rumConfig.dateProvider = DateProviderMock() // Fixed time, so the action can't expire before `stopAction`
         RUM.enable(with: rumConfig, in: core)
 
         let monitor = RUMMonitor.shared(in: core)
@@ -894,7 +895,7 @@ final class RUMAttributesIntegrationTests: XCTestCase {
         // When
         monitor.addAttribute(forKey: "sameKey", value: "value1")
         monitor.addAction(type: .custom, name: "drag")
-        monitor.addAction(type: .swipe, name: "swipe up")
+        monitor.startAction(type: .swipe, name: "swipe up")
         monitor.addAttribute(forKey: "key2", value: "value2")
         monitor.stopAction(type: .swipe, name: "swipe up", attributes: ["sameKey": "value3"] )
 
