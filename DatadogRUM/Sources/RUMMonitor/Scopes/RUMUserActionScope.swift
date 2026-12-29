@@ -154,7 +154,9 @@ internal class RUMUserActionScope: RUMScope, RUMContextProvider {
     // MARK: - Sending RUM Events
 
     private func sendActionEvent(completionTime: Date, on command: RUMCommand, context: DatadogContext, writer: Writer) {
-        if command is RUMUserActionCommand {
+        // Only `stopAction` attributes belong to this action. A start or add command that expires
+        // this action carries the attributes of the next action.
+        if command is RUMStopUserActionCommand {
             attributes.merge(command.attributes) { $1 }
         }
 
