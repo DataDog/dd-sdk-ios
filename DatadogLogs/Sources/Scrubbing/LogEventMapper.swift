@@ -25,9 +25,9 @@ public protocol LogEventMapper {
 ///
 /// The class take a flat-map closure parameter for event scrubbing
 internal final class SyncLogEventMapper: LogEventMapper {
-    let mapper: (LogEvent) -> LogEvent?
+    let mapper: Logs.Configuration.EventMapper
 
-    init(_ mapper: @escaping (LogEvent) -> LogEvent?) {
+    init(_ mapper: @escaping Logs.Configuration.EventMapper) {
         self.mapper = mapper
     }
 

@@ -199,7 +199,7 @@ class RUMSessionEndedMetricIntegrationTests: XCTestCase {
     // MARK: - Reporting Session Attributes
 
     func testReportingSessionInformation() throws {
-        var currentSessionID: String?
+        nonisolated(unsafe) var currentSessionID: String?
         rumConfig.trackBackgroundEvents = .mockRandom()
         RUM.enable(with: rumConfig, in: core)
 

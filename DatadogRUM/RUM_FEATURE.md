@@ -244,7 +244,7 @@ monitor.stopView(key: "ProductList")
   - Errors: `addError()` accepts a message or an `Error`; `RUMErrorSource` cases are `.source`, `.network`, `.webview`, `.console`, `.logger`, and `.custom`. Use a string value for `RUM.Attributes.errorFingerprint` to supply a custom error fingerprint.
   - Resources: `startResource()` accepts a request, URL, or HTTP method and URL string; `addResourceMetrics()` adds URLSession timing; `stopResource()` accepts a response or status code and `RUMResourceType`; `stopResourceWithError()` accepts an `Error`, or a message with an optional type and stack trace
   - Actions: `addAction()`, `startAction()`, `stopAction()`; `RUMActionType` cases are `.tap`, `.click`, `.scroll`, `.swipe`, and `.custom`
-  - Sessions: `currentSessionID(completion:)`; `stopSession()` ends the session, with the next `startView()` or `addAction()` starting a new one
+  - Sessions: `currentSessionID(completion:)` (the `@Sendable` completion runs on a background thread); `stopSession()` ends the session, with the next `startView()` or `addAction()` starting a new one
   - App launch: `reportAppFullyDisplayed()` records time to full display (TTFD). RUM also reports time to initial display (TTID) automatically: the first rendered frame on iOS, tvOS and visionOS, and the first window shown on macOS, of any kind, including a menu bar item. TTFD is written after TTID and is dropped when there is no TTID, for example when a macOS app never shows a window. Neither is reported on watchOS.
   - Feature flag evaluations: `addFeatureFlagEvaluation(name:value:)` records the result on the current view
   - Operations (preview): `startOperation(name:operationKey:attributes:options:)`, `succeedOperation(name:operationKey:attributes:)`, `failOperation(name:operationKey:reason:attributes:)`. `RUMFeatureOperationFailureReason` cases are `.error`, `.abandoned`, and `.other`; `options` can supply profiling options (see `DatadogProfiling/PROFILING_FEATURE.md`).
@@ -289,7 +289,7 @@ Event mappers allow modifying or dropping events before upload:
 
 `errorEventMapper` also applies to fatal App Hangs and watchdog terminations, which are sent on the next app launch. Dropping them is not supported: if `errorEventMapper` returns `nil`, the unmodified error is sent and a warning is logged. Their view update is built from the last view, which `viewEventMapper` already mapped, so the mapper isn't applied again.
 
-Keep mappers fast and make no assumptions about the thread they run on. Do not dispatch to other queues from a mapper: dispatching synchronously to the main queue (e.g. `DispatchQueue.main.sync`) may cause a deadlock.
+Mappers and `resourceAttributesProvider` are `@Sendable`: they run on a background thread, so capture only `Sendable` state. Keep mappers fast and make no assumptions about the thread they run on. Do not dispatch to other queues from a mapper: dispatching synchronously to the main queue (e.g. `DispatchQueue.main.sync`) may cause a deadlock.
 
 ### Feature Flags
 - `featureFlags` defaults to `.defaults`, currently `[.trackScrollAndSwipeActions: true, .viewUpdates: true]`.
