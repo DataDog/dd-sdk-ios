@@ -339,7 +339,7 @@ final class RulesConfigurationDecoderTests: XCTestCase {
         let vectors = try JSONDecoder().decode(DecodingVectors.self, from: Data(contentsOf: root.appendingPathComponent("decoding-vectors.json")))
         XCTAssertFalse(vectors.cases.isEmpty)
         for vector in vectors.cases {
-            let bytes = try XCTUnwrap(Data(hex: vector.input), "\(vector.name): the input is not hex")
+            let bytes = Data(hex: vector.input)
             let decoded = try? RulesConfigurationDecoder.decode(bytes)
             XCTAssertEqual(decoded == nil ? "rejected" : "accepted", vector.expected.outcome, vector.name)
         }
@@ -390,25 +390,5 @@ final class RulesConfigurationDecoderTests: XCTestCase {
             let expected: Expected
         }
         let cases: [Case]
-    }
-}
-
-private extension Data {
-    /// The bytes of a lowercase hex string, or `nil` if the string is not hex.
-    init?(hex: String) {
-        guard hex.count.isMultiple(of: 2) else {
-            return nil
-        }
-        var bytes: [UInt8] = []
-        var index = hex.startIndex
-        while index < hex.endIndex {
-            let next = hex.index(index, offsetBy: 2)
-            guard let byte = UInt8(hex[index..<next], radix: 16) else {
-                return nil
-            }
-            bytes.append(byte)
-            index = next
-        }
-        self.init(bytes)
     }
 }

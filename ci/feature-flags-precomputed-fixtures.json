@@ -56,6 +56,37 @@
         "LICENSE": "LICENSE",
         "NOTICE": "NOTICE"
       }
+    },
+    {
+      "name": "rules-core",
+      "kind": "files",
+      "prefix": "evaluation-cases/",
+      "destination": "DatadogFlags/Fixtures/rules/core",
+      "commit": "fe24ed2c4872bf109b0c71ffb2229152d76b8963",
+      "files": {
+        "ufc-config.json": "ufc-config.json"
+      }
+    },
+    {
+      "name": "rules-canonical-evaluator",
+      "kind": "files",
+      "prefix": "rules-resources/generated/canonical-evaluator/",
+      "destination": "DatadogFlags/Fixtures/rules/canonical-evaluator",
+      "commit": "fe24ed2c4872bf109b0c71ffb2229152d76b8963"
+    },
+    {
+      "name": "rules-dependent-flags",
+      "kind": "files",
+      "prefix": "evaluation-suites/dependent-flags/",
+      "destination": "DatadogFlags/Fixtures/rules/dependent-flags",
+      "commit": "fe24ed2c4872bf109b0c71ffb2229152d76b8963"
+    },
+    {
+      "name": "rules-regex",
+      "kind": "files",
+      "prefix": "evaluation-suites/regex/",
+      "destination": "DatadogFlags/Fixtures/rules/regex",
+      "commit": "242f6d987070107c98ce9ce776e76f51e7b45596"
     }
   ]
 }
