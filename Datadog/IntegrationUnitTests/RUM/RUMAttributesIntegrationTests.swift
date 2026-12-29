@@ -1050,6 +1050,29 @@ final class RUMAttributesIntegrationTests: XCTestCase {
         XCTAssertEqual(firstActionEvent.attribute(forKey: "firstKey"), "firstValue")
     }
 
+    func testExpiredDiscreteUserAction_doesNotGetAttributesOfStopActionForDroppedAction() throws {
+        // Given
+        let rumTime = DateProviderMock()
+        rumConfig.dateProvider = rumTime
+
+        RUM.enable(with: rumConfig, in: core)
+
+        let monitor = RUMMonitor.shared(in: core)
+
+        // When
+        monitor.addAction(type: .tap, name: "first", attributes: ["sameKey": "first", "firstKey": "firstValue"])
+        rumTime.now += 0.05.seconds
+        monitor.startAction(type: .scroll, name: "dropped", attributes: ["droppedKey": "droppedValue"]) // Dropped, as the first action is still active
+        rumTime.now += 0.2.seconds // The discrete action timeout duration is 0.1 seconds
+        monitor.stopAction(type: .scroll, name: "dropped", attributes: ["sameKey": "stop", "stopKey": "stopValue"]) // Stops the first action
+
+        // Then
+        let firstActionEvent = try actionEvent(named: "first")
+        XCTAssertEqual(firstActionEvent.numberOfAttributes, 2)
+        XCTAssertEqual(firstActionEvent.attribute(forKey: "sameKey"), "first")
+        XCTAssertEqual(firstActionEvent.attribute(forKey: "firstKey"), "firstValue")
+    }
+
     func testExpiredContinuousUserAction_doesNotGetAttributesOfNextDiscreteAction() throws {
         // Given
         let rumTime = DateProviderMock()
