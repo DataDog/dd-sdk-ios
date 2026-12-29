@@ -56,3 +56,36 @@ If you're about to make a change that modifies public API significantly, changes
 | Generate RUM models | `make rum-models-generate GIT_REF=master` |
 | Generate SR models | `make sr-models-generate GIT_REF=master` |
 | Clean | `make clean` |
+
+## Repository Foundation
+
+The repository-local Foundation uses Git and Python 3.9 or newer; it needs no
+installed package or third-party Python dependencies. From the repository root:
+
+```sh
+python3 scripts/foundation.py validate
+python3 scripts/foundation.py generate
+python3 scripts/foundation.py generate --check
+python3 scripts/foundation.py run --event manual
+python3 scripts/foundation.py run --event pre-commit
+```
+
+The documentation check uses tracked worktree files for `manual`, including
+unstaged edits, but excludes untracked files. Stage new files to include them. `pre-commit` checks the index;
+run it after staging and before committing. The `pre-push` event checks each
+non-deletion source commit using the ref updates supplied on standard input by
+Git. The generated `.githooks/pre-push` invokes
+`python3 scripts/foundation.py run --event pre-push` with that input.
+The snapshot-link regression check runs in the worktree and is labeled separately.
+These checks complement the SDK-specific lint and tests above; choose those
+according to the change and their toolchain requirements. Configured commands
+are trusted repository code. Snapshot selection does not isolate their execution.
+
+`generate` writes `.githooks/pre-commit` and `.githooks/pre-push`; it does not
+activate them. Preserve any existing hook manager and integrate the generated
+hooks using that manager's documented mechanism. Do not assume it discovers
+`.githooks`. Where no manager is in use,
+`python3 scripts/foundation.py install-hooks` can set the local hook path;
+inspect the current Git hook configuration first and only install when authorized. Use the local
+`factorykit-maintain` skill to change checks and nudges in `factoryspec.json`
+and validate the resulting configuration.
