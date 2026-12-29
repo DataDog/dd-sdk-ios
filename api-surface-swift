@@ -570,8 +570,30 @@ public struct DatadogInternalInterface
     public func updatePerformanceMetric(at time: Date,metric: PerformanceMetric,value: Double,attributes: [AttributeKey: AttributeValue] = [:])
     public func setInternalViewAttribute(at time: Date,key: AttributeKey,value: AttributeValue)
     public func reportAppDisplayInitialized(at time: Date)
+    public func startResource(at time: Date,resourceKey: String,httpMethod: RUMMethod,urlString: String,attributes: [AttributeKey: AttributeValue],internalAttributes: InternalResourceAttributes)
+    public func stopResource(at time: Date,resourceKey: String,statusCode: Int?,kind: RUMResourceType,size: Int64?,attributes: [AttributeKey: AttributeValue],internalAttributes: InternalResourceAttributes)
+    public func stopResourceWithError(at time: Date,resourceKey: String,message: String,type: String?,stack: String?,statusCode: Int?,attributes: [AttributeKey: AttributeValue],internalAttributes: InternalResourceAttributes)
     public func addResourceMetrics(at time: Date,resourceKey: String,fetch: (start: Date, end: Date),redirection: (start: Date, end: Date)?,dns: (start: Date, end: Date)?,connect: (start: Date, end: Date)?,ssl: (start: Date, end: Date)?,firstByte: (start: Date, end: Date)?,download: (start: Date, end: Date)?,responseBodySize: (encoded: Int64, decoded: Int64)? = nil,requestBodySize: (encoded: Int64, decoded: Int64)? = nil,attributes: [AttributeKey: AttributeValue] = [:])
     public func addAction(at time: Date,type: RUMActionType,name: String,heatmapAttributes: HeatmapAttributes?,attributes: [AttributeKey: AttributeValue] = [:])
+public struct InternalResourceAttributes
+    public struct Trace
+        public let traceID: String
+        public let spanID: String
+        public let parentSpanID: String?
+        public init(traceID: String, spanID: String, parentSpanID: String? = nil)
+    public struct GraphQL
+        public let operationType: String?
+        public let operationName: String?
+        public let payload: String?
+        public let variables: String?
+        public let errors: String?
+        public init(operationType: String? = nil,operationName: String? = nil,payload: String? = nil,variables: String? = nil,errors: String? = nil)
+    public let trace: Trace?
+    public let traceSampleRate: Double?
+    public let graphQL: GraphQL?
+    public let requestHeaders: [String: String]?
+    public let responseHeaders: [String: String]?
+    public init(trace: Trace? = nil,traceSampleRate: Double? = nil,graphQL: GraphQL? = nil,requestHeaders: [String: String]? = nil,responseHeaders: [String: String]? = nil)
 public typealias RUMResourceType = RUMResourceEvent.Resource.ResourceType
 public typealias RUMFeatureOperationFailureReason = RUMVitalOperationStepEvent.Vital.FailureReason
 public enum RUMActionType
