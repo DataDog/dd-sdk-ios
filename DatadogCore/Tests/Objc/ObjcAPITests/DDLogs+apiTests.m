@@ -91,6 +91,7 @@
     [logger critical:@"critical"];
     [logger critical:@"critical" attributes:@{}];
     [logger critical:@"critical" error: [NSError errorWithDomain:NSCocoaErrorDomain code:-1 userInfo:nil] attributes:@{}];
+    [logger _internal_sync_criticalWithMessage:@"critical" error:nil attributes:@{} includeBinaryImages:YES];
 }
 
 - (void)testDDLoggerConfigurationAPI {

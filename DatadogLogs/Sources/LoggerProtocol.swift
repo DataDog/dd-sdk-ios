@@ -227,7 +227,8 @@ extension CombinedLogger: InternalLoggerProtocol {
         errorKind: String?,
         errorMessage: String?,
         stackTrace: String?,
-        attributes: [String: Encodable]?
+        attributes: [String: Encodable]?,
+        internalAttributes: InternalErrorAttributes?
     ) {
         combinedLoggers.forEach {
             $0._internal.log(
@@ -236,7 +237,8 @@ extension CombinedLogger: InternalLoggerProtocol {
                 errorKind: errorKind,
                 errorMessage: errorMessage,
                 stackTrace: stackTrace,
-                attributes: attributes
+                attributes: attributes,
+                internalAttributes: internalAttributes
             )
         }
     }

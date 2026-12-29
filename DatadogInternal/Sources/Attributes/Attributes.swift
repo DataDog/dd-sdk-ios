@@ -195,6 +195,7 @@ public struct InternalErrorAttributes: Equatable {
     /// When `nil`, RUM reads the `_dd.error.source_type` attribute.
     public let sourceType: String?
     /// Whether the error crashed the host application.
+    /// When passed with a log, it applies to the RUM error created from that log.
     /// When `nil`, RUM reads the `_dd.error.is_crash` attribute.
     public let isCrash: Bool?
     /// Whether to add the binary images of the process to the error, to symbolicate a stack trace

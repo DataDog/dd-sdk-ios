@@ -1261,6 +1261,33 @@ extension objc_RUMMonitor {
 
     /// **For Datadog internal use only. Subject to changes.**
     ///
+    /// Adds RUM error to current RUM view in sync.
+    ///
+    /// **This method will block the caller thread for maximum 2 seconds.**
+    ///
+    /// - Parameters:
+    ///   - error: the `Error` object. It will be used to infer error details.
+    ///   - source: the origin of the error.
+    ///   - attributes: custom attributes to attach to this error.
+    ///   - isCrash: whether the error crashed the host application.
+    ///   - includeBinaryImages: whether to add the binary images of the process to the error. It requires
+    ///                          Crash Reporting to be enabled.
+    @objc
+    public func _internal_sync_addError(
+        _ error: Error,
+        source: objc_RUMErrorSource,
+        attributes: [String: Any],
+        isCrash: Bool,
+        includeBinaryImages: Bool
+    ) {
+        var attributes = attributes
+        attributes[CrossPlatformAttributes.errorIsCrash] = isCrash
+        attributes[CrossPlatformAttributes.includeBinaryImages] = includeBinaryImages
+        _internal_sync_addError(error, source: source, attributes: attributes)
+    }
+
+    /// **For Datadog internal use only. Subject to changes.**
+    ///
     /// Adds RUM long task to current RUM view.
     ///
     /// - Parameters:

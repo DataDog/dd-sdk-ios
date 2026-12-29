@@ -157,6 +157,7 @@ public final class objc_Logger: NSObject
     public static func create(with configuration: objc_LoggerConfiguration, instanceName: String?) -> objc_Logger
 [?] extension objc_Logger
     public func _internal_sync_critical(message: String,error: Error?,attributes: [String: Any])
+    public func _internal_sync_critical(message: String,error: Error?,attributes: [String: Any],includeBinaryImages: Bool)
 public class objc_LogEvent: NSObject
     public var date: Date
     public var status: objc_LogEventStatus
@@ -4223,6 +4224,7 @@ public class objc_RUMMonitor: NSObject
     public var debug: Bool
 [?] extension objc_RUMMonitor
     public func _internal_sync_addError(_ error: Error,source: objc_RUMErrorSource,attributes: [String: Any])
+    public func _internal_sync_addError(_ error: Error,source: objc_RUMErrorSource,attributes: [String: Any],isCrash: Bool,includeBinaryImages: Bool)
     public func _internal_addLongTask(at time: Date,duration: TimeInterval,attributes: [String: Any])
 
 # ----------------------------------

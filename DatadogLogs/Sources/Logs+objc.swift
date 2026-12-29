@@ -388,4 +388,29 @@ extension objc_Logger {
 
         _ = semaphore.wait(timeout: .now() + .seconds(2))
     }
+
+    /// **For Datadog internal use only. Subject to changes.**
+    ///
+    /// Logs a critical entry in sync.
+    ///
+    /// **This method will block the caller thread for maximum 2 seconds.**
+    ///
+    /// - Parameters:
+    ///   - message: the message to be logged
+    ///   - error: the error information (optional)
+    ///   - attributes: a dictionary of attributes (optional) to add for this message. If an attribute with
+    ///                 the same key already exist in this logger, it will be overridden (only for this message).
+    ///   - includeBinaryImages: whether to add the binary images of the process to the error. It requires
+    ///                          Crash Reporting to be enabled.
+    @objc
+    public func _internal_sync_critical(
+        message: String,
+        error: Error?,
+        attributes: [String: Any],
+        includeBinaryImages: Bool
+    ) {
+        var attributes = attributes
+        attributes[CrossPlatformAttributes.includeBinaryImages] = includeBinaryImages
+        _internal_sync_critical(message: message, error: error, attributes: attributes)
+    }
 }

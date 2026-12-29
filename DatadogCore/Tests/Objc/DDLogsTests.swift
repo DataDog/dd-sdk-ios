@@ -131,6 +131,24 @@ class DDLogsTests: XCTestCase {
         logMatchers[5].assertStatus(equals: "critical")
     }
 
+    func testSendingSyncCriticalLogWithBinaryImages() throws {
+        let backtrace: BacktraceReport = .mockRandom()
+        try CoreRegistry.default.register(backtraceReporter: BacktraceReporterMock(backtrace: backtrace))
+        Logs.enable()
+
+        let objcLogger = objc_Logger.create()
+        objcLogger._internal_sync_critical(
+            message: "message",
+            error: NSError.mockAny(),
+            attributes: ["foo": "bar"],
+            includeBinaryImages: true
+        )
+
+        let log = try XCTUnwrap(core.waitAndReturnEvents(ofFeature: LogsFeature.name, ofType: LogEvent.self).first)
+        XCTAssertEqual(log.error?.binaryImages?.count, backtrace.binaryImages.count)
+        XCTAssertEqual(Array(log.attributes.userAttributes.keys), ["foo"])
+    }
+
     func testSendingNSError() throws {
         let feature: LogsFeature = .mockAny()
         try CoreRegistry.default.register(feature: feature)

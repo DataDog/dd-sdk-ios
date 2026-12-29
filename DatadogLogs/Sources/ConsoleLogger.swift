@@ -95,7 +95,8 @@ extension ConsoleLogger: InternalLoggerProtocol {
         errorKind: String?,
         errorMessage: String?,
         stackTrace: String?,
-        attributes: [String: Encodable]?
+        attributes: [String: Encodable]?,
+        internalAttributes: InternalErrorAttributes?
     ) {
         var errorString: String? = nil
         if errorKind != nil || errorMessage != nil || stackTrace != nil {

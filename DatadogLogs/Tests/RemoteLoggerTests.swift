@@ -184,6 +184,124 @@ class RemoteLoggerTests: XCTestCase {
         XCTAssertEqual(errorMessage.attributes[Logs.Attributes.errorFingerprint] as? String, mockFingerprint)
     }
 
+    func testWhenErrorLoggedWithInternalAttributes_itSendsThemWithTheLogAndTheErrorMessage() throws {
+        // Given
+        let backtrace: BacktraceReport = .mockRandom()
+        let remoteLogger = RemoteLogger(
+            featureScope: featureScope,
+            globalAttributes: .mockAny(),
+            configuration: .mockAny(),
+            dateProvider: RelativeDateProvider(),
+            rumContextIntegration: false,
+            activeSpanIntegration: false,
+            backtraceReporter: BacktraceReporterMock(backtrace: backtrace)
+        )
+        let logger = CombinedLogger(combinedLoggers: [remoteLogger])
+
+        // When
+        logger._internal.log(
+            level: .error,
+            message: "message",
+            errorKind: "kind",
+            errorMessage: "error message",
+            stackTrace: "stack",
+            attributes: ["custom": "value"],
+            internalAttributes: .init(
+                sourceType: "flutter",
+                isCrash: true,
+                includeBinaryImages: true,
+                fingerprint: "fingerprint"
+            )
+        )
+
+        // Then
+        let log = try XCTUnwrap(featureScope.eventsWritten(ofType: LogEvent.self).first)
+        XCTAssertEqual(log.error?.sourceType, "flutter")
+        XCTAssertEqual(log.error?.fingerprint, "fingerprint")
+        XCTAssertEqual(log.error?.binaryImages?.count, backtrace.binaryImages.count)
+        XCTAssertEqual(Array(log.attributes.userAttributes.keys), ["custom"])
+
+        let errorMessage = try XCTUnwrap(featureScope.messagesSent().firstPayload as? RUMErrorMessage)
+        XCTAssertEqual(errorMessage.attributes[CrossPlatformAttributes.errorSourceType] as? String, "flutter")
+        XCTAssertEqual(errorMessage.attributes[CrossPlatformAttributes.errorIsCrash] as? Bool, true)
+        XCTAssertEqual(errorMessage.attributes[Logs.Attributes.errorFingerprint] as? String, "fingerprint")
+        XCTAssertEqual(errorMessage.binaryImages?.count, backtrace.binaryImages.count)
+    }
+
+    func testWhenErrorLoggedWithInternalAttributes_itPrefersThemOverAttributeKeys() throws {
+        // Given
+        let logger = RemoteLogger(
+            featureScope: featureScope,
+            globalAttributes: .mockAny(),
+            configuration: .mockAny(),
+            dateProvider: RelativeDateProvider(),
+            rumContextIntegration: false,
+            activeSpanIntegration: false,
+            backtraceReporter: BacktraceReporterMock()
+        )
+
+        // When
+        logger._internal.log(
+            level: .error,
+            message: "message",
+            errorKind: "kind",
+            errorMessage: nil,
+            stackTrace: nil,
+            attributes: [
+                CrossPlatformAttributes.errorSourceType: "react-native",
+                CrossPlatformAttributes.includeBinaryImages: true,
+                Logs.Attributes.errorFingerprint: "attribute-fingerprint"
+            ],
+            internalAttributes: .init(sourceType: "flutter", fingerprint: "fingerprint")
+        )
+
+        // Then
+        let log = try XCTUnwrap(featureScope.eventsWritten(ofType: LogEvent.self).first)
+        let error = try XCTUnwrap(log.error)
+        XCTAssertEqual(error.sourceType, "flutter")
+        XCTAssertEqual(error.fingerprint, "fingerprint")
+        XCTAssertNil(error.binaryImages)
+        XCTAssertTrue(log.attributes.userAttributes.isEmpty, "Attribute keys must not be sent in the log")
+    }
+
+    func testWhenErrorLoggedWithoutOptionalInternalAttributes_itReadsAttributeKeys() throws {
+        // Given
+        let logger = RemoteLogger(
+            featureScope: featureScope,
+            globalAttributes: .mockAny(),
+            configuration: .mockAny(),
+            dateProvider: RelativeDateProvider(),
+            rumContextIntegration: false,
+            activeSpanIntegration: false,
+            backtraceReporter: BacktraceReporterMock()
+        )
+
+        // When
+        logger._internal.log(
+            level: .error,
+            message: "message",
+            errorKind: "kind",
+            errorMessage: nil,
+            stackTrace: nil,
+            attributes: [
+                CrossPlatformAttributes.errorSourceType: "flutter",
+                CrossPlatformAttributes.errorIsCrash: true,
+                Logs.Attributes.errorFingerprint: "fingerprint"
+            ],
+            internalAttributes: .init(isCrash: false)
+        )
+
+        // Then
+        let log = try XCTUnwrap(featureScope.eventsWritten(ofType: LogEvent.self).first)
+        XCTAssertEqual(log.error?.sourceType, "flutter")
+        XCTAssertEqual(log.error?.fingerprint, "fingerprint")
+
+        let errorMessage = try XCTUnwrap(featureScope.messagesSent().firstPayload as? RUMErrorMessage)
+        XCTAssertEqual(errorMessage.attributes[CrossPlatformAttributes.errorSourceType] as? String, "flutter")
+        XCTAssertEqual(errorMessage.attributes[Logs.Attributes.errorFingerprint] as? String, "fingerprint")
+        XCTAssertEqual(errorMessage.attributes[CrossPlatformAttributes.errorIsCrash] as? Bool, false)
+    }
+
     func testWhenCriticalLoggedFromInternal_itCallCompletion() throws {
         let completionExpectation = expectation(description: "Error processing completion")
 
