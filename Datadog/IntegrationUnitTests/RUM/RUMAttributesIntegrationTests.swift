@@ -1050,6 +1050,48 @@ final class RUMAttributesIntegrationTests: XCTestCase {
         XCTAssertEqual(firstActionEvent.attribute(forKey: "firstKey"), "firstValue")
     }
 
+    func testExpiredContinuousUserAction_doesNotGetAttributesOfNextDiscreteAction() throws {
+        // Given
+        let rumTime = DateProviderMock()
+        rumConfig.dateProvider = rumTime
+
+        RUM.enable(with: rumConfig, in: core)
+
+        let monitor = RUMMonitor.shared(in: core)
+
+        // When
+        monitor.startAction(type: .scroll, name: "first", attributes: ["sameKey": "first", "firstKey": "firstValue"])
+        rumTime.now += 11.seconds // The continuous action timeout duration is 10 seconds
+        monitor.addAction(type: .tap, name: "second", attributes: ["sameKey": "second", "secondKey": "secondValue"]) // Stops the first action
+
+        // Then
+        let firstActionEvent = try actionEvent(named: "first")
+        XCTAssertEqual(firstActionEvent.numberOfAttributes, 2)
+        XCTAssertEqual(firstActionEvent.attribute(forKey: "sameKey"), "first")
+        XCTAssertEqual(firstActionEvent.attribute(forKey: "firstKey"), "firstValue")
+    }
+
+    func testExpiredContinuousUserAction_doesNotGetAttributesOfNextContinuousAction() throws {
+        // Given
+        let rumTime = DateProviderMock()
+        rumConfig.dateProvider = rumTime
+
+        RUM.enable(with: rumConfig, in: core)
+
+        let monitor = RUMMonitor.shared(in: core)
+
+        // When
+        monitor.startAction(type: .scroll, name: "first", attributes: ["sameKey": "first", "firstKey": "firstValue"])
+        rumTime.now += 11.seconds // The continuous action timeout duration is 10 seconds
+        monitor.startAction(type: .swipe, name: "second", attributes: ["sameKey": "second", "secondKey": "secondValue"]) // Stops the first action
+
+        // Then
+        let firstActionEvent = try actionEvent(named: "first")
+        XCTAssertEqual(firstActionEvent.numberOfAttributes, 2)
+        XCTAssertEqual(firstActionEvent.attribute(forKey: "sameKey"), "first")
+        XCTAssertEqual(firstActionEvent.attribute(forKey: "firstKey"), "firstValue")
+    }
+
     func testExpiredDiscreteUserAction_doesNotGetAttributesOfNextResource() throws {
         // Given
         let rumTime = DateProviderMock()
@@ -1087,17 +1129,6 @@ final class RUMAttributesIntegrationTests: XCTestCase {
         XCTAssertEqual(actionEvent.attribute(forKey: "sameKey"), "stop")
         XCTAssertEqual(actionEvent.attribute(forKey: "startKey"), "startValue")
         XCTAssertEqual(actionEvent.attribute(forKey: "stopKey"), "stopValue")
-    }
-
-    /// Returns the single action event with the given name, sent in the `ApplicationLaunchView`.
-    private func actionEvent(named name: String) throws -> RUMActionEvent {
-        let session = try RUMSessionMatcher
-            .groupMatchersBySessions(try core.waitAndReturnRUMEventMatchers())
-            .takeSingle()
-        let applicationView = try XCTUnwrap(session.views.first(where: { $0.isApplicationLaunchView() }))
-        let events = applicationView.actionEvents.filter { $0.action.target?.name == name }
-        XCTAssertEqual(events.count, 1, "Expected one action event named '\(name)'")
-        return try XCTUnwrap(events.first)
     }
 
     func testWhenViewReceivesActions_theViewAttributesAreNotUpdated_withActionAttributes() throws {
@@ -1282,6 +1313,19 @@ final class RUMAttributesIntegrationTests: XCTestCase {
         XCTAssertEqual(lastResourceEvent.numberOfAttributes, 2)
         XCTAssertEqual(lastResourceEvent.attribute(forKey: "key3"), "value3")
         XCTAssertEqual(lastResourceEvent.attribute(forKey: "sameKey"), "value4")
+    }
+
+    // MARK: - Helpers
+
+    /// Returns the single action event with the given name, sent in the `ApplicationLaunchView`.
+    private func actionEvent(named name: String) throws -> RUMActionEvent {
+        let session = try RUMSessionMatcher
+            .groupMatchersBySessions(try core.waitAndReturnRUMEventMatchers())
+            .takeSingle()
+        let applicationView = try XCTUnwrap(session.views.first(where: { $0.isApplicationLaunchView() }))
+        let events = applicationView.actionEvents.filter { $0.action.target?.name == name }
+        XCTAssertEqual(events.count, 1, "Expected one action event named '\(name)'")
+        return try XCTUnwrap(events.first)
     }
 }
 

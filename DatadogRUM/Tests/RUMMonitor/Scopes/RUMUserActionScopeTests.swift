@@ -1090,6 +1090,103 @@ class RUMUserActionScopeTests: XCTestCase {
         XCTAssertEqual(metric.trackedActions.count, 1)
     }
 
+    // MARK: - Attributes
+
+    func testWhenDiscreteUserActionExpiresOnAddActionCommand_itKeepsItsOwnAttributes() throws {
+        var currentTime: Date = .mockDecember15th2019At10AMUTC()
+        let scope = RUMUserActionScope.mockWith(
+            parent: parent,
+            actionType: .tap,
+            attributes: ["sameKey": "action", "actionKey": "actionValue"],
+            startTime: currentTime,
+            isContinuous: false
+        )
+
+        currentTime.addTimeInterval(RUMUserActionScope.Constants.discreteActionTimeoutDuration * 2)
+        XCTAssertFalse(
+            scope.process(
+                command: RUMAddUserActionCommand.mockWith(
+                    time: currentTime,
+                    globalAttributes: ["globalKey": "globalValue"],
+                    attributes: ["sameKey": "next", "nextKey": "nextValue"]
+                ),
+                context: context,
+                writer: writer
+            ),
+            "Discrete User Action should expire on the next command"
+        )
+
+        let event = try XCTUnwrap(writer.events(ofType: RUMActionEvent.self).last)
+        XCTAssertEqual(
+            event.context?.contextInfo as? [String: String],
+            ["globalKey": "globalValue", "sameKey": "action", "actionKey": "actionValue"],
+            "The expired action keeps its own attributes and gets the global attributes of the command"
+        )
+    }
+
+    func testWhenContinuousUserActionExpiresOnStartActionCommand_itKeepsItsOwnAttributes() throws {
+        var currentTime: Date = .mockDecember15th2019At10AMUTC()
+        let scope = RUMUserActionScope.mockWith(
+            parent: parent,
+            actionType: .scroll,
+            attributes: ["sameKey": "action", "actionKey": "actionValue"],
+            startTime: currentTime,
+            isContinuous: true
+        )
+
+        currentTime.addTimeInterval(RUMUserActionScope.Constants.continuousActionMaxDuration * 2)
+        XCTAssertFalse(
+            scope.process(
+                command: RUMStartUserActionCommand.mockWith(
+                    time: currentTime,
+                    globalAttributes: ["globalKey": "globalValue"],
+                    attributes: ["sameKey": "next", "nextKey": "nextValue"]
+                ),
+                context: context,
+                writer: writer
+            ),
+            "Continuous User Action should expire on the next command"
+        )
+
+        let event = try XCTUnwrap(writer.events(ofType: RUMActionEvent.self).last)
+        XCTAssertEqual(
+            event.context?.contextInfo as? [String: String],
+            ["globalKey": "globalValue", "sameKey": "action", "actionKey": "actionValue"],
+            "The expired action keeps its own attributes and gets the global attributes of the command"
+        )
+    }
+
+    func testWhenUserActionIsStoppedBeforeItExpires_itMergesStopActionAttributes() throws {
+        var currentTime: Date = .mockDecember15th2019At10AMUTC()
+        let scope = RUMUserActionScope.mockWith(
+            parent: parent,
+            actionType: .scroll,
+            attributes: ["sameKey": "action", "actionKey": "actionValue"],
+            startTime: currentTime,
+            isContinuous: true
+        )
+
+        currentTime.addTimeInterval(RUMUserActionScope.Constants.continuousActionMaxDuration * 0.5)
+        XCTAssertFalse(
+            scope.process(
+                command: RUMStopUserActionCommand.mockWith(
+                    time: currentTime,
+                    attributes: ["sameKey": "stop", "stopKey": "stopValue"],
+                    actionType: .scroll
+                ),
+                context: context,
+                writer: writer
+            ),
+            "Continuous User Action should stop on the stop command"
+        )
+
+        let event = try XCTUnwrap(writer.events(ofType: RUMActionEvent.self).last)
+        XCTAssertEqual(
+            event.context?.contextInfo as? [String: String],
+            ["sameKey": "stop", "actionKey": "actionValue", "stopKey": "stopValue"]
+        )
+    }
+
     // MARK: - Heatmap Attributes
 
     func testGivenHeatmapAttributes_whenActionCompletes_itPopulatesDDAction() throws {
