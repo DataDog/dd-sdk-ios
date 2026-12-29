@@ -4,6 +4,9 @@
  * Copyright 2019-Present Datadog, Inc.
  */
 
+// Watchdog Terminations are not tracked on macOS.
+#if !os(macOS)
+
 import XCTest
 import TestUtilities
 import DatadogInternal
@@ -114,3 +117,5 @@ class WatchdogTerminationsMonitoringTests: XCTestCase {
         }
     }
 }
+
+#endif

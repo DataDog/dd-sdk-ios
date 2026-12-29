@@ -10,7 +10,7 @@ import DatadogInternal
 @testable import DatadogCore
 @testable import DatadogRUM
 
-/// A [Test Harness](https://en.wikipedia.org/wiki/Test_harness) that simulates the iOS app environment and manages SDK lifecycle.
+/// A [Test Harness](https://en.wikipedia.org/wiki/Test_harness) that simulates the app environment and manages SDK lifecycle.
 /// Used for testing how the SDK responds to different app states and events.
 @MainActor
 internal class AppRunner {
@@ -31,15 +31,15 @@ internal class AppRunner {
         ///
         /// Sets `TASK_FOREGROUND_APPLICATION` as the task policy role — confirmed through local testing.
         ///
-        /// On watchOS, there is no UIScene support, so the app starts in `INACTIVE` (like app-delegate-based apps).
-        /// The task policy role is also unavailable on watchOS.
+        /// On watchOS and macOS, there is no UIScene support, so the app starts in `INACTIVE` (like app-delegate-based apps).
+        /// The task policy role is also unavailable on watchOS and macOS.
         static func userLaunchInSceneDelegateBasedApp(processLaunchDate: Date) -> ProcessLaunchType {
             #if os(iOS) || os(visionOS)
             let taskPolicyRole = Int(TASK_FOREGROUND_APPLICATION.rawValue)
             let initialAppState = AppState.background
-            #elseif os(watchOS)
+            #elseif os(watchOS) || os(macOS)
             let taskPolicyRole = __dd_private_TASK_POLICY_UNAVAILABLE
-            // watchOS has no UIScene-based lifecycle; the app starts in INACTIVE state.
+            // watchOS and macOS have no UIScene-based lifecycle; the app starts in INACTIVE state.
             let initialAppState = AppState.inactive
             #else
             let taskPolicyRole = __dd_private_TASK_POLICY_UNAVAILABLE
@@ -77,6 +77,8 @@ internal class AppRunner {
             )
         }
 
+        // macOS has no background state, so apps are never prewarmed or launched in the background.
+        #if !os(macOS)
         /// Represents a prewarmed app process launched by the OS.
         ///
         /// Sets `TASK_DARWINBG_APPLICATION` as the task policy role, though this has not been confirmed
@@ -115,6 +117,7 @@ internal class AppRunner {
                 description: "background launch"
             )
         }
+        #endif
     }
 
     /// Prepares the app environment for testing.
@@ -129,6 +132,11 @@ internal class AppRunner {
 
         DeleteTemporaryDirectory()
 
+        #if os(macOS)
+        firstWindow?.close()
+        firstWindow = nil
+        #endif
+
         appDirectory = nil
         processInfo = nil
         notificationCenterProvider = nil
@@ -137,6 +145,7 @@ internal class AppRunner {
         appStateProvider = nil
         appLaunchHandler = nil
         core = nil
+        datadogCore = nil
     }
 
     // swiftlint:disable implicitly_unwrapped_optional
@@ -149,10 +158,15 @@ internal class AppRunner {
     private var mediaTimeProvider: MediaTimeProviderMock?
     private var appStateProvider: AppStateProviderMock!
     private var appLaunchHandler: AppLaunchHandlerMock!
-    #if !os(watchOS)
+    #if canImport(UIKit) && !os(watchOS)
     private var frameInfoProvider: FrameInfoProviderMock!
     #endif
+    #if os(macOS)
+    private var firstWindow: NSWindow?
+    #endif
     private var core: DatadogCoreProxy!
+    /// The core wrapped by `core`, to read the app state the SDK has received.
+    private var datadogCore: DatadogCore?
     // swiftlint:enable implicitly_unwrapped_optional
     private var appStateObservers: [NSObjectProtocol] = []
 
@@ -173,6 +187,7 @@ internal class AppRunner {
             didBecomeActiveDate: nil // will wait for SimulationStep.changeAppState(_:)
         )
 
+        #if !os(macOS)
         appStateObservers = [
             notificationCenterProvider.applicationCenter.addObserver(forName: ApplicationNotifications.didBecomeActive, object: nil, queue: .main) { [weak self] _ in
                 guard let self else {
@@ -202,6 +217,7 @@ internal class AppRunner {
                 }
             }
         ]
+        #endif
     }
 
     private static func makeTestNotificationCenterProvider() -> NotificationCenterProvider {
@@ -212,6 +228,7 @@ internal class AppRunner {
         #endif
     }
 
+    #if !os(macOS)
     /// Simulates transition to the active state.
     func transitionToActive() {
         precondition(currentState != .active, "The app is already ACTIVE")
@@ -229,6 +246,65 @@ internal class AppRunner {
         }
         notificationCenterProvider.applicationCenter.post(name: ApplicationNotifications.didEnterBackground, object: nil)
     }
+    #else
+    /// Simulates transition to the active state.
+    func transitionToActive() {
+        precondition(currentState != .active, "The app is already ACTIVE")
+        appStateProvider.current = .active
+        appLaunchHandler.simulateDidBecomeActive(date: dateProvider.now)
+        notificationCenterProvider.applicationCenter.post(name: ApplicationNotifications.didBecomeActive, object: nil)
+        assertSDKAppState(.active)
+    }
+
+    /// Simulates transition to the inactive state, when another app becomes active.
+    func transitionToInactive() {
+        precondition(currentState == .active, "The app is not ACTIVE")
+        appStateProvider.current = .inactive
+        notificationCenterProvider.applicationCenter.post(name: ApplicationNotifications.didResignActive, object: nil)
+        assertSDKAppState(.inactive)
+    }
+
+    /// Simulates the user hiding the app.
+    func hide() {
+        precondition(currentState != .hidden, "The app is already HIDDEN")
+        appStateProvider.current = .hidden
+        notificationCenterProvider.applicationCenter.post(name: ApplicationNotifications.didHide, object: nil)
+        assertSDKAppState(.hidden)
+    }
+
+    /// Simulates the lock screen showing while the app is active.
+    func lockScreen() {
+        precondition(currentState == .active, "The app is not ACTIVE")
+        appStateProvider.current = .lockScreen
+        notificationCenterProvider.applicationCenter.post(name: ApplicationNotifications.didResignActive, object: nil)
+        assertSDKAppState(.lockScreen)
+    }
+
+    /// Simulates the Mac going to sleep. The app keeps its state, but the SDK reports SLEEPING until `systemDidWake()`.
+    func systemWillSleep() {
+        notificationCenterProvider.workspaceCenter.post(name: WorkspaceNotifications.willSleep, object: nil)
+        assertSDKAppState(.sleeping)
+    }
+
+    /// Simulates the Mac waking up from sleep.
+    func systemDidWake() {
+        notificationCenterProvider.workspaceCenter.post(name: WorkspaceNotifications.didWake, object: nil)
+        assertSDKAppState(currentState)
+    }
+
+    /// Checks that the SDK received the transition. On macOS `isRunningInForeground` is always `true`, so the RUM
+    /// assertions pass even if the SDK misses a state change.
+    private func assertSDKAppState(_ expected: AppState) {
+        guard let datadogCore else {
+            return // The SDK is not initialized yet.
+        }
+        XCTAssertEqual(
+            datadogCore.contextProvider.read().applicationStateHistory.currentState,
+            expected,
+            "The SDK did not receive the app state transition"
+        )
+    }
+    #endif
 
     /// Returns the current simulated app state.
     var currentState: AppState { appStateProvider.current }
@@ -254,27 +330,42 @@ internal class AppRunner {
 
     /// Simulates the first frame of an app launch.
     func displayFirstFrame(after interval: TimeInterval) {
-        #if !os(watchOS)
+        #if os(macOS)
+        // On macOS, the SDK takes the first update of a visible window as the initial display.
+        let window = NSWindow(contentRect: .zero, styleMask: [], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.orderFront(nil)
+        firstWindow = window
+        notificationCenterProvider.applicationCenter.post(name: NSWindow.didUpdateNotification, object: window)
+        #elseif !os(watchOS)
         self.frameInfoProvider.triggerCallback(interval: interval)
         #endif
     }
 
     #if !os(watchOS)
-    private var lastAppearedViewController: UIViewController?
+    private var lastAppearedViewController: DDViewController?
 
     /// Simulates `viewDidAppear()` for a given view controller.
     /// If another view controller had previously appeared, it will automatically simulate `viewDidDisappear()` for it.
-    func viewDidAppear(vc: UIViewController) {
+    func viewDidAppear(vc: DDViewController) {
         if let lastAppearedViewController {
             viewDidDisappear(vc: lastAppearedViewController)
         }
+        #if os(macOS)
+        vc.viewDidAppear()
+        #else
         vc.viewDidAppear(true)
+        #endif
         lastAppearedViewController = vc
     }
 
     /// Simulates `viewDidDisappear()` for a given view controller.
-    func viewDidDisappear(vc: UIViewController) {
+    func viewDidDisappear(vc: DDViewController) {
+        #if os(macOS)
+        vc.viewDidDisappear()
+        #else
         vc.viewDidDisappear(true)
+        #endif
         if lastAppearedViewController === vc {
             lastAppearedViewController = nil
         }
@@ -298,9 +389,9 @@ internal class AppRunner {
         config.serverDateProvider = ServerDateProviderMock()
         sdkSetup(&config)
         do {
-            core = DatadogCoreProxy(
-                core: try DatadogCore(configuration: config, trackingConsent: .granted, instanceName: .mockAny())
-            )
+            let datadogCore = try DatadogCore(configuration: config, trackingConsent: .granted, instanceName: .mockAny())
+            self.datadogCore = datadogCore
+            core = DatadogCoreProxy(core: datadogCore)
         } catch {
             preconditionFailure("\(error)")
         }
@@ -320,7 +411,7 @@ internal class AppRunner {
         self.mediaTimeProvider = mediaTimeProvider
         config.mediaTimeProvider = mediaTimeProvider
         config.notificationCenterProvider = notificationCenterProvider
-        #if !os(watchOS)
+        #if canImport(UIKit) && !os(watchOS)
         config.frameInfoProviderFactory = { [weak self] in
             let frameInfoProvider = FrameInfoProviderMock(target: $0, selector: $1)
             self?.frameInfoProvider = frameInfoProvider

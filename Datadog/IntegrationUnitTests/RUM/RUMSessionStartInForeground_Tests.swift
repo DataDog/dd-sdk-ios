@@ -12,6 +12,8 @@ import TestUtilities
 @testable import DatadogCore
 @testable import DatadogRUM
 
+// These scenarios rely on the iOS app lifecycle (background, prewarm), which macOS doesn't have.
+#if !os(macOS)
 /// Mirrors `RUMSessionStartInForegroundTests` with `featureFlags[.viewUpdates] = true`.
 class RUMSessionStartInForeground_Tests: RUMSessionTestsBase {
     private func withViewUpdates(_ rumSetup: AppRunner.RUMSetup? = nil) -> AppRunner.RUMSetup {
@@ -1260,3 +1262,4 @@ class RUMSessionStartInForeground_Tests: RUMSessionTestsBase {
         #endif
     }
 }
+#endif

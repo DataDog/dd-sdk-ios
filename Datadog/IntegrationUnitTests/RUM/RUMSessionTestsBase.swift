@@ -73,7 +73,7 @@ class RUMSessionTestsBase: XCTestCase {
     }
 
     #if !os(watchOS)
-    /// Starts `"user_app_launch"` session with `ApplicationLaunch` view succeeded by automatic (UIKit-instrumented)
+    /// Starts `"user_app_launch"` session with `ApplicationLaunch` view succeeded by automatic (UIKit or AppKit-instrumented)
     /// view started when app becomes ACTIVE.
     /// ```
     /// [FG:ApplicationLaunch] --> [FG:AutomaticView]
@@ -83,9 +83,15 @@ class RUMSessionTestsBase: XCTestCase {
     func userSessionWithAutomaticView(rumSetup: AppRunner.RUMSetup? = nil) -> AppRun {
         let view = createMockView(viewControllerClassName: automaticViewName)
         return userSession { rumConfig in
+            #if os(macOS)
+            rumConfig.appKitViewsPredicate = DefaultAppKitRUMViewsPredicate()
+            rumSetup?(&rumConfig)
+            precondition(rumConfig.appKitViewsPredicate is DefaultAppKitRUMViewsPredicate)
+            #else
             rumConfig.uiKitViewsPredicate = DefaultUIKitRUMViewsPredicate()
             rumSetup?(&rumConfig)
             precondition(rumConfig.uiKitViewsPredicate is DefaultUIKitRUMViewsPredicate)
+            #endif
         }
         .and(.startAutomaticView(after: 0, viewController: view))
     }
@@ -101,6 +107,8 @@ class RUMSessionTestsBase: XCTestCase {
             .and(.startManualView(after: 0, viewName: manualViewName))
     }
 
+    // macOS has no background state, so apps are never launched in the background or prewarmed.
+    #if !os(macOS)
     // MARK: - Starting session with "background_launch" precondition
 
     /// Starts `"background_launch"` session without starting `Background` view.
@@ -159,4 +167,5 @@ class RUMSessionTestsBase: XCTestCase {
             }))
             .and(.trackResource(after: resourceStartAfter, duration: resourceDuration))
     }
+    #endif
 }

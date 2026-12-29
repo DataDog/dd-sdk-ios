@@ -41,7 +41,7 @@ class ApplicationStatePublisherTests: XCTestCase {
             appStateHistory: .mockWith(initialState: .active, date: dateProvider.now),
             applicationNotificationCenter: appNotificationCenter,
             workspaceNotificationCenter: wsNotificationCenter,
-            applicationStateProvider: applicationStateProvider,
+            appStateProvider: DefaultAppStateProvider(applicationStateProvider: applicationStateProvider),
             dateProvider: dateProvider
         )
 

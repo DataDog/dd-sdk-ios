@@ -118,6 +118,20 @@
                ReferencedContainer = "container:Datadog.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "NO"
+            buildForProfiling = "NO"
+            buildForArchiving = "NO"
+            buildForAnalyzing = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "118247B32D908BEF00E3D16F"
+               BuildableName = "DatadogIntegrationTests.xctest"
+               BlueprintName = "DatadogIntegrationTests"
+               ReferencedContainer = "container:Datadog.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
    <TestAction
@@ -129,6 +143,9 @@
          <TestPlanReference
             reference = "container:TestPlans/UnitTests-macOS.xctestplan"
             default = "YES">
+         </TestPlanReference>
+         <TestPlanReference
+            reference = "container:TestPlans/IntegrationTests.xctestplan">
          </TestPlanReference>
       </TestPlans>
    </TestAction>
