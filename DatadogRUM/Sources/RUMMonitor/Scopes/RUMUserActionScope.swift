@@ -111,7 +111,11 @@ internal class RUMUserActionScope: RUMScope, RUMContextProvider {
 
     func process(command: RUMCommand, context: DatadogContext, writer: Writer) -> Bool {
         if let expirationTime = possibleExpirationTime(currentTime: command.time), allResourcesCompletedLoading() {
-            // Stop user action due to timeout
+            // Stop user action due to timeout. Only a continuous action has a stop of its own: the attributes
+            // of any other command belong to another action, so the command only provides global attributes.
+            if isContinuous, command is RUMStopUserActionCommand {
+                attributes.merge(command.attributes) { $1 }
+            }
             sendActionEvent(completionTime: expirationTime, on: command, context: context, writer: writer)
             return false
         }
@@ -130,6 +134,7 @@ internal class RUMUserActionScope: RUMScope, RUMContextProvider {
         case let command as RUMStopUserActionCommand:
             name = command.name ?? name
             actionType = command.actionType
+            attributes.merge(command.attributes) { $1 }
             sendActionEvent(completionTime: command.time, on: command, context: context, writer: writer)
             return false
         case is RUMStartResourceCommand:
@@ -154,10 +159,6 @@ internal class RUMUserActionScope: RUMScope, RUMContextProvider {
     // MARK: - Sending RUM Events
 
     private func sendActionEvent(completionTime: Date, on command: RUMCommand, context: DatadogContext, writer: Writer) {
-        if command is RUMUserActionCommand {
-            attributes.merge(command.attributes) { $1 }
-        }
-
         var frustrations: [RUMActionEvent.Action.Frustration.FrustrationType]? = nil
         if dependencies.trackFrustrations, errorsCount > 0, actionType == errorFrustrationAction {
             frustrations = [errorFrustrationType]

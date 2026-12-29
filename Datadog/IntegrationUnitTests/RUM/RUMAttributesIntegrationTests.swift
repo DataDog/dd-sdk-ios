@@ -887,6 +887,7 @@ final class RUMAttributesIntegrationTests: XCTestCase {
 
     func testGlobalAttributes_areAddedToActionEvents() throws {
         // Given
+        rumConfig.dateProvider = DateProviderMock() // Fixed time, so the action can't expire before `stopAction`
         RUM.enable(with: rumConfig, in: core)
 
         let monitor = RUMMonitor.shared(in: core)
@@ -894,7 +895,7 @@ final class RUMAttributesIntegrationTests: XCTestCase {
         // When
         monitor.addAttribute(forKey: "sameKey", value: "value1")
         monitor.addAction(type: .custom, name: "drag")
-        monitor.addAction(type: .swipe, name: "swipe up")
+        monitor.startAction(type: .swipe, name: "swipe up")
         monitor.addAttribute(forKey: "key2", value: "value2")
         monitor.stopAction(type: .swipe, name: "swipe up", attributes: ["sameKey": "value3"] )
 
@@ -985,6 +986,174 @@ final class RUMAttributesIntegrationTests: XCTestCase {
         XCTAssertEqual(firstActionEvent.numberOfAttributes, 2)
         XCTAssertEqual(firstActionEvent.attribute(forKey: "actionKey"), "actionValue")
         XCTAssertEqual(firstActionEvent.attribute(forKey: "globalKey"), "globalValue")
+    }
+
+    func testExpiredDiscreteUserAction_doesNotGetAttributesOfNextDiscreteAction() throws {
+        // Given
+        let rumTime = DateProviderMock()
+        rumConfig.dateProvider = rumTime
+
+        RUM.enable(with: rumConfig, in: core)
+
+        let monitor = RUMMonitor.shared(in: core)
+
+        // When
+        monitor.addAction(type: .tap, name: "first", attributes: ["sameKey": "first", "firstKey": "firstValue"])
+        rumTime.now += 0.2.seconds // The discrete action timeout duration is 0.1 seconds
+        monitor.addAction(type: .tap, name: "second", attributes: ["sameKey": "second", "secondKey": "secondValue"]) // Stops the first action
+
+        // Then
+        let firstActionEvent = try actionEvent(named: "first")
+        XCTAssertEqual(firstActionEvent.numberOfAttributes, 2)
+        XCTAssertEqual(firstActionEvent.attribute(forKey: "sameKey"), "first")
+        XCTAssertEqual(firstActionEvent.attribute(forKey: "firstKey"), "firstValue")
+    }
+
+    func testExpiredDiscreteUserAction_doesNotGetAttributesOfNextCustomAction() throws {
+        // Given
+        let rumTime = DateProviderMock()
+        rumConfig.dateProvider = rumTime
+
+        RUM.enable(with: rumConfig, in: core)
+
+        let monitor = RUMMonitor.shared(in: core)
+
+        // When
+        monitor.addAction(type: .tap, name: "first", attributes: ["sameKey": "first", "firstKey": "firstValue"])
+        rumTime.now += 0.2.seconds // The discrete action timeout duration is 0.1 seconds
+        monitor.addAction(type: .custom, name: "second", attributes: ["sameKey": "second", "secondKey": "secondValue"]) // Stops the first action
+
+        // Then
+        let firstActionEvent = try actionEvent(named: "first")
+        XCTAssertEqual(firstActionEvent.numberOfAttributes, 2)
+        XCTAssertEqual(firstActionEvent.attribute(forKey: "sameKey"), "first")
+        XCTAssertEqual(firstActionEvent.attribute(forKey: "firstKey"), "firstValue")
+    }
+
+    func testExpiredDiscreteUserAction_doesNotGetAttributesOfNextContinuousAction() throws {
+        // Given
+        let rumTime = DateProviderMock()
+        rumConfig.dateProvider = rumTime
+
+        RUM.enable(with: rumConfig, in: core)
+
+        let monitor = RUMMonitor.shared(in: core)
+
+        // When
+        monitor.addAction(type: .swipe, name: "first", attributes: ["sameKey": "first", "firstKey": "firstValue"])
+        rumTime.now += 0.2.seconds // The discrete action timeout duration is 0.1 seconds
+        monitor.startAction(type: .scroll, name: "second", attributes: ["sameKey": "second", "secondKey": "secondValue"]) // Stops the first action
+
+        // Then
+        let firstActionEvent = try actionEvent(named: "first")
+        XCTAssertEqual(firstActionEvent.numberOfAttributes, 2)
+        XCTAssertEqual(firstActionEvent.attribute(forKey: "sameKey"), "first")
+        XCTAssertEqual(firstActionEvent.attribute(forKey: "firstKey"), "firstValue")
+    }
+
+    func testExpiredDiscreteUserAction_doesNotGetAttributesOfStopActionForDroppedAction() throws {
+        // Given
+        let rumTime = DateProviderMock()
+        rumConfig.dateProvider = rumTime
+
+        RUM.enable(with: rumConfig, in: core)
+
+        let monitor = RUMMonitor.shared(in: core)
+
+        // When
+        monitor.addAction(type: .tap, name: "first", attributes: ["sameKey": "first", "firstKey": "firstValue"])
+        rumTime.now += 0.05.seconds
+        monitor.startAction(type: .scroll, name: "dropped", attributes: ["droppedKey": "droppedValue"]) // Dropped, as the first action is still active
+        rumTime.now += 0.2.seconds // The discrete action timeout duration is 0.1 seconds
+        monitor.stopAction(type: .scroll, name: "dropped", attributes: ["sameKey": "stop", "stopKey": "stopValue"]) // Stops the first action
+
+        // Then
+        let firstActionEvent = try actionEvent(named: "first")
+        XCTAssertEqual(firstActionEvent.numberOfAttributes, 2)
+        XCTAssertEqual(firstActionEvent.attribute(forKey: "sameKey"), "first")
+        XCTAssertEqual(firstActionEvent.attribute(forKey: "firstKey"), "firstValue")
+    }
+
+    func testExpiredContinuousUserAction_doesNotGetAttributesOfNextDiscreteAction() throws {
+        // Given
+        let rumTime = DateProviderMock()
+        rumConfig.dateProvider = rumTime
+
+        RUM.enable(with: rumConfig, in: core)
+
+        let monitor = RUMMonitor.shared(in: core)
+
+        // When
+        monitor.startAction(type: .scroll, name: "first", attributes: ["sameKey": "first", "firstKey": "firstValue"])
+        rumTime.now += 11.seconds // The continuous action timeout duration is 10 seconds
+        monitor.addAction(type: .tap, name: "second", attributes: ["sameKey": "second", "secondKey": "secondValue"]) // Stops the first action
+
+        // Then
+        let firstActionEvent = try actionEvent(named: "first")
+        XCTAssertEqual(firstActionEvent.numberOfAttributes, 2)
+        XCTAssertEqual(firstActionEvent.attribute(forKey: "sameKey"), "first")
+        XCTAssertEqual(firstActionEvent.attribute(forKey: "firstKey"), "firstValue")
+    }
+
+    func testExpiredContinuousUserAction_doesNotGetAttributesOfNextContinuousAction() throws {
+        // Given
+        let rumTime = DateProviderMock()
+        rumConfig.dateProvider = rumTime
+
+        RUM.enable(with: rumConfig, in: core)
+
+        let monitor = RUMMonitor.shared(in: core)
+
+        // When
+        monitor.startAction(type: .scroll, name: "first", attributes: ["sameKey": "first", "firstKey": "firstValue"])
+        rumTime.now += 11.seconds // The continuous action timeout duration is 10 seconds
+        monitor.startAction(type: .swipe, name: "second", attributes: ["sameKey": "second", "secondKey": "secondValue"]) // Stops the first action
+
+        // Then
+        let firstActionEvent = try actionEvent(named: "first")
+        XCTAssertEqual(firstActionEvent.numberOfAttributes, 2)
+        XCTAssertEqual(firstActionEvent.attribute(forKey: "sameKey"), "first")
+        XCTAssertEqual(firstActionEvent.attribute(forKey: "firstKey"), "firstValue")
+    }
+
+    func testExpiredDiscreteUserAction_doesNotGetAttributesOfNextResource() throws {
+        // Given
+        let rumTime = DateProviderMock()
+        rumConfig.dateProvider = rumTime
+
+        RUM.enable(with: rumConfig, in: core)
+
+        let monitor = RUMMonitor.shared(in: core)
+
+        // When
+        monitor.addAction(type: .tap, name: "first", attributes: ["sameKey": "first", "firstKey": "firstValue"])
+        rumTime.now += 0.2.seconds // The discrete action timeout duration is 0.1 seconds
+        monitor.startResource(resourceKey: "resource", url: .mockRandom(), attributes: ["sameKey": "resource", "resourceKey": "resourceValue"]) // Stops the first action
+
+        // Then
+        let firstActionEvent = try actionEvent(named: "first")
+        XCTAssertEqual(firstActionEvent.numberOfAttributes, 2)
+        XCTAssertEqual(firstActionEvent.attribute(forKey: "sameKey"), "first")
+        XCTAssertEqual(firstActionEvent.attribute(forKey: "firstKey"), "firstValue")
+    }
+
+    func testStopActionAttributes_areAddedToContinuousUserAction() throws {
+        // Given
+        rumConfig.dateProvider = DateProviderMock() // Fixed time, so the action can't expire before `stopAction`
+        RUM.enable(with: rumConfig, in: core)
+
+        let monitor = RUMMonitor.shared(in: core)
+
+        // When
+        monitor.startAction(type: .scroll, name: "scroll", attributes: ["sameKey": "start", "startKey": "startValue"])
+        monitor.stopAction(type: .scroll, name: "scroll", attributes: ["sameKey": "stop", "stopKey": "stopValue"])
+
+        // Then
+        let actionEvent = try actionEvent(named: "scroll")
+        XCTAssertEqual(actionEvent.numberOfAttributes, 3)
+        XCTAssertEqual(actionEvent.attribute(forKey: "sameKey"), "stop")
+        XCTAssertEqual(actionEvent.attribute(forKey: "startKey"), "startValue")
+        XCTAssertEqual(actionEvent.attribute(forKey: "stopKey"), "stopValue")
     }
 
     func testWhenViewReceivesActions_theViewAttributesAreNotUpdated_withActionAttributes() throws {
@@ -1169,6 +1338,19 @@ final class RUMAttributesIntegrationTests: XCTestCase {
         XCTAssertEqual(lastResourceEvent.numberOfAttributes, 2)
         XCTAssertEqual(lastResourceEvent.attribute(forKey: "key3"), "value3")
         XCTAssertEqual(lastResourceEvent.attribute(forKey: "sameKey"), "value4")
+    }
+
+    // MARK: - Helpers
+
+    /// Returns the single action event with the given name, sent in the `ApplicationLaunchView`.
+    private func actionEvent(named name: String) throws -> RUMActionEvent {
+        let session = try RUMSessionMatcher
+            .groupMatchersBySessions(try core.waitAndReturnRUMEventMatchers())
+            .takeSingle()
+        let applicationView = try XCTUnwrap(session.views.first(where: { $0.isApplicationLaunchView() }))
+        let events = applicationView.actionEvents.filter { $0.action.target?.name == name }
+        XCTAssertEqual(events.count, 1, "Expected one action event named '\(name)'")
+        return try XCTUnwrap(events.first)
     }
 }
 
