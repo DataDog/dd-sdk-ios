@@ -170,7 +170,8 @@ let package = Package(
             dependencies: [
                 .target(name: "DatadogInternal"),
                 .product(name: "Recording", package: "KSCrash"),
-                .product(name: "Filters", package: "KSCrash")
+                .product(name: "Filters", package: "KSCrash"),
+                .target(name: "DatadogCrashReportingPrivate")
             ],
             path: "DatadogCrashReporting",
             sources: ["Sources"],
@@ -178,9 +179,14 @@ let package = Package(
                 .copy("Resources/PrivacyInfo.xcprivacy")
             ]
         ),
+        .target(
+            name: "DatadogCrashReportingPrivate",
+            path: "DatadogCrashReporting/Private"
+        ),
         .testTarget(
             name: "DatadogCrashReportingTests",
             dependencies: [
+                .target(name: "DatadogCrashReportingPrivate"),
                 .target(name: "DatadogCrashReporting"),
                 .target(name: "TestUtilities"),
             ],
