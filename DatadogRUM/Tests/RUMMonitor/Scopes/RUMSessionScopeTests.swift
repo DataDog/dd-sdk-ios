@@ -99,6 +99,47 @@ class RUMSessionScopeTests: XCTestCase {
         XCTAssertEqual(scope.endReason, .timeOut)
     }
 
+    /// Creates a sampled session that is stopped while a Resource is still pending, so it is kept.
+    private func createStoppedSessionKeptByPendingResource(clock: MonotonicClockMock) -> RUMSessionScope {
+        let scope = RUMSessionScope.mockWith(parent: parent, dependencies: .mockWith(samplingRate: 100, monotonicClock: clock))
+        _ = scope.process(command: RUMStartViewCommand.mockAny(), context: context, writer: writer)
+        _ = scope.process(command: RUMStartResourceCommand.mockWith(resourceKey: "pending-resource"), context: context, writer: writer)
+        XCTAssertTrue(scope.process(command: RUMStopSessionCommand.mockAny(), context: context, writer: writer))
+        return scope
+    }
+
+    func testGivenStoppedSessionKeptByPendingResource_whenItTimesOut_itEndsWithStopReason() {
+        // Given
+        let clock = MonotonicClockMock()
+        let scope = createStoppedSessionKeptByPendingResource(clock: clock)
+
+        // When
+        clock.advance(by: RUMSessionScope.Constants.sessionTimeoutDuration)
+        let isKept = scope.process(command: RUMCommandMock(isUserInteraction: true), context: context, writer: writer)
+
+        // Then
+        XCTAssertFalse(isKept)
+        XCTAssertEqual(scope.endReason, .stopAPI)
+    }
+
+    func testGivenStoppedSessionKeptByPendingResource_whenItReachesMaxDuration_itEndsWithStopReason() {
+        // Given
+        let clock = MonotonicClockMock()
+        let scope = createStoppedSessionKeptByPendingResource(clock: clock)
+        while clock.elapsedTime + RUMSessionScope.Constants.sessionTimeoutDuration - 1 < RUMSessionScope.Constants.sessionMaxDuration {
+            clock.advance(by: RUMSessionScope.Constants.sessionTimeoutDuration - 1)
+            XCTAssertTrue(scope.process(command: RUMCommandMock(isUserInteraction: true), context: context, writer: writer))
+        }
+
+        // When
+        clock.advance(by: RUMSessionScope.Constants.sessionMaxDuration - clock.elapsedTime)
+        let isKept = scope.process(command: RUMCommandMock(isUserInteraction: true), context: context, writer: writer)
+
+        // Then
+        XCTAssertFalse(isKept)
+        XCTAssertEqual(scope.endReason, .stopAPI)
+    }
+
     func testWhenOlderInteractionIsProcessed_itDoesNotMoveInactivityBackwards() {
         let scope = RUMSessionScope.mockWith()
         _ = scope.process(command: RUMCommandMock(isUserInteraction: true), monotonicTime: 10, context: context, writer: writer)

@@ -381,6 +381,110 @@ class RUMApplicationScopeTests: XCTestCase {
         XCTAssertEqual(scope.activeSession?.sessionUUID, secondSession.sessionUUID)
     }
 
+    // MARK: - Stopped Session Kept By A Pending Resource
+
+    /// Stops a session that has a pending Resource, then starts the next session with a view.
+    private func createScopeWithStoppedSessionKeptByPendingResource(
+        _ currentTime: inout Date,
+        dependencies: RUMScopeDependencies = .mockWith(samplingRate: 100),
+        resourceKey: String = "pending-resource"
+    ) -> RUMApplicationScope {
+        let scope = createRUMApplicationScope(dependencies: dependencies)
+        _ = scope.process(command: RUMStartViewCommand.mockWith(time: currentTime, name: "stopped session view"), context: .mockAny(), writer: writer)
+        _ = scope.process(command: RUMStartResourceCommand.mockWith(resourceKey: resourceKey, time: currentTime), context: .mockAny(), writer: writer)
+        advance(&currentTime, by: 1)
+        _ = scope.process(command: RUMStopSessionCommand.mockWith(time: currentTime), context: .mockAny(), writer: writer)
+        advance(&currentTime, by: 1)
+        _ = scope.process(command: RUMStartViewCommand.mockWith(time: currentTime, name: "next session view"), context: .mockAny(), writer: writer)
+        return scope
+    }
+
+    func testGivenStoppedSessionKeptByPendingResource_whenItTimesOut_itKeepsOneActiveSession() throws {
+        // Given
+        var currentTime = Date()
+        let scope = createScopeWithStoppedSessionKeptByPendingResource(&currentTime)
+        XCTAssertEqual(scope.sessionScopes.count, 2)
+
+        // When
+        advance(&currentTime, by: RUMSessionScope.Constants.sessionTimeoutDuration)
+        _ = scope.process(command: RUMCommandMock(time: currentTime, isUserInteraction: true), context: .mockAny(), writer: writer)
+
+        // Then
+        XCTAssertEqual(scope.sessionScopes.count, 1)
+        XCTAssertTrue(try XCTUnwrap(scope.sessionScopes.first).isActive)
+    }
+
+    func testGivenStoppedSessionKeptByPendingResource_whenItReachesMaxDuration_itKeepsTheNextSessionOnly() throws {
+        // Given
+        var currentTime = Date()
+        let scope = createScopeWithStoppedSessionKeptByPendingResource(&currentTime)
+        let nextSessionID = try XCTUnwrap(scope.activeSession?.sessionUUID)
+
+        // When
+        let maxDuration = RUMSessionScope.Constants.sessionMaxDuration
+        while monotonicClock.elapsedTime < maxDuration {
+            advance(&currentTime, by: min(RUMSessionScope.Constants.sessionTimeoutDuration / 2, maxDuration - monotonicClock.elapsedTime))
+            _ = scope.process(command: RUMCommandMock(time: currentTime, isUserInteraction: true), context: .mockAny(), writer: writer)
+        }
+
+        // Then
+        XCTAssertEqual(scope.sessionScopes.count, 1)
+        XCTAssertEqual(scope.activeSession?.sessionUUID, nextSessionID)
+    }
+
+    func testGivenStoppedSessionKeptByPendingResource_whenItTimesOut_itWritesNextViewsUnderOneSession() throws {
+        // Given
+        var currentTime = Date()
+        let scope = createScopeWithStoppedSessionKeptByPendingResource(&currentTime)
+
+        // When
+        advance(&currentTime, by: RUMSessionScope.Constants.sessionTimeoutDuration)
+        _ = scope.process(command: RUMStartViewCommand.mockWith(time: currentTime, name: "view after timeout"), context: .mockAny(), writer: writer)
+
+        // Then
+        let viewEvents = writer.events(ofType: RUMViewEvent.self).filter { $0.view.name == "view after timeout" }
+        XCTAssertFalse(viewEvents.isEmpty)
+        XCTAssertEqual(Set(viewEvents.map { $0.session.id }), [try XCTUnwrap(scope.activeSession).sessionUUID.toRUMDataFormat])
+    }
+
+    func testGivenStoppedSessionDroppedWithPendingResource_whenTheResourceCompletes_itDoesNotCountInNextSessionAction() throws {
+        // Given
+        var currentTime = Date()
+        let resourceKey = "dropped-resource"
+        let scope = createScopeWithStoppedSessionKeptByPendingResource(
+            &currentTime,
+            dependencies: .mockWith(samplingRate: 100, trackFrustrations: true),
+            resourceKey: resourceKey
+        )
+        advance(&currentTime, by: RUMSessionScope.Constants.sessionTimeoutDuration)
+        _ = scope.process(command: RUMStartViewCommand.mockWith(time: currentTime, name: "view after timeout"), context: .mockAny(), writer: writer)
+        XCTAssertEqual(scope.sessionScopes.count, 1)
+
+        // When
+        _ = scope.process(
+            command: RUMStartUserActionCommand.mockWith(time: currentTime.addingTimeInterval(0.010), actionType: resourceActionType, name: "next session action"),
+            context: .mockAny(),
+            writer: writer
+        )
+        _ = scope.process(
+            command: RUMStopResourceCommand.mockWith(resourceKey: resourceKey, time: currentTime.addingTimeInterval(0.020), kind: .native, httpStatusCode: 500),
+            context: .mockAny(),
+            writer: writer
+        )
+        _ = scope.process(
+            command: RUMStopUserActionCommand.mockWith(time: currentTime.addingTimeInterval(0.030), actionType: resourceActionType),
+            context: .mockAny(),
+            writer: writer
+        )
+
+        // Then
+        let action = try XCTUnwrap(writer.events(ofType: RUMActionEvent.self).last)
+        XCTAssertEqual(action.action.target?.name, "next session action")
+        XCTAssertEqual(try XCTUnwrap(action.action.resource).count, 0)
+        XCTAssertEqual(try XCTUnwrap(action.action.error).count, 0)
+        XCTAssertNil(action.action.frustration)
+    }
+
     // MARK: - Starting Session With Different Preconditions
 
     func testGivenAppLaunchInForegroundAndNoPrewarming_whenInitialSessionIsStarted() throws {

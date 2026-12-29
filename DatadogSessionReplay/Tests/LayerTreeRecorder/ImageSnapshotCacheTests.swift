@@ -201,6 +201,7 @@ struct ImageSnapshotCacheTests {
                 ),
                 isOpaque: layer.isOpaque,
                 hasContents: false,
+                deferredMaskReplayID: nil,
                 dependencies: [],
                 hasChanges: false,
                 textAndInputPrivacyLevel: .maskAll,

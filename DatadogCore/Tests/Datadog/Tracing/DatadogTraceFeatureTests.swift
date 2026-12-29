@@ -234,7 +234,8 @@ class DatadogTraceFeatureTests: XCTestCase {
             core.set(trackingConsent: .granted)
             stats.flushStats(.teardown)
             core.flush()
-            stats.record(.mockWith(resource: "after-grant", startTime: 0, duration: 100))
+            let grantRevision = core.contextProvider.read().trackingConsentRevision // spans carry the consent revision they are written under
+            stats.record(.mockWith(resource: "after-grant", startTime: 0, duration: 100, trackingConsentRevision: grantRevision))
             core.flushAndTearDown()
 
             // Then

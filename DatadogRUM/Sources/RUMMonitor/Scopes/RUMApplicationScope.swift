@@ -28,9 +28,10 @@ internal class RUMApplicationScope: RUMScope, RUMContextProvider {
     /// The end reason from the last active session. Used as "start reason" for the new session.
     private var lastSessionEndReason: RUMSessionScope.EndReason?
 
-    /// Keys of Resources still pending when the last session expired. The first manual completion of each key
-    /// that no tracked view owns is the expired Resource's, so it must not update actions in the next session.
-    /// A reused key keeps its entry. Only the last expired session is kept to bound this set.
+    /// Keys of Resources still pending when the last session expired, or when a stopped session was dropped before
+    /// they completed. The first manual completion of each key that no tracked view owns is the dropped Resource's,
+    /// so it must not update actions in the next session. A reused key keeps its entry. Only the sessions dropped by
+    /// the last such command are kept to bound this set.
     private var expiredSessionResourceKeys: Set<String> = []
 
     var activeSession: RUMSessionScope? {
@@ -179,6 +180,10 @@ internal class RUMApplicationScope: RUMScope, RUMContextProvider {
             expiredSessionResourceKeys.remove(completion.resourceKey)
         }
 
+        // Keys of the Resources dropped with the sessions this command ends. A stopped session and the next one can
+        // end on the same command, so their keys are merged rather than replaced by the last one.
+        var droppedResourceKeys: Set<String>?
+
         // Can't use scope(byPropagating:context:writer) because of the extra step in looking for sessions
         // that need a refresh
         sessionScopes = sessionScopes.compactMap({ scope in
@@ -206,12 +211,7 @@ internal class RUMApplicationScope: RUMScope, RUMContextProvider {
             switch endReason {
             case .timeOut, .maxDuration:
                 applicationState.wasPreviousSessionStopped = false
-                // Expired sessions are dropped with their pending Resources, except one this command completes.
-                var pendingResourceKeys = Set(scope.viewScopes.flatMap { $0.resourceScopes.keys })
-                if let completion = command as? RUMResourceCompletionCommand {
-                    pendingResourceKeys.remove(completion.resourceKey)
-                }
-                expiredSessionResourceKeys = pendingResourceKeys
+                droppedResourceKeys = (droppedResourceKeys ?? []).union(pendingResourceKeys(of: scope, droppedOn: command))
                 if !(command is RUMHandleAppLifecycleEventCommand) {
                     // Replace this session scope with the scope for refreshed session:
                     return refresh(expiredSession: scope, on: command, monotonicTime: monotonicTime, context: context, writer: writer)
@@ -222,9 +222,18 @@ internal class RUMApplicationScope: RUMScope, RUMContextProvider {
             case .stopAPI:
                 // Remove this session scope (a new on will be started upon receiving user interaction):
                 applicationState.wasPreviousSessionStopped = true
+                // A stopped session that timed out or expired still has pending Resources. A stopped session that
+                // finished its last Resource has none, so it keeps the keys of the last expired session.
+                let pendingResourceKeys = pendingResourceKeys(of: scope, droppedOn: command)
+                if !pendingResourceKeys.isEmpty {
+                    droppedResourceKeys = (droppedResourceKeys ?? []).union(pendingResourceKeys)
+                }
                 return nil
             }
         })
+        if let droppedResourceKeys {
+            expiredSessionResourceKeys = droppedResourceKeys
+        }
 
         // Sanity telemetry, only end up with one active session
         let activeSessions = sessionScopes.filter { $0.isActive }
@@ -240,6 +249,15 @@ internal class RUMApplicationScope: RUMScope, RUMContextProvider {
     }
 
     // MARK: - Private
+
+    /// Keys of the Resources a session is dropped with, except the one completed by the command that drops it.
+    private func pendingResourceKeys(of session: RUMSessionScope, droppedOn command: RUMCommand) -> Set<String> {
+        var keys = Set(session.viewScopes.flatMap { $0.resourceScopes.keys })
+        if let completion = command as? RUMResourceCompletionCommand {
+            keys.remove(completion.resourceKey)
+        }
+        return keys
+    }
 
     /// Sanity count to make sure initial session is created only once.
     private var didCreateInitialSessionCount = 0

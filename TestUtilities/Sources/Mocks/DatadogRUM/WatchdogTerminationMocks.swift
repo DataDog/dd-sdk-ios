@@ -96,7 +96,8 @@ extension WatchdogTerminationReporter: RandomMockable {
         .init(
             featureScope: FeatureScopeMock(),
             dateProvider: DateProviderMock(),
-            uuidGenerator: RUMUUIDGeneratorMock()
+            uuidGenerator: RUMUUIDGeneratorMock(),
+            eventsMapper: .mockNoOp()
         )
     }
 }

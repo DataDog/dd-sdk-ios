@@ -31,6 +31,7 @@
 		5BBEC0493064081900D05D8B /* four-colors.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = 5BBEC0483064081900D05D8B /* four-colors.mp4 */; };
 		5BBEC04B3064081D00D05D8B /* README.md in Resources */ = {isa = PBXBuildFile; fileRef = 5BBEC04A3064081D00D05D8B /* README.md */; };
 		5BBEC04D3064091600D05D8B /* VideoPlayerFixtureView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BBEC04C3064091600D05D8B /* VideoPlayerFixtureView.swift */; };
+		5BED185230CC3D8A00416FE4 /* BlurredBackdropImageFixtureView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BED185130CC3D8A00416FE4 /* BlurredBackdropImageFixtureView.swift */; };
 		614396642A5E8C0600197326 /* Environment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 614396632A5E8C0600197326 /* Environment.swift */; };
 		614396652A5E8C0600197326 /* Environment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 614396632A5E8C0600197326 /* Environment.swift */; };
 		619C49B429952E12006B66A6 /* SnapshotTestCase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 619C49B329952E12006B66A6 /* SnapshotTestCase.swift */; };
@@ -106,6 +107,7 @@
 		5BBEC0483064081900D05D8B /* four-colors.mp4 */ = {isa = PBXFileReference; lastKnownFileType = text; path = "four-colors.mp4"; sourceTree = "<group>"; };
 		5BBEC04A3064081D00D05D8B /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
 		5BBEC04C3064091600D05D8B /* VideoPlayerFixtureView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoPlayerFixtureView.swift; sourceTree = "<group>"; };
+		5BED185130CC3D8A00416FE4 /* BlurredBackdropImageFixtureView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlurredBackdropImageFixtureView.swift; sourceTree = "<group>"; };
 		614396632A5E8C0600197326 /* Environment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Environment.swift; path = SRHost/Environment.swift; sourceTree = "<group>"; };
 		619C49B329952E12006B66A6 /* SnapshotTestCase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnapshotTestCase.swift; sourceTree = "<group>"; };
 		619C49B62995512A006B66A6 /* ImageComparison.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageComparison.swift; sourceTree = "<group>"; };
@@ -302,6 +304,7 @@
 				5B307E4430AC960E0088EFAA /* RoundedBordersFixtureView.swift */,
 				5B7F7D2430B0AA0800DCFAEE /* TabAccessoryFixtureViewController.swift */,
 				5B9BE0EC30CAC4A600E481A5 /* ScrolledEffectGroupFixtureView.swift */,
+				5BED185130CC3D8A00416FE4 /* BlurredBackdropImageFixtureView.swift */,
 			);
 			path = Fixtures;
 			sourceTree = "<group>";
@@ -510,6 +513,7 @@
 				5B7F7D2530B0AA0800DCFAEE /* TabAccessoryFixtureViewController.swift in Sources */,
 				86D5C4A1ED484C5DB60D627B /* ImageComposition.swift in Sources */,
 				AE7B8B1C89A64C54A5D4D229 /* ImageComparison.swift in Sources */,
+				5BED185230CC3D8A00416FE4 /* BlurredBackdropImageFixtureView.swift in Sources */,
 				DDE4CDCDBE7B45CBA219C5B6 /* SRLayerSnapshotTests.swift in Sources */,
 				5B1C4F92305C42B600C2745C /* LayerSnapshotEnvironment.swift in Sources */,
 				5B5797B23062BD300002F9DF /* ShareSheetFixtureViewController.swift in Sources */,

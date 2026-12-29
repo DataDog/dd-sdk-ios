@@ -56,6 +56,12 @@ internal struct SpanSnapshot: Encodable, Sendable {
     let serviceSource: String
     /// The deployment the span was recorded under, from the same context its uploaded event uses.
     let deployment: DeploymentIdentity
+    /// Whether the tracking consent of the context the span was written under is `.notGranted`. Stats of
+    /// such a span must never be uploaded.
+    let isWrittenWhileConsentIsNotGranted: Bool
+    /// The `DatadogContext.trackingConsentRevision` of the context the span was written under, which orders
+    /// the span with the consent changes the stats concentrator receives.
+    let trackingConsentRevision: UInt64
 }
 
 extension SpanSnapshot {
@@ -67,6 +73,8 @@ extension SpanSnapshot {
     ///
     /// - Parameter event: the post-mapper `SpanEvent`.
     /// - Parameter startTime: the raw device-local span start time.
+    /// - Parameter trackingConsent: the tracking consent of the context the span is written under.
+    /// - Parameter trackingConsentRevision: the consent revision of the context the span is written under.
     ///
     /// - Note: `SpanEvent.startTime` has already been shifted by `context.serverTimeOffset`
     ///   for trace uploads, but `StatsConcentrator.flush(now:)` runs against the device-local
@@ -74,12 +82,19 @@ extension SpanSnapshot {
     ///   relative to the flush clock on devices whose clock is behind the server, delaying
     ///   or dropping stats. Stats are bucketed on the device-local clock, and `ClientStatsFeature`
     ///   moves each bucket's start to the server clock when it stores it.
-    init(from event: SpanEvent, startTime: Date, deployment: DeploymentIdentity, isServiceEntry: Bool = false) {
+    init(
+        from event: SpanEvent,
+        startTime: Date,
+        deployment: DeploymentIdentity,
+        trackingConsent: TrackingConsent,
+        trackingConsentRevision: UInt64,
+        isServiceEntry: Bool = false
+    ) {
         let spanKind = event.tags[SpanTags.kind]
         let httpStatusCode: UInt32 = {
             // OpenTelemetry's stable HTTP conventions use `http.response.status_code`; the OpenTracing
             // `http.status_code` is the fallback.
-            guard let raw = event.tags["http.response.status_code"] ?? event.tags[OTTags.httpStatusCode],
+            guard let raw = event.tags[SpanTags.httpResponseStatusCode] ?? event.tags[OTTags.httpStatusCode],
                   let intValue = Int(raw),
                   let uint32 = UInt32(exactly: intValue) else {
                 return 0
@@ -92,7 +107,7 @@ extension SpanSnapshot {
         let parentSpanID = event.parentID == .invalid ? nil : event.parentID
         let isTopLevel = parentSpanID == nil || isServiceEntry || event.tags[SpanTags.topLevel] == "1"
         let isMeasured = event.tags[SpanTags.measured] == "1"
-        let serviceSource = event.tags["_dd.svc_src"] ?? ""
+        let serviceSource = event.tags[SpanTags.serviceSource] ?? ""
 
         var peerTags: [String: String] = [:]
         for key in SpanSnapshot.peerTagKeys {
@@ -123,7 +138,9 @@ extension SpanSnapshot {
             isMeasured: isMeasured,
             peerTags: peerTags,
             serviceSource: serviceSource,
-            deployment: deployment
+            deployment: deployment,
+            isWrittenWhileConsentIsNotGranted: trackingConsent == .notGranted,
+            trackingConsentRevision: trackingConsentRevision
         )
     }
 }

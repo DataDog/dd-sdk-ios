@@ -102,7 +102,8 @@ internal final class RUMFeature: DatadogRemoteFeature, SessionSampler {
                 reporter: WatchdogTerminationReporter(
                     featureScope: featureScope,
                     dateProvider: configuration.dateProvider,
-                    uuidGenerator: configuration.uuidGenerator
+                    uuidGenerator: configuration.uuidGenerator,
+                    eventsMapper: eventsMapper
                 )
             )
             watchdogTermination = monitor
@@ -356,6 +357,7 @@ internal final class RUMFeature: DatadogRemoteFeature, SessionSampler {
             watchdogTermination: watchdogTermination,
             memoryWarningMonitor: nil,
             uuidGenerator: configuration.uuidGenerator,
+            eventsMapper: eventsMapper,
             heatmapIdentifierRegistry: heatmapIdentifierStore,
             reportsAppDisplayInitializedManually: configuration.reportsAppDisplayInitializedManually,
             isAppHangBacktraceEnabled: isAppHangBacktraceEnabled
@@ -375,6 +377,7 @@ internal final class RUMFeature: DatadogRemoteFeature, SessionSampler {
             watchdogTermination: watchdogTermination,
             memoryWarningMonitor: nil,
             uuidGenerator: configuration.uuidGenerator,
+            eventsMapper: eventsMapper,
             isAppHangBacktraceEnabled: isAppHangBacktraceEnabled
         )
         #else
@@ -411,6 +414,7 @@ internal final class RUMFeature: DatadogRemoteFeature, SessionSampler {
             watchdogTermination: watchdogTermination,
             memoryWarningMonitor: memoryWarningMonitor,
             uuidGenerator: configuration.uuidGenerator,
+            eventsMapper: eventsMapper,
             heatmapIdentifierRegistry: heatmapIdentifierStore,
             isAppHangBacktraceEnabled: isAppHangBacktraceEnabled
         )
@@ -463,6 +467,10 @@ internal final class RUMFeature: DatadogRemoteFeature, SessionSampler {
 
         if let watchdogTermination = watchdogTermination {
             messageReceivers.append(watchdogTermination)
+        }
+
+        if let appHangs = instrumentation.appHangs {
+            messageReceivers.append(appHangs)
         }
 
         if let replayState = replayState {

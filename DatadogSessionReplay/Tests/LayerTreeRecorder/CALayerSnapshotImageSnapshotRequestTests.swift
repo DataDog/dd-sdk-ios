@@ -260,6 +260,60 @@ struct CALayerSnapshotImageSnapshotRequestTests {
         #expect(!requests.contains { $0.mask != nil })
     }
 
+    @Test("Creates mask request for blurred leaf layer")
+    func createsMaskRequestForBlurredLeafLayer() throws {
+        // Given
+        let blur = try NSObject.makeCAFilter(type: "gaussianBlur")
+        blur.setValue(CGFloat(12), forKey: "inputRadius")
+
+        let layer = CALayer()
+        layer.bounds = CGRect(x: 0, y: 0, width: 100, height: 40)
+        layer.filters = [blur]
+
+        let mask = CALayer()
+        mask.frame = layer.bounds
+        mask.backgroundColor = UIColor.black.cgColor
+        layer.mask = mask
+
+        let snapshot = try #require(CALayerSnapshot(from: layer, in: .mockAny()))
+        let cache = ImageSnapshotCache()
+
+        // When
+        let requests = snapshot.imageSnapshotRequests(for: .init(), cache: cache)
+
+        // Then
+        let request = try #require(requests.first { $0.mask != nil }?.mask)
+        #expect(request.replayID == mask.replayID)
+        #expect(request.bounds == layer.bounds)
+    }
+
+    @Test("Renders leaf content without the mask only when the mask is applied after the filters", arguments: [true, false])
+    func rendersLeafContentWithoutMaskOnlyWhenMaskIsAppliedAfterFilters(isBlurred: Bool) throws {
+        // Given
+        let layer = CATextLayer()
+        layer.bounds = CGRect(x: 0, y: 0, width: 100, height: 40)
+        if isBlurred {
+            let blur = try NSObject.makeCAFilter(type: "gaussianBlur")
+            blur.setValue(CGFloat(12), forKey: "inputRadius")
+            layer.filters = [blur]
+        }
+
+        let mask = CALayer()
+        mask.frame = layer.bounds
+        mask.backgroundColor = UIColor.black.cgColor
+        layer.mask = mask
+
+        let snapshot = try #require(CALayerSnapshot(from: layer, in: .mockAny()))
+        let cache = ImageSnapshotCache()
+
+        // When
+        let requests = snapshot.imageSnapshotRequests(for: .init(), cache: cache)
+
+        // Then
+        let request = try #require(requests.first { $0.content != nil }?.content)
+        #expect(request.deferredMaskReplayID == (isBlurred ? mask.replayID : nil))
+    }
+
     @Test("Skips plain layer without contents, content changes, or cache")
     func skipsPlainLayerWithoutContentsChangesOrCachedSnapshotData() throws {
         // Given
@@ -690,6 +744,17 @@ struct CALayerSnapshotImageSnapshotRequestTests {
         let view = UIView(frame: CGRect(x: 0, y: 0, width: 100, height: 40))
         view.dd.sessionReplayPrivacyOverrides.hide = true
         view.layer.contents = NSObject()
+
+        // A blur draws outside the mask, which would otherwise request a mask snapshot
+        let blur = try NSObject.makeCAFilter(type: "gaussianBlur")
+        blur.setValue(CGFloat(12), forKey: "inputRadius")
+        view.layer.filters = [blur]
+
+        let mask = CALayer()
+        mask.frame = view.layer.bounds
+        mask.backgroundColor = UIColor.black.cgColor
+        view.layer.mask = mask
+
         let snapshot = try #require(CALayerSnapshot(from: view.layer, in: .mockAny()))
         let cache = ImageSnapshotCache()
 

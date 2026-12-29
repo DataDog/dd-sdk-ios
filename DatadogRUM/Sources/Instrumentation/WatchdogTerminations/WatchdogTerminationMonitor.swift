@@ -49,6 +49,8 @@ internal final class WatchdogTerminationMonitor {
         var pendingViewEvent: RUMViewEvent?
         /// If the RUM session was stopped before startup completes. The stop is saved once the monitor has started.
         var hasPendingSessionStop = false
+        /// The last app state received before startup completes. It is applied once the monitor has started.
+        var pendingAppState: AppState?
     }
 
     @ReadWriteLock
@@ -88,7 +90,7 @@ internal final class WatchdogTerminationMonitor {
         }
     }
 
-    /// Marks the monitor as started and saves the stop and the view update received while it was starting.
+    /// Marks the monitor as started and saves the stop, the view update and the app state received while it was starting.
     private func didStart() {
         _tracking.mutate { tracking in
             guard currentState == .starting else {
@@ -102,6 +104,10 @@ internal final class WatchdogTerminationMonitor {
             if let viewEvent = tracking.pendingViewEvent {
                 tracking.pendingViewEvent = nil
                 save(viewEvent: viewEvent)
+            }
+            if let state = tracking.pendingAppState {
+                tracking.pendingAppState = nil
+                appStateManager.updateAppState(state: state)
             }
         }
     }
@@ -220,6 +226,7 @@ internal final class WatchdogTerminationMonitor {
             currentState = .stopped
             tracking.pendingViewEvent = nil
             tracking.hasPendingSessionStop = false
+            tracking.pendingAppState = nil
         }
     }
 }
@@ -254,14 +261,19 @@ extension WatchdogTerminationMonitor: FeatureMessageReceiver {
             self.start(launchReport: launchReport)
         }
 
-        // Once the monitor has started, ie watchdog termination check has been done
-        // we can start updating the app state based on the context message
-        guard currentState == .started else {
-            return false
-        }
-
         let state = context.applicationStateHistory.currentState
-        appStateManager.updateAppState(state: state)
+        _tracking.mutate { tracking in
+            switch currentState {
+            case .started:
+                appStateManager.updateAppState(state: state)
+            case .initialized, .starting:
+                // The app state is updated once the watchdog termination check has been done,
+                // so it is applied once the monitor has started.
+                tracking.pendingAppState = state
+            case .stopped:
+                break
+            }
+        }
 
         return false
     }

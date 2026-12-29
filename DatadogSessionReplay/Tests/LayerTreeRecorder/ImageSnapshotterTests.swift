@@ -71,6 +71,80 @@ struct ImageSnapshotterTests {
         #expect(cornerImage.map { UIImage(cgImage: $0) }?.dominantColor == .red)
     }
 
+    @Test("Renders blurred leaf content without its mask and puts the mask back", arguments: [true, false])
+    func rendersBlurredLeafContentWithoutItsMask(isBlurred: Bool) async throws {
+        // Given
+        let layer = Self.makeHalfMaskedLayer()
+        let mask = try #require(layer.mask)
+        if isBlurred {
+            let blur = try NSObject.makeCAFilter(type: "gaussianBlur")
+            blur.setValue(CGFloat(4), forKey: "inputRadius")
+            layer.filters = [blur]
+        }
+
+        let root = try #require(CALayerSnapshot(from: layer, in: .mockAny()))
+        let snapshotter = ImageSnapshotter(scale: 1)
+
+        // When
+        let results = await snapshotter.takeImageSnapshots(for: root, changeset: .init(), timeout: 1)
+
+        // Then
+        let image = try #require(results.contentSnapshots[root.replayID]).get().image
+        #expect(image.alpha(x: 2, y: 5) == 255)
+        #expect(image.alpha(x: 17, y: 5) == (isBlurred ? 255 : 0))
+        #expect(layer.mask === mask)
+        #expect(mask.superlayer === layer)
+    }
+
+    @Test("Keeps the mask in the content when the mask snapshot fails")
+    func keepsMaskInContentWhenMaskSnapshotFails() async throws {
+        // Given
+        let layer = Self.makeHalfMaskedLayer()
+        let blur = try NSObject.makeCAFilter(type: "gaussianBlur")
+        blur.setValue(CGFloat(4), forKey: "inputRadius")
+        layer.filters = [blur]
+
+        // The captured mask is replaced and released before the image snapshots, so its
+        // mask snapshot fails
+        let root = try autoreleasepool {
+            let root = try #require(CALayerSnapshot(from: layer, in: .mockAny()))
+            let replacement = CALayer()
+            replacement.frame = CGRect(x: 0, y: 0, width: 10, height: 10)
+            replacement.backgroundColor = UIColor.black.cgColor
+            CATransaction.begin()
+            layer.mask = replacement
+            CATransaction.commit()
+            // Core Animation keeps removed layers until the transaction is flushed
+            CATransaction.flush()
+            return root
+        }
+        let maskReplayID = try #require(root.mask?.replayID)
+        let snapshotter = ImageSnapshotter(scale: 1)
+
+        // When
+        let results = await snapshotter.takeImageSnapshots(for: root, changeset: .init(), timeout: 1)
+
+        // Then
+        #expect(throws: ImageSnapshotError.self) { try results.maskSnapshots[maskReplayID]?.get() }
+        let image = try #require(results.contentSnapshots[root.replayID]).get().image
+        #expect(image.alpha(x: 17, y: 5) == 0)
+    }
+
+    /// A red layer whose mask covers its left half.
+    private static func makeHalfMaskedLayer() -> CATextLayer {
+        let layer = CATextLayer()
+        layer.bounds = CGRect(x: 0, y: 0, width: 20, height: 10)
+        layer.backgroundColor = UIColor.red.cgColor
+        layer.contentsScale = 1
+
+        let mask = CALayer()
+        mask.frame = CGRect(x: 0, y: 0, width: 10, height: 10)
+        mask.backgroundColor = UIColor.black.cgColor
+        layer.mask = mask
+
+        return layer
+    }
+
     @Test("Renders and caches mask snapshot for container mask")
     func rendersAndCachesMaskSnapshotForContainerMask() async throws {
         // Given

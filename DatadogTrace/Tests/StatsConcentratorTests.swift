@@ -38,14 +38,15 @@ class StatsConcentratorTests: XCTestCase {
         )
     }
 
-    private func makeEligibleSnapshot(now: Nanoseconds = 0) -> SpanSnapshot {
+    private func makeEligibleSnapshot(now: Nanoseconds = 0, trackingConsent: TrackingConsent = .granted) -> SpanSnapshot {
         return SpanSnapshot.mockWith(
             service: "web",
             operationName: "http.request",
             resource: "GET /api",
             startTime: now,
             duration: 2_000_000_000,
-            isTopLevel: true
+            isTopLevel: true,
+            trackingConsent: trackingConsent
         )
     }
 
@@ -165,7 +166,7 @@ class StatsConcentratorTests: XCTestCase {
         concentrator.add(.mockWith(resource: "a", startTime: 0, duration: 100))
         concentrator.add(.mockWith(resource: "b", startTime: 0, duration: 100))
         concentrator.updateConsent(.notGranted)
-        concentrator.add(.mockWith(resource: "c", startTime: 0, duration: 100))
+        concentrator.add(.mockWith(resource: "c", startTime: 0, duration: 100, trackingConsent: .notGranted))
         XCTAssertTrue(concentrator.flush(now: 0, force: true).isEmpty)
         concentrator.updateConsent(.granted)
         concentrator.add(.mockWith(resource: "b", startTime: 0, duration: 100))
@@ -349,7 +350,7 @@ class StatsConcentratorTests: XCTestCase {
         let queue = DispatchQueue(label: "stats-concentrator-tests")
         let concentrator = makeConcentrator(now: 0, initialConsent: .pending, queue: queue)
         concentrator.updateConsent(.pending, revision: 1)
-        concentrator.add(.mockWith(startTime: 0, duration: 100))
+        concentrator.add(.mockWith(startTime: 0, duration: 100, trackingConsent: .pending, trackingConsentRevision: 1))
         let export = concentrator.flushForStorage(now: 0, force: true)
         XCTAssertEqual(export.buckets.count, 1)
 
@@ -358,8 +359,9 @@ class StatsConcentratorTests: XCTestCase {
         queue.sync {} // the concentrator receives both changes
         var runs: [String] = []
         concentrator.performUnlessCleared(since: export.clearGeneration, consentRevision: 3) { runs.append("before revocation") }
-        concentrator.add(.mockWith(startTime: 0, duration: 100))
+        concentrator.add(.mockWith(startTime: 0, duration: 100, trackingConsentRevision: 3))
         let later = concentrator.flushForStorage(now: 0, force: true)
+        XCTAssertEqual(later.buckets.count, 1)
         concentrator.performUnlessCleared(since: later.clearGeneration, consentRevision: 3) { runs.append("after grant") }
 
         XCTAssertEqual(runs, ["after grant"])
@@ -437,18 +439,101 @@ class StatsConcentratorTests: XCTestCase {
         concentrator.updateConsent(.granted, revision: 1)
         let isBusy = DispatchSemaphore(value: 0)
         queue.async { isBusy.wait() }
-        concentrator.add(.mockWith(resource: "before revocation", startTime: 0, duration: 100))
+        concentrator.add(.mockWith(resource: "before revocation", startTime: 0, duration: 100, trackingConsentRevision: 1))
 
         // When
         concentrator.updateConsent(.notGranted, revision: 2)
-        concentrator.add(.mockWith(resource: "while revoked", startTime: 0, duration: 100))
+        concentrator.add(.mockWith(resource: "while revoked", startTime: 0, duration: 100, trackingConsent: .notGranted, trackingConsentRevision: 2))
         concentrator.updateConsent(.granted, revision: 3)
-        concentrator.add(.mockWith(resource: "after grant", startTime: 0, duration: 100))
+        concentrator.add(.mockWith(resource: "after grant", startTime: 0, duration: 100, trackingConsentRevision: 3))
         isBusy.signal()
 
         // Then
         let buckets = concentrator.flush(now: 0, force: true)
         XCTAssertEqual(buckets.flatMap(\.stats).map(\.resource), ["after grant"])
+    }
+
+    func testWhenASpanFinishesBeforeTheConcentratorReceivesTheGrant_itsStatsAreWrittenOnceTheGrantIsReceived() {
+        for consent in [TrackingConsent.granted, .pending] {
+            // Given
+            let concentrator = makeConcentrator(now: 0)
+            concentrator.updateConsent(.notGranted, revision: 1)
+
+            // When
+            concentrator.add(.mockWith(startTime: 0, duration: 100, trackingConsent: consent, trackingConsentRevision: 2))
+            let whileGrantIsOnItsWay = concentrator.flushForStorage(now: 0, force: true)
+            concentrator.updateConsent(consent, revision: 2)
+            let export = concentrator.flushForStorage(now: 0, force: true)
+
+            // Then
+            XCTAssertTrue(whileGrantIsOnItsWay.buckets.isEmpty)
+            XCTAssertEqual(export.buckets.flatMap(\.stats).map(\.hits), [1])
+            var isWritten = false
+            concentrator.performUnlessCleared(since: export.clearGeneration, consentRevision: 2) { isWritten = true }
+            XCTAssertTrue(isWritten)
+        }
+    }
+
+    func testWhenTheSameRevocationIsReceivedAgainBeforeTheGrant_spansWrittenUnderTheGrantAreKept() {
+        // Given
+        let concentrator = makeConcentrator(now: 0)
+        concentrator.updateConsent(.notGranted, revision: 1)
+
+        // When
+        concentrator.add(.mockWith(startTime: 0, duration: 100, trackingConsentRevision: 2))
+        concentrator.updateConsent(.notGranted, revision: 1)
+        concentrator.updateConsent(.granted, revision: 2)
+        let export = concentrator.flushForStorage(now: 0, force: true)
+
+        // Then
+        XCTAssertEqual(export.buckets.flatMap(\.stats).map(\.hits), [1])
+        var isWritten = false
+        concentrator.performUnlessCleared(since: export.clearGeneration, consentRevision: 2) { isWritten = true }
+        XCTAssertTrue(isWritten)
+    }
+
+    func testWhenConsentIsGrantedAndRevokedBeforeTheConcentratorReceivesEither_spansWrittenUnderTheGrantAreDropped() {
+        // Given
+        let concentrator = makeConcentrator(now: 0)
+        concentrator.updateConsent(.notGranted, revision: 1)
+
+        // When
+        concentrator.add(.mockWith(resource: "under grant", startTime: 0, duration: 100, trackingConsentRevision: 2))
+        concentrator.add(.mockWith(resource: "after revocation", startTime: 0, duration: 100, trackingConsent: .notGranted, trackingConsentRevision: 3))
+        concentrator.updateConsent(.granted, revision: 2)
+        concentrator.updateConsent(.notGranted, revision: 3)
+        concentrator.updateConsent(.granted, revision: 4)
+
+        // Then
+        XCTAssertTrue(concentrator.flush(now: 0, force: true).isEmpty)
+    }
+
+    func testWhenASpanWrittenBeforeARevocationIsAddedAfterConsentIsGrantedAgain_itIsDropped() {
+        // Given
+        let concentrator = makeConcentrator(now: 0)
+        concentrator.updateConsent(.granted, revision: 1)
+        concentrator.updateConsent(.notGranted, revision: 2)
+        concentrator.updateConsent(.granted, revision: 3)
+
+        // When
+        concentrator.add(.mockWith(resource: "before revocation", startTime: 0, duration: 100, trackingConsentRevision: 1))
+        concentrator.add(.mockWith(resource: "after grant", startTime: 0, duration: 100, trackingConsentRevision: 3))
+
+        // Then
+        let buckets = concentrator.flush(now: 0, force: true)
+        XCTAssertEqual(buckets.flatMap(\.stats).map(\.resource), ["after grant"])
+    }
+
+    func testWhenASpanWrittenWhileConsentIsNotGrantedIsAddedAfterTheGrantIsReceived_itIsDropped() {
+        // Given
+        let concentrator = makeConcentrator(now: 0, initialConsent: .notGranted)
+        concentrator.updateConsent(.granted, revision: 1)
+
+        // When
+        concentrator.add(.mockWith(startTime: 0, duration: 100, trackingConsent: .notGranted, trackingConsentRevision: 0))
+
+        // Then
+        XCTAssertTrue(concentrator.flush(now: 0, force: true).isEmpty)
     }
 
     func testWhileTheQueueIsBusy_clearingDataAndCheckingAWriteDoNotWaitForIt() {
@@ -516,7 +601,7 @@ class StatsConcentratorTests: XCTestCase {
         let concentrator = makeConcentrator(now: 0, initialConsent: .notGranted, suddenTermination: suddenTermination)
 
         // When
-        concentrator.add(makeEligibleSnapshot(), now: 0)
+        concentrator.add(makeEligibleSnapshot(trackingConsent: .notGranted), now: 0)
         _ = concentrator.flush(now: 0, force: false)
 
         // Then
@@ -1357,7 +1442,7 @@ class StatsConcentratorTests: XCTestCase {
     func testWhenInitialConsentIsNotGranted_itDropsAllSpans() {
         let concentrator = makeConcentrator(now: 0, initialConsent: .notGranted)
 
-        concentrator.add(makeEligibleSnapshot())
+        concentrator.add(makeEligibleSnapshot(trackingConsent: .notGranted))
 
         let buckets = concentrator.flush(now: 100_000_000_000, force: true)
         XCTAssertTrue(buckets.isEmpty)
@@ -1389,7 +1474,7 @@ class StatsConcentratorTests: XCTestCase {
         let concentrator = makeConcentrator(now: 0, initialConsent: .granted)
 
         concentrator.updateConsent(.notGranted)
-        concentrator.add(makeEligibleSnapshot())
+        concentrator.add(makeEligibleSnapshot(trackingConsent: .notGranted))
 
         let buckets = concentrator.flush(now: 100_000_000_000, force: true)
         XCTAssertTrue(buckets.isEmpty)

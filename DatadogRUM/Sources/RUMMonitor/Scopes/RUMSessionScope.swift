@@ -303,12 +303,18 @@ internal class RUMSessionScope: RUMScope, RUMContextProvider {
         // `command.time`, which may hold a cross-platform SDK's timestamp.
         let now = monotonicTime
 
+        // A stopped session kept for its pending Resources keeps `.stopAPI` when it times out or expires,
+        // so the application scope drops it instead of refreshing it into a second active session.
         if hasTimedOut(now: now) {
-            endReason = .timeOut
+            if isActive {
+                endReason = .timeOut
+            }
             return false // end this session (no longer keep the session scope)
         }
         if hasExpired(now: now) {
-            endReason = .maxDuration
+            if isActive {
+                endReason = .maxDuration
+            }
             return false // end this session (no longer keep the session scope)
         }
 

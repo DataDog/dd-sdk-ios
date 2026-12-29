@@ -42,7 +42,8 @@ internal struct FatalAppHang: Codable {
     /// Interval between device and server time at the moment of hang's recording.
     let serverTimeOffset: TimeInterval
     /// The last RUM view at the moment of hang's recording.
-    let lastRUMView: RUMViewEvent
+    /// The latest update of this view is saved separately while the hang lasts.
+    var lastRUMView: RUMViewEvent
     /// The user's consent at the moment of hang's recording.
     let trackingConsent: TrackingConsent
     /// The App Launch date at the moment of hang's recording.

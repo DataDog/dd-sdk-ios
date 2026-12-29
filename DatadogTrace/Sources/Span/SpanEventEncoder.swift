@@ -115,7 +115,9 @@ public struct SpanEvent: Encodable {
     internal var isSanitized: Bool = false
 
     public func encode(to encoder: Encoder) throws {
-        let sanitizedSpan = isSanitized ? self : SpanSanitizer().sanitize(span: self)
+        // With client-side stats enabled, `DDSpan` sanitizes every event before it computes stats, so an
+        // event that reaches this point unsanitized comes from a tracer without client-side stats.
+        let sanitizedSpan = isSanitized ? self : SpanSanitizer(reservesStatsTags: false).sanitize(span: self)
         try SpanEventEncoder().encode(sanitizedSpan, to: encoder)
     }
 }

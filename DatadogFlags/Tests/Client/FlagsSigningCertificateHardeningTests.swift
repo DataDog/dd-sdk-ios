@@ -127,6 +127,15 @@ final class FlagsSigningCertificateHardeningTests: XCTestCase {
         XCTAssertTrue(parses(tlv(49, [4, 1, 1] + [4, 1, 2])))
         XCTAssertTrue(parses([3, 2, 7, 0x80]))
         XCTAssertTrue(parses([2, 2, 0, 0x80]))
+        // libdd-rc does not read an unused INTEGER, so the certificate and extension parses accept a non-minimal one.
+        for integer: [UInt8] in [[2, 2, 0, 1], [2, 2, 0xFF, 0x80], tlv(48, [2, 2, 0, 1])] {
+            XCTAssertNoThrow(try FlagsSigningDER.parse(Data(integer), checksIntegers: false), "\(integer)")
+        }
+        XCTAssertThrowsError(try FlagsSigningDER.parse(Data([2, 0]), checksIntegers: false))
+        // webpki does not check the SET OF order in a name RDN, in a SAN entry or in a nameConstraints base.
+        let unsorted = Data(tlv(49, [4, 1, 2] + [4, 1, 1]))
+        XCTAssertNoThrow(try FlagsSigningDER.parse(unsorted, checksSetOrder: false))
+        XCTAssertThrowsError(try FlagsSigningDER.parse(unsorted))
     }
 
     // MARK: - basicConstraints path length

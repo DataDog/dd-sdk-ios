@@ -9,6 +9,11 @@ import Foundation
 import CoreGraphics
 
 internal extension CGRect {
+    /// Whether every edge of this rect is a finite value. `false` for `CGRect.infinite` and `CGRect.null`.
+    var isFinite: Bool {
+        !isInfinite && minX.isFinite && minY.isFinite && maxX.isFinite && maxY.isFinite
+    }
+
     enum HorizontalAlignment {
         case left, right, center
     }
@@ -38,6 +43,19 @@ internal extension CGRect {
         }
 
         return new
+    }
+
+    /// The approximate font size at which `text` fills this rect, computed as √(area / number of characters).
+    ///
+    /// Returns `nil` for empty text, or when this rect's geometry does not produce a representable size,
+    /// such as a non-finite frame.
+    func fittingFontSize(for text: String) -> Int64? {
+        guard !text.isEmpty else {
+            return nil
+        }
+
+        let size = (width * height / CGFloat(text.count)).squareRoot()
+        return Int64(exactly: size.rounded(.down))
     }
 }
 #endif

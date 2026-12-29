@@ -54,6 +54,11 @@ public enum SpanTags {
     internal static let topLevel = "_dd.top_level"
     /// Internal tag used to mark a span as measured for stats computation.
     internal static let measured = "_dd.measured"
+    /// Internal tag read for the HTTP status code of a span, following OpenTelemetry's stable HTTP
+    /// conventions. Client-side stats fall back to `OTTags.httpStatusCode` when it is not set.
+    internal static let httpResponseStatusCode = "http.response.status_code"
+    /// Internal tag carrying the source of a service name override, aggregated by client-side stats.
+    internal static let serviceSource = "_dd.svc_src"
     /// Tag used to mark a span as manually dropped.
     public static let manualDrop = "manual.drop"
     /// Tag used to mark a span as manually kept.

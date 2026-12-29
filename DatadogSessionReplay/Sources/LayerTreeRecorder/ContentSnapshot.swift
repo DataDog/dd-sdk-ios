@@ -58,6 +58,9 @@ internal struct ContentSnapshotData: Sendable {
 
     /// Layer dependencies captured when the image was rendered.
     let dependencies: [CALayerReference]
+
+    /// Whether the image was rendered without the layer's mask.
+    let excludesMask: Bool
 }
 
 /// Failure reason for a layer image snapshot.

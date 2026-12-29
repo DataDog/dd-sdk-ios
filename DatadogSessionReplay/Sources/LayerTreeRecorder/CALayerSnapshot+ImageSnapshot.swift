@@ -36,6 +36,8 @@ extension CALayerSnapshot {
         }
 
         if !visibleFrame.isEmpty {
+            // The mask request goes first. A content request leaves out a deferred mask only when
+            // that mask's snapshot succeeds, and the snapshotter takes snapshots in request order.
             if let request = MaskSnapshotRequest(layerSnapshot: self, cache: cache, changeset: changeset) {
                 requests.append(.mask(request))
             }
@@ -88,9 +90,13 @@ extension MaskSnapshotRequest {
         cache: ImageSnapshotCache,
         changeset: CALayerChangeset
     ) {
-        // Container masks clip the generated composition layer. Leaf masks are captured
-        // by the leaf content snapshot, so they do not need a separate mask request.
-        guard !layerSnapshot.sublayers.isEmpty, let mask = layerSnapshot.mask, !mask.dependencies.isEmpty else {
+        // Container masks clip the generated composition layer. Leaf masks are part of the
+        // leaf content snapshot, unless the layer defers its mask until after its filters.
+        guard
+            !layerSnapshot.sublayers.isEmpty || layerSnapshot.defersMask,
+            let mask = layerSnapshot.mask,
+            !mask.dependencies.isEmpty
+        else {
             return nil
         }
 
@@ -143,6 +149,7 @@ extension ContentSnapshotRequest {
             geometry: layerSnapshot.contentGeometry,
             isOpaque: layerSnapshot.isOpaque,
             hasContents: layerSnapshot.contentsClass != nil,
+            deferredMaskReplayID: layerSnapshot.defersMask ? layerSnapshot.mask?.replayID : nil,
             dependencies: layerSnapshot.dependencies,
             hasChanges: hasChanges,
             textAndInputPrivacyLevel: layerSnapshot.textAndInputPrivacyLevel,

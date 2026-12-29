@@ -76,6 +76,22 @@ extension CALayerSnapshot.Filter {
     }
 }
 
+extension CALayerSnapshot.Filter {
+    /// Whether the filter draws outside a mask or clip applied before it.
+    var drawsOutsideClip: Bool {
+        switch self {
+        case .gaussianBlur(let radius):
+            // A blur spreads content past its edges
+            return radius > 0
+        case .colorMatrix(let colorMatrix):
+            // A positive alpha bias gives alpha to pixels the clip made transparent
+            return colorMatrix.m45 > 0
+        case .vibrantColorMatrix, .saturate, .brightness, .multiplyColor, .unknown:
+            return false
+        }
+    }
+}
+
 extension CALayerSnapshot {
     /// A 4-by-5 color transform matrix used by layer filters.
     struct ColorMatrix: Sendable, Equatable {

@@ -10,17 +10,24 @@ import Vision
 
 extension UIImage {
     func textRectangles() throws -> [CGRect] {
-        let targetImage = if imageRendererFormat.opaque {
-            self
+        let targetImage: UIImage
+        let padding: CGFloat
+
+        if imageRendererFormat.opaque {
+            targetImage = self
+            padding = 0
         } else {
-            // Composite transparent images over a contrasting background so Vision can detect text
-            UIGraphicsImageRenderer(size: size, format: imageRendererFormat).image { context in
+            // Composite and pad transparent images over a contrasting background so Vision can detect text,
+            // including glyphs at the image edge.
+            padding = 2
+            let canvasSize = CGSize(width: size.width + 2 * padding, height: size.height + 2 * padding)
+            targetImage = UIGraphicsImageRenderer(size: canvasSize, format: imageRendererFormat).image { _ in
                 let foregroundColor = dominantColor ?? .black
                 let backgroundColor = foregroundColor.luminance < 0.5 ? UIColor.white : .black
 
                 backgroundColor.setFill()
-                UIRectFill(CGRect(origin: .zero, size: size))
-                draw(at: .zero)
+                UIRectFill(CGRect(origin: .zero, size: canvasSize))
+                draw(at: CGPoint(x: padding, y: padding))
             }
         }
 
@@ -33,9 +40,11 @@ extension UIImage {
             return []
         }
 
-        return results
-            .map(\.boundingBox)
-            .map(convertFromBoundingBox)
+        return results.map { result in
+            targetImage
+                .convertFromBoundingBox(result.boundingBox)
+                .offsetBy(dx: -padding, dy: -padding)
+        }
     }
 }
 

@@ -39,14 +39,16 @@ extension ContentSnapshotData {
         localRect: CGRect = .zero,
         bounds: CGRect = .zero,
         renderBounds: CGRect? = nil,
-        dependencies: [CALayerReference] = []
+        dependencies: [CALayerReference] = [],
+        excludesMask: Bool = false
     ) -> ContentSnapshotData {
         ContentSnapshotData(
             snapshot: snapshot,
             localRect: localRect,
             renderBounds: renderBounds ?? bounds,
             bounds: bounds,
-            dependencies: dependencies
+            dependencies: dependencies,
+            excludesMask: excludesMask
         )
     }
 }
@@ -75,6 +77,33 @@ extension UIImage {
             color.setFill()
             context.fill(CGRect(x: 0, y: 0, width: 10, height: 10))
         }
+    }
+}
+
+extension UIImage {
+    /// Returns the alpha of the pixel at `x`, `y`, from 0 for transparent to 255 for opaque.
+    func alpha(x: Int, y: Int) -> UInt8? {
+        guard let cgImage else {
+            return nil
+        }
+
+        var pixel = [UInt8](repeating: 0, count: 4)
+        let drawn: Bool = pixel.withUnsafeMutableBytes { buffer in
+            guard let context = CGContext(
+                data: buffer.baseAddress,
+                width: 1,
+                height: 1,
+                bitsPerComponent: 8,
+                bytesPerRow: 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else {
+                return false
+            }
+            context.draw(cgImage, in: CGRect(x: -x, y: y - cgImage.height + 1, width: cgImage.width, height: cgImage.height))
+            return true
+        }
+        return drawn ? pixel[3] : nil
     }
 }
 #endif

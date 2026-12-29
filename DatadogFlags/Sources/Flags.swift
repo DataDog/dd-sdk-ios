@@ -63,6 +63,10 @@ public enum Flags {
         /// Default: `nil`.
         public var customFlagsHeaders: [String: String]?
 
+        /// Optional assignment response verification. Internal in this SDK version: no public option sets it, so it
+        /// is always off in apps. Default: off.
+        internal var experimentalResponseSigning = ResponseSigningConfiguration()
+
         /// The maximum time to wait for the first evaluation context to become ready.
         ///
         /// This timeout covers the complete initialization operation. It includes loading cached data,
