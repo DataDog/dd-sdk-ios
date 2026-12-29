@@ -79,6 +79,13 @@ public final class objc_Configuration: NSObject
     public var backgroundTasksEnabled: Bool
     public func setRemoteConfiguration(_ remoteConfiguration: objc_RemoteConfiguration?)
     public init(clientToken: String, env: String)
+[?] extension objc_Configuration
+    public var _internal_source: String?
+    public var _internal_appVersion: String?
+    public var _internal_sdkVersion: String?
+    public var _internal_variant: String?
+    public var _internal_buildId: String?
+    public var _internal_nativeSourceType: String?
 public final class objc_URLSessionInstrumentationConfiguration: NSObject
     public init(delegateClass: URLSessionDataDelegate.Type)
     public func setFirstPartyHostsTracing(_ firstPartyHostsTracing: objc_URLSessionInstrumentationFirstPartyHostsTracing)
