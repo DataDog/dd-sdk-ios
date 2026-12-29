@@ -248,4 +248,30 @@ class AnyCodableTests: XCTestCase {
         try test(value: [AttributeKey: URL].mockRandom())
         try test(value: [AttributeKey: Foo].mockRandom())
     }
+
+    // MARK: - Decode
+
+    private struct Event: Codable, Equatable {
+        let id: String
+        let count: Int
+    }
+
+    func testDecodeReturnsTheWrappedValue() throws {
+        let event = Event(id: .mockRandom(), count: .mockRandom())
+        let decoded = try AnyCodable(event).decode(Event.self)
+        XCTAssertEqual(decoded, event)
+    }
+
+    func testDecodeReadsAPersistedJSONTree() throws {
+        let event = Event(id: .mockRandom(), count: .mockRandom())
+        let data = try JSONEncoder().encode(AnyCodable(event))
+        let persisted = try JSONDecoder().decode(AnyCodable.self, from: data)
+        let decoded = try persisted.decode(Event.self)
+        XCTAssertEqual(decoded, event)
+    }
+
+    func testDecodeThrowsForAnotherType() throws {
+        let persisted = try JSONDecoder().decode(AnyCodable.self, from: #"{"unknown": 1}"#.data(using: .utf8)!)
+        XCTAssertThrowsError(try persisted.decode(Event.self))
+    }
 }
