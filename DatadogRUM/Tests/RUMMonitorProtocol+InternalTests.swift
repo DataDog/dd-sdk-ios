@@ -201,4 +201,27 @@ class RUMMonitorProtocol_InternalTests: XCTestCase {
         XCTAssertEqual(first.error.fingerprint, "global-fingerprint")
         XCTAssertEqual(second.error.fingerprint, "fingerprint")
     }
+
+    func testWhenAddingErrorWithTimestampAttribute_itKeepsGivenTime() throws {
+        // Given
+        let time: Date = .mockDecember15th2019At10AMUTC()
+        let monitor = createMonitor()
+
+        // When
+        monitor._internal?.addError(
+            at: time,
+            message: "message",
+            type: nil,
+            stack: nil,
+            source: .source,
+            attributes: [CrossPlatformAttributes.timestampInMilliseconds: Int64(1_000)],
+            internalAttributes: .init()
+        )
+
+        // Then
+        let error = try XCTUnwrap(featureScope.eventsWritten(ofType: RUMErrorEvent.self).last)
+        XCTAssertEqual(error.date, time.timeIntervalSince1970.dd.toInt64Milliseconds)
+        let context = try XCTUnwrap(error.context)
+        XCTAssertTrue(context.contextInfo.isEmpty)
+    }
 }

@@ -75,6 +75,10 @@ public struct DatadogInternalInterface {
         attributes: [AttributeKey: AttributeValue],
         internalAttributes: InternalErrorAttributes
     ) {
+        // Remove `_dd.timestamp`, so that it can't replace `time`.
+        var attributes = attributes
+        attributes.removeValue(forKey: CrossPlatformAttributes.timestampInMilliseconds)
+
         let addErrorCommand = RUMAddCurrentViewErrorCommand(
             time: time,
             message: message,
