@@ -81,6 +81,8 @@
 		0F5FC19C9BC69A35F8E13BCB /* histogram_enc.c in Sources */ = {isa = PBXBuildFile; fileRef = EBCCC89F34D0B5F7AA352DB5 /* histogram_enc.c */; };
 		101425D8A43F7B735CF27468 /* ProtoEncoderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F105FFCAFF3B8B9C95CDD5D9 /* ProtoEncoderTests.swift */; };
 		1019DFD92FB1BB2E006599B4 /* DatadogSiteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1019DFD82FB1BB23006599B4 /* DatadogSiteTests.swift */; };
+		105846AE30D4252D00FAE6FE /* DatadogRecrashFilter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 105846AD30D4252D00FAE6FE /* DatadogRecrashFilter.swift */; };
+		105846B030D4255900FAE6FE /* DatadogRecrashFilterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 105846AF30D4255900FAE6FE /* DatadogRecrashFilterTests.swift */; };
 		105A620FA1057874EB1324D1 /* thread_utils.c in Sources */ = {isa = PBXBuildFile; fileRef = 26220F98E84CECB9FB9A3545 /* thread_utils.c */; };
 		1078B5138B9AC8B7ECA58D7C /* CollapsingLowestDenseStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59B98EA5D5BFA33BE350E840 /* CollapsingLowestDenseStore.swift */; };
 		10E9062A2FBDB81A002D5F45 /* RemoteConfigurationProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10E906292FBDB818002D5F45 /* RemoteConfigurationProvider.swift */; };
@@ -2193,6 +2195,8 @@
 		0DC99690D2C06742BC91A65E /* webp_enc.c */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.c; path = webp_enc.c; sourceTree = "<group>"; };
 		0E778A27EA7132C0DDC16E25 /* backward_references_enc.c */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.c; path = backward_references_enc.c; sourceTree = "<group>"; };
 		1019DFD82FB1BB23006599B4 /* DatadogSiteTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatadogSiteTests.swift; sourceTree = "<group>"; };
+		105846AD30D4252D00FAE6FE /* DatadogRecrashFilter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatadogRecrashFilter.swift; sourceTree = "<group>"; };
+		105846AF30D4255900FAE6FE /* DatadogRecrashFilterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatadogRecrashFilterTests.swift; sourceTree = "<group>"; };
 		10E906292FBDB818002D5F45 /* RemoteConfigurationProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteConfigurationProvider.swift; sourceTree = "<group>"; };
 		10E9062B2FBDBA3C002D5F45 /* RemoteConfigurationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteConfigurationTests.swift; sourceTree = "<group>"; };
 		11014EACF1FB9927DAD57822 /* EvaluationMocks.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = EvaluationMocks.swift; sourceTree = "<group>"; };
@@ -7243,6 +7247,7 @@
 		D22689C12EB12D1F00875E44 /* KSCrashIntegration */ = {
 			isa = PBXGroup;
 			children = (
+				105846AD30D4252D00FAE6FE /* DatadogRecrashFilter.swift */,
 				D22689C22EB12D3D00875E44 /* KSCrashPlugin.swift */,
 				D253E65A2EBA31C40074BEC4 /* KSCrashBacktrace.swift */,
 				D2268AD42EB4DA5800875E44 /* CrashFieldDictionary.swift */,
@@ -7258,6 +7263,7 @@
 		D22689C52EB214F100875E44 /* KSCrashIntegration */ = {
 			isa = PBXGroup;
 			children = (
+				105846AF30D4255900FAE6FE /* DatadogRecrashFilterTests.swift */,
 				D22689C62EB2151F00875E44 /* KSCrashPluginTests.swift */,
 				D2268ADA2EB4E69C00875E44 /* CrashFieldDictionaryTests.swift */,
 				D2268ADD2EB4EC6700875E44 /* DatadogTypeSafeFilterTests.swift */,
@@ -10035,6 +10041,7 @@
 			files = (
 				D253E65C2EBA31C40074BEC4 /* KSCrashBacktrace.swift in Sources */,
 				D2268AD22EB4DA4100875E44 /* DatadogTypeSafeFilter.swift in Sources */,
+				105846AE30D4252D00FAE6FE /* DatadogRecrashFilter.swift in Sources */,
 				D293302C2A137DAD0029C9EA /* CrashReportingFeature.swift in Sources */,
 				D22689C32EB12D3D00875E44 /* KSCrashPlugin.swift in Sources */,
 				D214DA8329DF2D5E004D0AE8 /* CrashReporting.swift in Sources */,
@@ -10062,6 +10069,7 @@
 				D22689C82EB2151F00875E44 /* KSCrashPluginTests.swift in Sources */,
 				D296F1252EF9896500BD088B /* CrashContextCoreProviderTests.swift in Sources */,
 				D296F11F2EF9820D00BD088B /* CrashReportingFeatureTests.swift in Sources */,
+				105846B030D4255900FAE6FE /* DatadogRecrashFilterTests.swift in Sources */,
 				D253E65F2EBA478E0074BEC4 /* KSCrashBacktraceTests.swift in Sources */,
 				D2268AE42EB4F5CA00875E44 /* DatadogMinifyFilterTests.swift in Sources */,
 			);

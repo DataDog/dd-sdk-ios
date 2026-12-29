@@ -38,7 +38,7 @@ internal import KSCrashRecording
 /// 1. Validates the report structure
 /// 2. Analyzes crash data to determine the crash type
 /// 3. Generates an appropriate diagnostic message
-/// 4. Injects the diagnosis into both the main crash and recrash reports (if present)
+/// 4. Injects the diagnosis into the crash report
 /// 5. Returns the updated report
 ///
 /// ## Integration
@@ -92,8 +92,7 @@ internal final class DatadogDiagnosticFilter: NSObject, CrashReportFilter {
     /// Processes crash reports by adding human-readable diagnostic messages.
     ///
     /// This method analyzes each crash report, generates a diagnostic message describing
-    /// the crash cause, and injects it into the report. The diagnosis is added to both
-    /// the main crash report and any recrash reports present.
+    /// the crash cause, and injects it into the report.
     ///
     /// - Parameters:
     ///   - reports: The crash reports to process and enhance with diagnostic information
@@ -114,11 +113,6 @@ internal final class DatadogDiagnosticFilter: NSObject, CrashReportFilter {
                 if let crash: CrashFieldDictionary = try dict.valueIfPresent(forKey: .crash) {
                     let diagnosis = try diagnose(crash: crash)
                     dict.setValue(forKey: .crash, .diagnosis, value: diagnosis)
-                }
-
-                if let crash: CrashFieldDictionary = try dict.valueIfPresent(forKey: .recrashReport, .crash) {
-                    let diagnosis = try diagnose(crash: crash)
-                    dict.setValue(forKey: .recrashReport, .crash, .diagnosis, value: diagnosis)
                 }
 
                 return AnyCrashReport(dict)
