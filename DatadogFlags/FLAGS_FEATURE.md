@@ -1,7 +1,7 @@
 ---
-last_updated: 2026-12-16
+last_updated: 2026-12-21
 sdk_version: 3.24.0
-verified_against_commit: 4d7b61fe8
+verified_against_commit: 2f72f77b7
 tracked_files:
   - DatadogFlags/Sources/Flags.swift
   - DatadogFlags/Sources/Client/FlagsClient.swift
@@ -16,6 +16,8 @@ tracked_files:
   - DatadogFlags/Sources/Models/AnyValue.swift
   - DatadogFlags/Sources/Client/FlagsClientInternal.swift
   - DatadogFlags/Sources/Models/FlagAssignment.swift
+  - DatadogFlags/Sources/Client/FlagsResponseSignature.swift
+  - DatadogFlags/Sources/Client/FlagsStructuredFields.swift
 ---
 
 # Flags Feature
@@ -72,7 +74,10 @@ Flags.enable(
         staleAfter: 3_600,
         // Max age (seconds from the start of their request) of served flags; past it the client is `.error`
         // and evaluations return defaults until a new response arrives. Default: nil (no limit).
-        expireAfter: 86_400
+        expireAfter: 86_400,
+        // Experimental. Verify signed assignment responses on the Datadog flags endpoints. Default: off.
+        // With a custom or proxy customFlagsEndpoint (as above), observe is ignored and required fails closed.
+        experimentalResponseSigning: .init(mode: .off)
     )
 )
 
@@ -188,11 +193,12 @@ flowchart LR
 - `customExposureEndpoint` and `customEvaluationEndpoint` replace the intake URLs for exposures and evaluations.
 
 ### Startup and Caching
+- With `experimentalResponseSigning` in `observe` mode, the disk cache uses a separate hashed key and never becomes a verified entry. In `required` mode, the SDK writes no flag data to disk; it persists only the signing floors (the draft leaf floor and the `issued-at` high-water mark). At proof expiry, `required` changes the state to `error` and evaluations return defaults. See `DatadogFlags/README.md`.
 - Assignments are saved per client name after each successful fetch. On the next launch, the cached assignments load at client creation and can be evaluated **before** `setEvaluationContext` is called. Their `reason` is `"CACHED"`. With an experimentation opt-out mode enabled, cached assignments are served only after `setEvaluationContext` with the same context.
 - Startup cache selection and failed-refresh fallback normally require an identical context (same targeting key and attributes). An active subject-authorization boundary permits eligible assignments for the same targeting key when other attributes differ. Experimentation opt-out modes still require the full context and policy to match.
 - When a later context replaces a context that already has fresh assignments, the previous assignments stay readable while the new fetch is in flight (state `.reconciling`). An experimentation opt-out mode or an active subject-authorization boundary can make them ineligible.
 - `initializationTimeout` applies only to the first `setEvaluationContext` call. On timeout, the completion receives `.initializationTimedOut`. If that request is still current, the state becomes `.stale` (eligible retained assignments) or `.error`. The request continues and can still move the client to `.ready`.
-- `Flags.Configuration.expireAfter` (seconds, default `nil` = no limit) limits the age of served assignments from the start of their request. Fetches happen only on `setEvaluationContext`, so apps must call it more often than the limit. In-process flags are retired by a monotonic-clock timer; reads use only the wall clock. Cached flags count from their stored request time (a future time counts as 0; a missing or undecodable time loads nothing). Past the limit, the state becomes `.error` (before the first context update it stays `.notReady`) and evaluations return defaults until a new response arrives. A context update completes with `FlagsError.flagsExpired` when its response is already over the limit, or when it fails after the limit retired the flags of the same context; a failure for another context, and `.assignmentAuthorizationFailed`, keep their own error. `nil` or `.infinity` is no limit; negative values and NaN become 0.
+- `Flags.Configuration.expireAfter` (seconds, default `nil` = no limit) limits the age of served assignments from the start of their request. Fetches happen only on `setEvaluationContext`, so apps must call it more often than the limit. In-process flags are retired by a monotonic-clock timer; reads use only the wall clock. Cached flags count from their stored request time (a future time counts as 0; a missing or undecodable time loads nothing). Past the limit, the state becomes `.error` (before the first context update it stays `.notReady`) and evaluations return defaults until a new response arrives. A context update completes with `FlagsError.flagsExpired` when its response is already over the limit, or when it fails after the limit retired the flags of the same context; a failure for another context, `.assignmentAuthorizationFailed` and `.responseSigningFailed(reason:)` keep their own error. `nil` or `.infinity` is no limit; negative values and NaN become 0.
 - `Flags.Configuration.staleAfter` (seconds, default `nil` = no limit) is the soft limit, with the same clock rules. Past it, the client still serves the assignments with reason `STALE` and no error, and a `.ready` client changes to `.stale` (one event per episode). The state stays `.reconciling` during a context update. Cached flags already past the limit load with reason `STALE` while the client stays `.notReady`. A response in the `staleAfter` window installs, caches and succeeds with state `.stale`. A newer response younger than the limit returns to `.ready`. A `staleAfter` that is not less than `expireAfter` logs a warning and is ignored. `nil` or `.infinity` is no limit; a negative value or NaN is 0, so every served value has reason `STALE`.
 
 ### Client State
@@ -237,7 +243,7 @@ See [the README](README.md#subject-authorization-for-assignment-downloads) for t
 - `Flags.FlagSelection` applies to every client and is fixed at `Flags.enable()`.
 - A flag is loaded if it has any listed tag (exact, case-sensitive) or its whole key matches any pattern (`*` matches any run of characters).
 - Values are trimmed and deduplicated. Each list accepts at most 31 values, each value at most 200 UTF-8 bytes. Over a limit, the selection is not sent: the SDK logs an error and loads every flag.
-- If the server ignores the selection, it loads every flag. For a request without an assignment token, the SDK logs a known reason from the `DD-Flag-Selection-Ignored` header or reports another nonempty value as `unknown`. For a token-bearing request, it reports every nonempty value as `redacted`. A proxy behind `customFlagsEndpoint` must forward that header.
+- If the server ignores the selection, it loads every flag. For a request without an assignment token, the SDK logs a known reason from the `DD-Flag-Selection-Ignored` header or reports another nonempty value as `unknown`. For a token-bearing request, it reports every nonempty value as `redacted`. A proxy behind `customFlagsEndpoint` must forward that header. With response signing, the SDK uses only the verified value that the signature covers (see [Covered headers](README.md#covered-headers)).
 - A cache saved under a different selection is not loaded.
 
 ### Exposures and Evaluation Telemetry

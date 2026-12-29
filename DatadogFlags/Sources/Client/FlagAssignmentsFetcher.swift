@@ -370,7 +370,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
             let reason = rejection?.reason ?? .unsupportedRequest
             reportSigning(reason, telemetry: telemetry, rule: rejection?.rule)
             guard responseSigningMode == .observe else {
-                completion(.failure(.responseSigningFailed(reason)))
+                completion(.failure(.responseSigningFailed(reason: reason.publicReason)))
                 return
             }
             prepared = nil
@@ -453,7 +453,7 @@ internal final class FlagAssignmentsFetcher: FlagAssignmentsFetching {
                                 signingSkipped: Self.signingSkippedReason(response)
                             )
                             guard self.responseSigningMode == .observe else {
-                                completion(.failure(.responseSigningFailed(reason)))
+                                completion(.failure(.responseSigningFailed(reason: reason.publicReason)))
                                 return
                             }
                         }

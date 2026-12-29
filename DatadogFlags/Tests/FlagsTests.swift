@@ -18,6 +18,7 @@ final class FlagsTests: XCTestCase {
         XCTAssertNil(config.customExposureEndpoint)
         XCTAssertEqual(config.initializationTimeout, 5)
         XCTAssertNil(config.flagSelection)
+        XCTAssertEqual(config.experimentalResponseSigning.mode, .off)
     }
 
     func testConfigurationInitializerSetsInitializationTimeout() {
@@ -54,6 +55,37 @@ final class FlagsTests: XCTestCase {
         XCTAssertEqual(config.evaluationFlushInterval, 30)
         XCTAssertFalse(config.rumIntegrationEnabled)
         XCTAssertNil(config.flagSelection)
+    }
+
+    func testInitializerWithoutResponseSigningKeepsEveryValue() throws {
+        // Given
+        let flagsEndpoint = try XCTUnwrap(URL(string: "https://flags.example.com"))
+        let exposureEndpoint = try XCTUnwrap(URL(string: "https://exposures.example.com"))
+        let evaluationEndpoint = try XCTUnwrap(URL(string: "https://evaluations.example.com"))
+        let flagSelection = Flags.FlagSelection(tags: ["mobile"], keyPatterns: ["checkout.*"])
+
+        // When
+        // A reference by full name never fills in default arguments, so it binds only to the 3.24.0 13-parameter initializer.
+        let makeConfiguration: (Bool, URL?, [String: String]?, TimeInterval?, URL?, Bool, URL?, Bool, TimeInterval, Bool, Flags.FlagSelection?, TimeInterval?, TimeInterval?) -> Flags.Configuration =
+            Flags.Configuration.init(gracefulModeEnabled:customFlagsEndpoint:customFlagsHeaders:initializationTimeout:customExposureEndpoint:trackExposures:customEvaluationEndpoint:trackEvaluations:evaluationFlushInterval:rumIntegrationEnabled:flagSelection:staleAfter:expireAfter:)
+        let config = makeConfiguration(false, flagsEndpoint, ["key": "value"], 2.5, exposureEndpoint, false, evaluationEndpoint, false, 30, false, flagSelection, 60, 120)
+
+        // Then
+        XCTAssertFalse(config.gracefulModeEnabled)
+        XCTAssertEqual(config.customFlagsEndpoint, flagsEndpoint)
+        XCTAssertEqual(config.customFlagsHeaders, ["key": "value"])
+        XCTAssertEqual(config.initializationTimeout, 2.5)
+        XCTAssertEqual(config.customExposureEndpoint, exposureEndpoint)
+        XCTAssertFalse(config.trackExposures)
+        XCTAssertEqual(config.customEvaluationEndpoint, evaluationEndpoint)
+        XCTAssertFalse(config.trackEvaluations)
+        XCTAssertEqual(config.evaluationFlushInterval, 30)
+        XCTAssertFalse(config.rumIntegrationEnabled)
+        XCTAssertEqual(config.flagSelection?.tags, ["mobile"])
+        XCTAssertEqual(config.flagSelection?.keyPatterns, ["checkout.*"])
+        XCTAssertEqual(config.staleAfter, 60)
+        XCTAssertEqual(config.expireAfter, 120)
+        XCTAssertEqual(config.experimentalResponseSigning.mode, .off)
     }
 
     func testWhenNotEnabled() {
@@ -107,16 +139,19 @@ final class FlagsTests: XCTestCase {
             let core = DatadogCoreProxy()
             var didStop = false
             defer { if !didStop { try? core.flushAndTearDown() } }
-            var configuration = Flags.Configuration(
-                customFlagsEndpoint: URL(string: "https://preview.ff-cdn.datad0g.com/precompute-assignments"),
-                trackEvaluations: false
+            Flags.enable(
+                with: .init(
+                    customFlagsEndpoint: URL(string: "https://preview.ff-cdn.datad0g.com/precompute-assignments"),
+                    trackEvaluations: false,
+                    experimentalResponseSigning: .init(mode: mode)
+                ),
+                in: core
             )
-            configuration.experimentalResponseSigning = .init(mode: mode)
-            Flags.enable(with: configuration, in: core)
             // Keep only the fetcher/client, not a copy of the feature that owns the lifetime marker.
             let fetcher = try XCTUnwrap(
                 core.get(feature: FlagsFeature.self)?.flagAssignmentsFetcher as? FlagAssignmentsFetcher
             )
+            XCTAssertEqual(fetcher.responseSigningMode, mode)
             let retainedClient = FlagsClient.create(in: core)
             let scoped = expectation(description: "scope established")
             fetcher.resolveResponseSigningCacheScope { scope in
@@ -140,6 +175,39 @@ final class FlagsTests: XCTestCase {
             }
             wait(for: [rejected], timeout: 2)
         }
+    }
+
+    /// `required` on a custom endpoint fails closed through the public API: no request, a typed reason, defaults.
+    func testRequiredSigningOnACustomEndpointFailsClosedThroughThePublicAPI() throws {
+        let dd = DD.mockWith(logger: CoreLoggerMock())
+        defer { dd.reset() }
+        let core = DatadogCoreProxy()
+        defer { try? core.flushAndTearDown() }
+        Flags.enable(
+            with: .init(
+                customFlagsEndpoint: URL(string: "https://flags-proxy.example.test/precompute-assignments"),
+                trackExposures: false,
+                trackEvaluations: false,
+                rumIntegrationEnabled: false,
+                experimentalResponseSigning: .init(mode: .required)
+            ),
+            in: core
+        )
+        XCTAssertTrue(dd.logger.errorMessages.contains { $0.contains("Remove `required`, or use `observe`.") })
+
+        let client = FlagsClient.create(in: core)
+        let completed = expectation(description: "context update completes")
+        var result: Result<Void, FlagsError>?
+        client.setEvaluationContext(.init(targetingKey: "user")) {
+            result = $0
+            completed.fulfill()
+        }
+        wait(for: [completed], timeout: 5)
+        guard case .failure(.responseSigningFailed(reason: .unsupportedSite))? = result else {
+            return XCTFail("expected responseSigningFailed(unsupported-site), got \(String(describing: result))")
+        }
+        XCTAssertEqual(client.state.currentState, .error)
+        XCTAssertTrue(client.getBooleanValue(key: "flag", defaultValue: true))
     }
 
     func testDroppedFlagSelectionIsReportedOnceWhenTheFeatureIsEnabledAndIsNotSent() throws {

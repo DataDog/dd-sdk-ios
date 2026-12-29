@@ -5673,6 +5673,69 @@ extension FlagsExpireAfterTests {
         repository.flush()
     }
 
+    /// After retirement, a response signing rejection keeps its typed reason. The flags stay retired.
+    func testAResponseSigningRejectionAfterRetirementKeepsItsReason() {
+        let clock = DateProviderMock(now: Date(timeIntervalSince1970: 1_000))
+        let scheduler = ExpiryScheduler()
+        var uptime: TimeInterval = 0
+        let repository = makeRepository(expireAfter: 60, clock: clock, scheduler: scheduler) { uptime }
+        repository.setEvaluationContext(context) { _ in }
+        uptime = 60
+        clock.now = Date(timeIntervalSince1970: 1_060)
+        scheduler.calls[0].work()
+        XCTAssertEqual(repository.state.currentState, .error)
+        deferFetch = true
+        var result: Result<Void, FlagsError>?
+        repository.setEvaluationContext(context) { result = $0 }
+        pendingFetches.removeFirst()(.failure(.responseSigningFailed(reason: .invalidSignature)))
+        guard case .failure(.responseSigningFailed(reason: .invalidSignature))? = result else {
+            return XCTFail("expected responseSigningFailed(invalid-signature), got \(String(describing: result))")
+        }
+        XCTAssertEqual(repository.state.currentState, .error)
+        XCTAssertEqual(repository.evaluationSnapshot(for: "flag").error, .general)
+        XCTAssertNil(repository.flagAssignments())
+
+        // A later verified response serves flags again.
+        var recovery: Result<Void, FlagsError>?
+        repository.setEvaluationContext(context) { recovery = $0 }
+        pendingFetches.removeFirst()(success)
+        guard case .success? = recovery else {
+            return XCTFail("expected success, got \(String(describing: recovery))")
+        }
+        XCTAssertEqual(repository.state.currentState, .ready)
+        XCTAssertNotNil(repository.flagAssignments())
+        repository.flush()
+    }
+
+    /// An older response for the same context is over the limit while the latest request is in flight. A signing
+    /// rejection of the latest request keeps its typed reason.
+    func testASigningRejectionOfTheLatestRequestAfterAnOlderOverAgeResponseKeepsItsReason() {
+        let scheduler = ExpiryScheduler()
+        var uptime: TimeInterval = 0
+        deferFetch = true
+        let repository = makeRepository(
+            expireAfter: 60,
+            clock: DateProviderMock(now: Date(timeIntervalSince1970: 1_000)),
+            scheduler: scheduler
+        ) { uptime }
+        var latestResult: Result<Void, FlagsError>?
+        repository.setEvaluationContext(context) { _ in }
+        uptime = 10
+        repository.setEvaluationContext(context) { latestResult = $0 }
+        uptime = 70
+        pendingFetches.removeFirst()(success)
+        XCTAssertEqual(repository.state.currentState, .error)
+
+        pendingFetches.removeFirst()(.failure(.responseSigningFailed(reason: .missingProof)))
+        guard case .failure(.responseSigningFailed(reason: .missingProof))? = latestResult else {
+            return XCTFail("expected responseSigningFailed(missing-proof), got \(String(describing: latestResult))")
+        }
+        XCTAssertEqual(repository.state.currentState, .error)
+        XCTAssertEqual(repository.evaluationSnapshot(for: "flag").error, .general)
+        XCTAssertNil(repository.flagAssignments())
+        repository.flush()
+    }
+
     /// The monotonic limit passes during a refresh, and the refresh fails before the timer runs.
     func testAFailedRefreshPastTheMonotonicLimitBeforeTheTimerIsError() {
         let clock = DateProviderMock(now: Date(timeIntervalSince1970: 1_000))
