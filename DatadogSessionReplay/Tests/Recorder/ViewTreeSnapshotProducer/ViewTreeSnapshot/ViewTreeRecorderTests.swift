@@ -36,6 +36,15 @@ private struct MockWireframesBuilder: NodeWireframesBuilder {
     func buildWireframes(with builder: WireframesBuilder) -> [SRWireframe] { [] }
 }
 
+private struct MockLabel: UIViewRepresentable {
+    func makeUIView(context: Context) -> UILabel {
+        let label = UILabel()
+        label.text = "Label"
+        return label
+    }
+    func updateUIView(_ uiView: UILabel, context: Context) {}
+}
+
 class ViewTreeRecorderTests: XCTestCase {
     // MARK: - Querying Node Recorders
 
@@ -456,6 +465,44 @@ class ViewTreeRecorderTests: XCTestCase {
         let builder = nodes[1].wireframesBuilder as? UIImageViewWireframesBuilder
         XCTAssertNotNil(builder)
         XCTAssertNil(builder!.imageResource)
+    }
+
+    @available(iOS 17.0, *)
+    func testUIKitViewInsideSwiftUIContentWithPrivacyOverrideGetsItsPrivacy() {
+        // Given
+        let host = UIHostingController(rootView: MockLabel().sessionReplayMasked(.text))
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.layoutIfNeeded()
+        defer { window.isHidden = true }
+
+        // When
+        let recorder = ViewTreeRecorder(nodeRecorders: createDefaultNodeRecorders(featureFlags: .allEnabled))
+        let nodes = recorder.record(host.view, in: .mockWith(coordinateSpace: host.view))
+
+        // Then
+        let wireframes = nodes.flatMap { $0.wireframesBuilder.buildWireframes(with: WireframesBuilder()) }
+        XCTAssertEqual(wireframes.compactMap { $0.textWireframe?.text }, ["xxxxx"])
+    }
+
+    @available(iOS 17.0, *)
+    func testUIKitViewInsideTransparentSwiftUIContentWithPrivacyOverrideIsNotRecorded() {
+        // Given
+        let host = UIHostingController(rootView: MockLabel().sessionReplayMasked(.text).opacity(0))
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.layoutIfNeeded()
+        defer { window.isHidden = true }
+
+        // When
+        let recorder = ViewTreeRecorder(nodeRecorders: createDefaultNodeRecorders(featureFlags: .allEnabled))
+        let nodes = recorder.record(host.view, in: .mockWith(coordinateSpace: host.view))
+
+        // Then
+        let wireframes = nodes.flatMap { $0.wireframesBuilder.buildWireframes(with: WireframesBuilder()) }
+        XCTAssertEqual(wireframes.compactMap { $0.textWireframe?.text }, [])
     }
 
     func testItPropagateClippingIntersection() {

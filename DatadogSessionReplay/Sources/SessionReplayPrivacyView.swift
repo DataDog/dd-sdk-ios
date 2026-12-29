@@ -75,7 +75,19 @@ public struct SessionReplayPrivacyView<Content: View>: View {
     }
 
     public var body: some View {
-        if isActive, isSessionReplayEnabled || isRunningForPreviews {
+        if #available(iOS 17, *) {
+            // The content stays in place when `isActive` changes, so it keeps its state
+            content()
+                .background(
+                    SessionReplayPrivacyMarker(
+                        textAndInputPrivacy: isActive ? textAndInputPrivacy : nil,
+                        imagePrivacy: isActive ? imagePrivacy : nil,
+                        touchPrivacy: isActive ? touchPrivacy : nil,
+                        hide: isActive ? hide : nil
+                    )
+                )
+                .geometryGroup()
+        } else if isActive, isSessionReplayEnabled || isRunningForPreviews {
             SessionReplayPrivacyHost(
                 textAndInputPrivacy: textAndInputPrivacy,
                 imagePrivacy: imagePrivacy,
@@ -108,7 +120,6 @@ private struct SessionReplayPrivacyHost<Content: View>: UIViewControllerRepresen
     let content: () -> Content
 
     func makeUIViewController(context: Context) -> UIHostingController<HostedContent> {
-        // We need to forward the environment in iOS 16 / 17
         let hostingController = UIHostingController(rootView: EnvironmentView(context.environment, content: content))
         hostingController.sizingOptions = .intrinsicContentSize
 
@@ -119,7 +130,6 @@ private struct SessionReplayPrivacyHost<Content: View>: UIViewControllerRepresen
     }
 
     func updateUIViewController(_ hostingController: UIHostingController<HostedContent>, context: Context) {
-        // We need to forward the environment in iOS 16 / 17
         hostingController.rootView = EnvironmentView(context.environment, content: content)
 
         // Forward privacy overrides to the host `UIView`
@@ -135,6 +145,7 @@ private struct SessionReplayPrivacyHost<Content: View>: UIViewControllerRepresen
     }
 }
 
+/// Forwards the environment to content in a nested hosting controller, which doesn't inherit it on iOS 16.
 @available(iOS 16, *)
 private struct EnvironmentView<Content: View>: View {
     private let environment: EnvironmentValues
@@ -146,12 +157,7 @@ private struct EnvironmentView<Content: View>: View {
     }
 
     var body: some View {
-        if #available(iOS 18, *) {
-            // No need to forward the environment
-            content()
-        } else {
-            content().environment(\.self, environment)
-        }
+        content().environment(\.self, environment)
     }
 }
 

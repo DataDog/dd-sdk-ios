@@ -10,6 +10,7 @@ import Foundation
 import SwiftUI
 import UIKit
 import QuartzCore
+import DatadogInternal
 
 internal struct DisplayList {
     internal struct Identity: Hashable {
@@ -54,6 +55,15 @@ internal struct DisplayList {
 
             /// Original view's `.isHidden`.
             let isHidden: Bool
+
+            /// Original view's text and input privacy override.
+            let textAndInputPrivacy: TextAndInputPrivacyLevel?
+
+            /// Original view's image privacy override.
+            let imagePrivacy: ImagePrivacyLevel?
+
+            /// Original view's hide override.
+            let hide: Bool?
         }
 
         let viewCache: ViewCache

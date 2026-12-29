@@ -16,6 +16,8 @@ internal struct SwiftUIWireframesBuilder: NodeWireframesBuilder {
         var frame: CGRect
         var clip: CGRect
         var tintColor: Color._Resolved?
+        var textAndInputPrivacy: TextAndInputPrivacyLevel
+        var imagePrivacy: ImagePrivacyLevel
         let builder: WireframesBuilder
     }
 
@@ -25,12 +27,12 @@ internal struct SwiftUIWireframesBuilder: NodeWireframesBuilder {
     let imageRenderer: ImageRenderer
     /// Resource builder for captured shapes.
     let shapeResourceBuilder: ShapeResourceBuilder
-    /// Text obfuscator for masking text.
-    let textObfuscator: TextObfuscating
+    /// Privacy level for masking text, unless overridden in the content.
+    let textAndInputPrivacy: TextAndInputPrivacyLevel
     /// Flag that determines if font should be scaled.
     let fontScalingEnabled: Bool
-    /// Privacy level for masking images.
-    let imagePrivacyLevel: ImagePrivacyLevel
+    /// Privacy level for masking images, unless overridden in the content.
+    let imagePrivacy: ImagePrivacyLevel
     /// The Hosting view attributes.
     let attributes: ViewAttributes
 
@@ -45,6 +47,8 @@ internal struct SwiftUIWireframesBuilder: NodeWireframesBuilder {
             let context = Context(
                 frame: attributes.frame,
                 clip: attributes.clip,
+                textAndInputPrivacy: textAndInputPrivacy,
+                imagePrivacy: imagePrivacy,
                 builder: builder
             )
 
@@ -68,8 +72,17 @@ internal struct SwiftUIWireframesBuilder: NodeWireframesBuilder {
     }
 
     private func effectWireframe(item: DisplayList.Item, effect: DisplayList.Effect, list: DisplayList, context: Context) -> [SRWireframe] {
+        let viewInfo = renderer.viewCache.map[.init(id: .init(identity: item.identity))]
+
+        // The view tree recorder replaces hidden content with a placeholder
+        if viewInfo?.hide == true {
+            return []
+        }
+
         var context = context
         context.frame = context.convert(frame: item.frame)
+        context.textAndInputPrivacy = viewInfo?.textAndInputPrivacy ?? context.textAndInputPrivacy
+        context.imagePrivacy = viewInfo?.imagePrivacy ?? context.imagePrivacy
 
         switch effect {
         case let .clip(path, _):
@@ -80,7 +93,7 @@ internal struct SwiftUIWireframesBuilder: NodeWireframesBuilder {
             context.tintColor = color
 
         case .platformGroup:
-            if let viewInfo = renderer.viewCache.map[.init(id: .init(identity: item.identity))] {
+            if let viewInfo {
                 context.convert(to: viewInfo.frame)
             }
 
@@ -104,7 +117,7 @@ internal struct SwiftUIWireframesBuilder: NodeWireframesBuilder {
         switch content.value {
         case let .shape(path, color, fillStyle):
             // We treat shapes as bundled images
-            if case .maskAll = self.imagePrivacyLevel {
+            if case .maskAll = context.imagePrivacy {
                 return context.builder.createPlaceholderWireframe(
                     id: id,
                     frame: context.convert(frame: item.frame),
@@ -135,7 +148,7 @@ internal struct SwiftUIWireframesBuilder: NodeWireframesBuilder {
                 id: id,
                 frame: context.convert(frame: item.frame),
                 clip: context.clip,
-                text: textObfuscator.mask(text: storage.string),
+                text: context.textAndInputPrivacy.staticTextObfuscator.mask(text: storage.string),
                 textAlignment: style.map { .init(systemTextAlignment: $0.alignment, vertical: .top) },
                 textColor: foregroundColor?.cgColor,
                 font: font,
@@ -156,7 +169,7 @@ internal struct SwiftUIWireframesBuilder: NodeWireframesBuilder {
         case let .image(resolvedImage):
             switch resolvedImage.contents {
             case .cgImage(let cgImage):
-                let shouldRecordImage = self.imagePrivacyLevel.shouldRecordGraphicsImagePredicate(resolvedImage)
+                let shouldRecordImage = context.imagePrivacy.shouldRecordGraphicsImagePredicate(resolvedImage)
                 if shouldRecordImage {
                     let imageResource = UIImageResource(
                         image: UIImage(
@@ -177,11 +190,11 @@ internal struct SwiftUIWireframesBuilder: NodeWireframesBuilder {
                         id: id,
                         frame: context.convert(frame: item.frame),
                         clip: context.clip,
-                        label: imagePrivacyLevel == .maskNonBundledOnly ? "Content Image" : "Image"
+                        label: context.imagePrivacy == .maskNonBundledOnly ? "Content Image" : "Image"
                     )
                 }
             case .vectorImage(let vectorImage):
-                let shouldRecordImage = self.imagePrivacyLevel.shouldRecordGraphicsImagePredicate(resolvedImage)
+                let shouldRecordImage = context.imagePrivacy.shouldRecordGraphicsImagePredicate(resolvedImage)
                 if shouldRecordImage {
                     guard
                         let bundle = vectorImage.bundle,
@@ -218,7 +231,7 @@ internal struct SwiftUIWireframesBuilder: NodeWireframesBuilder {
             }
         case let .drawing(drawing):
             // We treat `drawing` as bundled images
-            if case .maskAll = self.imagePrivacyLevel {
+            if case .maskAll = context.imagePrivacy {
                 return context.builder.createPlaceholderWireframe(
                     id: id,
                     frame: context.convert(frame: item.frame),

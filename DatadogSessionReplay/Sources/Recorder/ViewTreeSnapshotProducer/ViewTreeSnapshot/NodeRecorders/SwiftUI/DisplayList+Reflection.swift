@@ -83,8 +83,9 @@ extension DisplayList.ViewUpdater.ViewInfo: Reflection {
         // for building wireframe
 
         let layer = try reflector.descendant(type: CALayer.self, "layer")
+        let view = reflector.descendantIfPresent(type: UIView.self, "view")
 
-        if let view = reflector.descendantIfPresent(type: UIView.self, "view") {
+        if let view {
             // The view is the rendering context of an item
 
             // The container view is where the item is actually rendered.
@@ -113,6 +114,12 @@ extension DisplayList.ViewUpdater.ViewInfo: Reflection {
         borderWidth = layer.borderWidth
         cornerRadius = layer.cornerRadius
         isHidden = layer.isHidden
+
+        // Only the container of content with a privacy marker has overrides
+        let overrides = view?.dd._privacyOverrides
+        textAndInputPrivacy = overrides?.textAndInputPrivacy
+        imagePrivacy = overrides?.imagePrivacy
+        hide = overrides?.hide
     }
 }
 
