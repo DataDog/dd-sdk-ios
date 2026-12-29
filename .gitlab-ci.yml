@@ -139,7 +139,7 @@ Lint:
   dependencies: []
   script:
     - make clean repo-setup ENV=ci
-    - make lint license-check
+    - make lint lint-cpp license-check
     - make rum-models-verify sr-models-verify
 
 API Surface Verify:

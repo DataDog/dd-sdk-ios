@@ -24,6 +24,9 @@ for prefix in /opt/homebrew /usr/local; do
 done
 
 if [ -z "$CLANG_TIDY" ]; then
+	if [[ -n "${CI}" ]]; then
+		echo "error: clang-tidy not found on CI runner. It must be provided by the runner image (brew package \`llvm\`)."; exit 1
+	fi
 	echo "warning: clang-tidy not found. Install with: brew install llvm. Skipping C++ linting."; exit 0
 fi
 
