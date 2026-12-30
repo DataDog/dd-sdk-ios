@@ -21,45 +21,6 @@ internal final class AppStateManager: AppStateManaging {
         qos: .utility
     )
 
-    /// The fields of the app state that can change during the application run. `nil` means that the field doesn't change.
-    private struct Changes {
-        var isActive: Bool?
-        var wasTerminated: Bool?
-        var trackingConsent: TrackingConsent?
-
-        /// Applies the changes to the given app state.
-        /// - Returns: `true` if the app state changed.
-        func apply(to appState: inout AppStateInfo) -> Bool {
-            let isActive = self.isActive ?? appState.isActive
-            let wasTerminated = self.wasTerminated ?? appState.wasTerminated
-            let trackingConsent = self.trackingConsent ?? appState.trackingConsent
-            guard isActive != appState.isActive
-                || wasTerminated != appState.wasTerminated
-                || trackingConsent != appState.trackingConsent else {
-                return false
-            }
-            appState.isActive = isActive
-            appState.wasTerminated = wasTerminated
-            appState.trackingConsent = trackingConsent
-            return true
-        }
-
-        /// Replaces the fields that the given changes set.
-        mutating func merge(_ changes: Changes) {
-            isActive = changes.isActive ?? isActive
-            wasTerminated = changes.wasTerminated ?? wasTerminated
-            trackingConsent = changes.trackingConsent ?? trackingConsent
-        }
-    }
-
-    /// The app state of this application run, and the changes received before it is built.
-    private struct CurrentAppState {
-        /// The app state of this application run. It is `nil` until it is built at start.
-        var info: AppStateInfo?
-        /// The changes received before the app state is built, applied once it is. Only the latest change of each field is kept.
-        var pendingChanges = Changes()
-    }
-
     private let featureScope: FeatureScope
     private let initialStateGroup = DispatchGroup()
     private let initialStateQueue: DispatchQueue
@@ -68,10 +29,9 @@ internal final class AppStateManager: AppStateManaging {
     @ReadWriteLock
     private var previousAppStateInfo: AppStateInfo?
 
-    /// The app state of this application run. Changes apply to it right away, so they are compared
-    /// against it, and the data store receives the writes in the same order.
+    /// The app state information of this application run. It is `nil` until it is built at start.
     @ReadWriteLock
-    private var currentAppState = CurrentAppState()
+    private var currentAppState: AppStateInfo?
 
     init(
         featureScope: FeatureScope,
@@ -89,68 +49,61 @@ internal final class AppStateManager: AppStateManaging {
         initialStateGroup.enter()
         self.readAppState { [weak self] in
             self?.previousAppStateInfo = $0
-            self?.storeCurrentAppState(processId: processId, syntheticsEnvironment: syntheticsEnvironment) {
-                self?.initialStateGroup.leave()
-            }
+            self?.storeCurrentAppState(processId: processId, syntheticsEnvironment: syntheticsEnvironment)
+            self?.initialStateGroup.leave()
         }
     }
 
-    /// Updates the app state of this application run from the given context, and writes it to the data store if it changed.
-    ///
-    /// For watchdog termination, we are interested in
-    /// 1. whether the application was terminated using conventions methods or not.
-    /// 2. whether the application was in the foreground or background when it was terminated.
-    /// 3. the tracking consent the application had when it was terminated.
-    ///
+    /// Updates the app state from the given context, and writes it to the data store if it changed.
     /// - Parameter context: The current context.
-    private func update(with context: DatadogContext) {
-        var changes = lifecycleChanges(for: context.applicationStateHistory.currentState)
-        changes.trackingConsent = context.trackingConsent
-
+    private func updateAppState(with context: DatadogContext) {
         _currentAppState.mutate { currentAppState in
-            guard var appState = currentAppState.info else {
-                currentAppState.pendingChanges.merge(changes)
+            // If the app state is not built yet, it will be built from the latest context.
+            guard var appState = currentAppState else {
                 return
             }
+            update(&appState, with: context)
             // A context message is sent after every RUM command, so most of them don't change the app state.
-            guard changes.apply(to: &appState) else {
+            guard appState != currentAppState else {
                 return
             }
-            currentAppState.info = appState
+            currentAppState = appState
             DD.logger.debug("Updating app state in data store")
             featureScope.rumDataStore.setValue(appState, forKey: .appStateKey)
         }
     }
 
-    #if !os(macOS)
-    private func lifecycleChanges(for state: AppState) -> Changes {
-        switch state {
+    /// Updates the given app state from the context.
+    ///
+    /// For watchdog termination, we are interested in
+    /// 1. whether the application was terminated using conventions methods or not.
+    /// 2. whether the application was in the foreground or background when it was terminated.
+    /// 3. the tracking consent the application had when it was terminated.
+    private func update(_ appState: inout AppStateInfo, with context: DatadogContext) {
+        appState.trackingConsent = context.trackingConsent
+
+        switch context.applicationStateHistory.currentState {
         case .active:
-            return Changes(isActive: true)
+            appState.isActive = true
+        #if !os(macOS)
         case .inactive:
             // The app is still in the foreground, e.g. while it launches or under a system overlay.
-            return Changes()
+            break
         case .background:
-            return Changes(isActive: false)
+            appState.isActive = false
         case .terminated:
-            return Changes(wasTerminated: true)
-        }
-    }
-    #else
-    private func lifecycleChanges(for state: AppState) -> Changes {
-        switch state {
-        case .active:
-            return Changes(isActive: true)
+            appState.wasTerminated = true
+        #else
         case .inactive, .lockScreen, .sleeping, .hidden:
             // Note: It's debatable if .lockScreen and .sleeping should be here.
             // The app may be in the foreground when the user comes back and logs
             // in.
-            return Changes(isActive: false)
+            appState.isActive = false
         case .terminating:
-            return Changes(wasTerminated: true)
+            appState.wasTerminated = true
+        #endif
         }
     }
-    #endif
 
     /// Returns the previous app state via `completion` block.
     /// - Parameter completion: The completion block called with the previous app state.
@@ -167,7 +120,7 @@ internal final class AppStateManager: AppStateManaging {
             guard let self else {
                 return
             }
-            guard let appState = self.currentAppState.info else {
+            guard let appState = self.currentAppState else {
                 self.onInitialStateLoaded { self.currentAppStateInfo(completion: completion) }
                 return
             }
@@ -175,13 +128,12 @@ internal final class AppStateManager: AppStateManaging {
         }
     }
 
-    /// Builds the app state of this application run, applies the changes received so far and stores it in the data store.
+    /// Builds the app state of this application run and stores it in the data store.
     /// - Parameters:
     ///   - processId: The process identifier of the app whose state is being monitored.
     ///   - syntheticsEnvironment: Whether the app is running in a synthetic environment.
-    ///   - completion: The completion block called once the app state is stored.
-    private func storeCurrentAppState(processId: UUID, syntheticsEnvironment: Bool, completion: @escaping () -> Void) {
-        featureScope.context { [weak self] context in
+    private func storeCurrentAppState(processId: UUID, syntheticsEnvironment: Bool) {
+        featureScope.context { [self] context in
             var appState: AppStateInfo = .init(
                 appVersion: context.version,
                 osVersion: context.os.version,
@@ -195,16 +147,11 @@ internal final class AppStateManager: AppStateManaging {
                 trackingConsent: context.trackingConsent,
                 syntheticsEnvironment: syntheticsEnvironment
             )
-            guard let self else {
-                completion()
-                return
+            update(&appState, with: context)
+            _currentAppState.mutate { currentAppState in
+                currentAppState = appState
+                featureScope.rumDataStore.setValue(appState, forKey: .appStateKey)
             }
-            self._currentAppState.mutate { currentAppState in
-                _ = currentAppState.pendingChanges.apply(to: &appState)
-                currentAppState = CurrentAppState(info: appState)
-                self.featureScope.rumDataStore.setValue(appState, forKey: .appStateKey)
-            }
-            completion()
         }
     }
 
@@ -234,7 +181,7 @@ extension AppStateManager: FeatureMessageReceiver {
             return false
         }
 
-        update(with: context)
+        updateAppState(with: context)
         return false
     }
 }

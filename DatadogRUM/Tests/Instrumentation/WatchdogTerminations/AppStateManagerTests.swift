@@ -106,27 +106,6 @@ final class AppStateManagerTests: XCTestCase {
         XCTAssertEqual(dataStore.writesCount, initialWritesCount + 1)
     }
 
-    func testWhenSeveralContextsAreReceivedBeforeInitialStateIsStored_itKeepsTheLatestChangeOfEachField() throws {
-        // Given
-        let dataStore = DataStoreAsyncMock()
-        let featureScope = FeatureScopeMock(dataStore: dataStore, deferContext: true)
-        featureScope.contextMock.trackingConsent = .granted
-        let appStateManager = AppStateManager(featureScope: featureScope, processId: .init(), syntheticsEnvironment: false)
-        dataStore.flush()
-
-        // When
-        appStateManager.receive(state: terminatedState, trackingConsent: .pending)
-        appStateManager.receive(state: backgroundState, trackingConsent: .notGranted)
-        featureScope.flushDeferredContexts()
-        dataStore.flush()
-
-        // Then
-        let appState = try XCTUnwrap(storedAppState(in: featureScope))
-        XCTAssertTrue(appState.wasTerminated)
-        XCTAssertFalse(appState.isActive)
-        XCTAssertEqual(appState.trackingConsent, .notGranted)
-    }
-
     func testWhenContextMessageIsReceived_itSavesItsAppStateAndTrackingConsent() throws {
         // Given
         let dataStore = DataStoreAsyncMock()
@@ -159,7 +138,11 @@ final class AppStateManagerTests: XCTestCase {
         dataStore.flush()
 
         // When
-        appStateManager.receive(state: backgroundState, trackingConsent: .notGranted)
+        featureScope.contextMock = .mockWith(
+            trackingConsent: .notGranted,
+            applicationStateHistory: .init(initialState: backgroundState, date: Date())
+        )
+        _ = appStateManager.receive(message: .context(featureScope.contextMock), from: NOPDatadogCore())
         featureScope.flushDeferredContexts()
         dataStore.flush()
 
@@ -211,44 +194,11 @@ final class AppStateManagerTests: XCTestCase {
         XCTAssertEqual(appState.trackingConsent, .notGranted)
     }
 
-    func testWhenFieldsChangeConcurrently_itSavesAllOfThem() throws {
-        // Given
-        let dataStore = DataStoreAsyncMock()
-        let featureScope = FeatureScopeMock(dataStore: dataStore, deferContext: true)
-        featureScope.contextMock.trackingConsent = .granted
-        let appStateManager = AppStateManager(featureScope: featureScope, processId: .init(), syntheticsEnvironment: false)
-        dataStore.flush()
-
-        // When
-        callConcurrently(
-            closures: [
-                { appStateManager.receive(state: self.backgroundState, trackingConsent: .notGranted) },
-                { appStateManager.receive(state: self.backgroundState, trackingConsent: .notGranted) },
-                { featureScope.flushDeferredContexts() }
-            ],
-            iterations: 50
-        )
-        dataStore.flush()
-
-        // Then
-        let appState = try XCTUnwrap(storedAppState(in: featureScope))
-        XCTAssertFalse(appState.isActive)
-        XCTAssertEqual(appState.trackingConsent, .notGranted)
-    }
-
     private var backgroundState: AppState {
         #if os(macOS)
         return .hidden
         #else
         return .background
-        #endif
-    }
-
-    private var terminatedState: AppState {
-        #if os(macOS)
-        return .terminating
-        #else
-        return .terminated
         #endif
     }
 
