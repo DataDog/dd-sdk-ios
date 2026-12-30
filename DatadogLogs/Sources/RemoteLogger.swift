@@ -125,12 +125,18 @@ internal final class RemoteLogger: LoggerProtocol, Sendable {
         let loggerAttributes = loggerAttributes.getAttributes()
         var logAttributes = attributes
 
-        // These keys are always removed, so that they are not sent in the log.
+        // The fingerprint and binary images keys are always removed, so that they are not sent in the log.
         let attributesFingerprint: String? = logAttributes?.removeValue(forKey: Logs.Attributes.errorFingerprint)?.dd.decode()
         let errorFingerprint = internalAttributes?.fingerprint ?? attributesFingerprint
         let legacyIncludeBinaryImages: Bool? = logAttributes?.removeValue(forKey: CrossPlatformAttributes.includeBinaryImages)?.dd.decode()
         let addBinaryImages = internalAttributes?.includeBinaryImages ?? legacyIncludeBinaryImages ?? false
         let isCrash = internalAttributes?.isCrash
+        if isCrash != nil {
+            // Don't send a key that `isCrash` replaces.
+            logAttributes?.removeValue(forKey: CrossPlatformAttributes.errorIsCrash)
+        }
+        // A log without error information has no `error`, but its RUM error still needs the source type.
+        let errorSourceType = error?.sourceType ?? internalAttributes?.sourceType
         let userAttributes = loggerAttributes
             .merging(logAttributes ?? [:]) { $1 } // prefer `logAttributes``
 
@@ -200,8 +206,8 @@ internal final class RemoteLogger: LoggerProtocol, Sendable {
 
                 // Add back in fingerprint and error source type
                 var busCombinedAttributes = combinedAttributes
-                if let errorSourcetype = error?.sourceType {
-                    busCombinedAttributes[CrossPlatformAttributes.errorSourceType] = errorSourcetype
+                if let errorSourceType {
+                    busCombinedAttributes[CrossPlatformAttributes.errorSourceType] = errorSourceType
                 }
                 if let errorFingerprint = errorFingerprint {
                     busCombinedAttributes[Logs.Attributes.errorFingerprint] = errorFingerprint
