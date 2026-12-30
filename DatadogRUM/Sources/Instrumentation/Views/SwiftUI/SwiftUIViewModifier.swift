@@ -14,9 +14,8 @@ internal struct RUMViewModifier: SwiftUI.ViewModifier {
     /// Datadog RUM instrumentation instance
     let instrumentation: RUMInstrumentation?
 
-    /// The Content View identifier.
-    /// The id will be unique per modified view.
-    let identity: String = UUID().uuidString
+    /// Keep the same identifier for both callbacks even if SwiftUI rebuilds the modifier while visible.
+    @State private var identity = UUID().uuidString
 
     /// View Name used for RUM Explorer.
     let name: String

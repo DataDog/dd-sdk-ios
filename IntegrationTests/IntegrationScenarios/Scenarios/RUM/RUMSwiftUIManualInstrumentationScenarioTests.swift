@@ -43,7 +43,11 @@ class RUMSwiftUIManualInstrumentationScenarioTests: IntegrationTests, RUMCommonA
         app.swipeDownInteraction() // go to "SwiftUI.View 3"
         app.tapTapBar(item: "Screen 100") // go to "SwiftUI.View 100"
         app.tapPresentModalView() // go to "SwiftUI.View 101"
+        // Rebuild the sheet's tracking modifier before dismissal.
+        app.tapButton(titled: "Update Screen 101")
+        XCTAssertTrue(app.buttons["Updated Screen 101"].waitForExistence(timeout: 5))
         app.swipeDownInteraction() // go back to "SwiftUI.View 100"
+        app.tapButton(titled: "Update Screen 100")
         app.tapTapBar(item: "Navigation View") // go to "SwiftUI.View 3"
 
         try app.endRUMSession()
@@ -57,6 +61,10 @@ class RUMSwiftUIManualInstrumentationScenarioTests: IntegrationTests, RUMCommonA
 
         let session = try XCTUnwrap(RUMSessionMatcher.singleSession(from: requests))
         sendCIAppLog(session)
+
+        guard session.views.count >= 10 else {
+            return XCTFail("Unexpected view sequence: \(session.views.map(\.name))")
+        }
 
         let initialView = session.views[0]
         XCTAssertTrue(initialView.isApplicationLaunchView(), "The session should start with 'application launch' view")
@@ -92,10 +100,12 @@ class RUMSwiftUIManualInstrumentationScenarioTests: IntegrationTests, RUMCommonA
         RUMSessionMatcher.assertViewWasEventuallyInactive(session.views[6])// go to "Screen 101"
 
         XCTAssertEqual(session.views[7].name, "SwiftUI View 101")
+        XCTAssertEqual(session.views[7].actionEvents.first?.action.target?.name, "Update Screen 101")
         XCTAssertTrue(session.views[7].path.matches(regex: "SwiftUI View 101\\/[0-9]*"))
         RUMSessionMatcher.assertViewWasEventuallyInactive(session.views[7])// go to "Screen 100"
 
         XCTAssertEqual(session.views[8].name, "SwiftUI View 100")
+        XCTAssertEqual(session.views[8].actionEvents.first?.action.target?.name, "Update Screen 100")
         XCTAssertTrue(session.views[8].path.matches(regex: "SwiftUI View 100\\/[0-9]*"))
         RUMSessionMatcher.assertViewWasEventuallyInactive(session.views[8])// go to "Screen 3"
 
