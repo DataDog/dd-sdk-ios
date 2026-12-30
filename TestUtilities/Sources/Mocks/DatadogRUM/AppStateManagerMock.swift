@@ -16,7 +16,6 @@ public final class AppStateManagerMock: AppStateManaging {
 
     private var previousAppStateInfoCompletion: ((AppStateInfo?) -> Void)?
 
-    public func updateAppState(state: AppState) {}
     public func previousAppStateInfo(completion: @escaping (DatadogRUM.AppStateInfo?) -> Void) {
         if shouldDeferPreviousAppStateInfoCallback {
             previousAppStateInfoCompletion = completion
