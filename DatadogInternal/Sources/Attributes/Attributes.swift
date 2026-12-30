@@ -195,19 +195,21 @@ public struct InternalErrorAttributes: Equatable {
     /// When `nil`, RUM reads the `_dd.error.source_type` attribute.
     public let sourceType: String?
     /// Whether the error crashed the host application.
-    public let isCrash: Bool
+    /// When `nil`, RUM reads the `_dd.error.is_crash` attribute.
+    public let isCrash: Bool?
     /// Whether to add the binary images of the process to the error, to symbolicate a stack trace
     /// that was not collected by native Crash Reporting, such as a Unity IL2CPP stack trace.
     /// It requires Crash Reporting to be enabled.
-    public let includeBinaryImages: Bool
+    /// When `nil`, RUM reads the `_dd.error.include_binary_images` attribute.
+    public let includeBinaryImages: Bool?
     /// A custom fingerprint used to group the error in Error Tracking.
     /// When `nil`, RUM reads the `_dd.error.fingerprint` attribute.
     public let fingerprint: String?
 
     public init(
         sourceType: String? = nil,
-        isCrash: Bool = false,
-        includeBinaryImages: Bool = false,
+        isCrash: Bool? = nil,
+        includeBinaryImages: Bool? = nil,
         fingerprint: String? = nil
     ) {
         self.sourceType = sourceType

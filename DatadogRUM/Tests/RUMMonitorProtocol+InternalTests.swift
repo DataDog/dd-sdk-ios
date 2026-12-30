@@ -136,6 +136,8 @@ class RUMMonitorProtocol_InternalTests: XCTestCase {
             source: .source,
             attributes: [
                 CrossPlatformAttributes.errorSourceType: "react-native",
+                CrossPlatformAttributes.errorIsCrash: true,
+                CrossPlatformAttributes.includeBinaryImages: true,
                 RUM.Attributes.errorFingerprint: "attribute-fingerprint",
             ],
             internalAttributes: .init()
@@ -144,6 +146,8 @@ class RUMMonitorProtocol_InternalTests: XCTestCase {
         // Then
         let error = try XCTUnwrap(featureScope.eventsWritten(ofType: RUMErrorEvent.self).last)
         XCTAssertEqual(error.error.sourceType, .reactNative)
+        XCTAssertEqual(error.error.isCrash, true)
+        XCTAssertEqual(error.error.binaryImages?.count, backtrace.binaryImages.count)
         XCTAssertEqual(error.error.fingerprint, "attribute-fingerprint")
         let context = try XCTUnwrap(error.context)
         XCTAssertTrue(context.contextInfo.isEmpty, "Attribute keys must not be sent in the error context")
