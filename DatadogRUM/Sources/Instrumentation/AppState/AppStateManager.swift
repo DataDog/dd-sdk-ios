@@ -8,11 +8,9 @@ import Foundation
 import DatadogInternal
 
 internal protocol AppStateManaging {
-    /// Updates the app state based on the given application state.
-    func updateAppState(state: AppState)
     /// Returns the previous app state via `completion` callback.
     func previousAppStateInfo(completion: @escaping (AppStateInfo?) -> Void)
-    /// Builds the current app state.
+    /// Returns the app state of this application run via `completion` callback.
     func currentAppStateInfo(completion: @escaping (AppStateInfo) -> Void)
 }
 
@@ -27,19 +25,13 @@ internal final class AppStateManager: AppStateManaging {
     private let initialStateGroup = DispatchGroup()
     private let initialStateQueue: DispatchQueue
 
-    /// The last app state observed during application lifecycle events.
-    @ReadWriteLock
-    private var lastAppState: AppState?
-
     /// The app state information of the last application run.
     @ReadWriteLock
     private var previousAppStateInfo: AppStateInfo?
 
-    /// The process identifier of the app whose state is being monitored.
-    let processId: UUID
-
-    /// Returns true, if the app is running in a synthetic environment.
-    let syntheticsEnvironment: Bool
+    /// The app state information of this application run. It is `nil` until it is built at start.
+    @ReadWriteLock
+    private var currentAppState: AppStateInfo?
 
     init(
         featureScope: FeatureScope,
@@ -48,93 +40,68 @@ internal final class AppStateManager: AppStateManaging {
         queue: DispatchQueue = AppStateManager.defaultQueue
     ) {
         self.featureScope = featureScope
-        self.processId = processId
-        self.syntheticsEnvironment = syntheticsEnvironment
         self.initialStateQueue = queue
 
-        start()
+        start(processId: processId, syntheticsEnvironment: syntheticsEnvironment)
     }
 
-    private func start() {
+    private func start(processId: UUID, syntheticsEnvironment: Bool) {
         initialStateGroup.enter()
         self.readAppState { [weak self] in
             self?.previousAppStateInfo = $0
-            self?.storeCurrentAppState()
+            self?.storeCurrentAppState(processId: processId, syntheticsEnvironment: syntheticsEnvironment)
             self?.initialStateGroup.leave()
         }
     }
 
-    /// Updates the app state based on the given application state.
+    /// Updates the app state from the given context, and writes it to the data store if it changed.
+    /// - Parameter context: The current context.
+    private func updateAppState(with context: DatadogContext) {
+        _currentAppState.mutate { currentAppState in
+            // If the app state is not built yet, it will be built from the latest context.
+            guard var appState = currentAppState else {
+                return
+            }
+            update(&appState, with: context)
+            // A context message is sent after every RUM command, so most of them don't change the app state.
+            guard appState != currentAppState else {
+                return
+            }
+            currentAppState = appState
+            DD.logger.debug("Updating app state in data store")
+            featureScope.rumDataStore.setValue(appState, forKey: .appStateKey)
+        }
+    }
+
+    /// Updates the given app state from the context.
     ///
     /// For watchdog termination, we are interested in
     /// 1. whether the application was terminated using conventions methods or not.
     /// 2. whether the application was in the foreground or background when it was terminated.
-    ///
-    /// - Parameter state: The application state.
-    #if !os(macOS)
-    func updateAppState(state: AppState) {
-        // this method can be called multiple times for the same state,
-        // so we need to make sure we don't update the state multiple times
-        guard state != lastAppState else {
-            return
-        }
-        switch state {
+    /// 3. the tracking consent the application had when it was terminated.
+    private func update(_ appState: inout AppStateInfo, with context: DatadogContext) {
+        appState.trackingConsent = context.trackingConsent
+
+        switch context.applicationStateHistory.currentState {
         case .active:
-            updateAppState { stateInfo in
-                stateInfo?.isActive = true
-            }
+            appState.isActive = true
+        #if !os(macOS)
         case .inactive:
             // The app is still in the foreground, e.g. while it launches or under a system overlay.
             break
         case .background:
-            updateAppState { stateInfo in
-                stateInfo?.isActive = false
-            }
+            appState.isActive = false
         case .terminated:
-            updateAppState { stateInfo in
-                stateInfo?.wasTerminated = true
-            }
-        }
-        lastAppState = state
-    }
-    #else
-    func updateAppState(state: AppState) {
-        // this method can be called multiple times for the same state,
-        // so we need to make sure we don't update the state multiple times
-        guard state != lastAppState else {
-            return
-        }
-        switch state {
-        case .active:
-            updateAppState { stateInfo in
-                stateInfo?.isActive = true
-            }
+            appState.wasTerminated = true
+        #else
         case .inactive, .lockScreen, .sleeping, .hidden:
             // Note: It's debatable if .lockScreen and .sleeping should be here.
             // The app may be in the foreground when the user comes back and logs
             // in.
-            updateAppState { stateInfo in
-                stateInfo?.isActive = false
-            }
+            appState.isActive = false
         case .terminating:
-            updateAppState { stateInfo in
-                stateInfo?.wasTerminated = true
-            }
-        }
-        lastAppState = state
-    }
-    #endif
-
-    /// Updates the app state in the data store with the given block.
-    /// - Parameter block: The block to update the app state.
-    private func updateAppState(block: @escaping (inout AppStateInfo?) -> Void) {
-        onInitialStateLoaded { [weak self] in
-            self?.featureScope.rumDataStore.value(forKey: .appStateKey) { (appState: AppStateInfo?) in
-                var appState = appState
-                block(&appState)
-                DD.logger.debug("Updating app state in data store")
-                self?.featureScope.rumDataStore.setValue(appState, forKey: .appStateKey)
-            }
+            appState.wasTerminated = true
+        #endif
         }
     }
 
@@ -146,11 +113,28 @@ internal final class AppStateManager: AppStateManaging {
         }
     }
 
-    /// Builds the current app state asynchronously.
-    /// - Parameter completion: The completion block called with the app state.
+    /// Returns the app state of this application run via `completion` block, once it is built.
+    /// - Parameter completion: The completion block called with the app state, on the context queue.
     func currentAppStateInfo(completion: @escaping (AppStateInfo) -> Void) {
-        featureScope.context { context in
-            let state: AppStateInfo = .init(
+        featureScope.context { [weak self] _ in
+            guard let self else {
+                return
+            }
+            guard let appState = self.currentAppState else {
+                self.onInitialStateLoaded { self.currentAppStateInfo(completion: completion) }
+                return
+            }
+            completion(appState)
+        }
+    }
+
+    /// Builds the app state of this application run and stores it in the data store.
+    /// - Parameters:
+    ///   - processId: The process identifier of the app whose state is being monitored.
+    ///   - syntheticsEnvironment: Whether the app is running in a synthetic environment.
+    private func storeCurrentAppState(processId: UUID, syntheticsEnvironment: Bool) {
+        featureScope.context { [self] context in
+            var appState: AppStateInfo = .init(
                 appVersion: context.version,
                 osVersion: context.os.version,
                 systemBootTime: context.device.systemBootTime,
@@ -159,18 +143,15 @@ internal final class AppStateManager: AppStateManaging {
                 wasTerminated: false,
                 isActive: true,
                 vendorId: context.device.vendorId,
-                processId: self.processId,
+                processId: processId,
                 trackingConsent: context.trackingConsent,
-                syntheticsEnvironment: self.syntheticsEnvironment
+                syntheticsEnvironment: syntheticsEnvironment
             )
-            completion(state)
-        }
-    }
-
-    /// Builds the current app state and stores it in the data store.
-    func storeCurrentAppState() {
-        currentAppStateInfo { [self] appState in
-            featureScope.rumDataStore.setValue(appState, forKey: .appStateKey)
+            update(&appState, with: context)
+            _currentAppState.mutate { currentAppState in
+                currentAppState = appState
+                featureScope.rumDataStore.setValue(appState, forKey: .appStateKey)
+            }
         }
     }
 
@@ -186,6 +167,22 @@ internal final class AppStateManager: AppStateManaging {
     /// Runs `completion` once initial state completes.
     private func onInitialStateLoaded(_ completion: @escaping () -> Void) {
         initialStateGroup.notify(queue: initialStateQueue, execute: completion)
+    }
+}
+
+extension AppStateManager: FeatureMessageReceiver {
+    /// Updates the app state of this application run from the context message. Other messages are ignored.
+    /// - Parameters:
+    ///   - message: The feature message.
+    ///   - core: The core instance.
+    /// - Returns: Always `false`, because it doesn't block the message propagation.
+    func receive(message: FeatureMessage, from core: DatadogCoreProtocol) -> Bool {
+        guard case .context(let context) = message else {
+            return false
+        }
+
+        updateAppState(with: context)
+        return false
     }
 }
 

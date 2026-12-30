@@ -14,6 +14,7 @@ final class WatchdogTerminationMonitorTests: XCTestCase {
 
     // swiftlint:disable implicitly_unwrapped_optional
     var sut: WatchdogTerminationMonitor!
+    var appStateManager: AppStateManager!
     var reporter: WatchdogTerminationReporterMock!
     // swiftlint:enable implicitly_unwrapped_optional
 
@@ -239,6 +240,7 @@ final class WatchdogTerminationMonitorTests: XCTestCase {
         sut.update(viewEvent: .mockRandom())
         firstSessionQueue.suspend()
         _ = sut.receive(message: .context(featureScope.contextMock), from: NOPDatadogCore())
+        _ = appStateManager.receive(message: .context(featureScope.contextMock), from: NOPDatadogCore())
         XCTAssertEqual(sut.currentState, .starting)
         firstSessionQueue.resume()
         firstSessionQueue.sync {} // the monitor starts
@@ -264,12 +266,14 @@ final class WatchdogTerminationMonitorTests: XCTestCase {
         sut.update(viewEvent: viewEvent)
         firstSessionQueue.suspend()
         _ = sut.receive(message: .context(featureScope.contextMock), from: NOPDatadogCore())
+        _ = appStateManager.receive(message: .context(featureScope.contextMock), from: NOPDatadogCore())
         XCTAssertEqual(sut.currentState, .starting)
         firstSessionQueue.resume()
         firstSessionQueue.sync {} // the monitor starts
         firstSessionQueue.sync {} // the app state is updated
         XCTAssertEqual(sut.currentState, .started)
         _ = sut.receive(message: .context(featureScope.contextMock), from: NOPDatadogCore()) // a later context update
+        _ = appStateManager.receive(message: .context(featureScope.contextMock), from: NOPDatadogCore())
         firstSessionQueue.sync {} // the app state is updated
 
         // watchdog termination happens here which causes app launch
@@ -508,7 +512,7 @@ final class WatchdogTerminationMonitorTests: XCTestCase {
         featureScope.contextMock.device = deviceInfo
         featureScope.contextMock.set(additionalContext: LaunchReport(didCrash: didCrash))
 
-        let appStateManager = AppStateManager(
+        appStateManager = AppStateManager(
             featureScope: featureScope,
             processId: processId,
             syntheticsEnvironment: false,
@@ -520,11 +524,38 @@ final class WatchdogTerminationMonitorTests: XCTestCase {
         reporter = WatchdogTerminationReporterMock(didSend: didSend)
 
         sut = WatchdogTerminationMonitor(
-            appStateManager: appStateManager,
             checker: checker,
             storage: NOPDatadogCore().storage,
             feature: featureScope,
             reporter: reporter
         )
+    }
+}
+
+// MARK: - Tracking Consent
+
+extension WatchdogTerminationMonitorTests {
+    func testGivenConsentChangesAfterStart_whenWatchdogTerminationOccurs_itIsReportedWithTheLatestConsent() throws {
+        let didSend = self.expectation(description: "Watchdog termination was reported")
+
+        // app starts
+        let firstSessionQueue = DispatchQueue(label: "com.datadoghq.tests.first-session")
+        featureScope.contextMock.trackingConsent = .granted
+        givenDefaultApp(didSend: didSend, queue: firstSessionQueue)
+        _ = sut.receive(message: .context(featureScope.contextMock), from: NOPDatadogCore())
+        firstSessionQueue.sync {}
+        sut.update(viewEvent: .mockRandom())
+
+        // consent is revoked
+        featureScope.contextMock.trackingConsent = .notGranted
+        _ = appStateManager.receive(message: .context(featureScope.contextMock), from: NOPDatadogCore())
+
+        // watchdog termination happens here which causes app launch
+        givenDefaultApp(didSend: didSend)
+        _ = sut.receive(message: .context(featureScope.contextMock), from: NOPDatadogCore())
+
+        waitForExpectations(timeout: 1)
+        let sendParams = try XCTUnwrap(reporter.sendParams)
+        XCTAssertEqual(sendParams.state.trackingConsent, .notGranted)
     }
 }

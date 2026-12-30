@@ -13,11 +13,11 @@ internal final class WatchdogTerminationMonitor {
     enum State {
         /// The monitor is waiting for the first launch report. RUM updates are buffered.
         case initialized
-        /// The monitor has started and is listening to the changes.
+        /// The monitor has started and saves the RUM updates.
         case started
         /// The monitor is checking the previous launch. RUM updates are buffered.
         case starting
-        /// The monitor has stopped and is not listening to the changes.
+        /// The monitor has stopped and ignores the RUM updates.
         case stopped
     }
 
@@ -31,13 +31,12 @@ internal final class WatchdogTerminationMonitor {
     }
 
     let checker: WatchdogTerminationChecker
-    let appStateManager: AppStateManager
     let feature: FeatureScope
     let reporter: WatchdogTerminationReporting
     let storage: Storage?
 
-    /// The status of the monitor  indicating if it is active or not.
-    /// When it is active, it listens to the app state changes and updates the app state in the data store.
+    /// The status of the monitor indicating if it is active or not.
+    /// When it is active, it saves the RUM view updates and session stops in the data store.
     @ReadWriteLock
     internal var currentState: State
 
@@ -49,22 +48,18 @@ internal final class WatchdogTerminationMonitor {
         var pendingViewEvent: RUMViewEvent?
         /// If the RUM session was stopped before startup completes. The stop is saved once the monitor has started.
         var hasPendingSessionStop = false
-        /// The last app state received before startup completes. It is applied once the monitor has started.
-        var pendingAppState: AppState?
     }
 
     @ReadWriteLock
     private var tracking = Tracking()
 
     init(
-        appStateManager: AppStateManager,
         checker: WatchdogTerminationChecker,
         storage: Storage?,
         feature: FeatureScope,
         reporter: WatchdogTerminationReporting
     ) {
         self.checker = checker
-        self.appStateManager = appStateManager
         self.feature = feature
         self.reporter = reporter
         self.storage = storage
@@ -90,7 +85,7 @@ internal final class WatchdogTerminationMonitor {
         }
     }
 
-    /// Marks the monitor as started and saves the stop, the view update and the app state received while it was starting.
+    /// Marks the monitor as started and saves the stop and the view update received while it was starting.
     private func didStart() {
         _tracking.mutate { tracking in
             guard currentState == .starting else {
@@ -104,10 +99,6 @@ internal final class WatchdogTerminationMonitor {
             if let viewEvent = tracking.pendingViewEvent {
                 tracking.pendingViewEvent = nil
                 save(viewEvent: viewEvent)
-            }
-            if let state = tracking.pendingAppState {
-                tracking.pendingAppState = nil
-                appStateManager.updateAppState(state: state)
             }
         }
     }
@@ -226,23 +217,20 @@ internal final class WatchdogTerminationMonitor {
             currentState = .stopped
             tracking.pendingViewEvent = nil
             tracking.hasPendingSessionStop = false
-            tracking.pendingAppState = nil
         }
     }
 }
 
 extension WatchdogTerminationMonitor: Flushable {
-    /// Flushes the Watchdog Termination Monitor. It stops the monitor and deletes the app state.
+    /// Flushes the Watchdog Termination Monitor. It stops the monitor.
     /// - Note: This method must be called manually only or in the tests.
-    /// This will reset the app state and the monitor will not able to detect Watchdog Termination due to absence of the previous app state.
     func flush() {
         stop()
     }
 }
 
 extension WatchdogTerminationMonitor: FeatureMessageReceiver {
-    /// Receives the feature message and updates the app state based on the context message.
-    /// It relies on `ApplicationStatePublisher` context message to update the app state.
+    /// Receives the feature message and starts the monitor with the launch report of the context message.
     /// Other messages are ignored.
     /// - Parameters:
     ///   - message: The feature message.
@@ -253,28 +241,12 @@ extension WatchdogTerminationMonitor: FeatureMessageReceiver {
             return false
         }
 
-        if currentState == .initialized {
-            guard let launchReport = context.additionalContext(ofType: LaunchReport.self) else {
-                return false
-            }
-
-            self.start(launchReport: launchReport)
+        guard currentState == .initialized,
+              let launchReport = context.additionalContext(ofType: LaunchReport.self) else {
+            return false
         }
 
-        let state = context.applicationStateHistory.currentState
-        _tracking.mutate { tracking in
-            switch currentState {
-            case .started:
-                appStateManager.updateAppState(state: state)
-            case .initialized, .starting:
-                // The app state is updated once the watchdog termination check has been done,
-                // so it is applied once the monitor has started.
-                tracking.pendingAppState = state
-            case .stopped:
-                break
-            }
-        }
-
+        self.start(launchReport: launchReport)
         return false
     }
 }
