@@ -4162,8 +4162,8 @@ public class objc_RUMConfiguration: NSObject
     public func setURLSessionTracking(_ tracking: objc_URLSessionTracking)
     public var trackFrustrations: Bool
     public var trackBackgroundEvents: Bool
-    public var trackViewsAutomaticStopOnBackground: Bool
     public var trackWatchdogTerminations: Bool
+    public var trackViewsAutomaticStopOnBackground: Bool
     public var longTaskThreshold: TimeInterval
     public var appHangThreshold: TimeInterval
     public var vitalsUpdateFrequency: objc_VitalsFrequency
