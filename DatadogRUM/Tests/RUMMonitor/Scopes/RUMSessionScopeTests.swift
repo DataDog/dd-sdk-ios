@@ -657,6 +657,7 @@ class RUMSessionScopeTests: XCTestCase {
         let foregroundCommandTime = backgroundCommandTime.addingTimeInterval(1)
         _ = scope.process(
             command: RUMHandleAppLifecycleEventCommand(time: foregroundCommandTime, event: .willEnterForeground),
+            monotonicTime: 3,
             context: context,
             writer: writer
         )
@@ -672,6 +673,54 @@ class RUMSessionScopeTests: XCTestCase {
         XCTAssertEqual(restartedView.attributes["foo"] as? String, "bar", "The view attributes should be restored")
         let lastViewEvent = try XCTUnwrap(writer.events(ofType: RUMViewEvent.self).last)
         XCTAssertEqual(lastViewEvent.view.id, restartedView.viewUUID.toRUMDataFormat, "The restored view should send its first update")
+        XCTAssertEqual(scope.lastInteraction, 3, "Restoring the view should extend the session, as an explicit start does")
+    }
+
+    func testGivenManualViewSuspendedAndBackgroundViewActive_whenAppEntersForeground_itDoesNotExtendBackgroundViewDuration() throws {
+        // Given
+        let sessionStartTime = Date()
+        let scope: RUMSessionScope = .mockWith(
+            parent: parent,
+            startTime: sessionStartTime,
+            dependencies: .mockWith(trackBackgroundEvents: true, featureFlags: [.viewUpdates: false]) // so each update is a full view event
+        )
+        let viewIdentity = ViewIdentifier("manual-view")
+        _ = scope.process(
+            command: RUMStartViewCommand.mockWith(time: sessionStartTime, identity: viewIdentity, instrumentationType: .manual),
+            context: context,
+            writer: writer
+        )
+
+        var backgroundContext = context
+        backgroundContext.applicationStateHistory = .mockAppInBackground(since: sessionStartTime)
+        _ = scope.process(
+            command: RUMHandleAppLifecycleEventCommand(time: sessionStartTime.addingTimeInterval(1), event: .didEnterBackground),
+            context: backgroundContext,
+            writer: writer
+        )
+        _ = scope.process(
+            command: RUMAddCurrentViewErrorCommand.mockWithErrorMessage(time: sessionStartTime.addingTimeInterval(2)),
+            context: backgroundContext,
+            writer: writer
+        )
+        let backgroundView = try XCTUnwrap(scope.viewScopes.last)
+        XCTAssertEqual(backgroundView.viewPath, RUMOffViewEventsHandlingRule.Constants.backgroundViewURL, "Precondition: 'Background' view is active")
+
+        // When
+        _ = scope.process(
+            command: RUMHandleAppLifecycleEventCommand(time: sessionStartTime.addingTimeInterval(60), event: .willEnterForeground),
+            context: context,
+            writer: writer
+        )
+
+        // Then
+        let lastBackgroundViewEvent = try XCTUnwrap(
+            writer.events(ofType: RUMViewEvent.self).last { $0.view.id == backgroundView.viewUUID.toRUMDataFormat }
+        )
+        XCTAssertLessThan(lastBackgroundViewEvent.view.timeSpent, 1.dd.toInt64Nanoseconds, "The time until foreground should not be added")
+        XCTAssertFalse(backgroundView.isActiveView)
+        XCTAssertEqual(scope.viewScopes.count, 1, "Only the restored manual view should remain")
+        XCTAssertTrue(scope.viewScopes.first?.identity == viewIdentity)
     }
 
     func testGivenNoActiveView_whenAppEntersBackgroundAndForeground_itDoesNotSendSpuriousViewCommands() {
