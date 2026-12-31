@@ -39,6 +39,15 @@ internal class RUMSessionScope: RUMScope, RUMContextProvider {
         case stopAPI
     }
 
+    /// Snapshot of a manually-tracked view's identity, taken when it gets auto-stopped on `.didEnterBackground`,
+    /// so it can be restarted with the same identity/name/path/attributes on `.willEnterForeground`.
+    private struct SuspendedManualView {
+        let identity: ViewIdentifier
+        let name: String
+        let path: String
+        let attributes: [AttributeKey: AttributeValue]
+    }
+
     // MARK: - Child Scopes
 
     /// Active View scopes. Scopes are added / removed when the View starts / stops displaying.
@@ -124,6 +133,9 @@ internal class RUMSessionScope: RUMScope, RUMContextProvider {
     private(set) var lastInteraction: TimeInterval
     /// Indicates whether the "ApplicationLaunch" view was active when the app entered the background.
     private var hadApplicationLaunchViewWhenEnteringBackground: Bool? = nil
+    /// Identity of a manually-tracked view that this scope auto-stopped on `.didEnterBackground` and that should be
+    /// restarted (with the same identity/name/path/attributes) on `.willEnterForeground`. `nil` if there is no such view.
+    private var suspendedManualView: SuspendedManualView? = nil
     /// The reason why this session has ended or `nil` if it is still active.
     private(set) var endReason: EndReason? {
         didSet {
@@ -203,7 +215,8 @@ internal class RUMSessionScope: RUMScope, RUMContextProvider {
                 customTimings: [:],
                 startTime: startTime,
                 serverTimeOffset: viewScope.serverTimeOffset,
-                hasReplay: context.hasReplay
+                hasReplay: context.hasReplay,
+                instrumentationType: viewScope.instrumentationType
             )
         }
 
@@ -258,7 +271,8 @@ internal class RUMSessionScope: RUMScope, RUMContextProvider {
                     startTime: startTime,
                     serverTimeOffset: context.serverTimeOffset,
                     interactionToNextViewMetric: interactionToNextViewMetric,
-                    viewIndexInSession: nextViewIndex
+                    viewIndexInSession: nextViewIndex,
+                    instrumentationType: lastActiveView.instrumentationType
                 )
                 self.viewScopes = [activeView]
                 self.activeView = activeView
@@ -353,6 +367,8 @@ internal class RUMSessionScope: RUMScope, RUMContextProvider {
 
         var deactivating = false
         if isActive {
+            invalidateSuspendedManualViewIfNeeded(on: command)
+
             switch command {
             case _ as RUMStopSessionCommand:
                 dependencies.sessionEndedMetric.trackWasStopped(sessionID: self.context.sessionID)
@@ -369,6 +385,9 @@ internal class RUMSessionScope: RUMScope, RUMContextProvider {
                 startView(on: startViewCommand, context: context)
             case let appLifecycleCommand as RUMHandleAppLifecycleEventCommand where appLifecycleCommand.event == .didEnterBackground:
                 hadApplicationLaunchViewWhenEnteringBackground = activeView?.viewPath == RUMOffViewEventsHandlingRule.Constants.applicationLaunchViewURL
+                if dependencies.trackViewsAutomaticStopOnBackground {
+                    stopActiveManualViewIfNeeded(on: appLifecycleCommand, context: context, writer: writer)
+                }
                 dependencies.timeseriesCollector?.pause(sessionID: sessionUUID.toRUMDataFormat)
             case let appLifecycleCommand as RUMHandleAppLifecycleEventCommand where appLifecycleCommand.event == .willEnterForeground:
                 if hadApplicationLaunchViewWhenEnteringBackground == true {
@@ -410,6 +429,12 @@ internal class RUMSessionScope: RUMScope, RUMContextProvider {
         // Propagate command
         viewScopes = viewScopes.scopes(byPropagating: command, context: context, writer: writer)
 
+        if isActive, let command = command as? RUMHandleAppLifecycleEventCommand, command.event == .willEnterForeground {
+            // Restore the manual view only after the lifecycle command has closed the "Background" view,
+            // so that starting it doesn't extend the "Background" view's duration.
+            restartSuspendedManualViewIfNeeded(on: command, monotonicTime: now, context: context, writer: writer)
+        }
+
         if (isActive || deactivating) && !hasActiveView {
             // If this session is active and there is no active view, update fatal error context accordingly, so eventual
             // error won't be associated to an inactive view and instead we will consider starting background view to track it.
@@ -445,7 +470,8 @@ internal class RUMSessionScope: RUMScope, RUMContextProvider {
             customTimings: [:],
             startTime: command.time,
             serverTimeOffset: context.serverTimeOffset,
-            hasReplay: context.hasReplay
+            hasReplay: context.hasReplay,
+            instrumentationType: command.instrumentationType
         )
     }
 
@@ -458,7 +484,8 @@ internal class RUMSessionScope: RUMScope, RUMContextProvider {
         customTimings: [String: Int64],
         startTime: Date,
         serverTimeOffset: TimeInterval,
-        hasReplay: Bool?
+        hasReplay: Bool?,
+        instrumentationType: InstrumentationType? = nil
     ) {
         let scope = RUMViewScope(
             isInitialView: isInitialView,
@@ -471,7 +498,8 @@ internal class RUMSessionScope: RUMScope, RUMContextProvider {
             startTime: startTime,
             serverTimeOffset: serverTimeOffset,
             interactionToNextViewMetric: interactionToNextViewMetric,
-            viewIndexInSession: nextViewIndex
+            viewIndexInSession: nextViewIndex,
+            instrumentationType: instrumentationType
         )
         nextViewIndex += 1
 
@@ -539,6 +567,82 @@ internal class RUMSessionScope: RUMScope, RUMContextProvider {
             serverTimeOffset: context.serverTimeOffset,
             hasReplay: context.hasReplay
         )
+    }
+
+    /// Stops the currently active manually-tracked view (if any) when the app enters background, mirroring the behavior
+    /// already applied to automatically-tracked (UIKit/SwiftUI) views by `RUMViewsHandler`. The view's identity is
+    /// remembered so it can be restarted on `.willEnterForeground` (see `restartSuspendedManualViewIfNeeded`).
+    ///
+    /// This is a no-op if there is no active view, or if the active view isn't manually-tracked.
+    private func stopActiveManualViewIfNeeded(on command: RUMHandleAppLifecycleEventCommand, context: DatadogContext, writer: Writer) {
+        guard let activeView = activeView, activeView.instrumentationType == .manual else {
+            return
+        }
+
+        suspendedManualView = SuspendedManualView(
+            identity: activeView.identity,
+            name: activeView.viewName,
+            path: activeView.viewPath,
+            attributes: activeView.attributes
+        )
+
+        let stopCommand = RUMStopViewCommand(
+            time: command.time,
+            globalAttributes: command.globalAttributes,
+            attributes: [:],
+            identity: activeView.identity
+        )
+        viewScopes = viewScopes.scopes(byPropagating: stopCommand, context: context, writer: writer)
+    }
+
+    /// Restarts (with the same identity/name/path/attributes) a manually-tracked view that was previously auto-stopped
+    /// by `stopActiveManualViewIfNeeded` when the app entered background. No-op if there is no such view.
+    private func restartSuspendedManualViewIfNeeded(
+        on command: RUMHandleAppLifecycleEventCommand,
+        monotonicTime: TimeInterval,
+        context: DatadogContext,
+        writer: Writer
+    ) {
+        guard let suspendedManualView = suspendedManualView else {
+            return
+        }
+
+        self.suspendedManualView = nil
+
+        let startCommand = RUMStartViewCommand(
+            time: command.time,
+            identity: suspendedManualView.identity,
+            name: suspendedManualView.name,
+            path: suspendedManualView.path,
+            globalAttributes: command.globalAttributes,
+            attributes: suspendedManualView.attributes,
+            instrumentationType: .manual
+        )
+        // As for an explicit start, restoring the view counts as a user interaction and extends the session.
+        lastInteraction = max(lastInteraction, monotonicTime)
+        startView(on: startCommand, context: context)
+        // As for an explicit start, the new view applies its attributes and sends its first update, and any other
+        // active view (e.g. one restarted by `RUMViewsHandler`) is deactivated.
+        viewScopes = viewScopes.scopes(byPropagating: startCommand, context: context, writer: writer)
+    }
+
+    /// Drops the manually-tracked view suspended on `.didEnterBackground` if the app explicitly stops it
+    /// or starts another manual view before returning to foreground.
+    ///
+    /// Automatic starts (e.g. `RUMViewsHandler` restarting its view on `.willEnterForeground`) don't drop it.
+    private func invalidateSuspendedManualViewIfNeeded(on command: RUMCommand) {
+        guard let suspendedManualView = suspendedManualView else {
+            return
+        }
+
+        switch command {
+        case let command as RUMStopViewCommand where command.identity == suspendedManualView.identity:
+            self.suspendedManualView = nil
+        case let command as RUMStartViewCommand where command.instrumentationType == .manual:
+            self.suspendedManualView = nil
+        default:
+            break
+        }
     }
 
     private func handleOffViewCommand(command: RUMCommand, context: DatadogContext, writer: Writer) {

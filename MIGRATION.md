@@ -86,6 +86,23 @@ Additionally, note the following changes:
 - 5G connections (and every cellular connection on iOS 16+) are reported as `network_cellular`: the SDK does not map 5G radio technology.
 - iOS does not expose SIM identifiers, signal strength or bandwidth (kbps), so these are not reported.
 
+### RUM Product Changes
+
+Views tracked manually with `RUMMonitor.shared().startView(...)` are now stopped when the app enters the background and restarted with the same identity when it returns to the foreground, like automatically tracked views. On macOS, this happens when the system goes to sleep and wakes up.
+
+If your app already stops and restarts its views in its own background and foreground observers, remove that code. Attributes passed to `stopView(key:attributes:)` after the SDK has stopped the view are not reported. To report them, set them while the view is active with `addViewAttribute(forKey:value:)`.
+
+To keep the previous behavior, set `trackViewsAutomaticStopOnBackground` to `false`:
+
+```swift
+RUM.enable(
+    with: RUM.Configuration(
+        applicationID: "<rum application id>",
+        trackViewsAutomaticStopOnBackground: false
+    )
+)
+```
+
 ## Migration from 2.x to 3.0
 
 This section describes the main changes introduced in SDK `3.0` compared to `2.x`.

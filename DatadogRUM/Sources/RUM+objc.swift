@@ -801,6 +801,11 @@ public class objc_RUMConfiguration: NSObject {
     }
     #endif
 
+    public var trackViewsAutomaticStopOnBackground: Bool {
+        set { swiftConfig.trackViewsAutomaticStopOnBackground = newValue }
+        get { swiftConfig.trackViewsAutomaticStopOnBackground }
+    }
+
     public var longTaskThreshold: TimeInterval {
         set { swiftConfig.longTaskThreshold = newValue }
         get { swiftConfig.longTaskThreshold ?? 0 }

@@ -1,7 +1,7 @@
 ---
-last_updated: 2026-12-16
+last_updated: 2026-12-31
 sdk_version: 3.24.0
-verified_against_commit: 5fab4bfc7
+verified_against_commit: 11d21a8c6
 tracked_files:
   - DatadogRUM/Sources/RUM.swift
   - DatadogRUM/Sources/RUMConfiguration.swift
@@ -19,7 +19,7 @@ RUM tracks user interactions, views, resources, errors, and performance metrics 
 **Platform**: iOS, tvOS, watchOS, visionOS, macOS (Swift Package Manager only) — with platform-specific limitations:
 - **iOS / visionOS**: Full feature set.
 - **tvOS**: UIKit and SwiftUI view tracking, press-based action tracking for both frameworks through `uiKitActionsPredicate`, app hangs, long tasks, vitals, slow frames, memory warnings, and watchdog terminations. `swiftUIActionsPredicate` is accepted in configuration but is not used by tvOS action instrumentation. Scroll and swipe tracking is not supported.
-- **macOS**: automatic `NSViewController` views through `appKitViewsPredicate`, and left-click, menu, and toolbar actions through `macOSActionsPredicate`; menu actions include keyboard shortcuts. SwiftUI views are tracked with `.trackRUMView()` (`swiftUIViewsPredicate` is experimental). `swiftUIActionsPredicate`, `trackBackgroundEvents`, `trackWatchdogTerminations`, `trackMemoryWarnings`, and `trackSlowFrames` are not available. Once a view was tracked, events with no active view go to a "NoActiveView" view. Views tracked through the views handler stop when the Mac sleeps and restart on wake; only sleep counts as suspension. Views are tracked in one application-level stack, not per window.
+- **macOS**: automatic `NSViewController` views through `appKitViewsPredicate`, and left-click, menu, and toolbar actions through `macOSActionsPredicate`; menu actions include keyboard shortcuts. SwiftUI views are tracked with `.trackRUMView()` (`swiftUIViewsPredicate` is experimental). `swiftUIActionsPredicate`, `trackBackgroundEvents`, `trackWatchdogTerminations`, `trackMemoryWarnings`, and `trackSlowFrames` are not available. Once a view was tracked, events with no active view go to a "NoActiveView" view. Views stop when the Mac sleeps and restart on wake (for manually tracked views, unless `trackViewsAutomaticStopOnBackground` is `false`); only sleep counts as suspension. Views are tracked in one application-level stack, not per window.
 - **watchOS**: No automatic view/action tracking predicates (UIKit and SwiftUI), no memory warnings. URLSession tracking, event mappers, manual RUM instrumentation, session callbacks, and CPU/memory vitals are available. Refresh-rate and slow-frame data are unavailable (no DisplayLink on watchOS).
 
 ## Quick Start Example
@@ -106,6 +106,11 @@ RUM.enable(
         // Default: false
         // Warning: May increase session count and billing
         trackBackgroundEvents: false,
+        
+        // Stop the active manually tracked view when the app leaves the foreground
+        // (on macOS, when the system sleeps) and restart it with the same identity on return
+        // Default: true
+        trackViewsAutomaticStopOnBackground: true,
         
         // Long task threshold: report tasks on main thread exceeding duration
         // Default: 0.1 (100ms)
@@ -366,6 +371,7 @@ WebView RUM events are linked to the most recent native view with Session Replay
 
 - RUM uses sampling decisions at session start - once a session is sampled out, no events from that session are sent
 - Background event tracking (`trackBackgroundEvents`) creates "fake" background views and may increase session count. The option does not exist on macOS, where apps have no background state: once a view was tracked, events with no active view go to a "NoActiveView" view
+- Manually tracked views are stopped when the app leaves the foreground (on macOS, when the system sleeps) and restarted with the same identity when it returns, like automatically tracked views. Restarting extends the session, as an explicit `startView()` does. Set `trackViewsAutomaticStopOnBackground: false` to keep them running
 - View tracking involves method swizzling of UIViewController lifecycle methods
 - All automatic tracking can be disabled by not setting predicates; manual tracking always available via `RUMMonitor.shared()`
 - If an automatically tracked URLSession transfer fails after receiving HTTP headers, RUM reports one network Error with the received status and no completed Resource. Complete responses, including empty HEAD/204 and HTTP error-status responses without a transport error, keep the Resource path. Use `errorEventMapper` to modify or drop the failed-transfer Error.
