@@ -56,6 +56,127 @@ public struct DatadogInternalInterface {
         monitor.process(command: addErrorCommand)
     }
 
+    /// Processes a command and keeps its time, by removing the `_dd.timestamp` attribute that would replace it.
+    ///
+    /// Methods that existed before typed attributes don't use it, because React Native passes the time of `addAction`
+    /// in that attribute.
+    private func process(command: RUMCommand) {
+        var command = command
+        command.attributes.removeValue(forKey: CrossPlatformAttributes.timestampInMilliseconds)
+        monitor.process(command: command)
+    }
+
+    /// Starts a RUM view.
+    /// - Parameters:
+    ///   - time: the time the view started
+    ///   - key: the key identifying the view
+    ///   - name: the name of the view. It defaults to `key` if `nil`.
+    ///   - instrumentationType: the cross-platform framework that started the view, such as `flutter`.
+    ///     When `nil`, the `_dd.instrumentation_type` attribute is read.
+    ///   - attributes: custom attributes to attach to the view
+    public func startView(
+        at time: Date,
+        key: String,
+        name: String?,
+        instrumentationType: String?,
+        attributes: [AttributeKey: AttributeValue] = [:]
+    ) {
+        var attributes = attributes
+        if let instrumentationType {
+            attributes[CrossPlatformAttributes.instrumentationType] = instrumentationType
+        }
+        process(
+            command: RUMStartViewCommand(
+                time: time,
+                identity: ViewIdentifier(key),
+                name: name ?? key,
+                path: key,
+                globalAttributes: [:],
+                attributes: attributes,
+                instrumentationType: .manual
+            )
+        )
+    }
+
+    /// Stops a RUM view.
+    /// - Parameters:
+    ///   - time: the time the view stopped
+    ///   - key: the key identifying the view. It must match the one used to start the view.
+    ///   - attributes: custom attributes to attach to the view
+    public func stopView(
+        at time: Date,
+        key: String,
+        attributes: [AttributeKey: AttributeValue] = [:]
+    ) {
+        process(
+            command: RUMStopViewCommand(
+                time: time,
+                attributes: attributes,
+                identity: ViewIdentifier(key)
+            )
+        )
+    }
+
+    /// Sets the Interaction to Next View time of the current view.
+    /// It is only used when the SDK is not configured to track this metric.
+    /// - Parameters:
+    ///   - time: the time of this command in cross-platform SDK
+    ///   - value: the Interaction to Next View time measured by the cross-platform SDK, in seconds
+    public func setInteractionToNextViewTime(at time: Date, value: TimeInterval) {
+        setInternalViewAttribute(
+            at: time,
+            key: CrossPlatformAttributes.customINVValue,
+            value: value.dd.toInt64Nanoseconds
+        )
+    }
+
+    /// Starts a continuous RUM action.
+    /// - Parameters:
+    ///   - time: the time the action started
+    ///   - type: the type of the action
+    ///   - name: the name of the action
+    ///   - attributes: custom attributes to attach to the action
+    public func startAction(
+        at time: Date,
+        type: RUMActionType,
+        name: String,
+        attributes: [AttributeKey: AttributeValue] = [:]
+    ) {
+        process(
+            command: RUMStartUserActionCommand(
+                time: time,
+                globalAttributes: [:],
+                attributes: attributes,
+                instrumentation: .manual,
+                actionType: type,
+                name: name
+            )
+        )
+    }
+
+    /// Stops a continuous RUM action.
+    /// - Parameters:
+    ///   - time: the time the action stopped
+    ///   - type: the type of the action. It should match the one used to start the action.
+    ///   - name: the name of the action. If `nil`, the name used to start the action is kept.
+    ///   - attributes: custom attributes to attach to the action
+    public func stopAction(
+        at time: Date,
+        type: RUMActionType,
+        name: String?,
+        attributes: [AttributeKey: AttributeValue] = [:]
+    ) {
+        process(
+            command: RUMStopUserActionCommand(
+                time: time,
+                globalAttributes: [:],
+                attributes: attributes,
+                actionType: type,
+                name: name
+            )
+        )
+    }
+
     /// Adds a RUM error to the current view, with error information from a cross-platform SDK.
     /// Values in `internalAttributes` take precedence over the matching keys in `attributes`.
     /// - Parameters:
@@ -75,10 +196,6 @@ public struct DatadogInternalInterface {
         attributes: [AttributeKey: AttributeValue],
         internalAttributes: InternalErrorAttributes
     ) {
-        // Remove `_dd.timestamp`, so that it can't replace `time`.
-        var attributes = attributes
-        attributes.removeValue(forKey: CrossPlatformAttributes.timestampInMilliseconds)
-
         let addErrorCommand = RUMAddCurrentViewErrorCommand(
             time: time,
             message: message,
@@ -94,7 +211,7 @@ public struct DatadogInternalInterface {
             completionHandler: NOPCompletionHandler,
             internalAttributes: internalAttributes
         )
-        monitor.process(command: addErrorCommand)
+        process(command: addErrorCommand)
     }
 
     /// Adds RUM long task to current view.
