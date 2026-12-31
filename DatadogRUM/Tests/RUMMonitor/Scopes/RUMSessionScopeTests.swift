@@ -676,6 +676,7 @@ class RUMSessionScopeTests: XCTestCase {
         XCTAssertEqual(scope.lastInteraction, 3, "Restoring the view should extend the session, as an explicit start does")
     }
 
+    #if !os(macOS)
     func testGivenManualViewSuspendedAndBackgroundViewActive_whenAppEntersForeground_itDoesNotExtendBackgroundViewDuration() throws {
         // Given
         let sessionStartTime = Date()
@@ -722,6 +723,7 @@ class RUMSessionScopeTests: XCTestCase {
         XCTAssertEqual(scope.viewScopes.count, 1, "Only the restored manual view should remain")
         XCTAssertTrue(scope.viewScopes.first?.identity == viewIdentity)
     }
+    #endif
 
     func testGivenNoActiveView_whenAppEntersBackgroundAndForeground_itDoesNotSendSpuriousViewCommands() {
         // Given
