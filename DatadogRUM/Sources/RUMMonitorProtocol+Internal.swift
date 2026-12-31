@@ -281,6 +281,103 @@ public struct DatadogInternalInterface {
         monitor.process(command: RUMTimeToInitialDisplayCommand(time: time))
     }
 
+    /// Starts a RUM resource.
+    /// - Parameters:
+    ///   - time: the time the resource started
+    ///   - resourceKey: the key representing the resource. It must be unique among all resources being currently loaded.
+    ///   - httpMethod: the HTTP method used to load the resource
+    ///   - urlString: the URL of the resource
+    ///   - attributes: custom attributes to attach to the resource
+    ///   - internalAttributes: resource information from the cross-platform SDK. Its values take precedence over
+    ///     the matching keys in `attributes`.
+    public func startResource(
+        at time: Date,
+        resourceKey: String,
+        httpMethod: RUMMethod,
+        urlString: String,
+        attributes: [AttributeKey: AttributeValue],
+        internalAttributes: InternalResourceAttributes
+    ) {
+        process(
+            command: RUMStartResourceCommand(
+                resourceKey: resourceKey,
+                time: time,
+                attributes: internalAttributes.merged(into: attributes),
+                url: urlString,
+                httpMethod: httpMethod,
+                kind: nil,
+                spanContext: nil
+            )
+        )
+    }
+
+    /// Stops a RUM resource that was loaded successfully.
+    /// - Parameters:
+    ///   - time: the time the resource stopped
+    ///   - resourceKey: the key representing the resource. It must match the one used to start the resource.
+    ///   - statusCode: the HTTP status code of the response
+    ///   - kind: the type of the resource
+    ///   - size: the size of the resource, in bytes
+    ///   - attributes: custom attributes to attach to the resource
+    ///   - internalAttributes: resource information from the cross-platform SDK. Its values take precedence over
+    ///     the values passed when starting the resource and over the matching keys in `attributes`.
+    public func stopResource(
+        at time: Date,
+        resourceKey: String,
+        statusCode: Int?,
+        kind: RUMResourceType,
+        size: Int64?,
+        attributes: [AttributeKey: AttributeValue],
+        internalAttributes: InternalResourceAttributes
+    ) {
+        process(
+            command: RUMStopResourceCommand(
+                resourceKey: resourceKey,
+                time: time,
+                attributes: internalAttributes.merged(into: attributes),
+                kind: kind,
+                httpStatusCode: statusCode,
+                size: size
+            )
+        )
+    }
+
+    /// Stops a RUM resource that failed to load.
+    /// - Parameters:
+    ///   - time: the time the resource stopped
+    ///   - resourceKey: the key representing the resource. It must match the one used to start the resource.
+    ///   - message: the message of the error
+    ///   - type: the type of the error
+    ///   - stack: the stack trace of the error
+    ///   - statusCode: the HTTP status code of the response, if any
+    ///   - attributes: custom attributes to attach to the error
+    ///   - internalAttributes: resource information from the cross-platform SDK. Its values take precedence over
+    ///     the values passed when starting the resource and over the matching keys in `attributes`.
+    public func stopResourceWithError(
+        at time: Date,
+        resourceKey: String,
+        message: String,
+        type: String?,
+        stack: String?,
+        statusCode: Int?,
+        attributes: [AttributeKey: AttributeValue],
+        internalAttributes: InternalResourceAttributes
+    ) {
+        process(
+            command: RUMStopResourceWithErrorCommand(
+                resourceKey: resourceKey,
+                time: time,
+                message: message,
+                type: type,
+                stack: stack,
+                source: .network,
+                httpStatusCode: statusCode,
+                globalAttributes: [:],
+                attributes: internalAttributes.merged(into: attributes)
+            )
+        )
+    }
+
     /// Adds temporal metrics to given RUM resource.
     ///
     /// It must be called before the resource is stopped.
@@ -348,5 +445,101 @@ public struct DatadogInternalInterface {
                 heatmapAttributes: heatmapAttributes
             )
         )
+    }
+}
+
+/// Resource information that Datadog cross-platform SDKs pass when starting or stopping a resource.
+/// Values passed when starting a resource are kept until it stops. Each value set when stopping it replaces only
+/// the matching one, so pass all values of `trace` in the same call.
+///
+/// **For Datadog internal use only. Subject to changes.**
+public struct InternalResourceAttributes {
+    /// The trace context injected in the request headers.
+    public struct Trace {
+        /// The trace ID, as a hexadecimal string.
+        public let traceID: String
+        /// The span ID, as a decimal string.
+        public let spanID: String
+        /// The parent span ID, as a decimal string.
+        public let parentSpanID: String?
+
+        public init(traceID: String, spanID: String, parentSpanID: String? = nil) {
+            self.traceID = traceID
+            self.spanID = spanID
+            self.parentSpanID = parentSpanID
+        }
+    }
+
+    /// The GraphQL information of the request and its response.
+    public struct GraphQL {
+        /// The type of the operation: `query`, `mutation` or `subscription`.
+        /// GraphQL information is only sent if this value is set to one of these, when starting or stopping the resource.
+        public let operationType: String?
+        /// The name of the operation.
+        public let operationName: String?
+        /// The payload of the operation.
+        public let payload: String?
+        /// The variables of the operation, as a JSON string.
+        public let variables: String?
+        /// The errors of the response, as a JSON array string.
+        public let errors: String?
+
+        public init(
+            operationType: String? = nil,
+            operationName: String? = nil,
+            payload: String? = nil,
+            variables: String? = nil,
+            errors: String? = nil
+        ) {
+            self.operationType = operationType
+            self.operationName = operationName
+            self.payload = payload
+            self.variables = variables
+            self.errors = errors
+        }
+    }
+
+    /// The trace context of the resource.
+    public let trace: Trace?
+    /// The sample rate of the trace, between `0.0` and `1.0`. It can be set without `trace`.
+    public let traceSampleRate: Double?
+    /// The GraphQL information of the resource.
+    public let graphQL: GraphQL?
+    /// The captured headers of the request.
+    public let requestHeaders: [String: String]?
+    /// The captured headers of the response.
+    public let responseHeaders: [String: String]?
+
+    public init(
+        trace: Trace? = nil,
+        traceSampleRate: Double? = nil,
+        graphQL: GraphQL? = nil,
+        requestHeaders: [String: String]? = nil,
+        responseHeaders: [String: String]? = nil
+    ) {
+        self.trace = trace
+        self.traceSampleRate = traceSampleRate
+        self.graphQL = graphQL
+        self.requestHeaders = requestHeaders
+        self.responseHeaders = responseHeaders
+    }
+
+    /// Adds the values to `attributes`, where the resource scope reads them. The scope merges the values passed
+    /// when starting and stopping the resource.
+    internal func merged(into attributes: [AttributeKey: AttributeValue]) -> [AttributeKey: AttributeValue] {
+        let values: [AttributeKey: AttributeValue?] = [
+            CrossPlatformAttributes.traceID: trace?.traceID,
+            CrossPlatformAttributes.spanID: trace?.spanID,
+            CrossPlatformAttributes.parentSpanID: trace?.parentSpanID,
+            CrossPlatformAttributes.rulePSR: traceSampleRate,
+            CrossPlatformAttributes.graphqlOperationType: graphQL?.operationType,
+            CrossPlatformAttributes.graphqlOperationName: graphQL?.operationName,
+            CrossPlatformAttributes.graphqlPayload: graphQL?.payload,
+            CrossPlatformAttributes.graphqlVariables: graphQL?.variables,
+            CrossPlatformAttributes.graphqlErrors: graphQL?.errors,
+            CrossPlatformAttributes.requestHeaders: requestHeaders,
+            CrossPlatformAttributes.responseHeaders: responseHeaders
+        ]
+        return attributes.merging(values.compactMapValues { $0 }) { $1 }
     }
 }

@@ -351,4 +351,175 @@ class RUMMonitorProtocol_InternalTests: XCTestCase {
         XCTAssertTrue(command.areInternalAttributes)
         XCTAssertEqual(command.attributes as? [String: Int64], [CrossPlatformAttributes.customINVValue: 250_000_000])
     }
+
+    // MARK: - Resources
+
+    func testWhenResourceStopsWithInternalAttributes_itMergesThemWithTheOnesFromStart() throws {
+        // Given
+        let monitor = createMonitor()
+
+        // When
+        monitor._internal?.startResource(
+            at: time,
+            resourceKey: "resource",
+            httpMethod: .post,
+            urlString: "https://example.com/graphql",
+            attributes: ["custom": "value"],
+            internalAttributes: .init(
+                trace: .init(traceID: "a1", spanID: "20", parentSpanID: "30"),
+                traceSampleRate: 0.5,
+                graphQL: .init(operationType: "query", operationName: "start", payload: "payload", variables: "{}"),
+                requestHeaders: ["request": "header"]
+            )
+        )
+        monitor._internal?.stopResource(
+            at: time.addingTimeInterval(2),
+            resourceKey: "resource",
+            statusCode: 200,
+            kind: .fetch,
+            size: 10,
+            attributes: [:],
+            internalAttributes: .init(
+                graphQL: .init(operationName: "stop", errors: #"[{"message": "error"}]"#),
+                responseHeaders: ["response": "header"]
+            )
+        )
+
+        // Then
+        let event = try XCTUnwrap(featureScope.eventsWritten(ofType: RUMResourceEvent.self).last)
+        XCTAssertEqual(event.date, time.timeIntervalSince1970.dd.toInt64Milliseconds)
+        XCTAssertEqual(event.resource.duration, 2_000_000_000)
+        XCTAssertEqual(event.resource.method, .post)
+        XCTAssertEqual(event.resource.url, "https://example.com/graphql")
+        XCTAssertEqual(event.resource.statusCode, 200)
+        XCTAssertEqual(event.resource.type, .fetch)
+        XCTAssertEqual(event.resource.size, 10)
+        XCTAssertEqual(event.dd.traceId, "a1")
+        XCTAssertEqual(event.dd.spanId, "20")
+        XCTAssertEqual(event.dd.parentSpanId, "30")
+        XCTAssertEqual(event.dd.rulePsr, 0.5)
+        let graphQL = try XCTUnwrap(event.resource.graphql)
+        XCTAssertEqual(graphQL.operationType, .query)
+        XCTAssertEqual(graphQL.operationName, "stop")
+        XCTAssertEqual(graphQL.payload, "payload")
+        XCTAssertEqual(graphQL.variables, "{}")
+        XCTAssertEqual(graphQL.errors?.map { $0.message }, ["error"])
+        XCTAssertEqual(event.resource.request?.headers?.headersInfo, ["request": "header"])
+        XCTAssertEqual(event.resource.response?.headers?.headersInfo, ["response": "header"])
+        let context = try XCTUnwrap(event.context)
+        XCTAssertEqual(Array(context.contextInfo.keys), ["custom"])
+    }
+
+    func testWhenResourceStopsWithErrorAndInternalAttributes_itSendsThemWithTheError() throws {
+        // Given
+        let monitor = createMonitor()
+
+        // When
+        monitor._internal?.startResource(
+            at: time,
+            resourceKey: "resource",
+            httpMethod: .get,
+            urlString: "https://example.com",
+            attributes: [:],
+            internalAttributes: .init(requestHeaders: ["request": "header"])
+        )
+        monitor._internal?.stopResourceWithError(
+            at: time.addingTimeInterval(1),
+            resourceKey: "resource",
+            message: "message",
+            type: "type",
+            stack: "stack",
+            statusCode: 500,
+            attributes: ["custom": "value"],
+            internalAttributes: .init(
+                trace: .init(traceID: "a1", spanID: "20"),
+                graphQL: .init(operationType: "mutation"),
+                responseHeaders: ["response": "header"]
+            )
+        )
+
+        // Then
+        let event = try XCTUnwrap(featureScope.eventsWritten(ofType: RUMErrorEvent.self).last)
+        XCTAssertEqual(event.date, time.addingTimeInterval(1).timeIntervalSince1970.dd.toInt64Milliseconds)
+        XCTAssertEqual(event.error.message, "message")
+        XCTAssertEqual(event.error.type, "type")
+        XCTAssertEqual(event.error.stack, "stack")
+        XCTAssertEqual(event.error.source, .network)
+        XCTAssertEqual(event.error.resource?.statusCode, 500)
+        XCTAssertEqual(event.error.resource?.graphql?.operationType, .mutation)
+        XCTAssertEqual(event.dd.traceId, "a1")
+        XCTAssertEqual(event.dd.spanId, "20")
+        XCTAssertNil(event.dd.parentSpanId)
+        let context = try XCTUnwrap(event.context)
+        XCTAssertEqual(Array(context.contextInfo.keys), ["custom"])
+    }
+
+    func testWhenResourceHasInternalAttributes_itPrefersThemOverAttributeKeys() throws {
+        // Given
+        let monitor = createMonitor()
+
+        // When
+        monitor._internal?.startResource(
+            at: time,
+            resourceKey: "resource",
+            httpMethod: .get,
+            urlString: "https://example.com",
+            attributes: [CrossPlatformAttributes.rulePSR: 1.0, CrossPlatformAttributes.graphqlOperationType: "query"],
+            internalAttributes: .init(traceSampleRate: 0.5)
+        )
+        monitor._internal?.stopResource(
+            at: time.addingTimeInterval(1),
+            resourceKey: "resource",
+            statusCode: nil,
+            kind: .native,
+            size: nil,
+            attributes: [:],
+            internalAttributes: .init()
+        )
+
+        // Then
+        let event = try XCTUnwrap(featureScope.eventsWritten(ofType: RUMResourceEvent.self).last)
+        XCTAssertEqual(event.dd.rulePsr, 0.5)
+        XCTAssertEqual(event.resource.graphql?.operationType, .query)
+    }
+
+    func testWhenResourceAttributesContainTimestamp_itKeepsGivenTime() throws {
+        // Given
+        let subscriber = RUMCommandSubscriberMock()
+        let interface = DatadogInternalInterface(monitor: subscriber)
+        let attributes = [CrossPlatformAttributes.timestampInMilliseconds: Int64(1_000)]
+
+        // When
+        interface.startResource(
+            at: time,
+            resourceKey: "resource",
+            httpMethod: .get,
+            urlString: "https://example.com",
+            attributes: attributes,
+            internalAttributes: .init()
+        )
+        interface.stopResource(
+            at: time,
+            resourceKey: "resource",
+            statusCode: 200,
+            kind: .native,
+            size: nil,
+            attributes: attributes,
+            internalAttributes: .init()
+        )
+        interface.stopResourceWithError(
+            at: time,
+            resourceKey: "resource",
+            message: "message",
+            type: nil,
+            stack: nil,
+            statusCode: nil,
+            attributes: attributes,
+            internalAttributes: .init()
+        )
+
+        // Then
+        XCTAssertEqual(subscriber.receivedCommands.count, 3)
+        XCTAssertTrue(subscriber.receivedCommands.allSatisfy { $0.time == time && $0.attributes.isEmpty })
+    }
 }

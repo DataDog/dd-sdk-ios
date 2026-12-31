@@ -305,6 +305,10 @@ internal class RUMResourceScope: RUMScope {
         // GraphQL attributes from cross-platform attributes
         let graphql = extractGraphQL()
 
+        // Errors have no field for captured HTTP headers. Remove them, so that they are not sent in the error context.
+        attributes.removeValue(forKey: CrossPlatformAttributes.requestHeaders)
+        attributes.removeValue(forKey: CrossPlatformAttributes.responseHeaders)
+
         // Write error event
         let errorEvent = RUMErrorEvent(
             dd: .init(
