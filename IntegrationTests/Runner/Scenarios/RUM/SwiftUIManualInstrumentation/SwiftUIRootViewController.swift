@@ -88,6 +88,7 @@ struct ScreenView: View {
     let index: Int
 
     @State private var presentSheet = false
+    @State private var isUpdated = false
 
     var body: some View {
         VStack(spacing: 32) {
@@ -97,7 +98,9 @@ struct ScreenView: View {
             )
             .trackRUMTapAction(name: "Tap Push to Next View")
 
-            Text("This is a Label")
+            Button(isUpdated ? "Updated Screen \(index)" : "Update Screen \(index)") {
+                isUpdated.toggle()
+            }.trackRUMTapAction(name: "Update Screen \(index)")
 
             Button("Present Modal View") {
                 presentSheet.toggle()
