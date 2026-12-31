@@ -11,7 +11,7 @@ import ArgumentParser
 
 /// Git clone ssh for snapshots repo.
 private let ssh = "git@github.com:DataDog/dd-mobile-session-replay-snapshots.git"
-/// GitHub owner/repo identifier (used with token authentication on CI via gh CLI over HTTPS).
+/// GitHub repository used for authenticated archive downloads on CI.
 private let repo = "DataDog/dd-mobile-session-replay-snapshots"
 /// Branch that stores snapshot images in snapshots repo.
 private let defaultBranch = "snapshots"
@@ -20,7 +20,7 @@ internal struct Options: ParsableArguments {
     @Option(help: "The path to snapshots folder in local repo")
     var localFolder: String
 
-    @Option(help: "The path that remote repo will be cloned to")
+    @Option(help: "The snapshots checkout path, used for local Git operations")
     var remoteFolder: String
 
     @Option(help: "The name of git branch to use in remote repo")
@@ -63,17 +63,24 @@ public struct PullSnapshotsCommand: ParsableCommand {
     public init() {}
 
     public func run() throws {
-        let git: GitClient
-        if options.dryRun {
-            git = NOPGitClient()
-        } else if let token = ProcessInfo.processInfo.environment["GH_TOKEN"] {
-            git = GitHubClient(repository: repo, branch: options.remoteBranch, token: token)
-        } else {
-            git = BasicGitClient(ssh: ssh, branch: options.remoteBranch)
+        let archiveDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("sr-snapshots-\(UUID().uuidString)")
+        defer {
+            try? FileManager.default.removeItem(at: archiveDirectory)
         }
 
-        try git.cloneIfNeeded(to: options.remoteRepoFolder)
-        let remoteRepo = try RemoteRepo(options: options, git: git)
+        let remoteRepo: RemoteRepo
+        if !options.dryRun, ProcessInfo.processInfo.environment["GH_TOKEN"] != nil {
+            try GitHubClient(repository: repo, branch: options.remoteBranch).downloadArchive(to: archiveDirectory)
+            remoteRepo = RemoteRepo(
+                git: NOPGitClient(),
+                remoteFilesDirectory: try Directory(url: archiveDirectory.appendingPathComponent("ios"))
+            )
+        } else {
+            let git: GitClient = options.dryRun ? NOPGitClient() : BasicGitClient(ssh: ssh, branch: options.remoteBranch)
+            try git.cloneIfNeeded(to: options.remoteRepoFolder)
+            remoteRepo = try RemoteRepo(options: options, git: git)
+        }
+
         let localRepo = try LocalRepo(options: options)
         try pullSnapshots(to: localRepo, from: remoteRepo)
         print("✅    Success  🤜🤛")
