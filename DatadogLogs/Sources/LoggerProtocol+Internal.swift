@@ -23,13 +23,16 @@ public protocol InternalLoggerProtocol {
     ///   - stackTrace: a string representation of the error's stack trace
     ///   - attributes: a dictionary of attributes (optional) to add for this message. If an attribute with
     ///                 the same key already exist in this logger, it will be overridden (only for this message).
+    ///   - internalAttributes: error information from the cross-platform SDK. Its values take precedence over
+    ///                         the matching keys in `attributes`.
     func log(
         level: LogLevel,
         message: String,
         errorKind: String?,
         errorMessage: String?,
         stackTrace: String?,
-        attributes: [String: Encodable]?
+        attributes: [String: Encodable]?,
+        internalAttributes: InternalErrorAttributes?
     )
 
     /// Logs a critical entry then call completion.
@@ -51,6 +54,28 @@ public protocol InternalLoggerProtocol {
     )
 }
 
+extension InternalLoggerProtocol {
+    /// Sends a log without `internalAttributes`.
+    public func log(
+        level: LogLevel,
+        message: String,
+        errorKind: String?,
+        errorMessage: String?,
+        stackTrace: String?,
+        attributes: [String: Encodable]?
+    ) {
+        log(
+            level: level,
+            message: message,
+            errorKind: errorKind,
+            errorMessage: errorMessage,
+            stackTrace: stackTrace,
+            attributes: attributes,
+            internalAttributes: nil
+        )
+    }
+}
+
 private struct NOPInternalLogger: InternalLoggerProtocol {
     func log(
         level: LogLevel,
@@ -58,7 +83,8 @@ private struct NOPInternalLogger: InternalLoggerProtocol {
         errorKind: String?,
         errorMessage: String?,
         stackTrace: String?,
-        attributes: [String: Encodable]?
+        attributes: [String: Encodable]?,
+        internalAttributes: InternalErrorAttributes?
     ) { }
 
     func critical(

@@ -100,7 +100,14 @@ internal final class RemoteLogger: LoggerProtocol, Sendable {
         internalLog(level: level, message: message, error: error.map { DDError(error: $0) }, attributes: attributes)
     }
 
-    func internalLog(level: LogLevel, message: String, error: DDError?, attributes: [String: Encodable]?, completionHandler: @escaping CompletionHandler = NOPCompletionHandler) {
+    func internalLog(
+        level: LogLevel,
+        message: String,
+        error: DDError?,
+        attributes: [String: Encodable]?,
+        internalAttributes: InternalErrorAttributes? = nil,
+        completionHandler: @escaping CompletionHandler = NOPCompletionHandler
+    ) {
         guard configuration.sampler.sample() else {
             return
         }
@@ -118,8 +125,18 @@ internal final class RemoteLogger: LoggerProtocol, Sendable {
         let loggerAttributes = loggerAttributes.getAttributes()
         var logAttributes = attributes
 
-        let errorFingerprint: String? = logAttributes?.removeValue(forKey: Logs.Attributes.errorFingerprint)?.dd.decode()
-        let addBinaryImages = logAttributes?.removeValue(forKey: CrossPlatformAttributes.includeBinaryImages)?.dd.decode() ?? false
+        // The fingerprint and binary images keys are always removed, so that they are not sent in the log.
+        let attributesFingerprint: String? = logAttributes?.removeValue(forKey: Logs.Attributes.errorFingerprint)?.dd.decode()
+        let errorFingerprint = internalAttributes?.fingerprint ?? attributesFingerprint
+        let legacyIncludeBinaryImages: Bool? = logAttributes?.removeValue(forKey: CrossPlatformAttributes.includeBinaryImages)?.dd.decode()
+        let addBinaryImages = internalAttributes?.includeBinaryImages ?? legacyIncludeBinaryImages ?? false
+        let isCrash = internalAttributes?.isCrash
+        if isCrash != nil {
+            // Don't send a key that `isCrash` replaces.
+            logAttributes?.removeValue(forKey: CrossPlatformAttributes.errorIsCrash)
+        }
+        // A log without error information has no `error`, but its RUM error still needs the source type.
+        let errorSourceType = error?.sourceType ?? internalAttributes?.sourceType
         let userAttributes = loggerAttributes
             .merging(logAttributes ?? [:]) { $1 } // prefer `logAttributes``
 
@@ -133,20 +150,20 @@ internal final class RemoteLogger: LoggerProtocol, Sendable {
                 return
             }
 
-            var internalAttributes: [String: Encodable] = [:]
+            var contextAttributes: [String: Encodable] = [:]
 
             // When bundle with RUM is enabled, link RUM context (if available):
             if self.rumContextIntegration, let rum = context.additionalContext(ofType: RUMCoreContext.self), rum.sessionSampler.isSampled {
-                internalAttributes[LogEvent.Attributes.RUM.applicationID] = rum.applicationID
-                internalAttributes[LogEvent.Attributes.RUM.sessionID] = rum.sessionID
-                internalAttributes[LogEvent.Attributes.RUM.viewID] = rum.viewID
-                internalAttributes[LogEvent.Attributes.RUM.actionID] = rum.userActionID
+                contextAttributes[LogEvent.Attributes.RUM.applicationID] = rum.applicationID
+                contextAttributes[LogEvent.Attributes.RUM.sessionID] = rum.sessionID
+                contextAttributes[LogEvent.Attributes.RUM.viewID] = rum.viewID
+                contextAttributes[LogEvent.Attributes.RUM.actionID] = rum.userActionID
             }
 
             // When bundle with Trace is enabled, link Trace context (if available):
             if self.activeSpanIntegration, let spanContext = context.additionalContext(ofType: TraceCoreContext.Span.self) {
-                internalAttributes[LogEvent.Attributes.Trace.traceID] = spanContext.traceID
-                internalAttributes[LogEvent.Attributes.Trace.spanID] = spanContext.spanID
+                contextAttributes[LogEvent.Attributes.Trace.traceID] = spanContext.traceID
+                contextAttributes[LogEvent.Attributes.Trace.spanID] = spanContext.spanID
             }
 
             // When binary images are requested, add them
@@ -175,7 +192,7 @@ internal final class RemoteLogger: LoggerProtocol, Sendable {
                 binaryImages: binaryImages,
                 attributes: .init(
                     userAttributes: combinedAttributes,
-                    internalAttributes: internalAttributes
+                    internalAttributes: contextAttributes
                 ),
                 tags: tags,
                 context: context,
@@ -189,11 +206,14 @@ internal final class RemoteLogger: LoggerProtocol, Sendable {
 
                 // Add back in fingerprint and error source type
                 var busCombinedAttributes = combinedAttributes
-                if let errorSourcetype = error?.sourceType {
-                    busCombinedAttributes[CrossPlatformAttributes.errorSourceType] = errorSourcetype
+                if let errorSourceType {
+                    busCombinedAttributes[CrossPlatformAttributes.errorSourceType] = errorSourceType
                 }
                 if let errorFingerprint = errorFingerprint {
                     busCombinedAttributes[Logs.Attributes.errorFingerprint] = errorFingerprint
+                }
+                if let isCrash {
+                    busCombinedAttributes[CrossPlatformAttributes.errorIsCrash] = isCrash
                 }
 
                 self.featureScope.send(
@@ -221,12 +241,14 @@ extension RemoteLogger: InternalLoggerProtocol {
         errorKind: String?,
         errorMessage: String?,
         stackTrace: String?,
-        attributes: [String: Encodable]?
+        attributes: [String: Encodable]?,
+        internalAttributes: InternalErrorAttributes?
     ) {
         var ddError: DDError?
         // Find and remove source_type if it's in the attributes
         var logAttributes = attributes
-        let sourceType = logAttributes?.removeValue(forKey: CrossPlatformAttributes.errorSourceType) as? String
+        let legacySourceType = logAttributes?.removeValue(forKey: CrossPlatformAttributes.errorSourceType) as? String
+        let sourceType = internalAttributes?.sourceType ?? legacySourceType
 
         if errorKind != nil || errorMessage != nil || stackTrace != nil {
             // Cross platform frameworks don't necessarily send all values for errors. Send empty strings
@@ -234,7 +256,7 @@ extension RemoteLogger: InternalLoggerProtocol {
             ddError = DDError(type: errorKind ?? "", message: errorMessage ?? "", stack: stackTrace ?? "", sourceType: sourceType ?? "ios")
         }
 
-        internalLog(level: level, message: message, error: ddError, attributes: logAttributes)
+        internalLog(level: level, message: message, error: ddError, attributes: logAttributes, internalAttributes: internalAttributes)
     }
 
     func critical(

@@ -497,6 +497,29 @@ class DDRUMMonitorTests: XCTestCase {
         XCTAssertEqual(event5.error.message, #"Error Domain=abc Code=0 "(null)""#)
     }
 
+    func testSendingSyncErrorWithTypedInternalValues() throws {
+        let backtrace: BacktraceReport = .mockRandom()
+        try core.register(backtraceReporter: BacktraceReporterMock(backtrace: backtrace))
+        RUM.enable(with: config)
+        let objcRUMMonitor = objc_RUMMonitor.shared()
+
+        objcRUMMonitor.startView(key: .mockAny(), name: .mockAny(), attributes: [:])
+        objcRUMMonitor._internal_sync_addError(
+            NSError.mockAny(),
+            source: .custom,
+            attributes: ["event-attribute1": "foo1"],
+            isCrash: true,
+            includeBinaryImages: true
+        )
+
+        let rumEventMatchers = try core.waitAndReturnRUMEventMatchers()
+        let error: RUMErrorEvent = try XCTUnwrap(rumEventMatchers.filterRUMEvents(ofType: RUMErrorEvent.self).last).model()
+        XCTAssertEqual(error.error.isCrash, true)
+        XCTAssertEqual(error.error.binaryImages?.count, backtrace.binaryImages.count)
+        let context = try XCTUnwrap(error.context)
+        XCTAssertEqual(Array(context.contextInfo.keys), ["event-attribute1"])
+    }
+
     func testSendingErrorEventsWithType() throws {
         RUM.enable(with: config)
         let objcRUMMonitor = objc_RUMMonitor.shared()
